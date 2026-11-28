@@ -21,7 +21,8 @@ jobs:
       - run: rustup component add rustfmt
       # Cargo reads every path dependency's manifest, and vendor/ is not in git.
       - run: bash scripts/vendor-gpui.sh
-      - run: cargo fmt --all --check
+      # Not --all: that takes in the vendored Zed, which is not ours to format.
+      - run: cargo fmt --check
 
   smoke-script:
     name: Smoke test script
