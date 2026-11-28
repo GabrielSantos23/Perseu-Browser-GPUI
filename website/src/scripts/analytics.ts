@@ -9,7 +9,7 @@
 import { DOWNLOAD_URL, POSTHOG } from '../data/site';
 
 // Only the real site counts: not a preview, and not a build looked at locally.
-const counted = POSTHOG !== null && location.hostname === 'browsewithorbit.com';
+const counted = POSTHOG !== null && /^(www\.)?browsewithorbit\.com$/.test(location.hostname);
 
 const library = () =>
   import('posthog-js/dist/module.slim.no-external').then(({ default: posthog }) => {
