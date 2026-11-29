@@ -54,5 +54,12 @@ jobs:
         shell: pwsh
         run: Compress-Archive -Path target/release-bundle/Perseus -DestinationPath "Perseus-$env:VERSION-windows-x64.zip"
 
+      # Inno Setup comes with GitHub's Windows images.
+      - name: Installer
+        shell: pwsh
+        run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$env:VERSION" installer/perseus.iss'
+
       - name: Publish
-        run: gh release create "$TAG" "Perseus-$VERSION-windows-x64.zip" --title "Perseus $VERSION" --generate-notes
+        run: |
+          files="Perseus-$VERSION-windows-x64.zip Perseus-$VERSION-windows-x64-setup.exe"
+          gh release upload "$TAG" $files --clobber 2>/dev/null             || gh release create "$TAG" $files --title "Perseus $VERSION" --generate-notes
