@@ -17,18 +17,15 @@ edition = "2021"
 license = "GPL-3.0-only"
 
 [workspace.dependencies]
-# runtime_shaders: hand the shader source to Metal at runtime instead of
-# compiling it with `xcrun metal` at build time, which removes the need for a
-# full Xcode.app install.
-# gpui comes from a local copy of Zed at a pinned revision, patched so its
-# surface element can draw BGRA frames (CEF's zero-copy IOSurfaces) with
-# rounded corners, and with its GPL-3.0 `ztracing` swapped for our no-op
-# `crates/ztracing-stub`. `scripts/vendor-gpui.sh` recreates it from
-# `patches/gpui-bgra-surfaces.patch`, `patches/gpui-ztracing-stub.patch` and
-# `patches/gpui-bare-popups.patch` (pop-ups with no title bar at all).
+# gpui comes from a local copy of Zed at a pinned revision, patched so CEF's
+# child windows show above its DirectComposition visual, and with its GPL-3.0
+# `ztracing` swapped for our no-op `crates/ztracing-stub`.
+# `scripts/vendor-gpui.sh` recreates it from `patches/gpui-windows.patch`
+# and `patches/gpui-ztracing-stub.patch`.
 gpui = { path = "vendor/zed/crates/gpui" }
-gpui_platform = { path = "vendor/zed/crates/gpui_platform", features = ["font-kit"] }
-cef = "158"
+gpui_platform = { path = "vendor/zed/crates/gpui_platform" }
+# No `sandbox`: on Windows it wants the exe split into bootstrap.exe and a DLL.
+cef = { version = "158", default-features = false }
 log = "0.4"
 parking_lot = "0.12"
 

@@ -41,7 +41,6 @@ use crate::{
 mod agent;
 mod audio;
 mod downloads_ui;
-mod engines;
 mod extensions;
 mod external;
 mod folders;
@@ -51,7 +50,6 @@ mod import;
 mod links;
 mod little;
 mod meeting;
-mod move_offer;
 mod notice;
 mod notifications;
 mod onboarding;
@@ -362,7 +360,7 @@ fn eased_since(start: Instant, duration: Duration) -> Option<f32> {
 }
 
 /// How narrow and how wide the sidebar can be dragged.
-const SIDEBAR_MIN_WIDTH: f32 = 200.;
+const SIDEBAR_MIN_WIDTH: f32 = 210.;
 const SIDEBAR_MAX_WIDTH: f32 = 400.;
 /// The sidebar never gets so wide that the page is narrower than this.
 const PAGE_MIN_WIDTH: f32 = 400.;
@@ -785,8 +783,6 @@ pub struct BrowserWindow {
     /// Whether to ask about usage counts, for someone who installed before
     /// the question was in onboarding, or left it unanswered there.
     usage_question: bool,
-    /// The offer to move the app to Applications, where it can update.
-    move_offer: Option<move_offer::MoveOffer>,
     /// Where the cards over the page were laid out.
     notices: notice::Notices,
     /// Pages that want to go somewhere, or take up more room.
@@ -892,7 +888,6 @@ impl BrowserWindow {
             idle: Default::default(),
             crash_notice: None,
             usage_question: false,
-            move_offer: None,
             notices: notice::Notices::default(),
             links: Default::default(),
             reader: None,
@@ -1555,10 +1550,6 @@ impl BrowserWindow {
             // draws the page with gpui instead.
             windowed: crate::dev::var("ORBIT_OSR").is_err(),
             reserved_shortcuts: crate::actions::browser_shortcuts(),
-            // Off-screen only. Zero-copy: CEF renders into an IOSurface that
-            // gpui draws directly (our vendored gpui handles BGRA surfaces).
-            // ORBIT_CPU_FRAMES=1 copies every frame through the CPU instead.
-            accelerated: crate::dev::var("ORBIT_CPU_FRAMES").is_err(),
             // The page is the card: same 12px rounding, no border around it,
             // so no sliver of anything shows at its corners.
             corner_radius: PAGE_RADIUS,
@@ -1595,7 +1586,6 @@ impl BrowserWindow {
             // a size that stays put, so what the agent reads does not depend
             // on what is in front.
             windowed: Self::page_options(url).windowed && !self.is_agent(),
-            engine: self.engine_at(url),
             ephemeral: self.is_private(),
             ephemeral_store: self.links.private.clone(),
             profile: profile.and_then(profiles::folder),
@@ -1635,12 +1625,6 @@ impl BrowserWindow {
                 }
             }
             cx.notify()
-        })
-        .detach();
-        // A streaming site's page is WebKit's, and any other Chromium's: the
-        // tab changes engine as it goes from one to the other.
-        cx.observe_in(webview, window, move |this, webview, window, cx| {
-            this.follow_engine(tab_id, &webview, window, cx)
         })
         .detach();
         Self::watch_calls(tab_id, webview, cx);
@@ -1811,7 +1795,7 @@ impl BrowserWindow {
         self.remember_closed(vec![closed], cx);
         if pinned {
             self.save_spaces(cx);
-            self.show_toast("Removed. ⌘Z brings it back.", cx);
+            self.show_toast("Removed. Ctrl+Z brings it back.", cx);
         }
     }
 
@@ -1834,7 +1818,7 @@ impl BrowserWindow {
         let keys: &[String] = if self.undo_closed.is_empty() {
             &[]
         } else {
-            &["cmd-z".to_string()]
+            &["ctrl-z".to_string()]
         };
         if let Some(engine) = cx.try_global::<crate::Engine>() {
             engine.0.reserve_until_typing(keys);
@@ -2285,7 +2269,7 @@ impl BrowserWindow {
         if cleared > 0 {
             self.show_toast(
                 format!(
-                    "Cleared {cleared} tab{}. ⌘Z brings {} back.",
+                    "Cleared {cleared} tab{}. Ctrl+Z brings {} back.",
                     if cleared == 1 { "" } else { "s" },
                     if cleared == 1 { "it" } else { "them" }
                 ),
@@ -2399,8 +2383,8 @@ impl BrowserWindow {
         let message = format!("Delete “{}”?", space.name);
         let detail = match space.tabs.len() {
             0 => "It has no tabs.".to_string(),
-            1 => "Its tab will be closed. ⌘⇧T reopens it.".to_string(),
-            count => format!("Its {count} tabs will be closed. ⌘⇧T reopens them."),
+            1 => "Its tab will be closed. Ctrl+Shift+T reopens it.".to_string(),
+            count => format!("Its {count} tabs will be closed. Ctrl+Shift+T reopens them."),
         };
         let answer = window.prompt(
             gpui::PromptLevel::Warning,
@@ -3299,6 +3283,47 @@ impl BrowserWindow {
             }))
     }
 
+    /// The window's title bar, as Windows draws one: it drags the window,
+    /// and ends in Settings and the window's own three buttons.
+    fn render_window_titlebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h(px(crate::window_chrome::TITLEBAR_HEIGHT))
+            // Empty, so the system takes it as the caption: drags, snaps,
+            // double clicks and the window menu are Windows' own.
+            .child(
+                div()
+                    .id("window-drag")
+                    .flex_1()
+                    .h_full()
+                    .window_control_area(gpui::WindowControlArea::Drag),
+            )
+            .child(
+                div()
+                    .id("open-settings")
+                    .role(Role::Button)
+                    .aria_label("Settings")
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(36.))
+                    .h_full()
+                    .cursor_pointer()
+                    .hover(|style| style.bg(rgba(colors().glass_hover)))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
+                    .child(
+                        gpui::svg()
+                            .path("icons/settings.svg")
+                            .size(px(13.))
+                            .text_color(rgba(colors().text_dim)),
+                    ),
+            )
+            .child(crate::window_chrome::controls(window.is_maximized()))
+    }
+
     /// The strip at the top of the sidebar. It drags the window.
     ///
     /// Windowed, it leaves room for the traffic lights and keeps every button
@@ -3320,9 +3345,9 @@ impl BrowserWindow {
                 .child(div().flex_1())
                 .child(self.render_nav_buttons(cx)),
             SidebarLayout::Window => strip
-                .justify_end()
-                .pl(px(TRAFFIC_LIGHTS_WIDTH - self.sidebar_inset))
+                .pl(px(8. - self.sidebar_inset))
                 .child(self.render_sidebar_toggle(cx))
+                .child(div().flex_1())
                 .child(self.render_nav_buttons(cx)),
         }
     }
@@ -4491,10 +4516,10 @@ impl BrowserWindow {
             .rounded(px(12.))
             .border_1()
             .border_color(rgba(colors().stroke))
-            .child(hint("⌘T", "New tab"))
-            .child(hint("⌘⇧T", "Reopen closed tab"))
-            .child(hint("⌘1–9", "Switch to tab"))
-            .child(hint("⌘S", "Toggle sidebar"))
+            .child(hint("Ctrl+T", "New tab"))
+            .child(hint("Ctrl+Shift+T", "Reopen closed tab"))
+            .child(hint("Ctrl+1–9", "Switch to tab"))
+            .child(hint("Ctrl+S", "Toggle sidebar"))
     }
 
     /// Whether the active page is a native view, which gpui cannot draw over.
@@ -4602,7 +4627,26 @@ impl Render for BrowserWindow {
         if self.opening {
             return div().size_full().into_any_element();
         }
-        self.render_open(window, cx).into_any_element()
+        // Keys have to reach the window's commands even before anything in
+        // it was clicked: with nothing focused they would stop at the title
+        // bar's wrapper below, which has none.
+        if window.focused(cx).is_none() {
+            window.focus(&self.root_focus, cx);
+        }
+        let top = crate::window_chrome::titlebar_height(window);
+        let content = self.render_open(window, cx);
+        // The space's theme under everything, the title bar included.
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .child(self.render_backdrop(window))
+            .when(top > 0., |this| {
+                this.child(self.render_window_titlebar(window, cx))
+            })
+            .child(div().relative().flex_1().min_h_0().child(content))
+            .into_any_element()
     }
 }
 
@@ -4614,6 +4658,11 @@ impl BrowserWindow {
         let (docked, docking) = self.dock_progress();
         let sliding = revealing || docking;
         let onboarding = self.onboarding;
+        // The pointer has gone over the page, or out of the window: gpui
+        // hears no move there, only that the window is no longer hovered.
+        if self.peeking && !window.is_window_hovered() {
+            self.peek_on_mouse_move(f32::INFINITY, window, cx);
+        }
         // A call left in another tab pops out into a window of its own.
         self.sync_call_window(window, cx);
         self.sync_page_fullscreen(window, cx);
@@ -4631,8 +4680,10 @@ impl BrowserWindow {
             log::trace!(target: "perf", "slide frame {shown:.3}");
             window.request_animation_frame();
             // Hold the page at its size with the sidebar hidden, the largest
-            // it gets: the whole window.
-            if self.held_page.is_none() {
+            // it gets: the whole window. Only while it docks, as then the
+            // page changes size; a peeking sidebar floats over a page that
+            // stays as it is, and holding it would resize it twice.
+            if docking && self.held_page.is_none() {
                 if let Some(webview) = self.active_webview().filter(|w| w.read(cx).is_windowed()) {
                     webview.read(cx).hold_size(Some(window.viewport_size()));
                     self.held_page = Some(webview);
@@ -4691,10 +4742,19 @@ impl BrowserWindow {
             ),
             size(
                 px(sidebar_width),
-                window.viewport_size().height - px(2. * inset),
+                window.viewport_size().height
+                    - px(crate::window_chrome::titlebar_height(window) + 2. * inset),
             ),
         );
-        let card_bounds = card;
+        // The card in window coordinates, below the title bar: where the
+        // page's hole goes and where the window's backdrop lines up.
+        let card_bounds = Bounds::new(
+            point(
+                card.origin.x,
+                card.origin.y + px(crate::window_chrome::titlebar_height(window)),
+            ),
+            card.size,
+        );
         let sidebar = (shown > 0.001).then(|| {
             div()
                 .absolute()
@@ -4750,8 +4810,20 @@ impl BrowserWindow {
                     cx,
                 ))
         });
-        let page_left = (sidebar_width + PAGE_GAP) * docked;
-        let overlay = floating.then_some((card, px(radius), FLOATING_SIDEBAR_PAGE_OPACITY));
+        // The page keeps its margin and rounded corners with the sidebar away
+        // too, framed by the window as when it is open; only a fullscreen
+        // page fills the window. The margin also keeps the window's left edge
+        // gpui's, where a hidden sidebar hears the pointer and peeks out:
+        // Windows gives moves over a page to the page alone.
+        let margin = if self.is_page_fullscreen() {
+            0.
+        } else {
+            PAGE_MARGIN
+        };
+        let page_left = ((sidebar_width + PAGE_GAP) * docked).max(margin);
+        // The hole follows the card as it slides: cut where the card ends
+        // up instead, the part not yet reached showed dark behind the page.
+        let overlay = floating.then_some((card_bounds, px(radius), FLOATING_SIDEBAR_PAGE_OPACITY));
         if sliding {
             log::debug!(target: "input", "slide: out {shown:.2}, docked {docked:.2}, floating {floating}, windowed {windowed}");
         }
@@ -4765,11 +4837,6 @@ impl BrowserWindow {
             crate::window_chrome::set_traffic_lights_hidden(window, hide_traffic_lights);
             // Shown again, AppKit puts them back where it keeps them by
             // default, so put them back where they belong.
-            #[cfg(target_os = "macos")]
-            if !hide_traffic_lights {
-                let (x, y) = TRAFFIC_LIGHTS_ORIGIN;
-                window.set_traffic_light_position(point(px(x), px(y)));
-            }
         }
         let lights = (
             f32::from(card.origin.x) - inset,
@@ -4789,14 +4856,14 @@ impl BrowserWindow {
         // sidebar is, though it has none.
         let page_radius = match self.is_agent() {
             true => PAGE_RADIUS,
-            false => PAGE_RADIUS * docked,
+            false if self.is_page_fullscreen() => 0.,
+            false => PAGE_RADIUS,
         };
         // What the page or the browser has to say, as cards over the page.
         let notices: Vec<AnyElement> = [
             self.render_fullscreen_notice(),
             self.render_crash_notice(cx),
             self.render_usage_question(cx),
-            self.render_move_offer(cx),
             self.render_extension_offer(cx),
             self.render_permission_prompt(cx),
             self.render_password_prompt(cx),
@@ -4952,7 +5019,6 @@ impl BrowserWindow {
             // The space's theme over the system blur, as Arc tints its
             // windows: first, so everything else draws on top of it. It has
             // no mouse handlers, so the pointer goes straight through.
-            .child(self.render_backdrop(window))
             .text_color(rgba(colors().text))
             // Before the page in an agent's window hears a key: Esc stops
             // the agent.
@@ -5131,7 +5197,7 @@ impl BrowserWindow {
                     .flex_1()
                     .min_w_0()
                     .relative()
-                    .p(px(PAGE_MARGIN * docked))
+                    .p(px(margin))
                     // Next to the sidebar the gap to it is narrower than the
                     // margin the page keeps from the window's edge.
                     .pl(px(page_left))
@@ -5160,7 +5226,7 @@ impl BrowserWindow {
                             .top_0()
                             .left_0()
                             .w_full()
-                            .h(px(PAGE_MARGIN * docked))
+                            .h(px(margin))
                             .on_mouse_down(MouseButton::Left, window_drag_handle),
                     )
                     // An agent's window: its strip, whether or not a page

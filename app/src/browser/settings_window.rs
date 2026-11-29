@@ -165,9 +165,10 @@ fn open_in_browser(url: String, cx: &mut App) {
 }
 
 impl Render for SettingsWindow {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let surface = if is_dark() { PAGE_DARK } else { PAGE_LIGHT };
         let title = div()
+            .relative()
             .flex()
             .flex_shrink_0()
             .items_center()
@@ -177,6 +178,14 @@ impl Render for SettingsWindow {
             .font_weight(FontWeight::MEDIUM)
             .text_color(rgba(colors().text_dim))
             .on_mouse_down(MouseButton::Left, window_drag_handle)
+            .child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .h_full()
+                    .child(crate::window_chrome::controls(window.is_maximized())),
+            )
             .child("Settings");
         div()
             .id("settings-window")

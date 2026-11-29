@@ -144,97 +144,6 @@ fn first_utf16(text: &str) -> u16 {
     text.encode_utf16().next().unwrap_or_default()
 }
 
-#[cfg(target_os = "macos")]
-fn native_key_code(key: &str, _windows_key_code: i32) -> i32 {
-    match key {
-        "a" => 0,
-        "s" => 1,
-        "d" => 2,
-        "f" => 3,
-        "h" => 4,
-        "g" => 5,
-        "z" => 6,
-        "x" => 7,
-        "c" => 8,
-        "v" => 9,
-        "b" => 11,
-        "q" => 12,
-        "w" => 13,
-        "e" => 14,
-        "r" => 15,
-        "y" => 16,
-        "t" => 17,
-        "1" => 18,
-        "2" => 19,
-        "3" => 20,
-        "4" => 21,
-        "6" => 22,
-        "5" => 23,
-        "=" => 24,
-        "9" => 25,
-        "7" => 26,
-        "-" => 27,
-        "8" => 28,
-        "0" => 29,
-        "]" => 30,
-        "o" => 31,
-        "u" => 32,
-        "[" => 33,
-        "i" => 34,
-        "p" => 35,
-        "enter" => 36,
-        "l" => 37,
-        "j" => 38,
-        "'" => 39,
-        "k" => 40,
-        ";" => 41,
-        "\\" => 42,
-        "," => 43,
-        "/" => 44,
-        "n" => 45,
-        "m" => 46,
-        "." => 47,
-        "tab" => 48,
-        "space" => 49,
-        "`" => 50,
-        "backspace" => 51,
-        "escape" => 53,
-        "cmd" | "platform" => 55,
-        "shift" => 56,
-        "capslock" => 57,
-        "alt" => 58,
-        "ctrl" | "control" => 59,
-        "f5" => 96,
-        "f6" => 97,
-        "f7" => 98,
-        "f3" => 99,
-        "f8" => 100,
-        "f9" => 101,
-        "f11" => 103,
-        "f13" => 105,
-        "f16" => 106,
-        "f14" => 107,
-        "f10" => 109,
-        "f12" => 111,
-        "f15" => 113,
-        "insert" => 114,
-        "home" => 115,
-        "pageup" => 116,
-        "delete" => 117,
-        "f4" => 118,
-        "end" => 119,
-        "f2" => 120,
-        "pagedown" => 121,
-        "f1" => 122,
-        "left" => 123,
-        "right" => 124,
-        "down" => 125,
-        "up" => 126,
-        _ => 0,
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
 fn native_key_code(_key: &str, windows_key_code: i32) -> i32 {
     windows_key_code
 }
@@ -331,8 +240,9 @@ pub(crate) fn shortcut_candidates(flags: u32, windows_key_code: i32) -> Vec<gpui
         platform: flags & EVENTFLAG_COMMAND_DOWN != 0,
         function: false,
     };
-    // Plain typing never counts as a shortcut.
-    if !modifiers.control && !modifiers.alt && !modifiers.platform {
+    // Plain typing never counts as a shortcut; a function key alone can.
+    let function_key = (0x70..=0x7B).contains(&windows_key_code);
+    if !modifiers.control && !modifiers.alt && !modifiers.platform && !function_key {
         return Vec::new();
     }
     let keystroke = |key: &str, modifiers: Modifiers| gpui::Keystroke {
@@ -361,10 +271,18 @@ fn shortcut_key(code: i32) -> Option<(&'static str, Option<&'static str>)> {
         "s", "t", "u", "v", "w", "x", "y", "z",
     ];
     const DIGITS: [&str; 10] = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
+    const FUNCTION_KEYS: [&str; 12] = [
+        "f1", "f2", "f3", "f4", "f5", "f6", "f7", "f8", "f9", "f10", "f11", "f12",
+    ];
     Some(match code {
         0x41..=0x5A => (LETTERS[(code - 0x41) as usize], None),
         0x30..=0x39 => (DIGITS[(code - 0x30) as usize], None),
         0x09 => ("tab", None),
+        0x21 => ("pageup", None),
+        0x22 => ("pagedown", None),
+        0x70..=0x7B => (FUNCTION_KEYS[(code - 0x70) as usize], None),
+        0xBC => (",", Some("<")),
+        0xBE => (".", Some(">")),
         0x25 => ("left", None),
         0x26 => ("up", None),
         0x27 => ("right", None),
@@ -381,6 +299,18 @@ fn shortcut_key(code: i32) -> Option<(&'static str, Option<&'static str>)> {
 mod tests {
     use super::*;
     use gpui::{point, px, size, Keystroke};
+
+    #[test]
+    fn function_keys_count_alone_and_letters_do_not() {
+        let f5 = shortcut_candidates(0, 0x74);
+        assert_eq!(f5.len(), 1);
+        assert_eq!(f5[0].key, "f5");
+        assert!(shortcut_candidates(0, 0x54).is_empty());
+        let settings = shortcut_candidates(EVENTFLAG_CONTROL_DOWN, 0xBC);
+        assert_eq!(settings[0], gpui::Keystroke::parse("ctrl-,").unwrap());
+        let next = shortcut_candidates(EVENTFLAG_CONTROL_DOWN, 0x22);
+        assert_eq!(next[0], gpui::Keystroke::parse("ctrl-pagedown").unwrap());
+    }
 
     fn keystroke(key: &str, key_char: Option<&str>, modifiers: Modifiers) -> Keystroke {
         Keystroke {
@@ -566,14 +496,6 @@ mod tests {
         assert_eq!(events.len(), 2);
         assert_eq!(events[0].character, '日' as u16);
         assert_eq!(events[1].character, '本' as u16);
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn macos_uses_native_hardware_key_codes() {
-        let event = key_down_event(&keystroke("x", Some("x"), Modifiers::default()));
-        assert_eq!(event.windows_key_code, 'X' as i32);
-        assert_eq!(event.native_key_code, 7);
     }
 
     #[test]

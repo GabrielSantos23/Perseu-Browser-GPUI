@@ -12,12 +12,13 @@
 //! frames, so gpui does not repaint, so the executor does not run, so the pump
 //! does not run.
 //!
-//! So this bypasses gpui and installs a `CFRunLoopTimer` directly on the main
-//! thread's run loop. It is registered in `kCFRunLoopCommonModes`, so it keeps
-//! ticking while the run loop is nested — during a window resize, for instance.
+//! So this bypasses gpui with a message-only window of its own and a Win32
+//! timer on it. gpui's message loop dispatches to every window of the thread,
+//! and so does the modal loop Windows runs while a window is dragged or
+//! resized, so the pump keeps ticking then too.
 //!
-//! Because the callback comes straight from the run loop, nobody is borrowing
-//! gpui's `App` at that moment. That matters: `do_message_loop_work()` runs
+//! Because the callback comes straight from the message loop, nobody is
+//! borrowing gpui's `App` at that moment. That matters: `do_message_loop_work()` runs
 //! Chromium tasks, and gpui's paint callbacks can re-enter from inside them.
 //!
 //! # One timer for the whole process
@@ -34,16 +35,19 @@ use std::{
     sync::atomic::{AtomicPtr, AtomicU64, Ordering},
 };
 
-use core_foundation::{
-    base::TCFType,
-    date::CFAbsoluteTimeGetCurrent,
-    runloop::{
-        kCFRunLoopCommonModes, CFRunLoop, CFRunLoopGetMain, CFRunLoopTimer, CFRunLoopTimerContext,
-        CFRunLoopTimerGetNextFireDate, CFRunLoopTimerRef, CFRunLoopTimerSetNextFireDate,
-        CFRunLoopWakeUp,
+use gpui::{AnyWindowHandle, AppContext as _, AsyncApp, WeakEntity};
+use windows::{
+    core::w,
+    Win32::{
+        Foundation::{HWND, LPARAM, LRESULT, WPARAM},
+        System::LibraryLoader::GetModuleHandleW,
+        UI::WindowsAndMessaging::{
+            CreateWindowExW, DefWindowProcW, DispatchMessageW, KillTimer, PeekMessageW,
+            PostMessageW, RegisterClassW, SetTimer, TranslateMessage, HWND_MESSAGE, MSG, PM_REMOVE,
+            WINDOW_EX_STYLE, WINDOW_STYLE, WM_APP, WM_TIMER, WNDCLASSW,
+        },
     },
 };
-use gpui::{AnyWindowHandle, AppContext as _, AsyncApp, WeakEntity};
 
 use super::{
     native::{LooseView, NativeView},
@@ -67,7 +71,7 @@ const IDLE_INTERVAL: f64 = 1. / 30.;
 /// How long after the last sign of work the pump keeps its full pace.
 const IDLE_AFTER: f64 = 1.;
 
-/// When work was last asked for, as `CFAbsoluteTime` bits. Written from any
+/// When work was last asked for, as [`now`] bits. Written from any
 /// thread by [`schedule`].
 static LAST_WORK: AtomicU64 = AtomicU64::new(0);
 
@@ -79,18 +83,27 @@ fn last_work() -> f64 {
     f64::from_bits(LAST_WORK.load(Ordering::Acquire))
 }
 
-/// How often to drive CEF while it owes a frame for a resize. Chromium needs
-/// several begin-frames to get a new size through layout, commit and draw;
-/// pumping them quickly gets the frame out in a few milliseconds instead of
-/// three or four display frames.
-///
-/// Faster than this (4ms was tried) wedges Chromium's frame scheduler: it stops
-/// producing frames altogether while the window keeps resizing.
-const CATCH_UP_INTERVAL: f64 = 0.008;
+/// Seconds since the pump's clock started, from any thread.
+fn now() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
+}
 
-/// The pump's timer, so it can be pulled forward from any thread. Set once
-/// when the pump starts; the timer lives for the rest of the process.
-static TIMER: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+/// The pump's window, so it can be woken from any thread. Set once when the
+/// pump starts; the window lives for the rest of the process.
+static WINDOW: AtomicPtr<c_void> = AtomicPtr::new(std::ptr::null_mut());
+
+/// When the next tick is due, as [`now`] bits.
+static NEXT_TICK: AtomicU64 = AtomicU64::new(0);
+
+/// Posted to the pump's window when the next tick has been pulled earlier.
+const WM_PUMP: u32 = WM_APP + 0x0CEF;
+
+/// The pump's one Win32 timer.
+const TIMER_ID: usize = 1;
 
 /// Gets rid of a closed page's native view on the next tick.
 pub(crate) fn dispose(view: NativeView) {
@@ -120,29 +133,32 @@ enum Disposal {
 /// resize wants handling right away: each hop that waits for the regular
 /// 16ms tick shows up as the page lagging behind the window edge.
 pub(crate) fn schedule(delay: f64) {
-    let timer = TIMER.load(Ordering::Acquire) as CFRunLoopTimerRef;
-    if timer.is_null() {
+    let window = WINDOW.load(Ordering::Acquire);
+    if window.is_null() {
         return;
     }
     // Never later than the regular tick would have run anyway: an idle tick
     // at the latest, and a busy one is never further out than this.
     let delay = delay.clamp(0., IDLE_INTERVAL);
-    // SAFETY: the timer is never released, and CFRunLoop's timer and wake-up
-    // calls are thread-safe.
-    unsafe {
-        let now = CFAbsoluteTimeGetCurrent();
-        // Work for now keeps the pump at full pace for a while. Work CEF has
-        // put off is only a time to wake at.
-        if delay <= INTERVAL {
-            note_work(now);
-        }
-        let wanted = now + delay;
-        // Only ever pull the tick earlier. CEF asks constantly, and pushing
-        // the fire date out on every request postpones the tick indefinitely:
-        // CEF then stops painting until it goes quiet.
-        if wanted < CFRunLoopTimerGetNextFireDate(timer) {
-            CFRunLoopTimerSetNextFireDate(timer, wanted);
-            CFRunLoopWakeUp(CFRunLoopGetMain());
+    let now = now();
+    // Work for now keeps the pump at full pace for a while. Work CEF has put
+    // off is only a time to wake at.
+    if delay <= INTERVAL {
+        note_work(now);
+    }
+    let wanted = now + delay;
+    // Only ever pull the tick earlier. CEF asks constantly, and pushing the
+    // tick out on every request postpones it indefinitely: CEF then stops
+    // painting until it goes quiet.
+    let earlier = NEXT_TICK
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |next| {
+            (wanted < f64::from_bits(next)).then_some(wanted.to_bits())
+        })
+        .is_ok();
+    if earlier {
+        // SAFETY: posting is thread-safe, and the window is never destroyed.
+        unsafe {
+            let _ = PostMessageW(Some(HWND(window)), WM_PUMP, WPARAM(0), LPARAM(0));
         }
     }
 }
@@ -195,9 +211,7 @@ pub(crate) fn begin_quit(finished: fn()) {
     QUIT_FINISHED.with(|slot| slot.set(Some(finished)));
     QUIT.with(|quit| {
         if quit.get() == Quit::Running {
-            quit.set(Quit::Closing {
-                since: unsafe { CFAbsoluteTimeGetCurrent() },
-            });
+            quit.set(Quit::Closing { since: now() });
         }
     });
     if PUMP.with(|slot| slot.borrow().is_none()) {
@@ -255,8 +269,6 @@ struct View {
     shared: Rc<Shared>,
     media: Rc<super::media::MediaState>,
     page: Rc<super::page::PageState>,
-    /// On the shared-texture path, frame production has to be driven from here.
-    accelerated: bool,
     webview: WeakEntity<Webview>,
     /// The window the webview was made in, for handing it shortcuts and
     /// focus until it is first laid out (see `Shared::window`).
@@ -271,9 +283,6 @@ struct PumpState {
 }
 
 struct Pump {
-    // The timer is never removed, but keep it so its lifetime is explicit.
-    _timer: CFRunLoopTimer,
-    // What the timer's context points at. Has to outlive the timer.
     state: Rc<PumpState>,
 }
 
@@ -311,7 +320,6 @@ pub(crate) fn register(
     shared: Rc<Shared>,
     media: Rc<super::media::MediaState>,
     page: Rc<super::page::PageState>,
-    accelerated: bool,
     webview: WeakEntity<Webview>,
     window: AnyWindowHandle,
     cx: AsyncApp,
@@ -327,7 +335,6 @@ pub(crate) fn register(
             shared,
             media,
             page,
-            accelerated,
             webview,
             window,
             cx,
@@ -339,47 +346,138 @@ pub(crate) fn register(
 
 impl Pump {
     fn start() -> Self {
-        let state = Rc::new(PumpState::default());
-
-        let mut context = CFRunLoopTimerContext {
-            version: 0,
-            info: Rc::as_ptr(&state) as *mut c_void,
-            retain: None,
-            release: None,
-            copyDescription: None,
+        // SAFETY: a message-only window of a registered class, on this
+        // thread. Its messages come through gpui's message loop.
+        let window = unsafe {
+            let class = WNDCLASSW {
+                lpfnWndProc: Some(pump_proc),
+                hInstance: GetModuleHandleW(None).unwrap_or_default().into(),
+                lpszClassName: w!("OrbitCefPump"),
+                ..Default::default()
+            };
+            RegisterClassW(&class);
+            CreateWindowExW(
+                WINDOW_EX_STYLE(0),
+                w!("OrbitCefPump"),
+                None,
+                WINDOW_STYLE(0),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
         };
-
-        let now = unsafe { CFAbsoluteTimeGetCurrent() };
-        let timer = CFRunLoopTimer::new(now + INTERVAL, INTERVAL, 0, 0, on_tick, &mut context);
-
-        unsafe {
-            CFRunLoop::get_main().add_timer(&timer, kCFRunLoopCommonModes);
+        match window {
+            Ok(window) => {
+                WINDOW.store(window.0, Ordering::Release);
+                NEXT_TICK.store(f64::INFINITY.to_bits(), Ordering::Release);
+                schedule(INTERVAL);
+            }
+            Err(error) => log::error!("could not make the pump's window: {error}"),
         }
-        TIMER.store(
-            timer.as_concrete_TypeRef() as *mut c_void,
-            Ordering::Release,
-        );
-
         Self {
-            _timer: timer,
-            state,
+            state: Rc::new(PumpState::default()),
         }
     }
 }
 
-extern "C" fn on_tick(_timer: core_foundation::runloop::CFRunLoopTimerRef, info: *mut c_void) {
-    if info.is_null() {
-        return;
-    }
-    let state = unsafe { &*(info as *const PumpState) };
+thread_local! {
+    /// Whether a tick is running. Chromium can pump messages from inside
+    /// `do_message_loop_work`, and the pump must not run inside itself.
+    static TICKING: Cell<bool> = const { Cell::new(false) };
+}
 
+unsafe extern "system" fn pump_proc(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    if message != WM_PUMP && !(message == WM_TIMER && wparam.0 == TIMER_ID) {
+        // SAFETY: the default handling.
+        return unsafe { DefWindowProcW(window, message, wparam, lparam) };
+    }
+    // A message from a loop nested inside a gpui update: an activation, a
+    // dialog. Updating gpui from here would panic, so the tick waits.
+    let busy = APP.with(|app| app.borrow().as_ref().is_some_and(AsyncApp::is_busy));
+    if busy {
+        let later = (now() + INTERVAL).to_bits();
+        let _ = NEXT_TICK.try_update(Ordering::AcqRel, Ordering::Acquire, |next| {
+            (f64::from_bits(next) < f64::from_bits(later)).then_some(later)
+        });
+        arm(window);
+        return LRESULT(0);
+    }
+    let due = f64::from_bits(NEXT_TICK.load(Ordering::Acquire));
+    if now() + 0.0005 >= due && !TICKING.with(Cell::get) {
+        let state = PUMP.with(|slot| {
+            slot.try_borrow()
+                .ok()?
+                .as_ref()
+                .map(|pump| pump.state.clone())
+        });
+        if let Some(state) = state {
+            // The regular tick, unless something asks for an earlier one
+            // while this one runs.
+            let pace = if now() - last_work() < IDLE_AFTER {
+                INTERVAL
+            } else {
+                IDLE_INTERVAL
+            };
+            NEXT_TICK.store((now() + pace).to_bits(), Ordering::Release);
+            TICKING.with(|ticking| ticking.set(true));
+            on_tick(&state);
+            TICKING.with(|ticking| ticking.set(false));
+        }
+    }
+    arm(window);
+    LRESULT(0)
+}
+
+/// Sets the timer for the next tick. Win32 timers do not go below 10ms, so
+/// a tick due sooner is posted instead.
+fn arm(window: HWND) {
+    let wait = f64::from_bits(NEXT_TICK.load(Ordering::Acquire)) - now();
+    // SAFETY: the pump's own window, on its thread.
+    unsafe {
+        if wait <= 0.005 {
+            let _ = KillTimer(Some(window), TIMER_ID);
+            let _ = PostMessageW(Some(window), WM_PUMP, WPARAM(0), LPARAM(0));
+        } else {
+            let millis = (wait * 1000.).ceil().min(f64::from(u32::MAX)) as u32;
+            SetTimer(Some(window), TIMER_ID, millis, None);
+        }
+    }
+}
+
+/// Drives CEF and the rest of the thread's windows until `done`, for
+/// shutting down after gpui's message loop has ended.
+pub(crate) fn run_until(done: impl Fn() -> bool) {
+    let mut message = MSG::default();
+    while !done() {
+        // SAFETY: a plain message loop on this thread.
+        unsafe {
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                let _ = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+fn on_tick(state: &PumpState) {
     if quit_finished() {
         return;
     }
 
     // Driving CEF here, with gpui's App unborrowed, is the whole point. Calling
-    // this while the App is borrowed lets gpui's paint re-enter from the run
-    // loop Chromium spins, which panics with "RefCell already borrowed".
+    // this while the App is borrowed lets gpui's paint re-enter from the
+    // message loop Chromium pumps, which panics with "RefCell already borrowed".
     log::trace!(target: "perf", "tick");
     cef::do_message_loop_work();
 
@@ -422,16 +520,9 @@ extern "C" fn on_tick(_timer: core_foundation::runloop::CFRunLoopTimerRef, info:
         Err(_) => return,
     };
 
-    let mut frames_wanted = false;
     for view in views {
         crate::panics::guard("a page's events", || tick_view(&view));
         check_after_panics(Some(&view.cx));
-        // Off-screen pages draw only when the pump sends a begin-frame.
-        frames_wanted |= view.accelerated && !view.shared.is_windowed();
-    }
-
-    if !frames_wanted {
-        slow_down_when_idle();
     }
 }
 
@@ -469,33 +560,6 @@ fn gpui_still_runs(cx: &AsyncApp) -> bool {
     asked.is_ok() && ran.get()
 }
 
-/// Lets the regular tick fall back to [`IDLE_INTERVAL`] once nothing has
-/// asked for work in a while. Set from inside the tick, CFRunLoop keeps the
-/// new date instead of adding the timer's own interval.
-fn slow_down_when_idle() {
-    let timer = TIMER.load(Ordering::Acquire) as CFRunLoopTimerRef;
-    if timer.is_null() {
-        return;
-    }
-    // SAFETY: as in `schedule`.
-    unsafe {
-        let now = CFAbsoluteTimeGetCurrent();
-        let seen = last_work();
-        if now - seen < IDLE_AFTER {
-            return;
-        }
-        let next = now + IDLE_INTERVAL;
-        if CFRunLoopTimerGetNextFireDate(timer) < next {
-            CFRunLoopTimerSetNextFireDate(timer, next);
-        }
-        // Work asked for from another thread in the meantime must not wait
-        // for the slow tick.
-        if last_work() != seen {
-            CFRunLoopTimerSetNextFireDate(timer, now);
-        }
-    }
-}
-
 /// Quitting: tells each browser to go, then waits for them to. What a page
 /// has waiting is answered here, while CEF can still take it, and after the
 /// close: a "Leave site?" turned down once a close is forced lets it through.
@@ -507,7 +571,7 @@ fn tick_quitting(state: &PumpState, since: f64) {
             view.page.cancel_all();
         }
     }
-    let waited = unsafe { CFAbsoluteTimeGetCurrent() } - since;
+    let waited = now() - since;
     if super::handlers::live_browsers() == 0 || waited > QUIT_TIMEOUT {
         if waited > QUIT_TIMEOUT {
             log::warn!("browsers did not close in time; shutting down regardless");
@@ -524,7 +588,6 @@ fn tick_view(view: &View) {
             view.shared.mark_dirty();
         }
     }
-    view.shared.follow_webkit();
     if view.shared.is_windowed() {
         tick_windowed(view);
     } else {
@@ -589,10 +652,10 @@ fn tick_windowed(view: &View) {
     }
 }
 
-/// Off-screen mode: resizes, capture refreshes and begin-frames.
+/// Off-screen mode: resizes and capture refreshes. CEF paints on its own
+/// schedule, as no shared texture is in use.
 fn tick_off_screen(view: &View) {
-    let resized = view.shared.take_resize_to_send();
-    if resized {
+    if view.shared.take_resize_to_send() {
         if let Some(host) = view.shared.host() {
             use cef::ImplBrowserHost as _;
             log::trace!(target: "perf", "was_resized");
@@ -608,25 +671,5 @@ fn tick_off_screen(view: &View) {
             log::trace!(target: "perf", "invalidate");
             host.invalidate(cef::PaintElementType::VIEW);
         }
-    }
-
-    // With external_begin_frame_enabled, this is what makes CEF draw a frame.
-    // The pump can tick more often than 60Hz (whenever CEF has work), so
-    // frames are paced to the regular interval, except that a resize asks for
-    // one immediately.
-    let catching_up = view.accelerated && view.shared.resize_in_flight();
-    let pace = if catching_up {
-        CATCH_UP_INTERVAL
-    } else {
-        INTERVAL
-    };
-    if view.accelerated && (resized || view.shared.begin_frame_due(pace)) {
-        if let Some(host) = view.shared.host() {
-            use cef::ImplBrowserHost as _;
-            host.send_external_begin_frame();
-        }
-    }
-    if catching_up {
-        schedule(CATCH_UP_INTERVAL);
     }
 }

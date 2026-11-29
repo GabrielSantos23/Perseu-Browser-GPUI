@@ -280,64 +280,6 @@ fn send(event: &str, properties: Map<String, Value>) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
-mod platform {
-    use objc2::{
-        msg_send,
-        runtime::{AnyClass, AnyObject, Bool},
-    };
-
-    /// `defaults write <bundle id> TelemetryDisabled -bool true`.
-    pub fn disabled_by_default() -> bool {
-        let read = || -> Option<bool> {
-            // SAFETY: Foundation class messages; the key is a static C
-            // string and the string made from it is autoreleased.
-            unsafe {
-                let defaults: *mut AnyObject =
-                    msg_send![AnyClass::get(c"NSUserDefaults")?, standardUserDefaults];
-                let key: *mut AnyObject = msg_send![
-                    AnyClass::get(c"NSString")?,
-                    stringWithUTF8String: c"TelemetryDisabled".as_ptr()
-                ];
-                let on: Bool = msg_send![defaults.as_ref()?, boolForKey: key.as_ref()?];
-                Some(on.as_bool())
-            }
-        };
-        read().unwrap_or(false)
-    }
-
-    /// Like `15.1.1`.
-    pub fn os_version() -> String {
-        #[repr(C)]
-        struct Version {
-            major: isize,
-            minor: isize,
-            patch: isize,
-        }
-        // `objc2` needs to know how the struct is laid out to return it. It
-        // has no name of its own: `NSOperatingSystemVersion` is a typedef of
-        // a struct without one, which the runtime calls `?`, and a build
-        // that checks its messages refuses any other.
-        unsafe impl objc2::Encode for Version {
-            const ENCODING: objc2::Encoding =
-                objc2::Encoding::Struct("?", &[isize::ENCODING, isize::ENCODING, isize::ENCODING]);
-        }
-        let read = || -> Option<String> {
-            // SAFETY: a Foundation property returning a plain struct.
-            unsafe {
-                let info: *mut AnyObject = msg_send![AnyClass::get(c"NSProcessInfo")?, processInfo];
-                let version: Version = msg_send![info.as_ref()?, operatingSystemVersion];
-                Some(format!(
-                    "{}.{}.{}",
-                    version.major, version.minor, version.patch
-                ))
-            }
-        };
-        read().unwrap_or_default()
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
 mod platform {
     pub fn disabled_by_default() -> bool {
         false

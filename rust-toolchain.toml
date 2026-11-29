@@ -1,0 +1,5 @@
+# The vendored gpui needs a recent compiler; this is the one the Windows port
+# was built and tested with.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]

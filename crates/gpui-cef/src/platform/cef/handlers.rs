@@ -10,8 +10,6 @@
 use std::rc::Rc;
 
 use cef::{rc::Rc as _, *};
-use core_foundation::base::TCFType;
-use core_video::pixel_buffer::CVPixelBuffer;
 use gpui::{px, size, Bounds, CursorStyle, RenderImage};
 
 use super::shared::{Frame as SharedFrame, Shared};
@@ -24,7 +22,6 @@ pub(crate) struct AppConfig {
     /// See [`crate::RuntimeOptions::extensions_enabled`].
     pub(crate) extensions_enabled: bool,
     pub(crate) extensions: Vec<std::path::PathBuf>,
-    pub(crate) use_keychain: bool,
     pub(crate) spellcheck_languages: Vec<String>,
     /// With [`crate::RuntimeOptions::ignore_command_line`], the addresses the
     /// process was started with, put back once CEF has cleared the rest so
@@ -51,11 +48,6 @@ wrap_app! {
             command_line.append_switch(Some(&"no-startup-window".into()));
             command_line.append_switch(Some(&"noerrdialogs".into()));
             command_line.append_switch(Some(&"hide-crash-restore-bubble".into()));
-            // Avoids the macOS Keychain prompt. Only meaningful in development:
-            // cookies are then protected by a fixed key.
-            if !self.config.use_keychain {
-                command_line.append_switch(Some(&"use-mock-keychain".into()));
-            }
             if !self.config.spellcheck_languages.is_empty() {
                 command_line.append_switch_with_value(
                     Some(&"override-spell-check-lang".into()),
@@ -244,64 +236,7 @@ wrap_render_handler! {
             });
         }
 
-        /// The GPU path: take the shared IOSurface CEF drew into and wrap it in a
-        /// `CVPixelBuffer`, ready for gpui's `surface()`. No pixels are copied.
-        fn on_accelerated_paint(
-            &self,
-            _browser: Option<&mut Browser>,
-            type_: PaintElementType,
-            _dirty_rects: Option<&[Rect]>,
-            info: Option<&AcceleratedPaintInfo>,
-        ) {
-            let Some(info) = info else { return };
-            if info.shared_texture_io_surface.is_null() {
-                return;
-            }
-
-            // The IOSurface CEF hands over is only guaranteed for the duration of
-            // the call, and CEF recycles it from a small pool, so it is copied
-            // into one of ours before returning (see `copy`). Holding CEF's own
-            // surface instead drains that pool, and CEF stops painting.
-            //
-            // core-video's CVPixelBuffer::from_io_surface takes the io-surface
-            // crate's type, so the deprecation warning is tolerated right here
-            // (there is no path through objc2-io-surface).
-            #[allow(deprecated)]
-            let surface = unsafe {
-                io_surface::IOSurface::wrap_under_get_rule(
-                    info.shared_texture_io_surface as io_surface::IOSurfaceRef,
-                )
-            };
-
-            log::debug!(
-                target: "perf",
-                "on_accelerated_paint {}x{}",
-                info.extra.coded_size.width,
-                info.extra.coded_size.height
-            );
-            let copied = CVPixelBuffer::from_io_surface(&surface, None)
-                .map_err(|status| format!("CVPixelBufferCreateWithIOSurface failed: {status}"))
-                .and_then(|source| self.state.shared.copy_accelerated_frame(&source));
-            match copied {
-                Ok(buffer) => {
-                    if type_ != PaintElementType::POPUP {
-                        self.state
-                            .shared
-                            .frame_arrived(buffer.get_width(), buffer.get_height());
-                    }
-                    let frame = SharedFrame::Accelerated(buffer);
-                    if type_ == PaintElementType::POPUP {
-                        self.state.shared.put_popup_frame(frame);
-                    } else {
-                        self.state.shared.put_frame(frame);
-                    }
-                }
-                Err(error) => log::error!("dropping an accelerated frame: {error}"),
-            }
-        }
-
-        /// The CPU path, for when shared textures are unavailable. Copies BGRA
-        /// pixels every frame, so it is slower than the accelerated one.
+        /// Off-screen frames: BGRA pixels, copied every frame.
         fn on_paint(
             &self,
             _browser: Option<&mut Browser>,
@@ -547,18 +482,20 @@ wrap_display_handler! {
             }
         }
 
-        /// Off-screen rendering means CEF never touches the real cursor, so the
-        /// page's choice is forwarded to gpui instead.
+        /// Off-screen, CEF never touches the real cursor, so the page's
+        /// choice is forwarded to gpui instead. A windowed page is a window
+        /// of its own, which gpui hears no mouse moves over: CEF sets the
+        /// cursor itself there.
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
-            _cursor: *mut u8,
+            _cursor: cef::sys::HCURSOR,
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> ::std::os::raw::c_int {
             self.state.shared.set_cursor(cursor_style(type_));
             // Returning 1 tells CEF the cursor has been dealt with.
-            1
+            (!self.state.shared.is_windowed()).into()
         }
     }
 }
@@ -701,7 +638,7 @@ wrap_keyboard_handler! {
             &self,
             browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
-            _os_event: *mut u8,
+            _os_event: Option<&mut cef::sys::MSG>,
             _is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
             let Some(event) = event else { return 0 };
@@ -874,14 +811,17 @@ wrap_life_span_handler! {
                 return 1;
             };
             let popup = super::PopupSeed::prepare(&self.shared, popup_id, url, disposition, size);
-            window_info.parent_view = parent.cast();
-            window_info.runtime_style = cef::RuntimeStyle::ALLOY;
-            window_info.bounds = cef::Rect {
+            let bounds = cef::Rect {
                 x: 0,
                 y: 0,
                 width: 800,
                 height: 600,
             };
+            *window_info = cef::WindowInfo {
+                runtime_style: cef::RuntimeStyle::ALLOY,
+                ..window_info.clone()
+            }
+            .set_as_child(cef::sys::HWND(parent.cast()), &bounds);
             *client = Some(popup.client());
             0
         }
@@ -941,7 +881,7 @@ wrap_life_span_handler! {
                 // Off-screen: no window, and 0 has CEF destroy the browser.
                 return 0;
             };
-            match super::native::LooseView::hold(host.window_handle()) {
+            match super::native::LooseView::hold(host.window_handle().0.cast()) {
                 Some(view) => {
                     super::pump::dispose_loose(view);
                     1

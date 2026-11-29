@@ -956,69 +956,25 @@ wrap_pdf_print_callback! {
     }
 }
 
-/// Gives a finished download the quarantine flag if it has none, so macOS
-/// checks it with Gatekeeper the first time it is opened. Chromium's own
-/// download code is expected to set it, with more detail, and that one is
-/// left alone: this only covers a file that arrived without any.
+/// Marks a finished download as from the internet if nothing has, so
+/// Windows checks it the first time it is opened. Chromium's own download
+/// code is expected to do it, with more detail, and that mark is left alone:
+/// this only covers a file that arrived without one.
 fn ensure_quarantined(path: &Path) {
-    use std::{ffi::CString, os::unix::ffi::OsStrExt};
-
-    let (Ok(file), Ok(name)) = (
-        CString::new(path.as_os_str().as_bytes()),
-        CString::new("com.apple.quarantine"),
-    ) else {
-        return;
-    };
-    // SAFETY: both strings are NUL-terminated and outlive the calls. A null
-    // buffer with size 0 only asks whether the attribute exists.
-    let present =
-        unsafe { libc::getxattr(file.as_ptr(), name.as_ptr(), std::ptr::null_mut(), 0, 0, 0) >= 0 };
-    if present {
+    let mut stream = path.as_os_str().to_owned();
+    stream.push(":Zone.Identifier");
+    if std::fs::metadata(&stream).is_ok() {
         return;
     }
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs());
-    let value = crate::quarantine_value(seconds, &app_name());
-    // SAFETY: as above, and `value` is read for its length only.
-    let result = unsafe {
-        libc::setxattr(
-            file.as_ptr(),
-            name.as_ptr(),
-            value.as_ptr().cast(),
-            value.len(),
-            0,
-            0,
-        )
-    };
-    if result == 0 {
-        log::info!("quarantined a download that arrived without the flag");
-        log::debug!("quarantined {}", path.display());
-    } else {
-        log::warn!(
-            "could not quarantine a download: {}",
-            std::io::Error::last_os_error()
-        );
-        log::debug!("the download not quarantined is {}", path.display());
+    match std::fs::write(&stream, crate::zone_identifier(None)) {
+        Ok(()) => {
+            log::info!("marked a download that arrived without the mark");
+            log::debug!("marked {}", path.display());
+        }
+        // A file system with no streams, FAT on a USB stick say, has no
+        // place for it.
+        Err(error) => log::warn!("could not mark a download as from the internet: {error}"),
     }
-}
-
-/// The app's name, from the bundle it runs in: `Orbit Browser` for
-/// `/Applications/Orbit Browser.app/Contents/MacOS/...`.
-fn app_name() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|exe| {
-            exe.ancestors()
-                .filter_map(|dir| {
-                    dir.file_name()?
-                        .to_str()?
-                        .strip_suffix(".app")
-                        .map(String::from)
-                })
-                .last()
-        })
-        .unwrap_or_else(|| "Browser".to_string())
 }
 
 #[cfg(test)]

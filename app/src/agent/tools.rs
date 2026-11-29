@@ -402,7 +402,7 @@ fn window_or_new(connection: u64, cx: &mut App) -> Result<WindowHandle<BrowserWi
             .flatten()
     });
     let window = crate::open_window(WindowStart::agent(name), cx)
-        .ok_or_else(|| Error::new(code::FAILED, "Orbit could not open a window for you."))?;
+        .ok_or_else(|| Error::new(code::FAILED, "Perseus could not open a window for you."))?;
     window
         .update(cx, |_, window, cx| {
             crate::window_chrome::show_behind(window, front, cx)
@@ -1346,7 +1346,7 @@ mod tests {
             assert!(refuse_own_page(usable).is_ok());
         }
         for own in [
-            "orbit://history",
+            "perseus://history",
             "chrome-extension://abcdefghijklmnop/settings.html",
             "chrome://settings",
             "devtools://devtools/bundled/inspector.html",

@@ -117,7 +117,7 @@ const PAGE_FILES: &[(&str, &str)] = &[
     ("about.js", include_str!("extensions/about.js")),
     ("probe.html", PROBE_PAGE),
 ];
-/// Orbit's pages: what follows `orbit://`, and the page's own file.
+/// Orbit's pages: what follows `perseus://`, and the page's own file.
 const PAGES: &[(&str, &str)] = &[
     ("extensions", "manage.html"),
     ("settings", "settings.html"),
@@ -162,21 +162,6 @@ const STORE_DOWNLOAD: &str = "https://clients2.google.com/service/update2/crx?re
 pub const UBLOCK_LITE: &str = "ddkjiahejlhfcafbddmgiahcphecmpfh";
 /// Which pinned extensions show beside the address, by folder.
 const PINS_FILE: &str = "pins.json";
-/// Password managers' helper apps, under the names their extensions ask for.
-const NATIVE_HOSTS: [&str; 3] = [
-    "com.1password.1password",
-    "com.1password.1password7",
-    "com.8bit.bitwarden",
-];
-/// Where those helpers register themselves: they know the big browsers, not
-/// Orbit, which looks only in `NativeMessagingHosts` in its own profile.
-const NATIVE_HOST_FOLDERS: [&str; 4] = [
-    "Google/Chrome/NativeMessagingHosts",
-    "Chromium/NativeMessagingHosts",
-    "BraveSoftware/Brave-Browser/NativeMessagingHosts",
-    "Microsoft Edge/NativeMessagingHosts",
-];
-
 /// A Manifest V3 extension that does the job of one Chromium no longer runs.
 pub struct Replacement {
     old_id: &'static str,
@@ -229,8 +214,6 @@ pub struct Info {
 
 /// The folder in the profile that installed extensions are in.
 pub const ROOT_DIR: &str = "Extensions";
-/// What it was called before, which `brand.rs` moves it from.
-pub const OLD_ROOT_DIR: &str = "Bark Extensions";
 
 fn root() -> Option<PathBuf> {
     Some(crate::prefs::profile_dir()?.join(ROOT_DIR))
@@ -370,10 +353,10 @@ fn rename_old_bridge(dir: &Path) -> Result<(), String> {
             Some(rest) => rest.split_once('\n').map_or("", |(_, body)| body),
             None => &text,
         };
-        let renamed = Path::new(&worker).with_file_name(WORKER_WRAPPER);
+        let renamed = beside(&worker, WORKER_WRAPPER);
         fs::write(dir.join(&renamed), body.replace(&old_shim, &shim))
             .map_err(|error| error.to_string())?;
-        manifest["background"]["service_worker"] = renamed.to_string_lossy().into_owned().into();
+        manifest["background"]["service_worker"] = renamed.into();
         fs::write(
             dir.join("manifest.json"),
             Value::Object(manifest).to_string(),
@@ -474,7 +457,7 @@ fn page_url_in(core: &str, name: &str) -> Option<String> {
 }
 
 /// The real address of one of Orbit's pages: `page_url("history")` is what
-/// `orbit://history` shows. `None` until orbit-core has loaded, or if there is
+/// `perseus://history` shows. `None` until orbit-core has loaded, or if there is
 /// no such page. A query after the name goes along with it.
 pub fn page_url(name: &str) -> Option<String> {
     CORE_LOADED.get()?;
@@ -510,7 +493,7 @@ fn own_address_in(core: &str, url: &str) -> Option<String> {
     Some(format!("{}://{name}", crate::brand::SCHEME))
 }
 
-/// What to show for an address: the `orbit://` name of Orbit's own pages, and
+/// What to show for an address: the `perseus://` name of Orbit's own pages, and
 /// anything else as it is.
 pub fn display_url(url: &str) -> String {
     own_address_in(CORE_ID, url).unwrap_or_else(|| url.to_string())
@@ -519,7 +502,7 @@ pub fn display_url(url: &str) -> String {
 /// An address saved by an earlier version, as this one would save it. Orbit's
 /// own extension had an id made from its folder's path until it had a key,
 /// so its pages' addresses in pins and sessions have the old id in them; and
-/// an `orbit://` or `bark://` name stands for the page's real address.
+/// an `perseus://` or `bark://` name stands for the page's real address.
 /// Anything else is left as it is.
 pub fn current_address(url: &str) -> String {
     let named = crate::url::own_page(url).and_then(|name| page_url_in(CORE_ID, name));
@@ -836,6 +819,15 @@ fn manifest_path(path: &str) -> Option<String> {
     clean_path(path.trim_start_matches('/'))
 }
 
+/// `name` in the folder of `path`, both as a manifest writes them: with `/`,
+/// which `Path` would turn into `\` on Windows.
+fn beside(path: &str, name: &str) -> String {
+    match path.rsplit_once('/') {
+        Some((folder, _)) => format!("{folder}/{name}"),
+        None => name.to_string(),
+    }
+}
+
 /// A manifest string may name a message in the extension's translations.
 fn localized(dir: &Path, manifest: &Map<String, Value>, text: &str) -> String {
     let Some(key) = text
@@ -1131,12 +1123,9 @@ fn add_bridge(dir: &Path, key: Option<&str>) -> Result<(), String> {
                 format!("importScripts('/{BRIDGE_DIR}/shim.js', '/{worker}');\n")
             };
             let wrapper = format!("{}{wrapper}", worker_stamp());
-            let wrapper_path = Path::new(&worker).with_file_name(WORKER_WRAPPER);
+            let wrapper_path = beside(&worker, WORKER_WRAPPER);
             fs::write(dir.join(&wrapper_path), wrapper).map_err(|error| error.to_string())?;
-            background.insert(
-                "service_worker".into(),
-                wrapper_path.to_string_lossy().into_owned().into(),
-            );
+            background.insert("service_worker".into(), wrapper_path.into());
         }
     }
 
@@ -1470,24 +1459,24 @@ pub fn stage_from_store(id: &str) -> Result<Staged, String> {
     staged
 }
 
+/// Unpacks with the `tar` Windows has had since Windows 10, which reads zip
+/// files too. By its full path, so no other `tar` on the PATH is run.
 fn unzip(archive: &Path, into: &Path) -> Result<(), String> {
-    let output = Command::new("/usr/bin/unzip")
-        .args(["-q", "-o"])
+    use std::os::windows::process::CommandExt as _;
+    /// No console window flashing up behind the browser.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let system = std::env::var_os("SystemRoot").ok_or("no Windows folder")?;
+    let output = Command::new(PathBuf::from(system).join(r"System32\tar.exe"))
+        .arg("-xf")
         .arg(archive)
-        .arg("-d")
+        .arg("-C")
         .arg(into)
+        .creation_flags(CREATE_NO_WINDOW)
         .output()
         .map_err(|error| error.to_string())?;
-    // 1 means it worked, with warnings, which Web Store packages often raise.
-    if output.status.code().is_none_or(|code| code > 1) {
+    if !output.status.success() {
         return Err("the package could not be unpacked".into());
     }
-    // Some packages come with files nobody may read.
-    Command::new("/bin/chmod")
-        .args(["-R", "u+rwX"])
-        .arg(into)
-        .status()
-        .map_err(|error| error.to_string())?;
     Ok(())
 }
 
@@ -1508,43 +1497,13 @@ pub fn set_pinned(pins: &[String]) {
     }
 }
 
-/// Lets password managers reach their desktop apps. Chromium reads these from
-/// the profile, and the apps only ever write them for browsers they know.
+/// Lets password managers reach their desktop apps. On macOS Chromium reads
+/// their registrations from the profile, copied there from other browsers'.
+/// On Windows it reads them from the registry instead.
 pub fn copy_native_hosts() {
-    let Some(home) = std::env::var_os("HOME") else {
-        return;
-    };
-    let support = PathBuf::from(home).join("Library/Application Support");
-    let folders: Vec<_> = NATIVE_HOST_FOLDERS
-        .iter()
-        .map(|folder| support.join(folder))
-        .collect();
-    let Some(target) = crate::prefs::profile_dir().map(|dir| dir.join("NativeMessagingHosts"))
-    else {
-        return;
-    };
-    if let Err(error) = copy_hosts_between(&folders, &target) {
-        log::warn!("could not set up password manager helpers: {error}");
-    }
-}
-
-/// Copies each helper's registration from the first folder that has it. One
-/// that does not read as its own name is left out.
-fn copy_hosts_between(folders: &[PathBuf], target: &Path) -> Result<(), String> {
-    for host in NATIVE_HOSTS {
-        let file = format!("{host}.json");
-        let found = folders.iter().find_map(|folder| {
-            let text = fs::read_to_string(folder.join(&file)).ok()?;
-            let manifest: Value = serde_json::from_str(&text).ok()?;
-            (manifest["name"] == host).then_some(text)
-        });
-        if let Some(text) = found {
-            fs::create_dir_all(target).map_err(|error| error.to_string())?;
-            crate::prefs::write_atomic(&target.join(&file), text.as_bytes())
-                .map_err(|error| error.to_string())?;
-        }
-    }
-    Ok(())
+    // shortcut: password managers' desktop apps are not reached on Windows;
+    // that takes their registry entries under the key Chromium reads.
+    log::info!("password manager helpers are not set up on Windows");
 }
 
 /// What to use instead of an extension found in another browser's profile,
@@ -1595,16 +1554,16 @@ mod tests {
         );
         assert_eq!(
             own_address_in(&core, &url).as_deref(),
-            Some("orbit://history")
+            Some("perseus://history")
         );
         let url = page_url_in(&core, "extensions").unwrap();
         assert_eq!(
             own_address_in(&core, &url).as_deref(),
-            Some("orbit://extensions")
+            Some("perseus://extensions")
         );
         assert_eq!(
             display_url(&page_url_in(CORE_ID, "about").unwrap()),
-            "orbit://about"
+            "perseus://about"
         );
     }
 
@@ -1652,14 +1611,14 @@ mod tests {
             )),
             current("reader.html?id=3#top")
         );
-        assert_eq!(current_address("bark://history"), current("history.html"));
-        assert_eq!(current_address("orbit://about"), current("about.html"));
+        assert_eq!(current_address("orbit://history"), current("history.html"));
+        assert_eq!(current_address("perseus://about"), current("about.html"));
         for kept in [
             format!("chrome-extension://{old}/orbit_bridge/host.html"),
             format!("chrome-extension://{old}/popup.html"),
             "chrome-extension://short/orbit_bridge/settings.html".to_string(),
             "https://example.com/orbit_bridge/settings.html".to_string(),
-            "orbit://nonsense".to_string(),
+            "perseus://nonsense".to_string(),
         ] {
             assert_eq!(current_address(&kept), kept);
         }
@@ -1682,7 +1641,7 @@ mod tests {
         assert!(url.ends_with("reader.html?id=3"));
         assert_eq!(
             own_address_in(&core, &url).as_deref(),
-            Some("orbit://reader")
+            Some("perseus://reader")
         );
     }
 
@@ -1834,7 +1793,13 @@ mod tests {
     #[test]
     fn a_symbolic_link_is_refused() {
         let dir = scratch("link");
-        std::os::unix::fs::symlink("/etc/hosts", dir.join("hosts")).unwrap();
+        let target = dir.join("target");
+        fs::write(&target, "").unwrap();
+        // Making a link takes Developer Mode or an administrator.
+        if std::os::windows::fs::symlink_file(&target, dir.join("hosts")).is_err() {
+            fs::remove_dir_all(&dir).ok();
+            return;
+        }
         assert!(files(&dir, &mut Vec::new()).is_err());
         fs::remove_dir_all(&dir).ok();
     }
@@ -1971,15 +1936,6 @@ mod tests {
     }
 
     #[test]
-    fn something_that_is_not_a_file_is_refused() {
-        let dir = scratch("fifo");
-        let path = std::ffi::CString::new(dir.join("pipe").to_string_lossy().as_bytes()).unwrap();
-        assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o644) }, 0);
-        assert!(files(&dir, &mut Vec::new()).is_err());
-        fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
     fn extensions_chromium_refuses_name_what_to_use_instead() {
         let folder = |id: &str| PathBuf::from(format!("/Chrome/Extensions/{id}/1.0_0"));
         assert_eq!(
@@ -2044,33 +2000,6 @@ mod tests {
             .unwrap()
             .abilities
             .contains(&"talk to apps on this Mac"));
-        fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn password_manager_helpers_are_copied_from_where_they_registered() {
-        let dir = scratch("hosts");
-        let (chrome, target) = (dir.join("Chrome"), dir.join("Orbit"));
-        fs::create_dir_all(&chrome).unwrap();
-        let host = r#"{"name":"com.8bit.bitwarden","path":"/Applications/x"}"#;
-        fs::write(chrome.join("com.8bit.bitwarden.json"), host).unwrap();
-        fs::write(
-            chrome.join("com.1password.1password.json"),
-            r#"{"name":"other"}"#,
-        )
-        .unwrap();
-        fs::write(
-            chrome.join("com.example.other.json"),
-            r#"{"name":"com.example.other"}"#,
-        )
-        .unwrap();
-        copy_hosts_between(&[dir.join("Brave"), chrome], &target).unwrap();
-        assert_eq!(
-            fs::read_to_string(target.join("com.8bit.bitwarden.json")).unwrap(),
-            host
-        );
-        assert!(!target.join("com.1password.1password.json").exists());
-        assert!(!target.join("com.example.other.json").exists());
         fs::remove_dir_all(&dir).ok();
     }
 

@@ -44,8 +44,6 @@ pub(crate) fn typed_into_a_page() {
 
 /// The most recent frame handed over by CEF.
 pub(crate) enum Frame {
-    /// From `on_accelerated_paint`: a GPU texture referenced in place.
-    Accelerated(core_video::pixel_buffer::CVPixelBuffer),
     /// From `on_paint`: BGRA pixels copied on the CPU.
     Cpu(Arc<RenderImage>),
 }
@@ -163,8 +161,6 @@ pub(crate) struct Shared {
     /// flashed white in a dark window before a dark site painted. The page
     /// is kept out of sight until then, with what is behind it showing.
     veil: Cell<Option<std::time::Instant>>,
-    /// When the pump last asked CEF for a frame, to pace begin-frames.
-    last_begin_frame: Cell<Option<std::time::Instant>>,
     /// The resize handed to CEF that it has not delivered a frame for yet:
     /// the frame size in device pixels, and when it was asked for. While set,
     /// no other resize is sent and the pump drives CEF's pipeline faster.
@@ -173,8 +169,6 @@ pub(crate) struct Shared {
     capture_refresh_wanted: Cell<bool>,
     /// When CEF was last asked to capture again, to pace those requests.
     last_capture_refresh: Cell<Option<std::time::Instant>>,
-    /// Copies accelerated frames out of CEF's surface pool. Made on first use.
-    copier: RefCell<Option<super::copy::SurfaceCopier>>,
     /// Windowed mode: CEF's own view, and changes to it waiting for the pump
     /// (see `apply_native`).
     native_view: Cell<Option<super::native::NativeView>>,
@@ -193,8 +187,6 @@ pub(crate) struct Shared {
     /// See [`crate::WebviewOptions::message_source`].
     message_source: RefCell<Option<String>>,
     pending_shortcuts: RefCell<Vec<gpui::Keystroke>>,
-    /// The page's view when it is WebKit's and not Chromium's.
-    webkit: Cell<Option<super::webkit::WebKitPage>>,
     /// Windowed mode: a click moved the keyboard into the page.
     page_got_focus: Cell<bool>,
 }
@@ -238,13 +230,10 @@ impl Shared {
             favicon_request: Cell::new(0),
             backdrop: Cell::new(0xffffff),
             veil: Cell::new(None),
-            last_begin_frame: Cell::new(None),
             resize_in_flight: Cell::new(None),
             capture_refresh_wanted: Cell::new(false),
             last_capture_refresh: Cell::new(None),
-            copier: RefCell::new(None),
             native_view: Cell::new(None),
-            webkit: Cell::new(None),
             native_frame_dirty: Cell::new(false),
             native_hidden: Cell::new(None),
             native_keyboard: Cell::new(None),
@@ -504,21 +493,9 @@ impl Shared {
     pub(crate) fn put_frame(&self, frame: Frame) {
         // One line in the log is enough to tell which path is live.
         if !self.received_frame.replace(true) {
-            match &frame {
-                Frame::Accelerated(buffer) => log::info!(
-                    "first frame via shared IOSurface: {}x{}",
-                    buffer.get_width(),
-                    buffer.get_height()
-                ),
-                Frame::Cpu(image) => {
-                    let size = image.size(0);
-                    log::info!(
-                        "first frame via CPU copy: {}x{} (accelerated path unavailable)",
-                        size.width.0,
-                        size.height.0
-                    )
-                }
-            }
+            let Frame::Cpu(image) = &frame;
+            let size = image.size(0);
+            log::info!("first frame: {}x{}", size.width.0, size.height.0);
         }
 
         self.view.put(frame);
@@ -577,39 +554,6 @@ impl Shared {
 
     pub(crate) fn take_dirty(&self) -> bool {
         self.dirty.replace(false)
-    }
-
-    /// Windowed mode: CEF's own view of the page.
-    pub(crate) fn native_page_ptr(&self) -> Option<*mut std::ffi::c_void> {
-        self.native_view.get().map(|view| view.page_ptr())
-    }
-
-    /// Whether the page has history to go to, forward or back.
-    pub(crate) fn can_navigate(&self, forward: bool) -> bool {
-        self.browser.borrow().as_ref().is_some_and(|browser| {
-            let can = if forward {
-                browser.can_go_forward()
-            } else {
-                browser.can_go_back()
-            };
-            can != 0
-        })
-    }
-
-    /// Goes forward or back in the page's history, if it can. Says whether
-    /// it went.
-    pub(crate) fn navigate_history(&self, forward: bool) -> bool {
-        if !self.can_navigate(forward) {
-            return false;
-        }
-        if let Some(browser) = self.browser.borrow().as_ref() {
-            if forward {
-                browser.go_forward();
-            } else {
-                browser.go_back();
-            }
-        }
-        true
     }
 
     /// Windowed mode: gives up CEF's view, for good.
@@ -754,20 +698,6 @@ impl Shared {
         self.page_got_focus.replace(false)
     }
 
-    /// Copies a CEF frame into a buffer that stays valid after the paint
-    /// callback returns. See [`super::copy`].
-    pub(crate) fn copy_accelerated_frame(
-        &self,
-        source: &core_video::pixel_buffer::CVPixelBuffer,
-    ) -> Result<core_video::pixel_buffer::CVPixelBuffer, String> {
-        let mut copier = self.copier.borrow_mut();
-        let copier = match copier.as_mut() {
-            Some(copier) => copier,
-            None => copier.insert(super::copy::SurfaceCopier::new()?),
-        };
-        copier.copy(source)
-    }
-
     /// The size `get_view_rect` reports to CEF.
     pub(crate) fn reported_size(&self) -> Size<Pixels> {
         self.reported_size.get()
@@ -807,6 +737,7 @@ impl Shared {
     }
 
     /// Whether CEF still owes a frame for the resize in flight.
+    #[cfg(test)]
     pub(crate) fn resize_in_flight(&self) -> bool {
         self.resize_in_flight.get().is_some()
     }
@@ -851,21 +782,6 @@ impl Shared {
             return true;
         }
         false
-    }
-
-    /// Whether a begin-frame is due, `interval` seconds after the last one.
-    /// Records the frame when it is.
-    pub(crate) fn begin_frame_due(&self, interval: f64) -> bool {
-        let now = std::time::Instant::now();
-        // A little slack, so timer jitter does not skip a whole frame.
-        let due = self
-            .last_begin_frame
-            .get()
-            .is_none_or(|last| now.duration_since(last).as_secs_f64() >= interval * 0.9);
-        if due {
-            self.last_begin_frame.set(Some(now));
-        }
-        due
     }
 
     /// Veils the page until `after` from now at the latest.
@@ -1005,47 +921,6 @@ impl Shared {
 
     /// Has the pump repaint the application soon, for state kept outside
     /// this struct (see `media`).
-    /// Makes this a WebKit page.
-    pub(crate) fn set_webkit(&self, page: super::webkit::WebKitPage) {
-        self.webkit.set(Some(page));
-    }
-
-    /// The WebKit page this is, if it is one.
-    pub(crate) fn webkit(&self) -> Option<super::webkit::WebKitPage> {
-        self.webkit.get()
-    }
-
-    /// Gives up the WebKit page, for good.
-    pub(crate) fn take_webkit(&self) -> Option<super::webkit::WebKitPage> {
-        self.webkit.take()
-    }
-
-    /// Takes in what a WebKit page shows now: its title, its address, and
-    /// whether it is loading and can go back or forward. WebKit has no
-    /// handler to call with these as Chromium does, so they are looked at
-    /// on every pass of the pump, which is cheap, and only a change is
-    /// passed on.
-    pub(crate) fn follow_webkit(&self) {
-        let Some(page) = self.webkit.get() else {
-            return;
-        };
-        let now = page.state();
-        if now.title != *self.title.borrow() {
-            self.set_title(now.title);
-        }
-        if now.url != *self.url.borrow() && !now.url.is_empty() {
-            self.set_url(now.url);
-        }
-        let before = (
-            self.is_loading.get(),
-            self.can_go_back.get(),
-            self.can_go_forward.get(),
-        );
-        if before != (now.loading, now.can_go_back, now.can_go_forward) {
-            self.set_load_state(now.loading, now.can_go_back, now.can_go_forward);
-        }
-    }
-
     pub(crate) fn mark_dirty(&self) {
         self.dirty.set(true);
         super::pump::schedule(0.);

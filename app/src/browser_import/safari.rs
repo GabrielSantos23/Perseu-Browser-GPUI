@@ -25,7 +25,6 @@
 use std::{
     fs,
     io::{Read as _, Write as _},
-    os::unix::fs::DirBuilderExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::atomic::{AtomicU64, Ordering},
@@ -276,8 +275,9 @@ impl Unpacked {
     fn new(inside: &Path) -> std::io::Result<Self> {
         let number = NEXT_FOLDER.fetch_add(1, Ordering::Relaxed);
         let dir = inside.join(format!(".orbit-safari-{}-{number}", std::process::id()));
-        // Only this user can look in, and a folder already there is not ours.
-        fs::DirBuilder::new().mode(0o700).create(&dir)?;
+        // In the profile, which only this user can look in; a folder
+        // already there is not ours.
+        fs::create_dir(&dir)?;
         Ok(Self(dir))
     }
 

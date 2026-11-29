@@ -18,9 +18,7 @@ use gpui::{
 use gpui_cef::Webview;
 
 use super::{profiles, BrowserWindow, Space, SpaceTheme, ThemeColor};
-use crate::style::{
-    colors, glass, icon, window_drag_handle, TITLEBAR_HEIGHT, TRAFFIC_LIGHTS_WIDTH,
-};
+use crate::style::{colors, glass, icon, window_drag_handle, TITLEBAR_HEIGHT};
 
 /// The one color in an agent's window: the dot that says it is at work.
 const AGENT: u32 = 0x34d399ff;
@@ -1108,9 +1106,6 @@ impl BrowserWindow {
             .flex()
             .items_center()
             .gap_3()
-            // Room for the window's own three buttons and a breath after
-            // them, less the margin this strip is already in from.
-            .pl(px(TRAFFIC_LIGHTS_WIDTH - super::PAGE_MARGIN + 14.))
             .text_sm()
             .on_mouse_down(MouseButton::Left, window_drag_handle)
             .child(who)

@@ -1,0 +1,69 @@
+diff --git a/crates/gpui/src/app/async_context.rs b/crates/gpui/src/app/async_context.rs
+index 48c084a66f..2c346c2f75 100644
+--- a/crates/gpui/src/app/async_context.rs
++++ b/crates/gpui/src/app/async_context.rs
+@@ -142,6 +142,15 @@ impl AppContext for AsyncApp {
+ }
+ 
+ impl AsyncApp {
++    /// Whether the application is in the middle of an update, as it is when a
++    /// platform message arrives from a loop nested inside one. Anything that
++    /// updates it from such a message would panic, and should wait instead.
++    pub fn is_busy(&self) -> bool {
++        self.app
++            .upgrade()
++            .is_some_and(|app| app.try_borrow_mut().is_err())
++    }
++
+     /// Schedules all windows in the application to be redrawn.
+     pub fn refresh(&self) {
+         let app = self.app();
+diff --git a/crates/gpui_windows/src/directx_renderer.rs b/crates/gpui_windows/src/directx_renderer.rs
+index 8590407e61..4c47dc6b8c 100644
+--- a/crates/gpui_windows/src/directx_renderer.rs
++++ b/crates/gpui_windows/src/directx_renderer.rs
+@@ -1008,7 +1008,7 @@ impl DirectXRenderPipelines {
+ impl DirectComposition {
+     pub fn new(dxgi_device: &IDXGIDevice, hwnd: HWND) -> Result<Self> {
+         let comp_device = get_comp_device(dxgi_device)?;
+-        let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, true) }?;
++        let comp_target = unsafe { comp_device.CreateTargetForHwnd(hwnd, false) }?;
+         let comp_visual = unsafe { comp_device.CreateVisual() }?;
+ 
+         Ok(Self {
+diff --git a/crates/gpui_windows/src/platform.rs b/crates/gpui_windows/src/platform.rs
+index d0ae3c764f..c81c1c4a57 100644
+--- a/crates/gpui_windows/src/platform.rs
++++ b/crates/gpui_windows/src/platform.rs
+@@ -360,6 +360,12 @@ fn translate_accelerator(msg: &MSG) -> Option<()> {
+     if msg.message != WM_KEYDOWN && msg.message != WM_SYSKEYDOWN {
+         return None;
+     }
++    // Only gpui's own windows answer WM_GPUI_KEYDOWN. Any other, such as a
++    // child window embedded in one, answers 0 from DefWindowProc, which would
++    // read as handled and swallow every key meant for it.
++    if !crate::window::is_gpui_window(msg.hwnd) {
++        return None;
++    }
+ 
+     let result = unsafe {
+         SendMessageW(
+diff --git a/crates/gpui_windows/src/window.rs b/crates/gpui_windows/src/window.rs
+index 37e9d9a176..b13046d945 100644
+--- a/crates/gpui_windows/src/window.rs
++++ b/crates/gpui_windows/src/window.rs
+@@ -1373,6 +1373,14 @@ enum WindowOpenState {
+ 
+ const WINDOW_CLASS_NAME: PCWSTR = w!("Zed::Window");
+ 
++/// Whether `hwnd` is one of gpui's windows, by its class.
++pub(crate) fn is_gpui_window(hwnd: HWND) -> bool {
++    let mut name = [0u16; 32];
++    let length = unsafe { GetClassNameW(hwnd, &mut name) } as usize;
++    let expected = unsafe { WINDOW_CLASS_NAME.as_wide() };
++    length == expected.len() && name[..length] == *expected
++}
++
+ fn register_window_class(icon_handle: HICON) {
+     static ONCE: Once = Once::new();
+     ONCE.call_once(|| {

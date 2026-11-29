@@ -1,22 +1,13 @@
-//! Embed a real browser engine as a [gpui] element.
+//! Embed Chromium, through CEF, as a [gpui] element. Windows only.
 //!
-//! The backend is chosen per platform:
-//!
-//! | OS      | Engine                        | How it is composited |
-//! |---------|-------------------------------|----------------------|
-//! | macOS   | Chromium (CEF)                | Rendered off-screen and drawn as an ordinary gpui element, so it takes part in gpui's paint order: it can be clipped, rounded, and have other elements drawn on top of it. |
-//! | Windows | WebView2 (wry)                | A native child window parented to the gpui window and kept in sync with the laid-out rect. Being a child HWND, it is **always in front of** everything gpui draws. |
-//!
-//! Why Chromium on macOS: `WKWebView` can only be attached as a child view, so it
-//! never becomes part of gpui's scene — no rounded clipping, nothing on top of
-//! it. CEF supports off-screen rendering, which makes the page just another
-//! texture gpui can composite. WebView2 has no public off-screen API, so the
-//! Windows backend uses the straightforward child-window approach.
+//! A page is either a child window of gpui's window, kept on the laid-out
+//! rect (windowed, the way Chrome shows a tab), or rendered off-screen and
+//! drawn as an ordinary gpui element.
 //!
 //! # Usage
 //!
-//! On macOS, CEF has to be brought up around gpui rather than inside it — see
-//! [`init`] and [`Runtime::start`].
+//! CEF is brought up around gpui rather than inside it — see [`init`] and
+//! [`Runtime::start`].
 //!
 //! ```no_run
 //! fn main() {
@@ -27,7 +18,7 @@
 //!     // cef_shutdown() the moment the closure returns.
 //!     let cef = runtime.clone();
 //!     gpui_platform::application().run(move |cx| {
-//!         // 2. Once gpui has created NSApp, initialize CEF.
+//!         // 2. Inside gpui's run loop, initialize CEF.
 //!         cef.start(cx).unwrap();
 //!         // ... cx.open_window(..., |window, cx| cx.new(|cx| Webview::new(...)))
 //!     });
@@ -41,24 +32,22 @@
 // around it is the whole point.
 #![allow(clippy::needless_doctest_main)]
 
-// Only the CEF backend has a DevTools pipe to route; elsewhere it is here for
-// its types and its tests.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 mod devtools_router;
 mod options;
 mod page;
 mod panics;
 mod platform;
 
-pub use options::{CookieSpec, Engine, RuntimeOptions, SameSite, WebviewOptions};
+pub use options::{CookieSpec, RuntimeOptions, SameSite, WebviewOptions};
 pub use page::{
-    is_at_host, is_browser_url, quarantine_value, unique_download_path, without_bidi_controls,
+    is_at_host, is_browser_url, unique_download_path, without_bidi_controls, zone_identifier,
     ClientCertificate, ContextMenuBuilder, ContextTarget, CrashKind, DialogKind, Disposition,
     DownloadAction, DownloadState, DownloadUpdate, FindResult, MediaKind, MenuEntry, NativeCommand,
     PageAnswer, PageRequest, PageSecurity, PasswordAnswer, PasswordPrompt, PopupId, RuntimeEvent,
     SiteCertificate, MAX_MENU_COMMAND,
 };
 pub use panics::guard;
+pub use platform::open_devtools_pipe;
 pub use platform::{
     engine_version, init, profile_ready, saves_passwords, EphemeralStore, Runtime, Webview,
 };
@@ -247,8 +236,7 @@ pub fn trusted_payload<'a>(
 /// Something went wrong bringing up the browser engine.
 #[derive(Debug)]
 pub enum Error {
-    /// The Chromium Embedded Framework could not be loaded. On macOS the
-    /// executable has to live inside a bundled `.app`.
+    /// CEF could not be found: `libcef.dll` has to sit beside the executable.
     LibraryLoad(String),
     /// `cef_initialize` failed.
     Initialize,

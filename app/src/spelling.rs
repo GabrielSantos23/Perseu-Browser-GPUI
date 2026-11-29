@@ -16,22 +16,6 @@ fn spellcheck_language(preferred: &str) -> Option<String> {
     })
 }
 
-#[cfg(target_os = "macos")]
-fn system_language() -> Option<String> {
-    use objc2::{class, msg_send, runtime::AnyObject};
-    use std::ffi::{c_char, CStr};
-
-    // SAFETY: class methods of Foundation, whose results are autoreleased and
-    // read before anything can release them. `UTF8String` is checked for null.
-    unsafe {
-        let languages: *mut AnyObject = msg_send![class!(NSLocale), preferredLanguages];
-        let first: *mut AnyObject = msg_send![languages.as_ref()?, firstObject];
-        let text: *const c_char = msg_send![first.as_ref()?, UTF8String];
-        (!text.is_null()).then(|| CStr::from_ptr(text).to_string_lossy().into_owned())
-    }
-}
-
-#[cfg(not(target_os = "macos"))]
 fn system_language() -> Option<String> {
     None
 }

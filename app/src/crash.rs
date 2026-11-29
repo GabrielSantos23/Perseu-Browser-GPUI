@@ -1,5 +1,5 @@
 //! Leaving a trace when the browser itself goes down: a panic writes a log
-//! under `~/Library/Logs/Orbit Browser/` ([`crate::brand::logs_dir`]), and the
+//! under `~/Library/Logs/Perseus/` ([`crate::brand::logs_dir`]), and the
 //! next launch says so.
 //!
 //! A native crash, in CEF say, never reaches the panic hook. macOS writes its
@@ -25,18 +25,14 @@ const SYSTEM_REPORT_PREFIX: &str = "orbit-browser-";
 /// How old a system report can be and still be about the last run.
 const SYSTEM_REPORT_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(3 * 86_400);
 
-fn library_dir(folder: &str) -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library").join(folder))
-}
-
 fn logs_dir() -> Option<PathBuf> {
     crate::brand::logs_dir()
 }
 
-/// Where macOS keeps its crash reports.
+/// Where the system keeps crash reports of the browser's own. Windows Error
+/// Reporting keeps them out of reach, so there are none to look at.
 fn system_reports_dir() -> Option<PathBuf> {
-    library_dir("Logs/DiagnosticReports")
+    None
 }
 
 /// Year, month and day of a day count from the epoch.
@@ -455,18 +451,19 @@ fn pick_system_report(
 pub fn fail_to_start(detail: &str) -> ! {
     log::error!("could not start: {detail}");
     eprintln!("could not start: {detail}");
-    let script = concat!(
-        "display alert \"",
+    use windows::{
+        core::HSTRING,
+        Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK},
+    };
+    let title = HSTRING::from(concat!(crate::brand::name!(), " could not start"));
+    let text = HSTRING::from(concat!(
+        "Details are in the log, in %LOCALAPPDATA%\\",
         crate::brand::name!(),
-        " could not start\" message \"Details are in Library/Logs/",
-        crate::brand::name!(),
-        " in your home folder.\" as critical"
-    );
-    if let Err(error) = std::process::Command::new("osascript")
-        .args(["-e", script])
-        .status()
-    {
-        log::warn!("could not show the startup error: {error}");
+        "\\Logs."
+    ));
+    // SAFETY: two strings that outlive the call, and no owner window.
+    unsafe {
+        MessageBoxW(None, &text, &title, MB_OK | MB_ICONERROR);
     }
     std::process::exit(1);
 }

@@ -291,7 +291,6 @@ pub enum RuntimeEvent {
 
 /// Whether a frame at `url` takes its origin from the frame that made it
 /// rather than from its address.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn inherits_origin(url: &str) -> bool {
     let bare = url.split(['?', '#']).next().unwrap_or_default();
     bare.is_empty()
@@ -323,14 +322,15 @@ pub fn is_browser_url(url: &str) -> bool {
     SCHEMES.contains(&scheme.as_str()) || scheme.starts_with("chrome")
 }
 
-/// The `com.apple.quarantine` value for a finished download, for when the
-/// engine left the file without one. `0081` marks it as downloaded and not
-/// yet approved, so Gatekeeper checks it the first time it is opened, as it
-/// does a file from any other browser. `agent` is the app's name, which
-/// macOS shows in that check.
-pub fn quarantine_value(seconds_since_epoch: u64, agent: &str) -> String {
-    let agent: String = agent.chars().filter(|c| *c != ';').collect();
-    format!("0081;{seconds_since_epoch:08x};{agent};")
+/// What a download's `Zone.Identifier` stream says: that it came from the
+/// internet, so Windows checks it (SmartScreen, Office's Protected View) the
+/// first time it is opened, as it does a file from any other browser.
+pub fn zone_identifier(source: Option<&str>) -> String {
+    let mut value = String::from("[ZoneTransfer]\r\nZoneId=3\r\n");
+    if let Some(source) = source.filter(|url| url.starts_with("http")) {
+        value += &format!("HostUrl={source}\r\n");
+    }
+    value
 }
 
 /// A name for `suggested` in `dir` that nothing is using yet: `file.zip`, then
@@ -389,12 +389,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_quarantine_value_reads_like_a_browser_s() {
+    fn a_zone_identifier_reads_like_a_browser_s() {
+        assert_eq!(zone_identifier(None), "[ZoneTransfer]\r\nZoneId=3\r\n");
         assert_eq!(
-            quarantine_value(0x6740_0000, "Orbit Browser"),
-            "0081;67400000;Orbit Browser;"
+            zone_identifier(Some("https://example.com/a.zip")),
+            "[ZoneTransfer]\r\nZoneId=3\r\nHostUrl=https://example.com/a.zip\r\n"
         );
-        assert_eq!(quarantine_value(1, "a;b"), "0081;00000001;ab;");
+        assert_eq!(
+            zone_identifier(Some("data:x")),
+            "[ZoneTransfer]\r\nZoneId=3\r\n"
+        );
     }
 
     #[test]

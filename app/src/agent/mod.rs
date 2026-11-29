@@ -19,6 +19,7 @@
 
 pub mod access;
 pub mod page;
+#[cfg_attr(windows, path = "server_windows.rs")]
 pub mod server;
 pub mod snapshot;
 pub mod tools;

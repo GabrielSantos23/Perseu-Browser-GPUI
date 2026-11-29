@@ -101,7 +101,11 @@ fn log_to_send(previous: &str, current: &str, home: Option<&str>, cap: usize) ->
         text.drain(..start);
     }
     match home.filter(|home| home.len() > 1) {
-        Some(home) => text.replace(&format!("{}/", home.trim_end_matches('/')), "~/"),
+        Some(home) => {
+            let home = home.trim_end_matches(['/', '\\']);
+            text.replace(&format!("{home}/"), "~/")
+                .replace(&format!("{home}\\"), "~\\")
+        }
         None => text,
     }
 }
@@ -118,7 +122,7 @@ fn write_log_to_send() -> Option<PathBuf> {
     if current.is_empty() && previous.is_empty() {
         return None;
     }
-    let home = std::env::var("HOME").ok();
+    let home = brand::home().map(|home| home.to_string_lossy().into_owned());
     let text = log_to_send(&previous, &current, home.as_deref(), SENT_LOG_CAP);
     let path = brand::logs_dir()?.join(SENT_LOG_NAME);
     match fs::write(&path, text) {
