@@ -44,7 +44,7 @@ jobs:
       # version is published there, the official one is used, as before.
       - name: Use the CEF with proprietary codecs
         run: |
-          cef=$(grep -A1 '^name = "cef-dll-sys"' Cargo.lock | sed -n 's/^version = ".*+\(.*\)"//p')
+          cef=$(grep -A1 '^name = "cef-dll-sys"' Cargo.lock | sed -n 's/^version = ".*+\(.*\)"/\1/p')
           tag=$(gh release list -R GabrielSantos23/perseus-cef --json tagName -q '.[].tagName' | grep "^$cef+" | head -1 || true)
           if [ -z "$tag" ]; then echo "no codec build of CEF $cef yet: using the official one"; exit 0; fi
           name="cef_binary_${tag}_windows64_minimal.tar.bz2"
