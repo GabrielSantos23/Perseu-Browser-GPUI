@@ -5,6 +5,10 @@
 //! next to it. CEF renders the page off-screen, so gpui can clip it, shadow
 //! it, and draw on top of it like any other element.
 
+// No console window behind the browser in a release; a dev build keeps
+// one for its log.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 mod actions;
 mod agent;
 mod archive;
