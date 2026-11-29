@@ -177,6 +177,9 @@ pub fn controls(maximized: bool) -> impl IntoElement {
                 .justify_center()
                 .w(px(CONTROL_WIDTH))
                 .h_full()
+                // Centred between the window's top and the page below, which
+                // starts a margin under the bar.
+                .pt(px(5.))
                 .role(gpui::Role::Button)
                 .window_control_area(area)
                 .aria_label(label)

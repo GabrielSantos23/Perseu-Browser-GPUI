@@ -453,9 +453,6 @@ fn change_setting(request: &Value, cx: &mut App) {
     let key = request["key"].as_str().unwrap_or_default();
     match settings::current().with_change(key, &request["value"]) {
         Ok(changed) => {
-            if changed.app_icon != settings::current().app_icon {
-                crate::app_icon::apply(&changed.app_icon);
-            }
             settings::set(changed);
             apply_privacy(cx);
             if key == "usage_counts" {

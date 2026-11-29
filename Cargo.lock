@@ -3992,6 +3992,7 @@ version = "0.1.2"
 dependencies = [
  "base64 0.22.1",
  "cef",
+ "embed-resource",
  "env_logger",
  "futures",
  "gpui",

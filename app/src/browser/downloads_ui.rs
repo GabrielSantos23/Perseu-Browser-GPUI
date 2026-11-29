@@ -1,4 +1,4 @@
-//! The sidebar's rows for downloads under way, and the notice when one ends.
+﻿//! The sidebar's rows for downloads under way, and the notice when one ends.
 
 use std::time::Instant;
 
@@ -62,7 +62,7 @@ impl BrowserWindow {
                 .icon_button(id("reveal"), "folder", true, cx, move |_, _, cx| {
                     Downloads::global(cx).read(cx).reveal(key, cx)
                 })
-                .aria_label("Show in Finder")]
+                .aria_label("Show in folder")]
         };
         div()
             .id(id("row"))

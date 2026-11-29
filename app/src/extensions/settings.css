@@ -26,17 +26,6 @@ body { display: flex; flex-direction: column; }
 .pane > h2.group:first-child { margin-top: 0; }
 .row { padding: 14px 0; }
 
-/* The app's icons to pick from. They are pixel drawings, kept sharp. */
-.icons { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 6px; }
-.icons button {
-  display: flex; flex-direction: column; align-items: center; gap: 4px;
-  padding: 8px 4px 7px; border: 1px solid transparent; border-radius: 10px;
-  color: var(--dim); font-size: 12px; line-height: 1.2;
-}
-.icons button[aria-checked="true"] { background: var(--hover); border-color: var(--accent); color: var(--text); }
-.icons img { width: 64px; height: 64px; image-rendering: pixelated; }
-.icons + .note { margin-top: 10px; }
-
 /* A command or a piece of a config file to copy: as written, scrolling
    sideways before it wraps. */
 .command {

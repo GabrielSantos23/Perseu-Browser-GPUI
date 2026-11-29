@@ -112,7 +112,10 @@ const PAGE_FILES: &[(&str, &str)] = &[
     ("welcome.html", include_str!("extensions/welcome.html")),
     ("welcome.js", include_str!("extensions/welcome.js")),
     ("welcome.css", include_str!("extensions/welcome.css")),
-    ("planet.js", include_str!("extensions/planet.js")),
+    ("sky-0.svg", include_str!("extensions/sky-0.svg")),
+    ("sky-1.svg", include_str!("extensions/sky-1.svg")),
+    ("sky-2.svg", include_str!("extensions/sky-2.svg")),
+    ("sky-3.svg", include_str!("extensions/sky-3.svg")),
     ("about.html", include_str!("extensions/about.html")),
     ("about.js", include_str!("extensions/about.js")),
     ("probe.html", PROBE_PAGE),
@@ -261,11 +264,6 @@ pub fn write_core() -> Result<(), String> {
     let page_files = PAGE_FILES
         .iter()
         .map(|(name, content)| (bridge.join(name), filled_in(content)));
-    // The icons Settings offers, as pictures for it to show.
-    let icons = crate::app_icon::ICONS.iter().map(|icon| {
-        let file = bridge.join(crate::app_icon::page_file(icon.id));
-        (file, icon.svg.to_string())
-    });
     for (path, content) in [
         (dir.join("manifest.json"), core_manifest()),
         (bridge.join("host.html"), HOST_PAGE.to_string()),
@@ -273,7 +271,6 @@ pub fn write_core() -> Result<(), String> {
     ]
     .into_iter()
     .chain(page_files)
-    .chain(icons)
     {
         // Nearly always what is there already. Reading it is cheaper than
         // writing it, and a file left alone keeps its date, so nothing that

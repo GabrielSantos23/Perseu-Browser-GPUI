@@ -1,7 +1,7 @@
-//! The Help menu: telling us about a problem, and the pages on the website
+﻿//! The Help menu: telling us about a problem, and the pages on the website
 //! that may already answer it.
 //!
-//! Send Feedback… works as a crash report does (see `crash_report`): it opens
+//! Send Feedbackâ€¦ works as a crash report does (see `crash_report`): it opens
 //! a new mail to us with the app's log attached, and nothing goes until the
 //! person sends it. The mail's first line says the log is there and what is
 //! in it, so they can take it out.
@@ -42,7 +42,7 @@ fn privacy_url() -> String {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Log {
     Attached,
-    /// Shown in the Finder, for attaching by hand where Mail could not.
+    /// shown in File Explorer, for attaching by hand where Mail could not.
     Shown,
     Missing,
 }
@@ -71,7 +71,7 @@ fn body(system: &str, log: Log) -> String {
             brand::SHORT_NAME
         ),
         Log::Shown => format!(
-            "{}'s log is shown in the Finder ({SENT_LOG_NAME}), for you to attach if you like: \
+            "{}'s log is shown in File Explorer ({SENT_LOG_NAME}), for you to attach if you like: \
              {WHAT}",
             brand::SHORT_NAME
         ),
@@ -178,7 +178,7 @@ mod tests {
         assert!(attached.contains(env!("CARGO_PKG_VERSION")));
         assert!(attached.contains("macOS 15.1, arm64, Apple M2"));
         let shown = body("macOS", Log::Shown);
-        assert!(shown.lines().next().unwrap().contains("Finder"));
+        assert!(shown.lines().next().unwrap().contains("File Explorer"));
         assert!(body("macOS", Log::Missing).starts_with("There was no log"));
     }
 
@@ -192,7 +192,7 @@ mod tests {
 
     #[test]
     fn the_end_of_the_log_never_splits_a_letter() {
-        let sent = log_to_send("", "ååå\nend\n", None, 6);
+        let sent = log_to_send("", "Ã¥Ã¥Ã¥\nend\n", None, 6);
         assert_eq!(sent, "end\n");
     }
 

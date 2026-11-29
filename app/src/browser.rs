@@ -722,6 +722,11 @@ pub struct BrowserWindow {
     peeking: bool,
     /// A pending peek in or out (see `peek_on_mouse_move`).
     peek_task: Option<Task<()>>,
+    /// With the sidebar hidden the title bar is too, but out for now,
+    /// because the pointer went to the window's top edge.
+    top_bar: bool,
+    /// A pending change to `top_bar` (see `top_bar_on_mouse_move`).
+    top_bar_task: Option<Task<()>>,
     /// The width the sidebar was dragged to, and is saved at.
     sidebar_width: f32,
     /// The width it is drawn at: the dragged width, narrowed when the window
@@ -860,6 +865,8 @@ impl BrowserWindow {
             show_sidebar: true,
             peeking: false,
             peek_task: None,
+            top_bar: false,
+            top_bar_task: None,
             sidebar_width: crate::prefs::sidebar_width()
                 .unwrap_or(SIDEBAR_WIDTH)
                 .clamp(SIDEBAR_MIN_WIDTH, SIDEBAR_MAX_WIDTH),
@@ -1295,6 +1302,54 @@ impl BrowserWindow {
             this.update(cx, |this, cx| {
                 this.peek_task = None;
                 this.set_peeking(wanted, cx);
+            })
+            .ok();
+        }));
+    }
+
+    /// How tall the title bar is now. With the sidebar hidden it hides too,
+    /// and the page takes its room until the pointer brings it back.
+    fn titlebar_height(&self, window: &Window) -> f32 {
+        // The first run is the whole window, with no bar over it.
+        if self.onboarding {
+            0.
+        } else if self.show_sidebar || self.top_bar || self.has_no_sidebar() {
+            crate::window_chrome::titlebar_height(window)
+        } else {
+            0.
+        }
+    }
+
+    /// The hidden title bar comes out as the sidebar peeks: resting the
+    /// pointer on the window's top edge, and goes once the pointer leaves
+    /// it. Out, it pushes the page down instead of floating over it.
+    fn top_bar_on_mouse_move(&mut self, y: f32, window: &mut Window, cx: &mut Context<Self>) {
+        if self.show_sidebar || self.has_no_sidebar() {
+            return;
+        }
+        let wanted = if self.top_bar {
+            y <= crate::window_chrome::TITLEBAR_HEIGHT + PAGE_MARGIN
+        } else {
+            y <= PAGE_MARGIN
+        };
+        if wanted == self.top_bar {
+            self.top_bar_task = None;
+            return;
+        }
+        if self.top_bar_task.is_some() {
+            return;
+        }
+        let delay = if wanted {
+            PEEK_OPEN_DELAY
+        } else {
+            PEEK_CLOSE_DELAY
+        };
+        self.top_bar_task = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(delay).await;
+            this.update(cx, |this, cx| {
+                this.top_bar_task = None;
+                this.top_bar = wanted;
+                cx.notify();
             })
             .ok();
         }));
@@ -3310,6 +3365,8 @@ impl BrowserWindow {
                     .justify_center()
                     .w(px(36.))
                     .h_full()
+                    // Centred between the window's top and the page's.
+                    .pt(px(PAGE_MARGIN / 2.))
                     .cursor_pointer()
                     .hover(|style| style.bg(rgba(colors().glass_hover)))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -4633,7 +4690,11 @@ impl Render for BrowserWindow {
         if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
-        let top = crate::window_chrome::titlebar_height(window);
+        // The pointer went over the page, or out of the window.
+        if self.top_bar && !window.is_window_hovered() {
+            self.top_bar_on_mouse_move(f32::INFINITY, window, cx);
+        }
+        let top = self.titlebar_height(window);
         let content = self.render_open(window, cx);
         // The space's theme under everything, the title bar included.
         div()
@@ -4641,6 +4702,9 @@ impl Render for BrowserWindow {
             .size_full()
             .flex()
             .flex_col()
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, cx| {
+                this.top_bar_on_mouse_move(f32::from(event.position.y), window, cx)
+            }))
             .child(self.render_backdrop(window))
             .when(top > 0., |this| {
                 this.child(self.render_window_titlebar(window, cx))
@@ -4742,8 +4806,7 @@ impl BrowserWindow {
             ),
             size(
                 px(sidebar_width),
-                window.viewport_size().height
-                    - px(crate::window_chrome::titlebar_height(window) + 2. * inset),
+                window.viewport_size().height - px(self.titlebar_height(window) + 2. * inset),
             ),
         );
         // The card in window coordinates, below the title bar: where the
@@ -4751,7 +4814,7 @@ impl BrowserWindow {
         let card_bounds = Bounds::new(
             point(
                 card.origin.x,
-                card.origin.y + px(crate::window_chrome::titlebar_height(window)),
+                card.origin.y + px(self.titlebar_height(window)),
             ),
             card.size,
         );
@@ -4815,7 +4878,8 @@ impl BrowserWindow {
         // page fills the window. The margin also keeps the window's left edge
         // gpui's, where a hidden sidebar hears the pointer and peeks out:
         // Windows gives moves over a page to the page alone.
-        let margin = if self.is_page_fullscreen() {
+        // A first run's page is the whole window, edge to edge.
+        let margin = if self.is_page_fullscreen() || self.onboarding {
             0.
         } else {
             PAGE_MARGIN
@@ -4856,7 +4920,7 @@ impl BrowserWindow {
         // sidebar is, though it has none.
         let page_radius = match self.is_agent() {
             true => PAGE_RADIUS,
-            false if self.is_page_fullscreen() => 0.,
+            false if self.is_page_fullscreen() || self.onboarding => 0.,
             false => PAGE_RADIUS,
         };
         // What the page or the browser has to say, as cards over the page.
@@ -5206,18 +5270,6 @@ impl BrowserWindow {
                     .when(self.is_agent(), |area| area.p(px(PAGE_MARGIN)).pt_0())
                     // A first run's page has the whole window but a strip
                     // above it, in its own color, to drag the window by.
-                    .when(onboarding, |area| {
-                        area.pt(px(crate::style::ONBOARDING_STRIP)).child(
-                            div()
-                                .absolute()
-                                .top_0()
-                                .left_0()
-                                .w_full()
-                                .h(px(crate::style::ONBOARDING_STRIP))
-                                .bg(rgba(crate::style::onboarding_ground()))
-                                .on_mouse_down(MouseButton::Left, window_drag_handle),
-                        )
-                    })
                     // The margin above the page drags the window, as a
                     // titlebar would.
                     .child(

@@ -71,8 +71,6 @@ pub struct Settings {
     pub link_routes: Vec<LinkRoute>,
     /// The welcome page has been shown.
     pub onboarded: bool,
-    /// Which of [`crate::app_icon::ICONS`] the Dock shows.
-    pub app_icon: String,
     /// Whether anonymous usage counts may be sent (see `telemetry`). `None`
     /// until the person has answered, and nothing is sent until then.
     pub usage_counts: Option<bool>,
@@ -100,7 +98,6 @@ impl Default for Settings {
             agents: false,
             link_routes: Vec::new(),
             onboarded: false,
-            app_icon: crate::app_icon::DEFAULT.into(),
             usage_counts: None,
         }
     }
@@ -217,9 +214,6 @@ impl Settings {
             settings.link_routes = routes;
         }
         settings.onboarded = boolean("onboarded", settings.onboarded);
-        if let Some(icon) = value["app_icon"].as_str().and_then(crate::app_icon::find) {
-            settings.app_icon = icon.id.to_string();
-        }
         settings.usage_counts = value["usage_counts"].as_bool();
         settings
     }
@@ -252,7 +246,6 @@ impl Settings {
             "agents": self.agents,
             "link_routes": routes_json(&self.link_routes),
             "onboarded": self.onboarded,
-            "app_icon": self.app_icon,
             "usage_counts": self.usage_counts,
         })
     }
@@ -312,10 +305,6 @@ impl Settings {
             "float_videos" => next.float_videos = flag()?,
             "agents" => next.agents = flag()?,
             "usage_counts" => next.usage_counts = Some(flag()?),
-            "app_icon" => {
-                let icon = value.as_str().and_then(crate::app_icon::find);
-                next.app_icon = icon.ok_or_else(invalid)?.id.to_string();
-            }
             "link_routes" => {
                 next.link_routes = routes_from(value)
                     .ok_or("A site is an address like github.com or github.com/acme")?;
@@ -346,19 +335,8 @@ pub fn choices() -> Value {
     let engines: Vec<_> = SearchEngine::built_in_names()
         .map(|(id, name)| json!({ "id": id, "name": name }))
         .collect();
-    let icons: Vec<_> = crate::app_icon::ICONS
-        .iter()
-        .map(|icon| {
-            json!({
-                "id": icon.id,
-                "name": icon.name,
-                "file": crate::app_icon::page_file(icon.id),
-            })
-        })
-        .collect();
     json!({
         "engines": engines,
-        "app_icons": icons,
         "today_archive_hours": TODAY_ARCHIVE_CHOICES,
         "tab_sleep_minutes": TAB_SLEEP_CHOICES,
     })
@@ -474,7 +452,6 @@ mod tests {
                 space: 1_730_000_000_000,
             }],
             onboarded: true,
-            app_icon: "cyber".into(),
             usage_counts: Some(false),
         };
         write_to(&path, &settings).unwrap();
@@ -542,7 +519,6 @@ mod tests {
             "tab_sleep_minutes": null,
             "downloads_dir": "relative/path",
             "link_routes": [{ "site": "not a site", "space": 1 }],
-            "app_icon": "../../etc/passwd",
         }));
         let defaults = Settings::default();
         assert_eq!(settings.search_engine, defaults.search_engine);
@@ -553,7 +529,6 @@ mod tests {
         assert_eq!(settings.tab_sleep_minutes, None);
         assert_eq!(settings.downloads_dir, None);
         assert_eq!(settings.link_routes, defaults.link_routes);
-        assert_eq!(settings.app_icon, defaults.app_icon);
     }
 
     #[test]
@@ -611,8 +586,6 @@ mod tests {
         assert!(refused("suggestions", json!("yes")));
         assert!(refused("float_videos", json!(1)));
         assert!(refused("agents", json!("on")));
-        assert!(refused("app_icon", json!("rainbow")));
-        assert!(refused("app_icon", json!(3)));
         assert!(refused("search_engine", json!("altavista")));
         assert!(refused("search_engine", json!("custom")));
         assert!(refused("today_archive_hours", json!(13)));
@@ -655,16 +628,6 @@ mod tests {
         assert!(settings
             .with_change("search_engine", &json!("custom"))
             .is_ok());
-    }
-
-    #[test]
-    fn an_icon_can_be_chosen_from_the_list() {
-        let settings = Settings::default()
-            .with_change("app_icon", &json!("cyber"))
-            .unwrap();
-        assert_eq!(settings.app_icon, "cyber");
-        let listed = choices()["app_icons"].as_array().unwrap().len();
-        assert_eq!(listed, crate::app_icon::ICONS.len());
     }
 
     #[test]
