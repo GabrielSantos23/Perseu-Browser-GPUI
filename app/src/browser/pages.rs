@@ -127,7 +127,7 @@ fn post(page: &str, mut state: Value, cx: &App) {
     eval_in_core(&format!("window.__orbitPage?.({state})"), cx);
 }
 
-/// Tells `orbit://downloads` the list as it is now.
+/// Tells `perseus://downloads` the list as it is now.
 pub(crate) fn send_downloads_to_page(downloads: Value, cx: &App) {
     post("downloads", json!({ "downloads": downloads }), cx);
 }
@@ -516,7 +516,7 @@ fn run_command(name: &str, cx: &mut App) {
     }
 }
 
-/// The notices xtask puts in the bundle's `Contents/Resources`, by the name
+/// The notices xtask puts beside the executable, by the name
 /// the About page asks for each by. Nothing else can be asked for.
 fn notice_file(which: &str) -> Option<&'static str> {
     match which {
@@ -533,10 +533,9 @@ fn show_notice(which: &str, cx: &mut App) {
         log::warn!("the About page asked for a notice that does not exist: {which}");
         return;
     };
-    // `Contents/MacOS/orbit-browser` to `Contents/Resources`.
     let path = std::env::current_exe()
         .ok()
-        .and_then(|exe| Some(exe.parent()?.parent()?.join("Resources").join(name)))
+        .and_then(|exe| Some(exe.parent()?.join(name)))
         .filter(|path| path.is_file());
     let Some(handle) = front_window(cx) else {
         return;
@@ -584,7 +583,7 @@ fn toast(text: &'static str, cx: &mut App) {
 }
 
 fn export(cx: &mut App) {
-    let home = std::env::var_os("HOME").map_or_else(std::env::temp_dir, Into::into);
+    let home = crate::brand::home().unwrap_or_else(std::env::temp_dir);
     let picked = cx.prompt_for_new_path(&home, Some(EXPORT_NAME));
     cx.spawn(async move |cx| {
         let Ok(Ok(Some(path))) = picked.await else {
@@ -749,7 +748,7 @@ impl BrowserWindow {
         cx.defer(move |cx| super::settings_window::show(url, Some(around), cx));
     }
 
-    /// Shows `orbit://<name>`, in the tab already on it if there is one.
+    /// Shows `perseus://<name>`, in the tab already on it if there is one.
     pub(super) fn open_own_page(
         &mut self,
         name: &str,

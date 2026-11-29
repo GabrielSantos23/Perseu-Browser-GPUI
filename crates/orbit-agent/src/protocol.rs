@@ -28,7 +28,7 @@ pub const LOCK_SUFFIX: &str = ".lock";
 
 /// The profile folder's name, under `~/Library/Application Support`. The app
 /// has its own copy in `brand.rs`, and a test there checks they agree.
-pub const PROFILE_FOLDER: &str = "Orbit Browser";
+pub const PROFILE_FOLDER: &str = "Perseus";
 
 /// Puts the socket somewhere else, for tests and development. Both ends read
 /// it; a signed release of Orbit ignores it, as it does every `ORBIT_DEV_`
@@ -39,11 +39,6 @@ pub const SOCKET_OVERRIDE: &str = "ORBIT_DEV_AGENT_SOCKET";
 /// thing that travels, as base64.
 pub const MAX_LINE: usize = 48 * 1024 * 1024;
 
-/// The longest socket path the kernel takes: `sun_path` is 104 bytes on
-/// macOS and 108 on Linux, including the closing NUL.
-#[cfg(target_os = "macos")]
-pub const MAX_SOCKET_PATH: usize = 103;
-#[cfg(not(target_os = "macos"))]
 pub const MAX_SOCKET_PATH: usize = 107;
 
 /// Where the socket is for the person running this: the override if set, or
@@ -97,38 +92,7 @@ fn name_of(path: &Path) -> u64 {
     hash
 }
 
-/// A folder of the person's own with a short path, for a socket that does
-/// not fit in the profile folder.
-///
-/// On macOS, the account's cache folder, `/var/folders/…/C/`: nobody else
-/// can read or write it, it is 49 bytes long for everyone, and unlike the
-/// temporary folder beside it, macOS does not clear out of it what has not
-/// been touched for three days. Asked of the system, not of `TMPDIR`, which
-/// an agent's shell may have set to something else.
-#[cfg(target_os = "macos")]
-fn short_folder() -> Option<PathBuf> {
-    use std::os::unix::ffi::OsStringExt;
-
-    let mut buffer = vec![0u8; 1024];
-    // SAFETY: confstr writes at most `buffer.len()` bytes into the buffer.
-    let length = unsafe {
-        libc::confstr(
-            libc::_CS_DARWIN_USER_CACHE_DIR,
-            buffer.as_mut_ptr().cast(),
-            buffer.len(),
-        )
-    };
-    // The length counts the closing NUL. Longer than the buffer is no path
-    // a socket could use anyway.
-    if length < 2 || length > buffer.len() {
-        return None;
-    }
-    buffer.truncate(length - 1);
-    Some(PathBuf::from(std::ffi::OsString::from_vec(buffer)))
-}
-
 /// Elsewhere, the folder for a session's own sockets, where there is one.
-#[cfg(not(target_os = "macos"))]
 fn short_folder() -> Option<PathBuf> {
     std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|folder| !folder.is_empty())
@@ -358,7 +322,7 @@ mod tests {
         let short = Some(PathBuf::from("/var/folders/ab/cdef/C"));
         assert_eq!(
             socket_for(&profile_in(Path::new("/Users/someone")), short),
-            PathBuf::from("/Users/someone/Library/Application Support/Orbit Browser/agent.sock")
+            PathBuf::from("/Users/someone/Library/Application Support/Perseus/agent.sock")
         );
     }
 
@@ -382,18 +346,5 @@ mod tests {
     fn with_nowhere_shorter_the_socket_stays_where_binding_can_say_so() {
         let profile = profile_in(&PathBuf::from(format!("/Users/{}", "n".repeat(60))));
         assert_eq!(socket_for(&profile, None), profile.join(SOCKET_NAME));
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn this_account_has_a_short_folder_of_its_own() {
-        let folder = short_folder().unwrap();
-        assert!(folder.is_dir());
-        crate::socket::check_private_folder(&folder).unwrap();
-        // Room for the socket's name, and for the lock beside it.
-        assert!(
-            folder.as_os_str().len() + "/orbit-agent-0123456789abcdef.sock.lock".len()
-                <= MAX_SOCKET_PATH
-        );
     }
 }

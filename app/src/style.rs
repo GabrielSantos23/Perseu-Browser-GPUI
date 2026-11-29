@@ -425,8 +425,6 @@ pub const SIDEBAR_WIDTH: f32 = 248.;
 pub const TRAFFIC_LIGHTS_ORIGIN: (f32, f32) = (20., 19.);
 /// Height of the strip the traffic lights sit in.
 pub const TITLEBAR_HEIGHT: f32 = 52.;
-/// Room left of the titlebar controls for the traffic lights.
-pub const TRAFFIC_LIGHTS_WIDTH: f32 = 84.;
 
 pub fn icon(name: &str, color: impl Into<Hsla>) -> impl IntoElement {
     svg()
@@ -631,9 +629,9 @@ pub fn key_hint(keys: &'static str) -> Div {
 /// Lets a strip of the window drag it around, the way a native titlebar does.
 pub fn window_drag_handle(event: &MouseDownEvent, window: &mut Window, _: &mut gpui::App) {
     if event.click_count == 2 {
-        window.titlebar_double_click();
+        crate::window_chrome::toggle_maximized(window);
     } else {
-        window.start_window_move();
+        crate::window_chrome::start_move(window);
     }
 }
 

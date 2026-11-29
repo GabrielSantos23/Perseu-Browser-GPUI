@@ -339,8 +339,8 @@ fn pdf_file_name(title: &str) -> String {
 }
 
 fn downloads_dir() -> PathBuf {
-    std::env::var_os("HOME")
-        .map(|home| PathBuf::from(home).join("Downloads"))
+    crate::brand::home()
+        .map(|home| home.join("Downloads"))
         .unwrap_or_else(std::env::temp_dir)
 }
 
@@ -846,8 +846,8 @@ mod tests {
     #[test]
     fn a_window_goes_by_its_page() {
         assert_eq!(window_title(Some("News"), false), "News");
-        assert_eq!(window_title(Some("  "), false), "Orbit Browser");
-        assert_eq!(window_title(None, true), "Orbit Browser (Private)");
+        assert_eq!(window_title(Some("  "), false), "Perseus");
+        assert_eq!(window_title(None, true), "Perseus (Private)");
         assert!(
             window_title(Some(&"x".repeat(500)), false).chars().count() <= MAX_WINDOW_TITLE + 1
         );

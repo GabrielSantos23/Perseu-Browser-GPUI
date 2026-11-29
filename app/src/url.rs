@@ -351,7 +351,7 @@ pub fn parse_suggestions(body: &str) -> Result<Vec<String>, String> {
 }
 
 /// The name of the browser's own page an address asks for: "history" for
-/// `orbit://history`. The scheme of the browser's old name is taken too, as
+/// `perseus://history`. The scheme of the browser's old name is taken too, as
 /// pins and links saved under it may hold it.
 pub fn own_page(input: &str) -> Option<&str> {
     let trimmed = input.trim();
@@ -794,9 +794,9 @@ mod tests {
 
     #[test]
     fn own_addresses_name_their_page() {
-        assert_eq!(own_page("orbit://history"), Some("history"));
+        assert_eq!(own_page("perseus://history"), Some("history"));
         assert_eq!(own_page(" ORBIT://settings/ "), Some("settings"));
-        assert_eq!(own_page("orbit://"), None);
+        assert_eq!(own_page("perseus://"), None);
         assert_eq!(own_page("https://orbit.example"), None);
         assert_eq!(own_page("orbit"), None);
         assert_eq!(own_page("orbité://x"), None);
@@ -804,9 +804,9 @@ mod tests {
 
     #[test]
     fn the_old_name_s_addresses_still_work() {
-        assert_eq!(own_page("bark://history"), Some("history"));
-        assert_eq!(own_page(" BARK://settings/ "), Some("settings"));
-        assert_eq!(own_page("bark://"), None);
+        assert_eq!(own_page("orbit://history"), Some("history"));
+        assert_eq!(own_page(" ORBIT://settings/ "), Some("settings"));
+        assert_eq!(own_page("orbit://"), None);
         assert_eq!(own_page("https://orbit.example"), None);
     }
 

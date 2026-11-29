@@ -1,11 +1,5 @@
-//! The binary CEF spawns for its child processes (renderer, GPU, utility, ...).
-//!
-//! macOS requires those to be a separate executable, shipped inside the `.app`
-//! as `Frameworks/<name> Helper.app`. `bundle-cef-app` reads
-//! `package.metadata.cef.bundle.helper_name` and puts this binary there.
-//!
-//! Only macOS uses CEF, so on every other platform this is an empty program that
-//! exists to keep the target list identical across platforms.
+//! The binary CEF spawns for its child processes (renderer, GPU, utility, ...),
+//! beside the browser's own: `Settings::browser_subprocess_path` points here.
 //!
 //! In a renderer it also runs Orbit's page scripts, in every frame of every web
 //! page before anything of the page's own: what Alloy-style pages lack, such
@@ -13,7 +7,9 @@
 //! page has not looked yet. They run in the page's own world, so the page can
 //! read and overwrite them: what they report is input from the page.
 
-#[cfg(target_os = "macos")]
+// No console window for every child process.
+#![windows_subsystem = "windows"]
+
 mod renderer {
     use cef::{rc::Rc as _, *};
 
@@ -73,39 +69,16 @@ mod renderer {
     }
 }
 
-#[cfg(target_os = "macos")]
 fn main() {
-    use cef::{api_hash, args::Args, execute_process, library_loader, sys};
+    use cef::{api_hash, args::Args, execute_process, sys};
 
     let args = Args::new();
-
-    // cef-dll-sys is built with the sandbox enabled (USE_SANDBOX=ON) by
-    // default. Skipping this call makes the GPU and network child processes die
-    // immediately with exit_code=5, and then nothing loads and nothing paints.
-    let _sandbox = {
-        let mut sandbox = cef::sandbox::Sandbox::new();
-        sandbox.initialize(args.as_main_args());
-        sandbox
-    };
-
-    // The helper sits three levels below Frameworks/, hence `helper = true`.
-    let _loader = {
-        let loader = library_loader::LibraryLoader::new(&std::env::current_exe().unwrap(), true);
-        assert!(loader.load(), "failed to load the CEF framework");
-        loader
-    };
-
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
 
     let mut app = renderer::OrbitHelperApp::new();
-    execute_process(
+    std::process::exit(execute_process(
         Some(args.as_main_args()),
         Some(&mut app),
         std::ptr::null_mut(),
-    );
-}
-
-#[cfg(not(target_os = "macos"))]
-fn main() {
-    eprintln!("this helper is only used by CEF on macOS");
+    ));
 }

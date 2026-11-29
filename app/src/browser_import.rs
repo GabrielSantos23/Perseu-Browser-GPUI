@@ -42,10 +42,6 @@ pub mod safari;
 
 /// How much of a title is worth keeping.
 const MAX_TITLE: usize = 300;
-/// How big a browser's icon is asked for, in pixels, and the most it may
-/// weigh: it is shown at well under half of that.
-const ICON_SIZE: &str = "128";
-const MAX_ICON: usize = 256 * 1024;
 /// The biggest `Bookmarks`, `Local State`, preferences or `profiles.ini` file
 /// worth reading.
 /// Real ones are a few megabytes at most.
@@ -299,114 +295,48 @@ pub const SAFARI: Browser = Browser {
 };
 
 impl Browser {
-    /// The app's name in an Applications folder.
-    fn app(&self) -> &'static str {
-        match self.key {
-            "arc" => "Arc.app",
-            "safari" => "Safari.app",
-            "chrome" => "Google Chrome.app",
-            "dia" => "Dia.app",
-            "brave" => "Brave Browser.app",
-            "helium" => "Helium.app",
-            "edge" => "Microsoft Edge.app",
-            "vivaldi" => "Vivaldi.app",
-            "chromium" => "Chromium.app",
-            "opera" => "Opera.app",
-            "opera-gx" => "Opera GX.app",
-            "firefox" => "Firefox.app",
-            "chrome-beta" => "Google Chrome Beta.app",
-            "chrome-dev" => "Google Chrome Dev.app",
-            "chrome-canary" => "Google Chrome Canary.app",
-            "comet" => "Comet.app",
-            "brave-beta" => "Brave Browser Beta.app",
-            "brave-nightly" => "Brave Browser Nightly.app",
-            "edge-beta" => "Microsoft Edge Beta.app",
-            "edge-dev" => "Microsoft Edge Dev.app",
-            "edge-canary" => "Microsoft Edge Canary.app",
-            "sidekick" => "Sidekick.app",
-            "thorium" => "Thorium.app",
-            "yandex" => "Yandex.app",
-            "whale" => "Whale.app",
-            "wavebox" => "Wavebox.app",
-            "librewolf" => "LibreWolf.app",
-            "waterfox" => "Waterfox.app",
-            "floorp" => "Floorp.app",
-            "mullvad" => "Mullvad Browser.app",
-            _ => "Zen.app",
-        }
+    /// The browser's own icon, to show beside its name. Windows keeps it in
+    /// the program's executable, which is not read: the name will do.
+    pub fn icon(&self) -> Option<String> {
+        None
     }
 
-    /// The browser's own icon as this Mac has it, a small PNG in a `data:`
-    /// address, to show beside its name. Nothing if the app is not in an
-    /// Applications folder, or its icon cannot be read: the name will do.
-    /// It runs two of macOS's tools, so not on the main thread.
-    pub fn icon(&self) -> Option<String> {
-        use base64::Engine as _;
-        let home = std::env::var_os("HOME").map(PathBuf::from);
-        // Safari is part of macOS, and lives in its cryptex rather than in
-        // `/Applications` on newer versions.
-        let folders = [
-            Some(PathBuf::from("/Applications")),
-            home.map(|home| home.join("Applications")),
-            Some(PathBuf::from(
-                "/System/Volumes/Preboot/Cryptexes/App/System/Applications",
-            )),
-        ];
-        let app = folders
-            .into_iter()
-            .flatten()
-            .map(|folder| folder.join(self.app()))
-            .find(|app| app.is_dir())?;
-        let run = |tool: &str, args: &[&std::ffi::OsStr]| {
-            let output = std::process::Command::new(tool).args(args).output().ok()?;
-            output.status.success().then_some(output.stdout)
-        };
-        let info = app.join("Contents/Info.plist");
-        let named = run(
-            "/usr/bin/plutil",
-            &[
-                "-extract".as_ref(),
-                "CFBundleIconFile".as_ref(),
-                "raw".as_ref(),
-                info.as_os_str(),
-            ],
-        )?;
-        let named = String::from_utf8(named).ok()?;
-        let named = named.trim();
-        // A name from someone else's file: only a file name, nothing with a way out of the folder.
-        if named.is_empty() || named.contains(['/', '\\']) || named.starts_with('.') {
-            return None;
+    /// Where the browser keeps its profiles on Windows, if it is one this
+    /// knows the place of. Chromium's are `User Data` under the local app
+    /// data; Firefox's are under the roaming one, where `profiles.ini` is.
+    fn windows_dir(&self) -> Option<PathBuf> {
+        let local = || std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+        let roaming = || std::env::var_os("APPDATA").map(PathBuf::from);
+        let user_data = |path: &str| local().map(|local| local.join(path).join("User Data"));
+        match self.key {
+            "chrome" => user_data("Google/Chrome"),
+            "chrome-beta" => user_data("Google/Chrome Beta"),
+            "chrome-dev" => user_data("Google/Chrome Dev"),
+            "chrome-canary" => user_data("Google/Chrome SxS"),
+            "chromium" => user_data("Chromium"),
+            "edge" => user_data("Microsoft/Edge"),
+            "edge-beta" => user_data("Microsoft/Edge Beta"),
+            "edge-dev" => user_data("Microsoft/Edge Dev"),
+            "edge-canary" => user_data("Microsoft/Edge SxS"),
+            "brave" => user_data("BraveSoftware/Brave-Browser"),
+            "brave-beta" => user_data("BraveSoftware/Brave-Browser-Beta"),
+            "brave-nightly" => user_data("BraveSoftware/Brave-Browser-Nightly"),
+            "vivaldi" => user_data("Vivaldi"),
+            "thorium" => user_data("Thorium"),
+            "yandex" => user_data("Yandex/YandexBrowser"),
+            "whale" => user_data("Naver/Naver Whale"),
+            // Opera keeps its one profile in the folder itself.
+            "opera" => roaming().map(|roaming| roaming.join("Opera Software/Opera Stable")),
+            "opera-gx" => roaming().map(|roaming| roaming.join("Opera Software/Opera GX Stable")),
+            "firefox" => roaming().map(|roaming| roaming.join("Mozilla/Firefox")),
+            "zen" => roaming().map(|roaming| roaming.join("zen")),
+            "librewolf" => roaming().map(|roaming| roaming.join("librewolf")),
+            "waterfox" => roaming().map(|roaming| roaming.join("Waterfox")),
+            "floorp" => roaming().map(|roaming| roaming.join("Floorp")),
+            // shortcut: Arc and the rest are not looked for on Windows; add
+            // their folders here once someone has one to check against.
+            _ => None,
         }
-        let mut art = app.join("Contents/Resources").join(named);
-        if art.extension().is_none() {
-            art.set_extension("icns");
-        }
-        let small = std::env::temp_dir().join(format!(
-            "orbit-icon-{}-{}.png",
-            std::process::id(),
-            self.key
-        ));
-        run(
-            "/usr/bin/sips",
-            &[
-                "-s".as_ref(),
-                "format".as_ref(),
-                "png".as_ref(),
-                "-Z".as_ref(),
-                ICON_SIZE.as_ref(),
-                art.as_os_str(),
-                "--out".as_ref(),
-                small.as_os_str(),
-            ],
-        )?;
-        let bytes = std::fs::read(&small).ok();
-        std::fs::remove_file(&small).ok();
-        let bytes =
-            bytes.filter(|bytes| bytes.len() <= MAX_ICON && bytes.starts_with(b"\x89PNG"))?;
-        Some(format!(
-            "data:image/png;base64,{}",
-            base64::engine::general_purpose::STANDARD.encode(bytes)
-        ))
     }
 }
 
@@ -558,17 +488,23 @@ fn profile_dirs(user_data: &Path, names: &HashMap<String, String>) -> Vec<String
     dirs
 }
 
-/// Every profile of every browser found under `support`, which is
-/// `~/Library/Application Support` outside tests. Profiles with nothing to
-/// bring are left out. This reads bookmarks and preferences, which are small,
-/// and only looks at whether there is a history, so it is quick.
+/// Every profile of every browser found under `support`, laid out as macOS
+/// has them, which is how the tests lay them out.
+#[cfg(test)]
 pub fn scan_in(support: &Path) -> Vec<Source> {
+    scan_with(|browser| Some(support.join(browser.dir)))
+}
+
+/// Every profile of every browser, each looked for where `user_data_of`
+/// says. Profiles with nothing to bring are left out. This reads bookmarks
+/// and preferences, which are small, and only looks at whether there is a
+/// history, so it is quick.
+fn scan_with(user_data_of: impl Fn(&Browser) -> Option<PathBuf>) -> Vec<Source> {
     let mut sources = Vec::new();
     for browser in BROWSERS {
-        let user_data = support.join(browser.dir);
-        if !user_data.is_dir() {
+        let Some(user_data) = user_data_of(browser).filter(|dir| dir.is_dir()) else {
             continue;
-        }
+        };
         if browser.is_firefox {
             sources.extend(scan_firefox(browser, &user_data));
             continue;
@@ -659,13 +595,8 @@ fn scan_firefox(browser: &Browser, user_data: &Path) -> Vec<Source> {
     sources
 }
 
-/// `~/Library/Application Support`.
-pub fn support_dir() -> Option<PathBuf> {
-    let home = std::env::var_os("HOME")?;
-    Some(PathBuf::from(home).join("Library/Application Support"))
-}
-
 /// Safari's one row. What it has is not known until its export is read.
+#[cfg(test)]
 pub fn safari_source() -> Source {
     Source {
         id: SAFARI.key.into(),
@@ -679,13 +610,9 @@ pub fn safari_source() -> Source {
     }
 }
 
-/// Every browser profile on this Mac with something to bring, and Safari.
+/// Every browser profile on this computer with something to bring.
 pub fn scan() -> Vec<Source> {
-    let mut sources = support_dir().map_or_else(Vec::new, |support| scan_in(&support));
-    if cfg!(target_os = "macos") {
-        sources.push(safari_source());
-    }
-    sources
+    scan_with(Browser::windows_dir)
 }
 
 /// What the user asked to bring.

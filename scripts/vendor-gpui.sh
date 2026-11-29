@@ -2,10 +2,6 @@
 # Recreates vendor/zed: Zed's repository at the pinned revision, with the
 # patches below applied. Orbit Browser builds gpui from there.
 #
-# patches/gpui-bgra-surfaces.patch teaches gpui's surface element to draw
-# 32-bit BGRA CVPixelBuffers with rounded corners, so CEF's IOSurface frames
-# can be drawn without a copy.
-#
 # patches/gpui-ztracing-stub.patch points Zed's workspace dependency on
 # `ztracing` at crates/ztracing-stub. gpui and sum_tree use ztracing, and it
 # and its zlog and ztracing_macro are GPL-3.0-or-later. The stub dates from
@@ -13,10 +9,13 @@
 # kept because it is less to build. Ours is a no-op, as theirs is in any build
 # without `--cfg ztracing`.
 #
-# patches/gpui-bare-popups.patch opens a pop-up that has no title bar as a
-# borderless panel, where gpui gives it a hidden title bar. macOS keeps a
-# titled window out from under the menu bar, so the panels laid over the
-# browser window (the command bar) came out too low over a fullscreen one.
+# patches/gpui-windows.patch puts gpui's DirectComposition visual behind the
+# window's child windows instead of in front of them: each page is CEF's own
+# child window of gpui's, and with gpui's visual topmost it drew over every
+# page. It offers key presses only to gpui's own windows, where it offered
+# them to every window and swallowed those meant for a page. And it adds
+# `AsyncApp::is_busy`, so CEF's pump can tell that a message came from a
+# loop nested inside a gpui update and wait.
 set -euo pipefail
 
 ZED_REV=ef075910c99ce2c8fd07da4174e7c3bb71513f35
@@ -31,7 +30,6 @@ fi
 mkdir -p "$ROOT/vendor"
 git clone --filter=blob:none --no-checkout https://github.com/zed-industries/zed "$DEST"
 git -C "$DEST" checkout --quiet "$ZED_REV"
-git -C "$DEST" apply "$ROOT/patches/gpui-bgra-surfaces.patch"
 git -C "$DEST" apply "$ROOT/patches/gpui-ztracing-stub.patch"
-git -C "$DEST" apply "$ROOT/patches/gpui-bare-popups.patch"
+git -C "$DEST" apply "$ROOT/patches/gpui-windows.patch"
 echo "vendor/zed ready at $ZED_REV with the gpui patches applied"

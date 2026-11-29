@@ -227,7 +227,9 @@ impl<T: PartialEq> Deliveries<T> {
     }
 }
 
-/// Which macOS API delivers, once macOS has answered.
+/// Which macOS API delivers, once macOS has answered. Windows never answers
+/// yet (see `system`), so only `None` is made there.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Center {
     /// `UNUserNotificationCenter`.
@@ -242,6 +244,7 @@ pub enum Center {
 impl Center {
     /// `failed` is `UNUserNotificationCenter` refusing to even ask, as
     /// opposed to the user saying no, which nothing should go around.
+    #[allow(dead_code)]
     pub fn after_asking(granted: bool, failed: bool) -> Self {
         match (granted, failed) {
             (true, _) => Self::Modern,

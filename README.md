@@ -1,44 +1,42 @@
-# Orbit Browser
+# Perseus
 
-A macOS browser, free to [download](https://browsewithorbit.com), with a Rust + [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui)
-shell over Chromium, embedded through CEF 158. Each page is Chromium's own native
-view inside a gpui window, so scrolling, resizing, input and rendering are
+A Windows browser with a Rust + [gpui](https://github.com/zed-industries/zed/tree/main/crates/gpui)
+shell over Chromium, embedded through CEF 158. Each page is Chromium's own child
+window inside a gpui window, so scrolling, resizing, input and rendering are
 Chromium's, and the sidebar and everything around the page are gpui's.
+
+This is the Windows fork of the macOS browser: the macOS-only parts (AppKit,
+WebKit pages, Sparkle, signing and notarizing, the Keychain) are gone.
 
 Started from [bokuweb/gpui-cef](https://github.com/bokuweb/gpui-cef) (MIT OR Apache-2.0).
 Icons are [Tabler Icons](https://tabler.io/icons) v3.49.0 (MIT, see `app/assets/icons/LICENSE`).
 
-- [docs/release.md](docs/release.md): release builds, signing, notarizing, the
-  Keychain switch, updates, bumping CEF, passkeys.
-- [docs/codecs.md](docs/codecs.md): building CEF with H.264, AAC and HEVC.
-
 ## Run it
 
+Needs Visual Studio's C++ build tools, CMake, Ninja and Python, and Git Bash
+for `just` and the vendoring script.
+
 ```sh
-brew install cmake ninja just
-just doctor       # checks the prerequisites
-just run          # builds, assembles target/bundle/orbit-browser.app, opens it
+winget install Kitware.CMake Ninja-build.Ninja Casey.Just
+bash scripts/vendor-gpui.sh   # once: the patched gpui in vendor/
+just run                      # builds, assembles target/bundle/Perseus, starts it
 ```
 
 | | Why | How |
 |---|---|---|
-| cmake, ninja | building `libcef_dll_wrapper` | `brew install cmake ninja` |
+| cmake, ninja | building `libcef_dll_wrapper` | `winget install Kitware.CMake Ninja-build.Ninja` |
 | gpui | a patched copy of Zed in `vendor/`, not in git | `scripts/vendor-gpui.sh` |
-| CEF binaries (~500MB) | downloaded into `$CEF_PATH` by `cef-dll-sys` on the first build | automatic |
+| Rust | the version in `rust-toolchain.toml`; the vendored gpui needs a recent one | `rustup` picks it up |
+| CEF binaries (~300MB) | downloaded into `$CEF_PATH` (default `~/.local/share/cef`) by `cef-dll-sys` on the first build | automatic |
 
-**Xcode.app is not required to build.** gpui's `runtime_shaders` feature hands
-shader source to Metal at runtime, so `xcrun metal` is not needed. Signing is
-another matter, see [docs/release.md](docs/release.md).
+**Run it from its folder.** CEF wants `libcef.dll`, its `.pak` files,
+`icudtl.dat` and `locales\` beside the executable, and starts its child
+processes from `perseus_helper.exe` beside it too. `cargo run -p xtask`
+lays that folder out; `cargo run -p orbit-browser` alone cannot start.
 
-On macOS you **must go through the bundle**. CEF locates
-`Contents/Frameworks/Chromium Embedded Framework.framework` and
-`Contents/Frameworks/<name> Helper.app` through the bundle layout, so a bare
-executable from `cargo run` cannot start.
-
-If building `libcef_dll_wrapper` fails with `fatal error: 'atomic' file not found`,
-a stale libc++ in `/Library/Developer/CommandLineTools/usr/include/c++/v1` is
-shadowing the complete one in the SDK. The `justfile` works around it through
-`CXXFLAGS`, but the real fix is reinstalling the Command Line Tools.
+The first launch starts the browser a second time and waits for it: that is
+how Chromium's private DevTools pipe, which extensions go through, gets into
+`libcef.dll`'s own C runtime (`crates/gpui-cef/src/platform/cef/devtools_pipe.rs`).
 
 ## What it does
 
@@ -55,16 +53,19 @@ so `git log` and the checks in `scripts/smoke_test.py` are the current record.
 ## How the page fits in
 
 `crates/gpui-cef` is the engine layer. `Webview` is a gpui entity, so it goes in a
-layout like anything else, while CEF keeps a native `NSView` on the laid-out rect
-and `platform/cef/native.rs` rounds its corners.
+layout like anything else, while CEF keeps a child `HWND` on the laid-out rect,
+inside a clip window of ours whose window region rounds its corners
+(`platform/cef/native.rs`).
 
-The cost of a native view is that **gpui cannot draw over the page**. Anything
-shown above it has to be a strip that pushes the page down, a panel window like
-the command bar's, or the sidebar.
+The cost of a child window is that **gpui cannot draw over the page**. Anything
+shown above it has to be a strip that pushes the page down, a hole cut out of
+the page's region, a panel window like the command bar's, or the sidebar.
+`patches/gpui-windows.patch` puts gpui's DirectComposition visual behind child
+windows, which it would otherwise cover.
 
-`ORBIT_OSR=1` still renders off-screen and draws the page as a gpui element, through
-shared IOSurfaces with `ORBIT_CPU_FRAMES=1` as the slower fallback. It is the old
-default, kept as an option, and `platform/cef/ime.rs` and `copy.rs` serve only it.
+`ORBIT_OSR=1` still renders off-screen and draws the page as a gpui element from
+CPU-copied frames. It is kept as an option, and `platform/cef/ime.rs` serves
+only it.
 
 ### Settings for development
 
@@ -86,20 +87,17 @@ Chromium switches on its own command line too, such as `--remote-debugging-port`
 or `--load-extension`: anyone able to start the app could otherwise read every
 session in the profile. `app/src/dev.rs` decides.
 
-The profile lives in `~/Library/Application Support/Orbit Browser/`.
-The browser was called Bark Browser before. The first launch under the new
-name moves `Bark Browser` there, and `~/Library/Logs/Bark Browser` to
-`Orbit Browser`, as long as nothing has the new name yet (`app/src/brand.rs`).
-One thing is lost in the move: an extension added from a folder whose manifest
-has no `key` gets its id from the path it is loaded from, so it comes up under
-a new id with empty storage (`chrome.storage`, IndexedDB), and has to be set
-up again. Extensions from the Chrome Web Store and ones with a `key` keep
-theirs.
+The profile lives in `%LOCALAPPDATA%\Perseus\User Data`, and the logs in
+`%LOCALAPPDATA%\Perseus\Logs`.
+
+Not on Windows yet: system notifications for web pages, the screen share
+picker's list of windows, agents (`orbit mcp`, which needs a named pipe in
+place of the Unix socket), password managers' desktop apps, and updates.
 
 ## Extensions
 
 Chrome extensions (Manifest V3) run in Orbit's ordinary tabs. CEF's docs suggest
-this cannot work: windowed pages on macOS are forced to Alloy style, and the old
+this cannot work: windowed pages are forced to Alloy style, and the old
 CEF extension API is gone. But CEF always boots Chrome's layer now, so
 Chromium's extension system is there, and most of its APIs work on Alloy pages.
 What it cannot do is anything that goes through a tab strip or toolbar, which
@@ -176,7 +174,7 @@ To try one without a mouse: `ORBIT_DEV_EXTENSION=<folder>`,
 ## Calls (camera, microphone, screen)
 
 Alloy-style CEF browsers have no permission UI and deny `getUserMedia` by
-default, so Orbit Browser answers device requests itself
+default, so Perseus answers device requests itself
 (`platform/cef/media.rs`, `app/src/browser/meeting.rs`):
 
 - A request shows as a strip above the page. "Allow" is remembered per site in
@@ -195,161 +193,106 @@ To try it without real devices or the OS permission dialog:
 
 ```sh
 GPUI_CEF_FAKE_MEDIA=1 ORBIT_DEV_CALL=https://webrtc.github.io/samples/src/content/getusermedia/gum/ \
-  target/bundle/orbit-browser.app/Contents/MacOS/orbit-browser
+  "target/bundle/Perseus/perseus.exe"
 ```
 
 `ORBIT_DEV_CALL` opens the page, allows what it asks for, then opens a second tab
 so the call pops out. `ORBIT_DEV_BACKGROUND=1` keeps the window from
-taking focus. Pointing `HOME` at a scratch folder gives a throwaway profile.
+taking focus. Pointing `LOCALAPPDATA` at a scratch folder gives a throwaway profile.
 
-## Testing and typechecking
+## Testing
 
 ```sh
 just test          # cargo test --workspace, and the Python tests
-just smoke         # runs the bundled app and checks it, see below
 ```
 
 The unit tests cover the pure logic: input translation, URL handling, profile
-and settings parsing, and what xtask decides about a bundle. Away from a Mac
-they run against the stub backend in `platform/unsupported.rs`:
+and settings parsing, and how xtask lays a bundle out.
 
-```sh
-cargo test -p orbit-browser -p gpui-cef --lib --bins
-cargo test -p xtask
-```
-
-To typecheck the macOS build on Linux, `cef/dox` skips CEF's native build. The
-`ring` crate needs a copy with its native build stubbed out too, which is not in
-this repository:
-
-```sh
-cargo --config 'patch.crates-io.ring.path="/path/to/ring"' check \
-  --target aarch64-apple-darwin -p orbit-browser --features cef/dox --bins
-```
-
-That proves types only. `cargo run -p xtask` does nothing away from a Mac, and
-its macOS code is checked the same way with `-p xtask`.
-
-### The smoke test
-
-`scripts/smoke_test.py` needs only Python's standard library. It launches a bundle
-with a throwaway `HOME` and Downloads folder, serves a local test site, and drives
-pages over CDP through what the audit tried: links, downloads, dialogs, fullscreen,
-HTTP auth, permissions, codecs, error pages and a renderer crash.
-
-It also checks what Orbit itself does around the pages, by two means. It runs
-commands from the command bar's table, the way the welcome page's buttons do,
-through the hidden page of Orbit's own extension. And it reads what Orbit saves in
-the throwaway profile: `session.json` for windows and tabs, `ui-preferences.json`
-for spaces and pins, `settings.json`. That covers pinning, closing and reopening
-tabs, new and private windows, Orbit's own pages, reader mode, zoom, Picture in
-Picture, a second launch, links from other apps and the space they are routed to.
-The last checks kill the app, quit it and start it again, to see tabs come back.
-
-```sh
-python3 scripts/smoke_test.py                       # the dev bundle
-python3 scripts/smoke_test.py --bundle "target/release-bundle/Orbit Browser.app"
-python3 scripts/smoke_test.py --list
-python3 scripts/smoke_test.py --skip mailto         # mailto opens your Mail
-```
-
-It prints a table and exits non-zero on a regression. Checks listed in
-`EXPECTED_FAILURES` show as `xfail`, never as a pass, and one that starts passing
-shows as `FIXED` until it is taken off the list. Results and logs go to
-`target/smoke`, and in CI they are uploaded as the `smoke-test` artifact.
-
-It cannot see Orbit's own chrome. gpui is not a CDP target, so a prompt is only
-noticed by the page getting shorter, and a toast or a panel window is invisible.
-Each command run is in the app's log as `command: <name>`, and with
-`RUST_LOG=debug` each toast as `toast: <text>`.
-Chromium can treat a covered window as hidden, so on a Mac in use keep it in view.
+`scripts/smoke_test.py`, which drives a running bundle over CDP, still launches
+a macOS `.app` and has not been brought over yet. Until it is, a run with
+`ORBIT_DEBUG_PORT=9229` and a scratch `LOCALAPPDATA` is the way to look at the
+real thing.
 
 ## Releasing
 
 ```sh
-just release            # target/release-bundle/Orbit Browser.app, ad-hoc signed
-just install            # copies it to /Applications
+just release            # target/release-bundle/Perseus, thin LTO
 ```
 
-`just release-signed` and `just notarize` need an Apple Developer account. What to
-set up, and what to do about your cookies first, is in [docs/release.md](docs/release.md).
+It is not signed, and there is no installer or updater yet.
 
 ## Current limits
 
 - **No H.264, AAC or HEVC** with stock CEF, see [docs/codecs.md](docs/codecs.md).
-  Widevine is not there: it takes a licence from Google. Streaming sites (Netflix,
-  Disney+ and so on, `app/src/browser/engines.rs`) open in WebKit instead, the
-  engine macOS has, where their video plays with FairPlay. Such a tab has its
-  own sign-ins and no extensions.
-- **Unsigned so far.** Until a Developer ID exists, builds stay on the mock Keychain,
-  with cookies under a fixed key, and have no updater.
-- **Passkeys** need an entitlement from Apple, see [docs/release.md](docs/release.md#passkeys).
-- **Alloy-style pages.** Windowed pages on macOS are forced to CEF's Alloy style, so
-  there is no Chrome UI to fall back on, and `chrome://history`, `settings` and
-  friends are refused.
-- **macOS only.** The app is macOS-specific and the Windows job has been removed
-  from CI. `crates/gpui-cef/src/platform/wry` is unmaintained and no longer built.
-  Treat it as history.
-- **Partly unproven.** The smoke test, the release bundle, signing, notarizing and
-  the updater were written away from a Mac: they are typechecked and their logic
-  is tested. CI's macOS job runs the smoke test on dev and ad-hoc release bundles
-  only, so Developer ID signing, notarizing and the updater first meet reality in
-  the first signed release run by hand.
+  Widevine is not there either: it takes a licence from Google, so DRM video
+  (Netflix and the like) does not play.
+- **Alloy-style pages.** Windowed pages are CEF's Alloy style, so there is no
+  Chrome UI to fall back on, and `chrome://history`, `settings` and friends are
+  refused.
+- **Not on Windows yet:** web notifications, the screen share picker's list of
+  windows, agents, password managers' desktop apps, the faint page under the
+  floating sidebar (the hole shows gpui only), signing and updates.
+- **No sandbox.** CEF's Windows sandbox wants the browser built as a DLL behind
+  its `bootstrap.exe`; this is a plain executable, so it runs with `no_sandbox`.
 
 ## Implementation notes (the mines that were stepped on)
 
 gpui and CEF both assume they own the foundations of the application, so making
 them coexist takes some care. Every item below was found by crashing into it.
 
-### Fighting over NSApplication
+### gpui drew over every page
 
-There is one `NSApp` per process, and it is instantiated as **whichever class
-calls `sharedApplication` first**. Initializing CEF first produces a plain
-`NSApplication`, and gpui then crashes because the instance it fetches through
-`[GPUIApplication sharedApplication]` has none of its own ivars.
+gpui renders through DirectComposition with its visual made `topmost`, which
+puts it in front of the window's child windows: every page was there, laid
+out and loading, and hidden behind gpui.
 
-Fix: split initialization in two and let gpui create `NSApp` before CEF is
-initialized (`init` then `Runtime::start`).
+Fix: `patches/gpui-windows.patch` makes the composition target not topmost.
 
-### CefAppProtocol
+### Keys never reached the page
 
-CEF and Chromium both CHECK
-`[NSApp conformsToProtocol:@protocol(CefAppProtocol)]` and abort with a SIGTRAP if
-it fails. gpui's class naturally knows nothing about it — and the protocol only
-exists in headers, so it is not even registered with the Objective-C runtime.
+gpui's message loop hands every `WM_KEYDOWN` to `translate_accelerator`, which
+sends the target window a private `WM_GPUI_KEYDOWN` and takes 0 as "handled".
+CEF's window does not know the message, `DefWindowProc` answers 0, and every
+key down meant for a page vanished; only the key ups arrived.
 
-Fix: register a protocol of the same name with `objc_allocateProtocol`, add
-`isHandlingSendEvent` / `setHandlingSendEvent:` implementations, and swizzle
-`sendEvent:` to raise the flag (`platform/cef/nsapp.rs`).
+Fix: the patch offers the message only to gpui's own windows (`Zed::Window`).
 
-### The message loop
+### Messages from inside a gpui update
 
-Calling `do_message_loop_work()` while gpui's `App` is borrowed lets gpui's paint
-callbacks re-enter from the run loop Chromium spins, which panics with
-`RefCell already borrowed`.
+Windows runs nested message loops: activating a window, focus changes, modal
+dialogs. A pump tick dispatched from one of those, while gpui's `App` is
+borrowed, panicked with "RefCell already borrowed". So did CEF's `set_focus`
+called from a gpui focus callback: it is a `SetFocus`, which *sends* gpui's
+window its focus messages right then.
 
-On top of that, gpui's foreground executor barely runs tasks while the app is idle
-— measured at one tick every one to five seconds. Putting the pump there deadlocks
-the whole thing: the pump does not run, so CEF produces no frames, so gpui does not
-repaint, so the executor does not run.
+Fix: the patch adds `AsyncApp::is_busy`, and the pump waits for its next turn
+while gpui is busy. Win32 calls on a page's windows, focus included, run from
+the pump only (`Shared::apply_native`).
 
-Fix: bypass gpui and install a `CFRunLoopTimer` on the main run loop at 60Hz
-(`platform/cef/pump.rs`). The callback comes straight from the run loop, so nobody
-is borrowing gpui's `App`.
+### The DevTools pipe and libcef's own C runtime
 
-### The child process sandbox
+Chromium reads `--remote-debugging-pipe` from file descriptors 3 and 4, looked
+up in `libcef.dll`'s C runtime, which is linked in and is not the process's.
+Its table is filled only from what the process was started with.
 
-`cef-dll-sys` is built with `USE_SANDBOX=ON` by default. Without a
-`cef_sandbox_initialize` call in the helper, the GPU and network child processes
-die instantly with `exit_code=5`, and then nothing loads and nothing paints. The
-only symptom is a "GPU process exited unexpectedly" line, which makes it easy to
-miss.
+Fix: the first launch makes the pipes and starts the browser again with them
+in `STARTUPINFO.lpReserved2`, the C runtime's way of handing descriptors on,
+and waits for it (`devtools_pipe.rs`).
+
+### Closing a tab closed the window
+
+Left to its default, CEF answers a closing windowed browser by closing its
+top-level window, which is the whole browser.
+
+Fix: `do_close` says 1, and the pump destroys the page's window, which is what
+CEF then waits for.
 
 ### Runtime lifetime
 
 Moving `Runtime` into the `Application::run` closure runs `cef_shutdown()` **the
 moment the closure returns** — that is, right after startup — killing Chromium
-mid-launch with a SIGTRAP.
+mid-launch.
 
 Fix: make `Runtime` an `Rc`-backed shared handle and pass the closure a clone.
 
@@ -361,29 +304,25 @@ app/                    the browser
   src/browser.rs        the window
   src/browser/          the window's features, as further impl blocks
   src/extensions/       the orbit-core extension and the extension bridge
-  src/updates.rs        Sparkle
+  src/updates.rs        says updates are off
   src/bin/helper.rs     CEF's child process
 crates/gpui-cef/        the engine layer
   src/page.rs           public types
-  src/platform/cef/     macOS: the CEF backend
+  src/platform/cef/     the CEF backend
     handlers.rs         CEF-side callbacks
     page.rs             dialogs, auth, context menu, downloads, find
     media.rs            permission prompts
-    native.rs           the page's NSView
-    nsapp.rs            retrofit CefAppProtocol onto NSApp
-    pump.rs             drive CEF from a CFRunLoopTimer
-  src/platform/unsupported.rs   the stub backend other platforms build against
-  src/platform/wry/     Windows, unmaintained
-xtask/                  bundling, release, signing, notarizing, installing
-  entitlements/         one file per kind of process
-  updates.json          the update feed and public key
+    native.rs           the page's child window and its clip
+    pump.rs             drive CEF from a Win32 timer
+    devtools_pipe.rs    the private DevTools pipe, and the relaunch it takes
+xtask/                  building and laying out the folder the browser runs from
 scripts/                smoke test, codec build, gpui vendoring
 docs/                   release and codec routines
 ```
 
 ## License
 
-Orbit Browser is licensed under the [GNU General Public License, version 3](LICENSE).
+Perseus is licensed under the [GNU General Public License, version 3](LICENSE).
 You may use it, change it and pass it on, and whatever you pass on that is
 built from it has to come with its source, under the same license.
 

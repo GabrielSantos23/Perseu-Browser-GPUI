@@ -23,11 +23,9 @@ mod downloads;
 mod extensions;
 mod feedback;
 mod history;
-mod keychain;
 mod link_drop;
 mod logging;
 mod login_item;
-mod move_to_applications;
 mod notifications;
 mod page_channel;
 mod prefs;
@@ -279,10 +277,6 @@ struct FirstWindows {
     notice: Option<restore::Notice>,
 }
 
-/// A folder of the old name's that could not be moved this launch, for the
-/// first window to say so.
-static NOT_MOVED: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
-
 /// Plans them. Not before this copy is known to be the one that stays: it
 /// counts the launch against the last run (`restore::plan`) and takes the
 /// note of a panic to report (`crash::last_run_notice`), both only once.
@@ -317,7 +311,7 @@ fn plan_first_windows() -> FirstWindows {
         ahead: Vec::new(),
         little,
         asleep: plan.asleep,
-        notice: restore::Notice::new(crash, &plan, restored, NOT_MOVED.get().cloned()),
+        notice: restore::Notice::new(crash, &plan, restored, None),
     }
 }
 
@@ -563,7 +557,6 @@ fn finish_launch(
     open_first_windows(first, arrivals, cx);
     startup_mark("windows opened");
     updates::start();
-    move_to_applications::offer(cx);
     telemetry::start(cx);
     if activate {
         cx.activate(true);
@@ -605,20 +598,12 @@ fn quit_unless_downloading(cx: &mut App) {
 }
 
 fn main() {
-    crash::install();
-
-    // Before the log opens: opening it makes the new name's logs folder, and
-    // a folder is only moved to where nothing is yet. What the move has to
-    // say is logged once the log is open (`logging::early`). While the old
-    // app is running nothing has moved, and nothing of the new name's is
-    // made, the logs folder included, or it would be in the way next time.
-    match brand::move_folders_from_old_name() {
-        brand::Moved::Done => {}
-        brand::Moved::OldIsRunning => brand::ask_to_quit_the_old_app(),
-        brand::Moved::Failed(left) => {
-            NOT_MOVED.set(left).ok();
-        }
+    // First of all: the launch that is not the browser yet starts it again
+    // with Chromium's DevTools pipe, waits for it, and never gets past this.
+    if let Err(error) = gpui_cef::open_devtools_pipe() {
+        crash::fail_to_start(&format!("the browser runtime would not load: {error}"));
     }
+    crash::install();
 
     logging::init();
     dev::warn_if_ignored();
@@ -632,16 +617,6 @@ fn main() {
 
     let chosen = settings::current();
     startup_mark("files in place");
-
-    // Only a signed release has a stable identity for the Keychain to
-    // trust. See docs/release.md before changing who gets this.
-    let use_keychain = option_env!("ORBIT_SIGNED_RELEASE").is_some();
-    if use_keychain {
-        // Before the engine looks for its key and, finding none, makes one.
-        if let Some(profile) = brand::profile_dir() {
-            keychain::bring_key_over(&profile);
-        }
-    }
 
     // 1. At the top of main: load CEF into the process. The real initialization
     //    happens inside run().
@@ -660,8 +635,6 @@ fn main() {
         cache_path: brand::profile_dir(),
         extensions_enabled: true,
         extensions: extensions::enabled_dirs(),
-        use_keychain,
-        keychain_item: use_keychain.then(keychain::item),
         // Chromium ignores a fake HOME for Downloads, and the smoke test needs
         // a scratch folder.
         download_dir: dev::var_os("ORBIT_DOWNLOAD_DIR")

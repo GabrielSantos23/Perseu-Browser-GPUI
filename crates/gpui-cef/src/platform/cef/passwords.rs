@@ -9,9 +9,7 @@
 //! Only who is signing in where crosses over. The password stays in Chromium.
 
 use std::{
-    ffi::{c_char, c_int, c_void, CStr, CString},
-    os::unix::ffi::OsStrExt as _,
-    path::Path,
+    ffi::{c_char, c_int, c_void, CStr},
     sync::{Mutex, OnceLock},
 };
 
@@ -97,35 +95,26 @@ unsafe extern "C" fn on_prompt_gone(_user_data: *mut c_void, browser: c_int, id:
     push(browser, Event::Gone(id));
 }
 
-/// Looks `name` up in the framework CEF's loader opened. That was a local
-/// load, so the process-wide lookup does not see into it.
-fn symbol(framework: &Path, name: &CStr) -> Option<*mut c_void> {
-    let canonical = framework.canonicalize().ok();
-    let found = [Some(framework), canonical.as_deref()]
-        .into_iter()
-        .flatten()
-        .find_map(|path| {
-            let path = CString::new(path.as_os_str().as_bytes()).ok()?;
-            // SAFETY: only finds what is loaded already. The handle is never
-            // closed, and the framework stays for the life of the process.
-            let handle =
-                unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOLOAD | libc::RTLD_LAZY) };
-            if handle.is_null() {
-                return None;
-            }
-            // SAFETY: a live handle and a NUL-terminated name.
-            let found = unsafe { libc::dlsym(handle, name.as_ptr()) };
-            (!found.is_null()).then_some(found)
-        });
-    found
+/// Looks `name` up among libcef.dll's exports.
+fn symbol(name: &CStr) -> Option<*mut c_void> {
+    use windows::{
+        core::{PCSTR, PCWSTR},
+        Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress},
+    };
+    // SAFETY: libcef.dll is loaded for the life of the process, and the
+    // names are NUL-terminated.
+    unsafe {
+        let module = GetModuleHandleW(PCWSTR(windows::core::w!("libcef.dll").as_ptr())).ok()?;
+        GetProcAddress(module, PCSTR(name.as_ptr().cast())).map(|found| found as *mut c_void)
+    }
 }
 
-/// Asks the CEF in `framework` to hand its save prompts over, and says
+/// Asks CEF to hand its save prompts over, and says
 /// whether it could. Call on the main thread, once CEF is initialized.
-pub(crate) fn connect(framework: &Path) -> bool {
+pub(crate) fn connect() -> bool {
     let (Some(set_handler), Some(answer)) = (
-        symbol(framework, c"bark_passwords_set_handler"),
-        symbol(framework, c"bark_passwords_answer"),
+        symbol(c"bark_passwords_set_handler"),
+        symbol(c"bark_passwords_answer"),
     ) else {
         log::info!("this CEF has no password prompts to hand over");
         return false;

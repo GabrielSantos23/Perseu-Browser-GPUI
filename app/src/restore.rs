@@ -259,9 +259,9 @@ impl Notice {
 
 /// A path as it is shown to the person: from the home folder.
 fn shown_path(path: &Path) -> String {
-    let home = std::env::var_os("HOME").map(PathBuf::from);
+    let home = crate::brand::home();
     match home.and_then(|home| path.strip_prefix(home).ok().map(Path::to_path_buf)) {
-        Some(inside) => format!("~/{}", inside.display()),
+        Some(inside) => format!("~\\{}", inside.display()),
         None => path.display().to_string(),
     }
 }
@@ -416,8 +416,8 @@ mod tests {
 
     #[test]
     fn where_the_windows_went_is_said_from_the_home_folder() {
-        let home = std::env::var_os("HOME").map(PathBuf::from).unwrap();
-        let at = home.join("Library/x/session.json.set-aside-1");
+        let home = crate::brand::home().unwrap();
+        let at = home.join(r"AppData\x\session.json.set-aside-1");
         let plan = Plan {
             set_aside: Some(at),
             ..Plan::default()
@@ -427,7 +427,7 @@ mod tests {
             .about_tabs()
             .unwrap();
         assert!(
-            said.contains("~/Library/x/session.json.set-aside-1"),
+            said.contains(r"~\AppData\x\session.json.set-aside-1"),
             "{said}"
         );
     }

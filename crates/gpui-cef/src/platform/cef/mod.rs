@@ -1,31 +1,28 @@
-//! macOS backend: render Chromium (CEF) off-screen and composite it into gpui.
+//! The CEF backend, on Windows.
 //!
 //! # How it fits together
 //!
-//! 1. CEF is brought up in two steps, [`init`] then [`Runtime::start`], to avoid
-//!    fighting gpui over `NSApp`. See [`Runtime`] for why.
-//! 2. [`Webview::new`] creates a windowless browser. CEF then reports every
-//!    repaint through the handlers in [`handlers`].
-//! 3. Frames arrive either as a CPU-side BGRA buffer (`OnPaint`, the default) or
-//!    as a shared IOSurface (`OnAcceleratedPaint`, opt-in). Both land in
-//!    [`shared::Shared`], and [`WebviewSurface`] draws whichever is current.
-//! 4. CEF's message loop is driven by a `CFRunLoopTimer` installed on the main
-//!    run loop; see [`pump`] for why it cannot live on gpui's executor.
+//! 1. CEF is brought up in two steps, [`init`] then [`Runtime::start`]: the
+//!    first handles being spawned as a child process, the second runs inside
+//!    gpui's `Application::run`.
+//! 2. [`Webview::new`] creates a browser as a child window of gpui's (see
+//!    [`native`]), or a windowless one that reports every repaint through the
+//!    handlers in [`handlers`].
+//! 3. Windowless frames arrive as a CPU-side BGRA buffer (`OnPaint`). They land
+//!    in [`shared::Shared`], and [`WebviewSurface`] draws the current one.
+//! 4. CEF's message loop is driven by a Win32 timer on a window of the pump's
+//!    own; see [`pump`] for why it cannot live on gpui's executor.
 
-mod copy;
 pub mod devtools_pipe;
 mod handlers;
 mod ime;
 mod input;
 mod media;
 mod native;
-mod nsapp;
 mod page;
 pub mod passwords;
 mod pump;
 mod shared;
-mod swipe;
-mod webkit;
 
 use std::{
     cell::{Cell, RefCell},
@@ -55,15 +52,15 @@ pub(crate) fn input_trace(message: impl std::fmt::Display) {
 }
 
 use cef::{
-    browser_host_create_browser_sync, execute_process, initialize, library_loader::LibraryLoader,
-    rc::Rc as _, request_context_create_context, wrap_request_context_handler, Browser,
-    BrowserHost, BrowserSettings, CefString, ImplBrowser, ImplBrowserHost, ImplFrame,
-    ImplRequestContext, ImplRequestContextHandler, RequestContext, RequestContextHandler,
-    RequestContextSettings, Settings, WindowInfo, WrapRequestContextHandler, ZoomCommand,
+    browser_host_create_browser_sync, execute_process, initialize, rc::Rc as _,
+    request_context_create_context, wrap_request_context_handler, Browser, BrowserHost,
+    BrowserSettings, CefString, ImplBrowser, ImplBrowserHost, ImplFrame, ImplRequestContext,
+    ImplRequestContextHandler, RequestContext, RequestContextHandler, RequestContextSettings,
+    Settings, WindowInfo, WrapRequestContextHandler, ZoomCommand,
 };
 use gpui::{
-    div, point, prelude::FluentBuilder as _, px, relative, surface, AnyElement, App, Bounds,
-    Context, Element, ElementId, Focusable, GlobalElementId, Hitbox, HitboxBehavior, ImageSource,
+    div, point, prelude::FluentBuilder as _, px, relative, AnyElement, App, Bounds, Context,
+    Element, ElementId, Focusable, GlobalElementId, Hitbox, HitboxBehavior, ImageSource,
     InspectorElementId, InteractiveElement, IntoElement, KeyDownEvent, KeyUpEvent, LayoutId,
     MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ObjectFit, ParentElement, Pixels,
     Render, ScrollDelta, ScrollWheelEvent, Style, Styled, StyledImage, Window,
@@ -79,16 +76,11 @@ const LINE_HEIGHT: f32 = 20.;
 ///
 /// Starting CEF is split in two:
 ///
-/// 1. [`init`] — at the top of `main`. Loads the framework and handles the case
-///    where this process was spawned as a CEF child process.
+/// 1. [`init`] — at the top of `main`. Handles the case where this process was
+///    spawned as a CEF child process.
 /// 2. [`Runtime::start`] — inside the `Application::run` closure. This is what
-///    actually calls `cef_initialize`.
-///
-/// The split exists because of `NSApp`. macOS has exactly one `NSApplication`
-/// per process, and it is instantiated as **whichever class calls
-/// `sharedApplication` first**. Initializing CEF first yields a plain
-/// `NSApplication`, and gpui then crashes because the instance it gets back has
-/// none of its own ivars. gpui has to create `NSApp` before CEF is initialized.
+///    actually calls `cef_initialize`, once gpui's message loop exists for the
+///    pump to run on.
 ///
 /// The handle is cloneable so that moving it into a closure does not shorten its
 /// life. Handing the value itself to the `Application::run` closure would run
@@ -98,8 +90,6 @@ const LINE_HEIGHT: f32 = 20.;
 pub struct Runtime(Rc<RuntimeInner>);
 
 struct RuntimeInner {
-    // Handle to the dlopen'd framework. Dropping it takes CEF down with it.
-    _loader: LibraryLoader,
     app: RefCell<cef::App>,
     options: RuntimeOptions,
     started: Cell<bool>,
@@ -110,35 +100,30 @@ impl Runtime {
     /// `gpui::Application::run` closure** and before creating the first
     /// [`Webview`].
     ///
-    /// `cx` pins the call site to "after gpui has created `NSApp`", and is
-    /// kept for checking on gpui after a caught panic (see `crate::panics`).
+    /// `cx` is kept for checking on gpui after a caught panic (see
+    /// `crate::panics`).
     pub fn start(&self, cx: &mut App) -> crate::Result<()> {
         if self.0.started.replace(true) {
             return Ok(());
         }
         pump::set_app(cx.to_async());
 
-        // Retrofit CefAppProtocol onto gpui's NSApplication subclass. Without
-        // this, a CHECK inside cef_initialize takes the process down.
-        if let Err(err) = nsapp::adopt_cef_app_protocol() {
-            return Err(Error::Backend(err.to_string()));
-        }
-        if let Err(err) = nsapp::hold_termination() {
-            return Err(Error::Backend(err.to_string()));
-        }
-
-        let args = CommandLineArgs::new(self.0.options.ignore_command_line);
+        let args = cef::args::Args::new();
         let mut settings = Settings {
             windowless_rendering_enabled: 1,
-            // gpui owns the event loop — gpui is what calls [NSApp run]. Without
-            // external_message_pump, CEF builds a message pump that assumes it
-            // drives NSApplication's run loop itself, and Chromium then trips a
-            // CHECK that takes the whole process down.
+            // gpui owns the message loop. With external_message_pump, CEF
+            // does its work when the pump asks, on this thread.
             multi_threaded_message_loop: 0,
             external_message_pump: 1,
             // Belt and braces with `CommandLineArgs`: CEF clears what the
             // process was started with before our own switches go on.
             command_line_args_disabled: self.0.options.ignore_command_line.into(),
+            // The sandbox needs the browser built as a DLL behind CEF's
+            // bootstrap.exe; this one is a plain executable.
+            no_sandbox: 1,
+            browser_subprocess_path: helper_exe()
+                .map(|path| path.to_string_lossy().as_ref().into())
+                .unwrap_or_default(),
             ..Default::default()
         };
         if let Some(log_file) = &self.0.options.log_file {
@@ -152,10 +137,6 @@ impl Runtime {
         if !self.0.options.accept_languages.is_empty() {
             let languages = self.0.options.accept_languages.join(",");
             settings.accept_language_list = languages.as_str().into();
-        }
-        if let Some((service, account)) = &self.0.options.keychain_item {
-            settings.keychain_service_name = service.as_str().into();
-            settings.keychain_account_name = account.as_str().into();
         }
 
         let mut app = self.0.app.borrow_mut();
@@ -178,12 +159,7 @@ impl Runtime {
 
         // Now that CEF is up: a CEF built with our patches hands over the
         // password manager's save prompt, and any other has nothing to find.
-        let framework = std::env::current_exe()
-            .ok()
-            .and_then(|exe| framework_binary(&exe));
-        if let Some(framework) = framework {
-            passwords::connect(&framework);
-        }
+        passwords::connect();
 
         // CEF does nothing between pages unless it is driven, and there may
         // be no page for a long while: after a crash every tab comes back
@@ -292,11 +268,16 @@ impl Runtime {
 
     /// Shuts CEF down. Call this once `gpui::Application::run` has returned.
     ///
-    /// This drops one handle; `cef_shutdown()` runs when the last one goes, so
-    /// keeping a clone alive past this call keeps CEF alive too. Quitting the
-    /// app normally never gets here, because gpui exits the process from
-    /// inside `terminate:`: see `pump::begin_quit`, which covers that.
-    pub fn shutdown(self) {}
+    /// Every browser is closed first, with the pump still driving CEF, so
+    /// cookies and history are flushed and the profile lock goes. CEF must
+    /// not be shut down with browsers still open.
+    pub fn shutdown(self) {
+        if !self.0.started.get() || pump::is_shut_down() {
+            return;
+        }
+        pump::begin_quit(|| {});
+        pump::run_until(pump::quit_finished);
+    }
 }
 
 impl Drop for RuntimeInner {
@@ -307,24 +288,21 @@ impl Drop for RuntimeInner {
     }
 }
 
-/// Loads CEF into the process. Call this **at the top of `main`**, before
+/// Sets CEF up in the process. Call this **at the top of `main`**, before
 /// `gpui_platform::application()`. The actual initialization happens in
 /// [`Runtime::start`].
 ///
-/// On macOS the executable has to live inside an `.app` bundle that ships
-/// `Frameworks/Chromium Embedded Framework.framework` — the layout `xtask`
-/// produces.
+/// `libcef.dll` and CEF's resources have to sit beside the executable — the
+/// layout `xtask` produces.
 pub fn init(options: RuntimeOptions) -> crate::Result<Runtime> {
-    // Checked before anything is loaded: CEF's own loader does not report a
-    // missing framework, it stops the process — and an app run with
-    // `cargo run`, outside its bundle, should get an error it can carry on
-    // without rather than a crash at launch.
+    // Checked first: a missing libcef.dll would otherwise stop the process
+    // at its first call into CEF, with no error to carry on without.
     let exe = std::env::current_exe().map_err(|e| Error::LibraryLoad(e.to_string()))?;
-    if framework_binary(&exe).is_none() {
+    if libcef_binary(&exe).is_none() {
         return Err(Error::LibraryLoad(exe.display().to_string()));
     }
 
-    // Loading the framework and running execute_process twice is not something
+    // Running execute_process twice is not something
     // CEF expects, and the failure mode is a confusing crash much later.
     static INITIALIZED: AtomicBool = AtomicBool::new(false);
     if INITIALIZED.swap(true, Ordering::SeqCst) {
@@ -336,22 +314,16 @@ pub fn init(options: RuntimeOptions) -> crate::Result<Runtime> {
         devtools_pipe::open().map_err(Error::Backend)?;
     }
 
-    let loader = LibraryLoader::new(&exe, false);
-    if !loader.load() {
-        return Err(Error::LibraryLoad(exe.display().to_string()));
-    }
-
     // Pin the API version. This has to happen before any handler is registered.
     let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
 
     DEV_SWITCHES.store(options.dev_switches, Ordering::Relaxed);
-    let args = CommandLineArgs::new(options.ignore_command_line);
+    let args = cef::args::Args::new();
     let mut app = handlers::GpuiCefApp::new(handlers::AppConfig {
         remote_debugging_port: options.remote_debugging_port,
         log_to_stderr: options.log_to_stderr,
         extensions_enabled: options.extensions_enabled,
         extensions: options.extensions.clone(),
-        use_keychain: options.use_keychain,
         spellcheck_languages: options.spellcheck_languages.clone(),
         plain_arguments: options.ignore_command_line.then(|| {
             let argv: Vec<String> = std::env::args_os()
@@ -376,50 +348,10 @@ pub fn init(options: RuntimeOptions) -> crate::Result<Runtime> {
     DOWNLOAD_DIR.with(|dir| *dir.borrow_mut() = options.download_dir.clone());
 
     Ok(Runtime(Rc::new(RuntimeInner {
-        _loader: loader,
         app: RefCell::new(app),
         options,
         started: Cell::new(false),
     })))
-}
-
-/// The browser process's command line as Chromium is given it: all of it,
-/// or with [`RuntimeOptions::ignore_command_line`] only the program's path.
-/// `main_args` points into the two lists, so they live as long as it does.
-struct CommandLineArgs {
-    _strings: Vec<std::ffi::CString>,
-    _pointers: Vec<*mut std::ffi::c_char>,
-    main_args: cef::MainArgs,
-}
-
-impl CommandLineArgs {
-    fn new(program_only: bool) -> Self {
-        use std::os::unix::ffi::OsStringExt as _;
-
-        let strings: Vec<std::ffi::CString> = std::env::args_os()
-            .take(if program_only { 1 } else { usize::MAX })
-            // The kernel hands out C strings, so none has a NUL inside.
-            .filter_map(|argument| std::ffi::CString::new(argument.into_vec()).ok())
-            .collect();
-        let mut pointers: Vec<*mut std::ffi::c_char> = strings
-            .iter()
-            .map(|string| string.as_ptr().cast_mut())
-            .chain([std::ptr::null_mut()])
-            .collect();
-        let main_args = cef::MainArgs {
-            argc: (pointers.len() - 1) as i32,
-            argv: pointers.as_mut_ptr(),
-        };
-        Self {
-            _strings: strings,
-            _pointers: pointers,
-            main_args,
-        }
-    }
-
-    fn as_main_args(&self) -> &cef::MainArgs {
-        &self.main_args
-    }
 }
 
 thread_local! {
@@ -438,7 +370,8 @@ fn download_dir() -> std::path::PathBuf {
     DOWNLOAD_DIR
         .with(|dir| dir.borrow().clone())
         .or_else(|| {
-            std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join("Downloads"))
+            std::env::var_os("USERPROFILE")
+                .map(|home| std::path::PathBuf::from(home).join("Downloads"))
         })
         .unwrap_or_else(std::env::temp_dir)
 }
@@ -649,12 +582,11 @@ pub(crate) fn popup_created(shared: &Rc<Shared>, browser: &mut Browser) {
         .map_or(0., |template| template.corner_radius);
     match browser
         .host()
-        .and_then(|host| native::NativeView::wrap(host.window_handle(), corner_radius))
+        .and_then(|host| native::NativeView::wrap(host.window_handle().0.cast(), corner_radius))
     {
         Some(view) => {
             view.set_hidden(true);
             shared.set_native_view(view);
-            swipe::register(shared);
         }
         None => log::error!("CEF created no native view for a popup"),
     }
@@ -695,9 +627,10 @@ pub struct Webview {
     browser: Option<Browser>,
     focus_handle: gpui::FocusHandle,
     corner_radius: Pixels,
-    /// Printable keys reach GPUI before AppKit asks the input client what text
-    /// they produce. Hold one until `insertText` or `setMarkedText` decides
-    /// whether this is ordinary text or IME composition.
+    /// Off-screen, printable keys reach gpui before its input handler is told
+    /// what text they produce. Hold one until `replace_text_in_range` or
+    /// `replace_and_mark_text_in_range` decides whether this is ordinary text
+    /// or IME composition.
     pending_printable_key: Option<gpui::Keystroke>,
     /// Device permission requests and what the page is capturing.
     media: Rc<media::MediaState>,
@@ -731,37 +664,27 @@ impl Webview {
         } else {
             None
         };
-        if options.engine == crate::Engine::WebKit {
-            if let Some(webkit) = Self::new_webkit(&shared, parent_view, &options, window, cx) {
-                return webkit;
-            }
-            log::error!("no WebKit page could be made; the page is Chromium's instead");
-        }
-        let accelerated = options.accelerated && parent_view.is_none();
         let window_info = match parent_view {
             Some(parent_view) => {
                 let size = window.viewport_size();
+                let scale = window.scale_factor();
+                // Placed properly once layout runs (see `native`).
+                let bounds = cef::Rect {
+                    x: 0,
+                    y: 0,
+                    width: (f32::from(size.width) * scale) as i32,
+                    height: (f32::from(size.height) * scale) as i32,
+                };
                 WindowInfo {
-                    parent_view,
-                    // Placed properly once layout runs (see `native`).
-                    bounds: cef::Rect {
-                        x: 0,
-                        y: 0,
-                        width: f32::from(size.width) as i32,
-                        height: f32::from(size.height) as i32,
-                    },
                     // Alloy: a bare page with no Chrome UI or Chrome keyboard
                     // shortcuts of its own; the app provides those.
                     runtime_style: cef::RuntimeStyle::ALLOY,
                     ..Default::default()
                 }
+                .set_as_child(cef::sys::HWND(parent_view.cast()), &bounds)
             }
             None => WindowInfo {
                 windowless_rendering_enabled: 1,
-                // Receive frames through a shared texture (IOSurface).
-                shared_texture_enabled: accelerated as _,
-                // With a shared texture we also drive frame production ourselves.
-                external_begin_frame_enabled: accelerated as _,
                 ..Default::default()
             },
         };
@@ -823,7 +746,7 @@ impl Webview {
         }
         if parent_view.is_some() {
             let view = shared.host().and_then(|host| {
-                native::NativeView::wrap(host.window_handle(), options.corner_radius)
+                native::NativeView::wrap(host.window_handle().0.cast(), options.corner_radius)
             });
             match view {
                 Some(view) => {
@@ -831,7 +754,6 @@ impl Webview {
                     // window.
                     view.set_hidden(options.hidden);
                     shared.set_native_view(view);
-                    swipe::register(&shared);
                     // Out of sight until its first document is in: see
                     // `Shared::veil`. Never for long, whatever happens.
                     shared.veil(VEIL_LONGEST);
@@ -849,61 +771,10 @@ impl Webview {
             media,
             page,
             browser,
-            accelerated,
             options.corner_radius,
             window,
             cx,
         )
-    }
-
-    /// A page in WebKit: its view goes where a Chromium page's would, in
-    /// the same clip, and the pump lays it out and follows what it shows.
-    /// There is no browser of CEF's behind it, so what is asked of one does
-    /// nothing. `None` if it could not be made, with `shared` untouched.
-    fn new_webkit(
-        shared: &Rc<Shared>,
-        parent_view: Option<*mut std::ffi::c_void>,
-        options: &WebviewOptions,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<Self> {
-        let parent_view = parent_view?;
-        let size = window.viewport_size();
-        let size = (f32::from(size.width) as f64, f32::from(size.height) as f64);
-        let page = webkit::WebKitPage::create(parent_view, size, &options.url, shared)?;
-        let Some(view) = native::NativeView::wrap(page.view_ptr(), options.corner_radius) else {
-            page.dispose();
-            return None;
-        };
-        view.set_hidden(options.hidden);
-        shared.set_native_view(view);
-        shared.set_webkit(page);
-        shared.set_reserved_shortcuts(
-            options
-                .reserved_shortcuts
-                .iter()
-                .filter_map(|shortcut| gpui::Keystroke::parse(shortcut).ok())
-                .collect(),
-        );
-        shared.set_load_state(true, false, false);
-        let media = media::MediaState::new(shared.clone());
-        let page_state = page::PageState::new(
-            shared.clone(),
-            options.context_menu,
-            download_dir(),
-            options.ephemeral,
-            options.answers_requests,
-        );
-        Some(Self::finish(
-            shared.clone(),
-            media,
-            page_state,
-            None,
-            false,
-            options.corner_radius,
-            window,
-            cx,
-        ))
     }
 
     /// Makes a webview of a popup the page opened (see
@@ -937,7 +808,6 @@ impl Webview {
             media,
             page,
             Some(browser),
-            false,
             corner_radius,
             window,
             cx,
@@ -971,7 +841,6 @@ impl Webview {
         media: Rc<media::MediaState>,
         page: Rc<page::PageState>,
         browser: Option<Browser>,
-        accelerated: bool,
         corner_radius: f32,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -986,7 +855,6 @@ impl Webview {
             shared.clone(),
             media.clone(),
             page.clone(),
-            accelerated,
             cx.entity().downgrade(),
             window.window_handle(),
             cx.to_async(),
@@ -1028,13 +896,13 @@ impl Webview {
     }
 
     fn set_browser_focus(&self, focused: bool) {
-        if let Some(host) = self.host() {
-            host.set_focus(focused as i32);
-        }
+        // In windowed mode the keyboard follows Win32 focus, moved from the
+        // pump: CEF's `set_focus` there is a `SetFocus`, which sends gpui's
+        // window its focus messages while gpui is still in this update.
         if self.shared.is_windowed() {
-            // In windowed mode the keyboard follows AppKit's first responder,
-            // not CEF's focus flag.
             self.shared.request_native_keyboard(focused);
+        } else if let Some(host) = self.host() {
+            host.set_focus(focused as i32);
         }
     }
 
@@ -1048,9 +916,6 @@ impl Webview {
 
     /// Navigates to another URL.
     pub fn load_url(&self, url: &str) {
-        if let Some(page) = self.shared.webkit() {
-            return page.load_url(url);
-        }
         if let Some(frame) = self.browser.as_ref().and_then(|b| b.main_frame()) {
             frame.load_url(Some(&url.into()));
         }
@@ -1058,9 +923,6 @@ impl Webview {
 
     /// Reloads the current page.
     pub fn reload(&self) {
-        if let Some(page) = self.shared.webkit() {
-            return page.reload(false);
-        }
         if let Some(browser) = &self.browser {
             browser.reload();
         }
@@ -1068,9 +930,6 @@ impl Webview {
 
     /// Goes back in history.
     pub fn go_back(&self) {
-        if let Some(page) = self.shared.webkit() {
-            return page.go_back();
-        }
         if let Some(browser) = &self.browser {
             browser.go_back();
         }
@@ -1078,19 +937,8 @@ impl Webview {
 
     /// Goes forward in history.
     pub fn go_forward(&self) {
-        if let Some(page) = self.shared.webkit() {
-            return page.go_forward();
-        }
         if let Some(browser) = &self.browser {
             browser.go_forward();
-        }
-    }
-
-    /// Which engine the page is in.
-    pub fn engine(&self) -> crate::Engine {
-        match self.shared.webkit() {
-            Some(_) => crate::Engine::WebKit,
-            None => crate::Engine::Chromium,
         }
     }
 
@@ -1126,9 +974,6 @@ impl Webview {
 
     /// Runs JavaScript in the page.
     pub fn eval(&self, script: &str) {
-        if let Some(page) = self.shared.webkit() {
-            return page.eval(script);
-        }
         if let Some(frame) = self.browser.as_ref().and_then(|b| b.main_frame()) {
             frame.execute_java_script(Some(&script.into()), None, 0);
         }
@@ -1166,9 +1011,6 @@ impl Webview {
 
     /// Stops the current load.
     pub fn stop(&self) {
-        if let Some(page) = self.shared.webkit() {
-            return page.stop();
-        }
         if let Some(browser) = &self.browser {
             browser.stop_load();
         }
@@ -1176,9 +1018,6 @@ impl Webview {
 
     /// Reloads the current page, bypassing the cache.
     pub fn reload_ignoring_cache(&self) {
-        if let Some(page) = self.shared.webkit() {
-            return page.reload(true);
-        }
         if let Some(browser) = &self.browser {
             browser.reload_ignore_cache();
         }
@@ -1187,9 +1026,6 @@ impl Webview {
     /// Steps the page zoom the way Chrome's Cmd-+, Cmd-- and Cmd-0 do.
     /// The page's zoom as a factor of its normal size: 1 is 100%.
     pub fn zoom_factor(&self) -> f64 {
-        if let Some(page) = self.shared.webkit() {
-            return page.magnification();
-        }
         self.host()
             .map_or(1., |host| ZOOM_STEP.powf(host.zoom_level()))
     }
@@ -1197,23 +1033,12 @@ impl Webview {
     /// Zooms the page to `factor` of its normal size: below 1 lays it out in
     /// more CSS pixels than it has room for, and shrinks it to fit.
     pub fn set_zoom_factor(&self, factor: f64) {
-        if let Some(page) = self.shared.webkit() {
-            return page.set_magnification(factor.clamp(0.25, 5.));
-        }
         if let Some(host) = self.host() {
             host.set_zoom_level(factor.max(0.25).ln() / ZOOM_STEP.ln());
         }
     }
 
     pub fn zoom(&self, zoom: crate::Zoom) {
-        if let Some(page) = self.shared.webkit() {
-            let now = page.magnification();
-            return page.set_magnification(match zoom {
-                crate::Zoom::In => (now * 1.1).min(5.),
-                crate::Zoom::Out => (now / 1.1).max(0.25),
-                crate::Zoom::Reset => 1.,
-            });
-        }
         let Some(host) = self.host() else { return };
         host.zoom(match zoom {
             crate::Zoom::In => ZoomCommand::IN,
@@ -1547,7 +1372,7 @@ impl Webview {
     }
 
     fn send_scroll(&self, event: &ScrollWheelEvent) {
-        // A windowed page takes its own scrolling from AppKit. A scroll only
+        // A windowed page takes its own scrolling from Windows. A scroll only
         // gets here while its view is hidden, and Chromium stops the whole
         // app on a wheel event made up for a view that is not showing.
         if self.shared.is_windowed() {
@@ -1570,11 +1395,11 @@ impl Webview {
             keystroke.key, keystroke.key_char, keystroke.modifiers
         ));
         if self.keys_are_the_pages() {
-            input_trace("the page has the keyboard: left to AppKit");
+            input_trace("the page has the keyboard: left to Windows");
             return;
         }
         if input::should_wait_for_text_input(&keystroke) {
-            input_trace("printable raw key held for AppKit text decision");
+            input_trace("printable raw key held for the input handler's decision");
             self.pending_printable_key = Some(keystroke);
         } else if let Some(host) = self.host() {
             input_trace("non-printable raw key sent to CEF");
@@ -1582,14 +1407,8 @@ impl Webview {
         }
     }
 
-    /// A windowed page that has the keyboard takes its keys from AppKit
-    /// itself. gpui still hears some of them, because AppKit offers the
-    /// arrows, Home, End, Page Up and Down, forward Delete and the function
-    /// keys to the window as key equivalents before the page gets them, and
-    /// gpui hands those to whatever it has in focus, which is this page.
-    /// Sent on from here they would reach the page a second time, made up,
-    /// with no editing command and a character that is not one: an arrow
-    /// typed a blank instead of moving the caret.
+    /// A windowed page that has the keyboard takes its keys from Windows
+    /// itself. Sent on from here as well they would reach the page twice.
     fn keys_are_the_pages(&self) -> bool {
         self.shared.is_windowed() && self.shared.page_has_keyboard()
     }
@@ -1625,17 +1444,6 @@ impl Drop for Webview {
             std::mem::forget(self.shared.clone());
             std::mem::forget(self.media.clone());
             std::mem::forget(self.page.clone());
-            return;
-        }
-        // A WebKit page has no browser of CEF's to close, and nothing later
-        // that would take its view away: it goes here.
-        if let Some(page) = self.shared.take_webkit() {
-            if let Some(view) = self.shared.take_native_view() {
-                view.dispose();
-            }
-            page.dispose();
-            self.media.deny_all();
-            self.page.cancel_all();
             return;
         }
         // A windowed page's view would otherwise stay on screen until CEF has
@@ -1733,13 +1541,9 @@ impl WebviewSurface {
     /// webview's background, sampled from the page, fills any gap.
     fn page_element(&self, frame: &Frame) -> AnyElement {
         let scale = self.shared.scale_factor().max(1.);
-        let (pixel_width, pixel_height) = match frame {
-            Frame::Accelerated(buffer) => (buffer.get_width() as f32, buffer.get_height() as f32),
-            Frame::Cpu(image) => {
-                let size = image.size(0);
-                (size.width.0 as f32, size.height.0 as f32)
-            }
-        };
+        let Frame::Cpu(image) = frame;
+        let size = image.size(0);
+        let (pixel_width, pixel_height) = (size.width.0 as f32, size.height.0 as f32);
         let width = px(pixel_width / scale);
         let height = px(pixel_height / scale);
         let view = self.shared.view_size();
@@ -1750,22 +1554,13 @@ impl WebviewSurface {
         }
         // Only the top-left corner is sure to line up with the view's corner.
         let radius = self.corner_radius;
-        match frame {
-            Frame::Accelerated(buffer) => surface(buffer.clone())
-                .object_fit(ObjectFit::Fill)
-                .w(width)
-                .h(height)
-                .flex_shrink_0()
-                .rounded_tl(radius)
-                .into_any_element(),
-            Frame::Cpu(image) => gpui::img(ImageSource::Render(image.clone()))
-                .object_fit(ObjectFit::Fill)
-                .w(width)
-                .h(height)
-                .flex_shrink_0()
-                .rounded_tl(radius)
-                .into_any_element(),
-        }
+        gpui::img(ImageSource::Render(image.clone()))
+            .object_fit(ObjectFit::Fill)
+            .w(width)
+            .h(height)
+            .flex_shrink_0()
+            .rounded_tl(radius)
+            .into_any_element()
     }
 
     fn build_child(&self) -> Option<AnyElement> {
@@ -1802,18 +1597,12 @@ impl WebviewSurface {
 
 /// Draws one CEF layer, whichever way its frame arrived.
 fn frame_element(frame: &Frame, corner_radius: Pixels) -> AnyElement {
-    match frame {
-        Frame::Accelerated(buffer) => surface(buffer.clone())
-            .object_fit(ObjectFit::Fill)
-            .size_full()
-            .rounded(corner_radius)
-            .into_any_element(),
-        Frame::Cpu(image) => gpui::img(ImageSource::Render(image.clone()))
-            .object_fit(ObjectFit::Fill)
-            .size_full()
-            .rounded(corner_radius)
-            .into_any_element(),
-    }
+    let Frame::Cpu(image) = frame;
+    gpui::img(ImageSource::Render(image.clone()))
+        .object_fit(ObjectFit::Fill)
+        .size_full()
+        .rounded(corner_radius)
+        .into_any_element()
 }
 
 impl Element for WebviewSurface {
@@ -1884,7 +1673,6 @@ impl Element for WebviewSurface {
         }
         if log::log_enabled!(target: "perf", log::Level::Debug) {
             let drawn = self.shared.with_frame(|frame| match frame {
-                Some(Frame::Accelerated(buffer)) => (buffer.get_width(), buffer.get_height()),
                 Some(Frame::Cpu(image)) => {
                     let size = image.size(0);
                     (size.width.0 as usize, size.height.0 as usize)
@@ -1949,39 +1737,33 @@ fn cef_cookie(spec: &crate::CookieSpec) -> cef::Cookie {
     }
 }
 
-/// Where CEF's loader will look for the framework binary, if it is there:
-/// `Contents/Frameworks` beside the executable's `Contents/MacOS`.
-fn framework_binary(exe: &std::path::Path) -> Option<std::path::PathBuf> {
-    let binary = exe
-        .parent()?
-        .join("../Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework");
+/// `libcef.dll` beside the executable, if it is there.
+fn libcef_binary(exe: &std::path::Path) -> Option<std::path::PathBuf> {
+    let binary = exe.parent()?.join("libcef.dll");
     binary.exists().then_some(binary)
+}
+
+/// The helper CEF starts its child processes from, beside the executable.
+fn helper_exe() -> Option<std::path::PathBuf> {
+    let helper = std::env::current_exe()
+        .ok()?
+        .parent()?
+        .join("perseus_helper.exe");
+    helper.exists().then_some(helper)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::framework_binary;
+    use super::libcef_binary;
 
     #[test]
-    fn the_framework_is_found_only_where_the_bundle_keeps_it() {
-        let root = std::env::temp_dir().join(format!("gpui-cef-framework-{}", std::process::id()));
-        let exe = root.join("Demo.app/Contents/MacOS/demo");
-        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
-        assert_eq!(
-            framework_binary(&exe),
-            None,
-            "a bare executable has no framework"
-        );
-
-        let binary = root.join(
-            "Demo.app/Contents/Frameworks/Chromium Embedded Framework.framework/Chromium Embedded Framework",
-        );
-        std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
-        std::fs::write(&binary, b"").unwrap();
-        assert_eq!(
-            framework_binary(&exe).map(|path| path.canonicalize().unwrap()),
-            Some(binary.canonicalize().unwrap())
-        );
+    fn libcef_is_found_only_beside_the_executable() {
+        let root = std::env::temp_dir().join(format!("gpui-cef-libcef-{}", std::process::id()));
+        let exe = root.join("demo.exe");
+        std::fs::create_dir_all(&root).unwrap();
+        assert_eq!(libcef_binary(&exe), None, "a bare executable has no libcef");
+        std::fs::write(root.join("libcef.dll"), b"").unwrap();
+        assert_eq!(libcef_binary(&exe), Some(root.join("libcef.dll")));
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -3,8 +3,8 @@
 //! Chromium can install and remove extensions while running, but only for a
 //! client on `--remote-debugging-pipe`: commands arrive on file descriptor 3
 //! and answers leave on 4. A launcher normally owns the other ends. Here this
-//! process does, so unlike `--remote-debugging-port` nothing else on the Mac
-//! can reach it.
+//! process does, so unlike `--remote-debugging-port` nothing else on the
+//! machine can reach it.
 //!
 //! Two things come with the switch and have to be dealt with:
 //! - Chromium takes a debugging pipe for automation and sets
@@ -16,7 +16,10 @@
 use std::{
     fs::File,
     io::{BufRead, BufReader, Write},
-    os::fd::{FromRawFd, RawFd},
+    os::windows::{
+        ffi::OsStrExt as _,
+        io::{FromRawHandle as _, RawHandle},
+    },
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
@@ -30,9 +33,14 @@ use serde_json::{json, Value};
 
 use crate::devtools_router::{Answer, Event, Router};
 
-/// Which file descriptors Chromium reads commands from and writes answers to.
-const CHROMIUM_READS: RawFd = 3;
-const CHROMIUM_WRITES: RawFd = 4;
+/// Which C runtime file descriptors Chromium reads commands from and writes
+/// answers to.
+const CHROMIUM_READS: usize = 3;
+const CHROMIUM_WRITES: usize = 4;
+
+/// Where the relaunched browser finds its own ends of the pipe, as two
+/// handle values: the one commands go into, then the one answers come out of.
+const PIPE_HANDLES: &str = "ORBIT_DEVTOOLS_PIPE";
 
 /// How long to wait for an answer. Chromium does not always answer
 /// `Extensions.uninstall`, though it does the uninstalling.
@@ -47,43 +55,40 @@ struct Pipe {
 static PIPE: OnceLock<Pipe> = OnceLock::new();
 
 /// Puts the pipe in place. Has to run before Chromium starts.
+///
+/// libcef.dll has a C runtime of its own, linked in, and Chromium finds file
+/// descriptors 3 and 4 in that one's table, which is only filled in from
+/// what the process was started with. So the first launch makes the pipes,
+/// starts the browser again with Chromium's ends there, and waits for it:
+/// this returns only in the second one, which takes its own ends from
+/// [`PIPE_HANDLES`].
 pub(crate) fn open() -> Result<(), String> {
-    // SAFETY: plain file descriptor calls on descriptors made here. Chromium
-    // is not running yet, so nothing else is using 3 and 4 for it; the process
-    // has not opened anything of its own there this early in `main`.
+    if PIPE.get().is_some() {
+        return Ok(());
+    }
+    let Some(handed) = std::env::var_os(PIPE_HANDLES) else {
+        let code = relaunch_with_pipe()?;
+        std::process::exit(code);
+    };
+    // Not for the helper processes, nor anything the browser starts.
+    std::env::remove_var(PIPE_HANDLES);
+    let (commands, answers) = handed
+        .to_str()
+        .and_then(|handed| handed.split_once(','))
+        .and_then(|(commands, answers)| {
+            Some((
+                commands.parse::<usize>().ok()?,
+                answers.parse::<usize>().ok()?,
+            ))
+        })
+        .ok_or("the DevTools pipe was handed over garbled")?;
+    // SAFETY: handles the first launch made for this process to inherit, and
+    // nothing else in it holds them.
     let (commands, answers) = unsafe {
-        let mut to_chromium = [0; 2];
-        let mut from_chromium = [0; 2];
-        if libc::pipe(to_chromium.as_mut_ptr()) != 0 || libc::pipe(from_chromium.as_mut_ptr()) != 0
-        {
-            return Err("could not open the DevTools pipe".into());
-        }
-        // Up out of the way first: the pipes themselves may have landed on 3
-        // and 4.
-        let high = |fd: RawFd| libc::fcntl(fd, libc::F_DUPFD_CLOEXEC, 10);
-        let [ours, theirs_read, theirs_write, answers] = [
-            high(to_chromium[1]),
-            high(to_chromium[0]),
-            high(from_chromium[1]),
-            high(from_chromium[0]),
-        ];
-        if [ours, theirs_read, theirs_write, answers].contains(&-1) {
-            return Err("could not place the DevTools pipe".into());
-        }
-        for fd in to_chromium.into_iter().chain(from_chromium) {
-            libc::close(fd);
-        }
-        if libc::dup2(theirs_read, CHROMIUM_READS) == -1
-            || libc::dup2(theirs_write, CHROMIUM_WRITES) == -1
-        {
-            return Err("could not hand the DevTools pipe over".into());
-        }
-        libc::close(theirs_read);
-        libc::close(theirs_write);
-        // Helper processes have no business with them.
-        libc::fcntl(CHROMIUM_READS, libc::F_SETFD, libc::FD_CLOEXEC);
-        libc::fcntl(CHROMIUM_WRITES, libc::F_SETFD, libc::FD_CLOEXEC);
-        (File::from_raw_fd(ours), File::from_raw_fd(answers))
+        (
+            File::from_raw_handle(commands as RawHandle),
+            File::from_raw_handle(answers as RawHandle),
+        )
     };
 
     let router = Arc::new(Router::default());
@@ -98,6 +103,120 @@ pub(crate) fn open() -> Result<(), String> {
         next_id: AtomicU64::new(1),
     })
     .map_err(|_| "the DevTools pipe was opened twice".to_string())
+}
+
+/// Starts this program again with the pipe in place, waits for it, and
+/// returns its exit code.
+fn relaunch_with_pipe() -> Result<i32, String> {
+    use windows::{
+        core::PWSTR,
+        Win32::{
+            Foundation::{CloseHandle, HANDLE, INVALID_HANDLE_VALUE},
+            Security::SECURITY_ATTRIBUTES,
+            System::{
+                Environment::GetCommandLineW,
+                Pipes::CreatePipe,
+                Threading::{
+                    CreateProcessW, GetExitCodeProcess, WaitForSingleObject, INFINITE,
+                    PROCESS_CREATION_FLAGS, PROCESS_INFORMATION, STARTUPINFOW,
+                },
+            },
+        },
+    };
+
+    let inheritable = SECURITY_ATTRIBUTES {
+        nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
+        bInheritHandle: true.into(),
+        ..Default::default()
+    };
+    let pipe = || -> Result<(HANDLE, HANDLE), String> {
+        let (mut read, mut write) = (HANDLE::default(), HANDLE::default());
+        // SAFETY: out-pointers to locals.
+        unsafe { CreatePipe(&mut read, &mut write, Some(&inheritable), 0) }
+            .map_err(|error| format!("could not open the DevTools pipe: {error}"))?;
+        Ok((read, write))
+    };
+    let (chromium_reads, commands) = pipe()?;
+    let (answers, chromium_writes) = pipe()?;
+
+    // The C runtime's way of handing descriptors to a child: a count, a flag
+    // byte for each, then a handle for each. 0 to 2 are left to the standard
+    // handles; 3 and 4 are open pipes.
+    const FOPEN: u8 = 0x01;
+    const FPIPE: u8 = 0x08;
+    let count = CHROMIUM_WRITES + 1;
+    let mut inherited = Vec::with_capacity(4 + count * (1 + std::mem::size_of::<usize>()));
+    inherited.extend_from_slice(&(count as u32).to_le_bytes());
+    for fd in 0..count {
+        inherited.push(if fd >= CHROMIUM_READS {
+            FOPEN | FPIPE
+        } else {
+            0
+        });
+    }
+    for fd in 0..count {
+        let handle = match fd {
+            CHROMIUM_READS => chromium_reads,
+            CHROMIUM_WRITES => chromium_writes,
+            _ => INVALID_HANDLE_VALUE,
+        };
+        inherited.extend_from_slice(&(handle.0 as usize).to_le_bytes());
+    }
+
+    std::env::set_var(
+        PIPE_HANDLES,
+        format!("{},{}", commands.0 as usize, answers.0 as usize),
+    );
+    let startup = STARTUPINFOW {
+        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+        cbReserved2: inherited.len() as u16,
+        lpReserved2: inherited.as_mut_ptr(),
+        ..Default::default()
+    };
+    let mut process = PROCESS_INFORMATION::default();
+    let exe: Vec<u16> = std::env::current_exe()
+        .map_err(|error| error.to_string())?
+        .as_os_str()
+        .encode_wide()
+        .chain([0])
+        .collect();
+    // SAFETY: the command line is copied, as CreateProcessW may write to it;
+    // every pointer outlives the call.
+    let started = unsafe {
+        let mut command_line: Vec<u16> = {
+            let line = GetCommandLineW();
+            line.as_wide().iter().copied().chain([0]).collect()
+        };
+        CreateProcessW(
+            windows::core::PCWSTR(exe.as_ptr()),
+            Some(PWSTR(command_line.as_mut_ptr())),
+            None,
+            None,
+            true,
+            PROCESS_CREATION_FLAGS(0),
+            None,
+            None,
+            &startup,
+            &mut process,
+        )
+    };
+    // SAFETY: ours to close; the child has its own copies now, and the pipe
+    // only reports its end once every copy is gone.
+    unsafe {
+        for handle in [chromium_reads, chromium_writes, commands, answers] {
+            let _ = CloseHandle(handle);
+        }
+    }
+    started.map_err(|error| format!("could not start the browser with its pipe: {error}"))?;
+    let mut code = 0u32;
+    // SAFETY: the handles CreateProcessW gave back.
+    unsafe {
+        WaitForSingleObject(process.hProcess, INFINITE);
+        let _ = GetExitCodeProcess(process.hProcess, &mut code);
+        let _ = CloseHandle(process.hProcess);
+        let _ = CloseHandle(process.hThread);
+    }
+    Ok(code as i32)
 }
 
 /// Chromium separates messages with a NUL. Answers and events alike go to

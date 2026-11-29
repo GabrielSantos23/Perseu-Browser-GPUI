@@ -19,7 +19,7 @@ use std::{
 use anyhow::{bail, Context};
 use serde_json::Value;
 
-use crate::{cef_kind, APP_NAME, EXECUTABLE, VERSION};
+use crate::{APP_NAME, EXECUTABLE, PACKAGE, VERSION};
 
 /// The names the browser opens them by, in `app/src/browser/pages.rs`.
 pub const NOTICES: &str = "THIRD_PARTY_NOTICES.txt";
@@ -260,9 +260,13 @@ fn render(sections: &[Section], crates: &[Crate]) -> String {
     out
 }
 
+/// What a CEF built by `scripts/build-cef-codecs.sh` says it was built from,
+/// in a file of this name beside libcef.dll.
+pub const MARKER: &str = "orbit-cef-build.json";
+
 /// What CEF's marker says it was built from, for the FFmpeg section.
-fn cef_build(framework: &Path) -> String {
-    let marker = framework.join("Resources").join(cef_kind::MARKER);
+fn cef_build(cef_dir: &Path) -> String {
+    let marker = cef_dir.join(MARKER);
     let Ok(text) = fs::read_to_string(marker) else {
         return "This build has stock CEF, whose FFmpeg is the one Chromium itself ships.".into();
     };
@@ -289,9 +293,8 @@ fn read_text(path: &Path) -> anyhow::Result<String> {
     fs::read_to_string(path).with_context(|| format!("could not read {}", path.display()))
 }
 
-/// The parts that are not crates. `sparkle` is Sparkle's LICENSE when it is
-/// in the bundle.
-fn sections(root: &Path, framework: &Path, sparkle: Option<&Path>) -> anyhow::Result<Vec<Section>> {
+/// The parts that are not crates.
+fn sections(root: &Path, cef_dir: &Path) -> anyhow::Result<Vec<Section>> {
     let mut sections = vec![
         Section {
             title: format!("{APP_NAME}, and gpui-cef, which it started from"),
@@ -308,22 +311,16 @@ fn sections(root: &Path, framework: &Path, sparkle: Option<&Path>) -> anyhow::Re
             title: "FFmpeg".into(),
             body: format!(
                 "Chromium decodes audio and video with FFmpeg (https://ffmpeg.org), which is\n\
-                 built into the Chromium Embedded Framework and is under the GNU Lesser\n\
+                 built into CEF's libcef.dll and is under the GNU Lesser\n\
                  General Public License, version 2.1 (LGPL-2.1). Its notices and the\n\
                  license's text are in {CREDITS}.\n\n{}\n\n\
                  The CEF commit, the patches and the build flags are in {APP_NAME}'s source\n\
-                 repository, in scripts/build-cef-codecs.sh and patches/cef/, so the framework\n\
+                 repository, in scripts/build-cef-codecs.sh and patches/cef/, so libcef.dll\n\
                  can be built again from them, and replaced.",
-                cef_build(framework).trim_end()
+                cef_build(cef_dir).trim_end()
             ),
         },
     ];
-    if let Some(sparkle) = sparkle {
-        sections.push(Section {
-            title: "Sparkle (https://sparkle-project.org), the updater".into(),
-            body: read_text(sparkle)?,
-        });
-    }
     sections.push(Section {
         title: "Tabler Icons (https://tabler.io/icons)".into(),
         body: read_text(&root.join("app/assets/icons/LICENSE"))?,
@@ -359,45 +356,30 @@ fn metadata(root: &Path) -> anyhow::Result<Value> {
     serde_json::from_slice(&output.stdout).context("cargo metadata wrote something else than JSON")
 }
 
-/// Writes `THIRD_PARTY_NOTICES.txt` into the bundle's Resources, and copies
-/// `CREDITS.html` from `cef_dir` beside it. A signed release fails without
-/// the credits; anything else says it went without.
-pub fn write(
-    app: &Path,
-    framework: &Path,
-    cef_dir: Option<&Path>,
-    sparkle: Option<&Path>,
-    signed: bool,
-) -> anyhow::Result<()> {
+/// Writes `THIRD_PARTY_NOTICES.txt` into `out`, beside the executable, and
+/// copies `CREDITS.html` from `cef_dir` beside it.
+pub fn write(out: &Path, cef_dir: &Path) -> anyhow::Result<()> {
     let root = crate::workspace_root();
-    let resources = app.join("Contents/Resources");
-    fs::create_dir_all(&resources)?;
+    fs::create_dir_all(out)?;
 
-    let crates = shipped(&metadata(&root)?, EXECUTABLE)?
+    let crates = shipped(&metadata(&root)?, PACKAGE)?
         .iter()
         .map(read_crate)
         .collect::<anyhow::Result<Vec<_>>>()?;
     let bare = crates.iter().filter(|krate| krate.texts.is_empty()).count();
-    let text = render(&sections(&root, framework, sparkle)?, &crates);
-    fs::write(resources.join(NOTICES), text)?;
+    let text = render(&sections(&root, cef_dir)?, &crates);
+    fs::write(out.join(NOTICES), text)?;
     println!(
         "Notices: {} crates, {bare} of them without a license file of their own",
         crates.len()
     );
 
-    let credits = cef_dir
-        .map(|dir| dir.join(CREDITS))
-        .filter(|path| path.is_file());
-    match credits {
-        Some(credits) => {
-            fs::copy(&credits, resources.join(CREDITS))
-                .with_context(|| format!("could not copy {}", credits.display()))?;
-        }
-        None if signed => bail!(
-            "CEF's {CREDITS} is not beside its framework, and a signed release must carry \
-             it; scripts/build-cef-codecs.sh and cef-dll-sys both put it there"
-        ),
-        None => eprintln!("building without CEF's {CREDITS}: it is not beside the framework"),
+    let credits = cef_dir.join(CREDITS);
+    if credits.is_file() {
+        fs::copy(&credits, out.join(CREDITS))
+            .with_context(|| format!("could not copy {}", credits.display()))?;
+    } else {
+        eprintln!("building without CEF's {CREDITS}: it is not beside libcef.dll");
     }
     Ok(())
 }
@@ -563,17 +545,12 @@ mod tests {
     fn the_fixed_sections_are_all_there() {
         let root = crate::workspace_root();
         let dir = crate::test_dir("notices_sections");
-        let sections = sections(
-            &root,
-            &dir,
-            Some(&root.join("licenses/gpui-cef/LICENSE-MIT")),
-        )
-        .unwrap();
+        let sections = sections(&root, &dir).unwrap();
         let titles: Vec<&str> = sections
             .iter()
             .map(|section| section.title.as_str())
             .collect();
-        assert_eq!(titles.len(), 5, "{titles:?}");
+        assert_eq!(titles.len(), 4, "{titles:?}");
         assert!(sections[0].body.contains("gpui-cef contributors"));
         assert!(sections[1].body.contains("LGPL-2.1"));
         assert!(sections[1].body.contains("stock CEF"));
@@ -582,9 +559,8 @@ mod tests {
     #[test]
     fn a_codec_builds_commit_and_patches_are_named() {
         let framework = crate::test_dir("notices_cef");
-        fs::create_dir_all(framework.join("Resources")).unwrap();
         fs::write(
-            framework.join("Resources").join(cef_kind::MARKER),
+            framework.join(MARKER),
             r#"{"cef_version": "158.0.6", "cef_commit": "abc123", "proprietary_codecs": true, "patches": ["a.patch"]}"#,
         )
         .unwrap();

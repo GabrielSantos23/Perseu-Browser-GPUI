@@ -110,6 +110,7 @@ const ICONS: &[(&str, &[u8])] = icons![
     "settings",
     "shopping-cart",
     "shopping-cart-filled",
+    "square",
     "star",
     "trash",
     "users",

@@ -34,8 +34,6 @@ use crate::{
 
 /// How tall the strip above the page is.
 const BAR_HEIGHT: f32 = 40.;
-/// Room left for the traffic lights.
-const TRAFFIC_LIGHTS_ROOM: f32 = 80.;
 /// The glass that shows beside and under the page, which is a card on it as
 /// a page is in a browser window.
 const INSET: f32 = 6.;
@@ -700,7 +698,7 @@ impl LittleWindow {
 const NO_TAB: u64 = u64::MAX;
 
 impl Render for LittleWindow {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let page = self.webview.read(cx);
         let url = page.url();
         let (can_go_back, can_go_forward) = (page.can_go_back(), page.can_go_forward());
@@ -788,12 +786,12 @@ impl Render for LittleWindow {
             .items_center()
             .gap_2()
             .h(px(BAR_HEIGHT))
-            .pl(px(TRAFFIC_LIGHTS_ROOM))
-            .pr(px(INSET))
+            .pl(px(INSET))
             .on_mouse_down(MouseButton::Left, window_drag_handle)
             .children(nav)
             .child(address)
-            .child(to_tab);
+            .child(to_tab)
+            .child(crate::window_chrome::controls(window.is_maximized()));
         let keep = self.private.is_none();
         let entity = cx.entity().downgrade();
         let ask = self.ask.as_ref().map(|ask| {

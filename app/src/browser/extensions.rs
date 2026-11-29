@@ -371,34 +371,10 @@ fn launched_id(dir: &Path, cx: &App) -> Option<String> {
 /// process has gone: Chromium adds extensions to a profile other than the
 /// main one only as it launches.
 fn relaunch(cx: &mut App) {
-    let Ok(exe) = std::env::current_exe() else {
-        return;
-    };
-    // The app bundle when there is one, so it opens as an app.
-    let bundle = exe
-        .ancestors()
-        .find(|path| path.extension().is_some_and(|ext| ext == "app"))
-        .map(Path::to_path_buf);
-    let target = bundle.as_ref().unwrap_or(&exe);
-    let open = if bundle.is_some() { "open" } else { "exec" };
-    let script = "while kill -0 \"$1\" 2>/dev/null; do sleep 0.2; done; $2 \"$3\"";
-    let spawned = std::process::Command::new("/bin/sh")
-        .arg("-c")
-        .arg(script)
-        .arg("orbit-relaunch")
-        .arg(std::process::id().to_string())
-        .arg(open)
-        .arg(target)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn();
-    if let Err(error) = spawned {
-        log::error!("could not restart: {error}");
-        return;
-    }
+    // gpui starts the executable again once this process has gone.
     cx.defer(|cx| {
         super::finish_session(cx);
+        cx.restart();
         cx.quit();
     });
 }

@@ -1,32 +1,25 @@
-//! Backend selection. `init` / `Runtime` / `Webview` are swapped per platform.
+//! The engine: Chromium, through CEF. This fork runs on Windows only.
 
-#[cfg(target_os = "macos")]
 #[path = "cef/mod.rs"]
 mod imp;
 
-#[cfg(target_os = "windows")]
-#[path = "wry/mod.rs"]
-mod imp;
+pub use imp::{devtools_pipe as devtools, init, profile_ready, EphemeralStore, Runtime, Webview};
 
-#[cfg(not(any(target_os = "macos", target_os = "windows")))]
-#[path = "unsupported.rs"]
-mod imp;
-
-pub use imp::{init, EphemeralStore, Runtime, Webview};
-
-#[cfg(target_os = "macos")]
-pub use imp::devtools_pipe as devtools;
-#[cfg(target_os = "macos")]
-pub use imp::profile_ready;
+/// Puts the private DevTools line to Chromium in place, which
+/// [`crate::extensions`] goes through. Call it first thing in `main`: the
+/// first launch starts the browser again with the line in place, waits for
+/// it, and exits with its code, so only that second one returns from here.
+/// [`init`] calls it too, with [`crate::RuntimeOptions::extensions_enabled`],
+/// for an application that does not.
+pub fn open_devtools_pipe() -> crate::Result<()> {
+    imp::devtools_pipe::open().map_err(crate::Error::Backend)
+}
 
 /// Whether sign-ins can be saved: the CEF in use is one built with the patches
 /// in `patches/cef`, and [`Webview::password_prompt`] can have something to
 /// say. Known once [`Runtime::start`] has returned.
 pub fn saves_passwords() -> bool {
-    #[cfg(target_os = "macos")]
-    return imp::passwords::connected();
-    #[cfg(not(target_os = "macos"))]
-    false
+    imp::passwords::connected()
 }
 
 /// The engine's versions, CEF's and then Chromium's: `("156.0.31+ge603d97",
@@ -34,85 +27,17 @@ pub fn saves_passwords() -> bool {
 /// for, which the framework in the bundle has to match to load at all. `None`
 /// where the backend is not Chromium.
 pub fn engine_version() -> Option<(&'static str, &'static str)> {
-    #[cfg(target_os = "macos")]
-    return std::ffi::CStr::from_bytes_until_nul(cef::sys::CEF_VERSION)
+    std::ffi::CStr::from_bytes_until_nul(cef::sys::CEF_VERSION)
         .ok()
         .and_then(|version| version.to_str().ok())
-        .and_then(split_cef_version);
-    #[cfg(not(target_os = "macos"))]
-    None
+        .and_then(split_cef_version)
 }
 
 /// `156.0.31+ge603d97+chromium-156.0.8078.100`, CEF's way of writing both, as
 /// `("156.0.31+ge603d97", "156.0.8078.100")`.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn split_cef_version(version: &str) -> Option<(&str, &str)> {
     let (cef, chromium) = version.split_once("+chromium-")?;
     (!cef.is_empty() && !chromium.is_empty()).then_some((cef, chromium))
-}
-
-/// Only the CEF backend has profiles, so there is nothing to wait for.
-#[cfg(not(target_os = "macos"))]
-pub fn profile_ready(_path: &std::path::Path) -> bool {
-    true
-}
-
-/// Extensions are a Chromium feature, and only the CEF backend has Chromium.
-#[cfg(not(target_os = "macos"))]
-pub mod devtools {
-    use std::path::{Path, PathBuf};
-
-    const UNSUPPORTED: &str = "extensions are not supported on this platform";
-
-    pub fn load(_path: &Path) -> Result<String, String> {
-        Err(UNSUPPORTED.into())
-    }
-
-    pub fn unload(_id: &str) -> Result<(), String> {
-        Err(UNSUPPORTED.into())
-    }
-
-    pub fn loaded() -> Result<Vec<(String, PathBuf)>, String> {
-        Err(UNSUPPORTED.into())
-    }
-
-    pub fn capture_page(
-        _target: &str,
-        _format: &str,
-        _quality: Option<u8>,
-    ) -> Result<String, String> {
-        Err(UNSUPPORTED.into())
-    }
-
-    /// There is no page to attach to: see the CEF backend's.
-    pub struct Session {
-        _never: (),
-    }
-
-    impl Session {
-        pub fn attach(_target: &str) -> Result<Self, String> {
-            Err("DevTools is not supported on this platform".into())
-        }
-
-        pub fn id(&self) -> &str {
-            ""
-        }
-
-        pub fn call(
-            &self,
-            _method: &str,
-            _params: serde_json::Value,
-            _timeout: std::time::Duration,
-        ) -> Result<serde_json::Value, String> {
-            Err("DevTools is not supported on this platform".into())
-        }
-
-        pub fn events(
-            &self,
-        ) -> Result<std::sync::mpsc::Receiver<crate::devtools_router::Event>, String> {
-            Err("DevTools is not supported on this platform".into())
-        }
-    }
 }
 
 #[cfg(test)]

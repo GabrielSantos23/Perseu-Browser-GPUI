@@ -6,27 +6,24 @@ license.workspace = true
 publish = false
 
 [[bin]]
-name = "orbit-browser"
+name = "perseus"
 path = "src/main.rs"
 
 [[bin]]
-name = "orbit-browser_helper"
+name = "perseus_helper"
 path = "src/bin/helper.rs"
 
 [package.metadata.cef.bundle]
-helper_name = "orbit-browser_helper"
+helper_name = "perseus_helper"
 identifier = "com.browsewithorbit.app"
-display-name = "Orbit Browser"
+display-name = "Perseus"
 
 [dependencies]
 gpui-cef = { path = "../crates/gpui-cef" }
 # The agent socket's protocol and checks, shared with `orbit mcp`.
 orbit-agent = { path = "../crates/orbit-agent" }
 gpui.workspace = true
-# runtime_shaders: hand the shader source to Metal at runtime instead of
-# compiling it with `xcrun metal` at build time, which removes the need for a
-# full Xcode.app install.
-gpui_platform = { workspace = true, features = ["runtime_shaders"] }
+gpui_platform.workspace = true
 log.workspace = true
 env_logger = "0.11"
 unicode-segmentation = "1"
@@ -40,12 +37,11 @@ ring = "0.17"
 base64 = "0.22"
 # Saving pinned sites' icons between launches.
 image = { version = "0.25", default-features = false, features = ["png"] }
-# macOS reports on notifications from threads of its own.
+# Waiting on answers from dialogs and other threads.
 futures = "0.3"
 # Reading other browsers' history and keeping what came of it for the command
-# bar. The SQLite that comes with macOS, so nothing has to be compiled or
-# shipped.
-rusqlite = "0.32"
+# bar. Windows has no SQLite of its own, so it is built in.
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [dev-dependencies]
 # Signing test packages: `ring` can check an RSA signature but not make a key.
@@ -53,15 +49,11 @@ rsa = { version = "0.9", features = ["sha2"] }
 rand = "0.8"
 libc = "0.2"
 
-[target.'cfg(target_os = "macos")'.dependencies]
-cef = { workspace = true, features = ["build-util"] }
-# Hiding the traffic lights along with the sidebar.
-objc2 = "0.6"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["alloc", "std", "objc2-core-foundation", "NSArray", "NSBundle", "NSError", "NSGeometry", "NSObject", "NSString", "NSUserNotification"] }
+[target.'cfg(windows)'.dependencies]
+cef.workspace = true
 raw-window-handle = "0.6"
-# Web notifications. gpui already brings these in, at these versions.
-block2 = "0.6"
-objc2-user-notifications = "0.3"
-# The screen share picker: listing windows and drawing their thumbnails.
-core-foundation = "0.10"
-libc = "0.2"
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_WindowsAndMessaging",
+] }

@@ -20,16 +20,15 @@ impl Command {
     }
 }
 
-/// A key as Chrome's manifests spell it, in gpui binding syntax. On a Mac
-/// `Ctrl` means Command, and `MacCtrl` is the real Control key.
+/// A key as Chrome's manifests spell it, in gpui binding syntax. `Command`
+/// and `MacCtrl` are the Mac's own, and only mean something there.
 pub fn keystroke(key: &str) -> Option<String> {
     let parts: Vec<_> = key.split('+').map(str::trim).collect();
     let (key, modifiers) = parts.split_last()?;
     let mut keystroke = String::new();
     for modifier in modifiers {
         keystroke.push_str(match *modifier {
-            "Ctrl" | "Command" => "cmd-",
-            "MacCtrl" => "ctrl-",
+            "Ctrl" => "ctrl-",
             "Alt" => "alt-",
             "Shift" => "shift-",
             _ => return None,
@@ -61,7 +60,7 @@ pub fn parse(manifest: &Map<String, Value>) -> Vec<Command> {
         .iter()
         .map(|(name, command)| {
             let keys = &command["suggested_key"];
-            let key = keys["mac"].as_str().or(keys["default"].as_str());
+            let key = keys["windows"].as_str().or(keys["default"].as_str());
             Command {
                 name: name.clone(),
                 keystroke: key.and_then(keystroke),
@@ -77,14 +76,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chrome_keys_become_mac_keys() {
-        assert_eq!(keystroke("Ctrl+Shift+Y").unwrap(), "cmd-shift-y");
-        assert_eq!(keystroke("Command+Shift+X").unwrap(), "cmd-shift-x");
-        assert_eq!(keystroke("MacCtrl+Shift+Y").unwrap(), "ctrl-shift-y");
+    fn chrome_keys_become_gpui_keys() {
+        assert_eq!(keystroke("Ctrl+Shift+Y").unwrap(), "ctrl-shift-y");
+        assert_eq!(keystroke("Command+Shift+X"), None);
+        assert_eq!(keystroke("MacCtrl+Shift+Y"), None);
         assert_eq!(keystroke("Alt+Shift+M").unwrap(), "alt-shift-m");
-        assert_eq!(keystroke("Ctrl+Comma").unwrap(), "cmd-,");
+        assert_eq!(keystroke("Ctrl+Comma").unwrap(), "ctrl-,");
         assert_eq!(keystroke("Alt+Left").unwrap(), "alt-left");
-        assert_eq!(keystroke("Ctrl+Shift+9").unwrap(), "cmd-shift-9");
+        assert_eq!(keystroke("Ctrl+Shift+9").unwrap(), "ctrl-shift-9");
     }
 
     #[test]
@@ -96,10 +95,10 @@ mod tests {
     }
 
     #[test]
-    fn the_mac_key_wins_over_the_default() {
+    fn the_windows_key_wins_over_the_default() {
         let manifest = json!({ "commands": {
             "_execute_action": { "suggested_key": {
-                "default": "Ctrl+Shift+X", "mac": "Command+Shift+Z" } },
+                "default": "Ctrl+Shift+X", "windows": "Ctrl+Shift+Z", "mac": "Command+Shift+M" } },
             "lock": { "suggested_key": { "default": "Ctrl+Shift+L" } },
             "quiet": { "description": "No key" },
         }});
@@ -112,10 +111,10 @@ mod tests {
         };
         assert_eq!(
             find("_execute_action").keystroke.as_deref(),
-            Some("cmd-shift-z")
+            Some("ctrl-shift-z")
         );
         assert!(find("_execute_action").opens_action());
-        assert_eq!(find("lock").keystroke.as_deref(), Some("cmd-shift-l"));
+        assert_eq!(find("lock").keystroke.as_deref(), Some("ctrl-shift-l"));
         assert!(!find("lock").opens_action());
         assert_eq!(find("quiet").keystroke, None);
     }
