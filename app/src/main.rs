@@ -666,6 +666,13 @@ fn main() {
     // moment the closure returns, taking the process with it.
     let cef = runtime.clone();
     let arrivals = Arrivals::default();
+    // Links Windows hands over on the command line ("perseus.exe <url>").
+    arrivals.arrive(
+        std::env::args()
+            .skip(1)
+            .filter(|arg| !arg.starts_with('-'))
+            .collect(),
+    );
     listening_for_urls(gpui_platform::application(), arrivals.clone())
         .with_assets(Assets)
         .run(move |cx| {
