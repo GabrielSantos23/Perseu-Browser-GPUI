@@ -2886,6 +2886,19 @@ impl BrowserWindow {
             close_overlay(handle.into(), cx);
         }
         self.leaving_command_bar = self.command_bar.take();
+        // The bar closes itself at the end of its animation, but Windows
+        // stops drawing it once the browser is in front again: left, the
+        // see-through window lay over the browser for seconds, taking every
+        // click. So it goes by the clock too.
+        if let Some(handle) = self.leaving_command_bar.as_ref().map(|(handle, _)| *handle) {
+            cx.spawn(async move |_, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(700))
+                    .await;
+                cx.update(|cx| close_overlay(handle.into(), cx));
+            })
+            .detach();
+        }
         self.address_hidden = false;
         window.activate_window();
         match event {

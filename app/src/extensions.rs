@@ -294,7 +294,17 @@ fn refresh_bridges() {
             if let Err(error) = rename_old_bridge(dir) {
                 log::warn!("could not rename the bridge in {}: {error}", dir.display());
             }
-            restamp_worker(dir)
+            restamp_worker(dir)?;
+            // Installed before `without_dynamic_urls` was.
+            let mut manifest = read_manifest(dir)?;
+            if without_dynamic_urls(&mut manifest) {
+                fs::write(
+                    dir.join("manifest.json"),
+                    Value::Object(manifest).to_string(),
+                )
+                .map_err(|error| error.to_string())?;
+            }
+            Ok(())
         });
         if let Err(error) = updated {
             log::warn!("could not update the bridge in {}: {error}", dir.display());
@@ -1139,6 +1149,7 @@ fn add_bridge(dir: &Path, key: Option<&str>) -> Result<(), String> {
     }
 
     require_native_messaging(&mut manifest);
+    without_dynamic_urls(&mut manifest);
     if active_tab_needs_every_site(&manifest) {
         let hosts = manifest
             .entry("host_permissions")
@@ -1157,6 +1168,24 @@ fn add_bridge(dir: &Path, key: Option<&str>) -> Result<(), String> {
         Value::Object(manifest).to_string(),
     )
     .map_err(|error| error.to_string())
+}
+
+/// `use_dynamic_url` gives a page an extension's files at a random
+/// `chrome-extension://<guid>/` address, which CEF does not resolve: the
+/// page is refused every one of them (SponsorBlock's buttons on YouTube
+/// showed as broken images). Without it they are at the extension's id, as
+/// before Chromium had the option. Whether anything changed.
+fn without_dynamic_urls(manifest: &mut Map<String, Value>) -> bool {
+    let mut changed = false;
+    if let Some(entries) = manifest
+        .get_mut("web_accessible_resources")
+        .and_then(Value::as_array_mut)
+    {
+        for entry in entries.iter_mut().filter_map(Value::as_object_mut) {
+            changed |= entry.remove("use_dynamic_url").is_some();
+        }
+    }
+    changed
 }
 
 /// `permissions.request` asks through Chrome's own dialog, which an Alloy page
@@ -1529,6 +1558,23 @@ impl Replacement {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pages_get_files_at_the_extension_id() {
+        let mut manifest = json!({ "web_accessible_resources": [
+            { "resources": ["a.svg"], "matches": ["<all_urls>"], "use_dynamic_url": true },
+            { "resources": ["b.svg"], "matches": ["<all_urls>"] },
+        ] })
+        .as_object()
+        .unwrap()
+        .clone();
+        assert!(without_dynamic_urls(&mut manifest));
+        assert!(!manifest
+            .to_owned()
+            .values()
+            .any(|v| v.to_string().contains("use_dynamic_url")));
+        assert!(!without_dynamic_urls(&mut manifest));
+    }
 
     fn scratch(name: &str) -> PathBuf {
         // Tests run side by side and several share a name, so each call gets

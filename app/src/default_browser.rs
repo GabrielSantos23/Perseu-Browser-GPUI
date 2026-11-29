@@ -100,7 +100,12 @@ pub fn make_default() {
     // Through the shell's `start`: explorer.exe given this URI opens a
     // File Explorer window instead.
     let shown = std::process::Command::new("cmd")
-        .args(["/c", "start", "", "ms-settings:defaultapps?registeredAppUser=Perseus"])
+        .args([
+            "/c",
+            "start",
+            "",
+            "ms-settings:defaultapps?registeredAppUser=Perseus",
+        ])
         .creation_flags(CREATE_NO_WINDOW)
         .spawn();
     if let Err(error) = shown {
