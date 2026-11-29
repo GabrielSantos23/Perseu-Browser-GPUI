@@ -68,21 +68,6 @@ const showChoices = (settings, choices) => {
   }
 };
 
-// The app's icon: one button for each, the chosen one marked.
-const showIcons = ({ app_icon: chosen }, icons) => {
-  element('app-icons').replaceChildren(...icons.map(({ id, name, file }) => {
-    const button = orbit.node('button');
-    button.setAttribute('role', 'radio');
-    button.setAttribute('aria-checked', String(id === chosen));
-    const picture = orbit.node('img');
-    picture.src = file;
-    picture.alt = '';
-    button.append(picture, orbit.node('span', '', name));
-    button.onclick = () => set('app_icon', id);
-    return button;
-  }));
-};
-
 const showSites = (sites) => {
   element('sites-section').hidden = sites.length === 0;
   element('sites').replaceChildren(...sites.map(({ host, kind, permission, allowed }) => {
@@ -161,7 +146,6 @@ orbit.listen(({ settings, choices, defaultBrowser, openAtLogin, savesPasswords, 
   showKeywords(settings);
   showRoutes(settings, spaces ?? []);
   showChoices(settings, choices);
-  showIcons(settings, choices.app_icons);
   showSites(sites ?? []);
   showAgents(settings, agentSpaces ?? [], tool);
   for (const toggle of document.querySelectorAll('[data-setting]')) {

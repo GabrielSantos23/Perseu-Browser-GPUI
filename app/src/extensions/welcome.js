@@ -15,8 +15,6 @@ let askUsage = false;
 let at = null;
 let turn = 0;
 
-orbitPlanet.turning($('planet'));
-
 // The usage step is there only while there is a question to ask, and the
 // Safari one only once Safari has been picked to import from.
 let viaSafari = false;
@@ -104,7 +102,7 @@ $('finish').onclick = () => {
 const privacy = $('privacy-address');
 privacy.textContent = privacy.dataset.url.replace(/^https?:\/\//, '');
 
-// Importing from another browser on this Mac.
+// Importing from another browser on this PC.
 let scanned = false;
 // Whether this build saves passwords, and so has somewhere to import them to.
 let passwordsCome = false;
@@ -351,7 +349,7 @@ orbit.listen((message) => {
   passwordsCome = Boolean(savesPasswords);
   $('default-note').textContent = defaultBrowser
     ? '{{short_name}} is your default browser.'
-    : 'macOS will ask you to confirm.';
+    : 'Windows opens Default apps to confirm.';
   defaultButton.disabled = defaultBrowser;
   defaultButton.textContent = defaultBrowser ? 'Done' : 'Make Default';
   // Asked or answered since: the step comes or goes.

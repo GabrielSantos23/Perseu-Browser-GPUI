@@ -240,6 +240,41 @@ pub const BROWSERS: &[Browser] = &[
         is_firefox: false,
     },
     Browser {
+        key: "cent",
+        name: "Cent Browser",
+        dir: "CentBrowser",
+        is_arc: false,
+        is_firefox: false,
+    },
+    Browser {
+        key: "epic",
+        name: "Epic Privacy Browser",
+        dir: "Epic Privacy Browser",
+        is_arc: false,
+        is_firefox: false,
+    },
+    Browser {
+        key: "supermium",
+        name: "Supermium",
+        dir: "Supermium",
+        is_arc: false,
+        is_firefox: false,
+    },
+    Browser {
+        key: "avast",
+        name: "Avast Secure Browser",
+        dir: "AVAST Software/Browser",
+        is_arc: false,
+        is_firefox: false,
+    },
+    Browser {
+        key: "opera-beta",
+        name: "Opera Beta",
+        dir: "Opera Beta",
+        is_arc: false,
+        is_firefox: false,
+    },
+    Browser {
         key: "firefox",
         name: "Firefox",
         dir: "Firefox",
@@ -295,10 +330,49 @@ pub const SAFARI: Browser = Browser {
 };
 
 impl Browser {
-    /// The browser's own icon, to show beside its name. Windows keeps it in
-    /// the program's executable, which is not read: the name will do.
+    /// The browser's own icon, to show beside its name, as a PNG data URL:
+    /// read from its executable, beside its profiles for a per-user install
+    /// (which tells Chrome from Chrome Canary) or where Windows' App Paths
+    /// say it is.
     pub fn icon(&self) -> Option<String> {
-        None
+        use base64::Engine as _;
+        let exe = self.exe()?;
+        let beside = self
+            .windows_dir()
+            .and_then(|dir| Some(dir.parent()?.join("Application").join(exe)))
+            .filter(|path| path.is_file());
+        let png = win_icon::png(&beside.or_else(|| win_icon::app_path(exe))?)?;
+        Some(format!(
+            "data:image/png;base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(png)
+        ))
+    }
+
+    /// The name of the browser's executable.
+    fn exe(&self) -> Option<&'static str> {
+        Some(match self.key {
+            "chrome" | "chrome-beta" | "chrome-dev" | "chrome-canary" | "chromium" | "cent"
+            | "supermium" => "chrome.exe",
+            "edge" | "edge-beta" | "edge-dev" | "edge-canary" => "msedge.exe",
+            "brave" | "brave-beta" | "brave-nightly" => "brave.exe",
+            "vivaldi" => "vivaldi.exe",
+            "thorium" => "thorium.exe",
+            "yandex" => "browser.exe",
+            "whale" => "whale.exe",
+            "helium" => "helium.exe",
+            "comet" => "comet.exe",
+            "sidekick" => "sidekick.exe",
+            "wavebox" => "wavebox.exe",
+            "epic" => "epic.exe",
+            "avast" => "AvastBrowser.exe",
+            "opera" | "opera-gx" | "opera-beta" => "opera.exe",
+            "firefox" => "firefox.exe",
+            "zen" => "zen.exe",
+            "librewolf" => "librewolf.exe",
+            "waterfox" => "waterfox.exe",
+            "floorp" => "floorp.exe",
+            _ => return None,
+        })
     }
 
     /// Where the browser keeps its profiles on Windows, if it is one this
@@ -325,6 +399,15 @@ impl Browser {
             "thorium" => user_data("Thorium"),
             "yandex" => user_data("Yandex/YandexBrowser"),
             "whale" => user_data("Naver/Naver Whale"),
+            "helium" => user_data("imput/Helium"),
+            "comet" => user_data("Perplexity/Comet"),
+            "sidekick" => user_data("Sidekick"),
+            "wavebox" => user_data("WaveboxApp"),
+            "cent" => user_data("CentBrowser"),
+            "epic" => user_data("Epic Privacy Browser"),
+            "supermium" => user_data("Supermium"),
+            "avast" => user_data("AVAST Software/Browser"),
+            "opera-beta" => roaming().map(|roaming| roaming.join("Opera Software/Opera Beta")),
             // Opera keeps its one profile in the folder itself.
             "opera" => roaming().map(|roaming| roaming.join("Opera Software/Opera Stable")),
             "opera-gx" => roaming().map(|roaming| roaming.join("Opera Software/Opera GX Stable")),
@@ -336,6 +419,121 @@ impl Browser {
             // shortcut: Arc and the rest are not looked for on Windows; add
             // their folders here once someone has one to check against.
             _ => None,
+        }
+    }
+}
+
+/// A program's icon, read out of its executable.
+mod win_icon {
+    use std::path::{Path, PathBuf};
+
+    use windows::{
+        core::{HSTRING, PCWSTR},
+        Win32::{
+            Graphics::Gdi::{
+                DeleteObject, GetDC, GetDIBits, ReleaseDC, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+                DIB_RGB_COLORS,
+            },
+            System::Registry::{
+                RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+            },
+            UI::WindowsAndMessaging::{
+                DestroyIcon, GetIconInfo, PrivateExtractIconsW, HICON, ICONINFO,
+            },
+        },
+    };
+
+    const SIZE: i32 = 64;
+
+    /// Where `App Paths` says `exe` is, for this user or the machine.
+    pub fn app_path(exe: &str) -> Option<PathBuf> {
+        let key = HSTRING::from(format!(
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}"
+        ));
+        [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+            .into_iter()
+            .find_map(|root: HKEY| {
+                let mut buffer = [0u16; 1024];
+                let mut bytes = (buffer.len() * 2) as u32;
+                // SAFETY: the buffer and its size in bytes go together.
+                let found = unsafe {
+                    RegGetValueW(
+                        root,
+                        &key,
+                        PCWSTR::null(),
+                        RRF_RT_REG_SZ,
+                        None,
+                        Some(buffer.as_mut_ptr().cast()),
+                        Some(&mut bytes),
+                    )
+                };
+                found.is_ok().then(|| {
+                    let text = String::from_utf16_lossy(&buffer[..(bytes as usize / 2)]);
+                    PathBuf::from(text.trim_end_matches('\0').trim_matches('"'))
+                })
+            })
+            .filter(|path| path.is_file())
+    }
+
+    /// The executable's first icon at 64 pixels, as a PNG.
+    pub fn png(exe: &Path) -> Option<Vec<u8>> {
+        let mut name = [0u16; 260];
+        let wide: Vec<u16> =
+            std::os::windows::ffi::OsStrExt::encode_wide(exe.as_os_str()).collect();
+        if wide.len() >= name.len() {
+            return None;
+        }
+        name[..wide.len()].copy_from_slice(&wide);
+        let mut icons = [HICON::default()];
+        // SAFETY: plain calls on handles made here and freed before return.
+        unsafe {
+            if PrivateExtractIconsW(&name, 0, SIZE, SIZE, Some(&mut icons), None, 0) != 1
+                || icons[0].is_invalid()
+            {
+                return None;
+            }
+            let mut info = ICONINFO::default();
+            let read = GetIconInfo(icons[0], &mut info).is_ok();
+            let _ = DestroyIcon(icons[0]);
+            if !read {
+                return None;
+            }
+            let mut header = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: SIZE,
+                    biHeight: -SIZE,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut pixels = vec![0u8; (SIZE * SIZE * 4) as usize];
+            let dc = GetDC(None);
+            let lines = GetDIBits(
+                dc,
+                info.hbmColor,
+                0,
+                SIZE as u32,
+                Some(pixels.as_mut_ptr().cast()),
+                &mut header,
+                DIB_RGB_COLORS,
+            );
+            ReleaseDC(None, dc);
+            let _ = DeleteObject(info.hbmColor.into());
+            let _ = DeleteObject(info.hbmMask.into());
+            if lines != SIZE {
+                return None;
+            }
+            for pixel in pixels.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2);
+            }
+            let image = image::RgbaImage::from_raw(SIZE as u32, SIZE as u32, pixels)?;
+            let mut png = std::io::Cursor::new(Vec::new());
+            image.write_to(&mut png, image::ImageFormat::Png).ok()?;
+            Some(png.into_inner())
         }
     }
 }

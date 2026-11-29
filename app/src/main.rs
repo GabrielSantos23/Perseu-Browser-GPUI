@@ -7,7 +7,6 @@
 
 mod actions;
 mod agent;
-mod app_icon;
 mod archive;
 mod assets;
 mod brand;
@@ -509,7 +508,6 @@ fn finish_launch(
     command_bar::bind_keys(cx);
     cx.set_menus(actions::menus(&[]));
     cx.set_dock_menu(actions::dock_menu());
-    app_icon::apply(&settings::current().app_icon);
     // Not while a first run has the browser to itself.
     cx.on_action(|_: &NewWindow, cx| {
         if !browser::onboarding_under_way() {

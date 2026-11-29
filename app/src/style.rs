@@ -112,9 +112,6 @@ pub fn set_appearance(appearance: WindowAppearance) -> bool {
 /// What a first run's window is painted in, where the welcome page is not:
 /// `--page` in welcome.css, light and dark, so the two cannot be told apart.
 const ONBOARDING_GROUND: (u32, u32) = (0xf4f4f2ff, 0x0d0d0dff);
-/// The strip above the welcome page on a first run, which the window is
-/// dragged by and the traffic lights sit in.
-pub const ONBOARDING_STRIP: f32 = 38.;
 
 /// The welcome page's own background, as the system looks now.
 pub fn onboarding_ground() -> u32 {

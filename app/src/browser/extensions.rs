@@ -2622,6 +2622,9 @@ impl BrowserWindow {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> u64 {
+        // Pages extensions open when installed (a first run imports them)
+        // wait behind the welcome page instead of covering it.
+        let background = background || self.onboarding;
         let id = self.add_tab(url.clone(), String::new(), "world", false);
         // In the extension's profile, whatever the space: that is the only one
         // it can tell the tab's id in, and the call waits for it.

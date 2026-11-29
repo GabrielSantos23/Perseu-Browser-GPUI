@@ -18,33 +18,24 @@ body {
   font-size: 14px;
 }
 
-/* The planet, far larger than the window and mostly off its right edge. It
-   drifts a little from step to step. */
+/* The sky: the character-drawn landscape (the website's hero), its four
+   layers stacked bottom first, over the whole window. Drawn for the dark;
+   the light theme takes it inverted. */
 .sky {
   position: fixed; inset: 0; overflow: hidden; pointer-events: none;
-  -webkit-mask-image: linear-gradient(90deg, transparent 46%, #000 74%);
-  mask-image: linear-gradient(90deg, transparent 46%, #000 74%);
+  background-color: #09090b;
+  background-image: url("sky-3.svg"), url("sky-2.svg"), url("sky-1.svg"), url("sky-0.svg");
+  background-size: cover; background-position: 50% 50%; background-repeat: no-repeat;
+  transform: scale(1.07);
   opacity: 0;
   animation: dawn 1600ms 120ms var(--ease) forwards;
-}
-#planet {
-  --x: 53vw; --s: 1;
-  position: absolute; top: 50%; left: 50%; margin: 0;
-  /* 82 rows of it (ROWS in planet.js), a little taller than the window. */
-  font: calc(116vh / 82) / 1 ui-monospace, "SF Mono", Menlo, monospace;
-  white-space: pre; letter-spacing: 0;
-  color: var(--text); opacity: var(--sky);
-  /* Leaning a little to the left. */
-  transform: translate3d(calc(-50% + var(--x)), -50%, 0) rotate(-9deg) scale(var(--s));
   transition: transform 1200ms var(--ease);
-  will-change: transform;
 }
-body[data-step="hello"] #planet { --x: 42vw; --s: 1.06; }
-body[data-step="done"] #planet { --x: 46vw; --s: 1.02; }
+@media (prefers-color-scheme: light) { .sky { filter: invert(1); } }
 @keyframes dawn { to { opacity: 1; } }
 
 /* Everything is in one column down the left: where you are at the top, the
-   step under it, and its buttons at the bottom of the window. The planet has
+   step under it, and its buttons at the bottom of the window. The sky has
    the rest. */
 main {
   position: relative;
@@ -110,7 +101,7 @@ button.primary:focus-visible { outline-color: var(--dim); }
 .switch { flex: none; margin: 0; }
 
 /* The browsers found, each a card with its own icon, two to a row: three
-   of them and Other, whose list opens beside the cards, over the planet. */
+   of them and Other, whose list opens beside the cards, over the sky. */
 .picker { position: relative; }
 .tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .menu {
@@ -188,17 +179,13 @@ kbd { flex: none; font: 12px -apple-system, BlinkMacSystemFont, sans-serif; colo
 /* Finished: it all lets go before the browser comes in around it. */
 body.leaving main, body.leaving .rail { opacity: 0; transform: translate3d(0, -8px, 0); transition: opacity 320ms ease-in, transform 320ms ease-in; }
 body.leaving .sky { opacity: 0; animation: none; transition: opacity 520ms ease-in; }
-body.leaving #planet { --s: 1.12; }
+body.leaving .sky { transform: scale(1.12); }
 
-@media (max-width: 860px) {
-  .sky { -webkit-mask-image: none; mask-image: none; }
-  #planet { --x: 44vw; opacity: calc(var(--sky) * 0.4); }
-}
 @media (max-height: 640px) {
   main { padding-top: 48px; padding-bottom: 28px; }
   h1.big { font-size: 48px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .step.on > *, .step.out, .rail, .sky { animation-duration: 1ms; animation-delay: 0ms; }
-  #planet, body.leaving main, body.leaving .rail, body.leaving .sky { transition-duration: 1ms; }
+  body.leaving main, body.leaving .rail, body.leaving .sky { transition-duration: 1ms; }
 }
