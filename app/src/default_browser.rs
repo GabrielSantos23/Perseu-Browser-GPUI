@@ -97,8 +97,11 @@ pub fn make_default() {
             log::warn!("could not register Perseus as a browser at {key}");
         }
     }
-    let shown = std::process::Command::new("explorer.exe")
-        .arg("ms-settings:defaultapps?registeredAppUser=Perseus")
+    // Through the shell's `start`: explorer.exe given this URI opens a
+    // File Explorer window instead.
+    let shown = std::process::Command::new("cmd")
+        .args(["/c", "start", "", "ms-settings:defaultapps?registeredAppUser=Perseus"])
+        .creation_flags(CREATE_NO_WINDOW)
         .spawn();
     if let Err(error) = shown {
         log::warn!("could not open Default apps: {error}");
