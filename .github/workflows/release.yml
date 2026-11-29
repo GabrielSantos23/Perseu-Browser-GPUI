@@ -39,6 +39,25 @@ jobs:
       - run: choco install ninja -y
       - run: bash scripts/vendor-gpui.sh
 
+      # CEF with H.264/AAC, built from source in GabrielSantos23/perseus-cef
+      # (the official builds leave them out). Until a build for this CEF
+      # version is published there, the official one is used, as before.
+      - name: Use the CEF with proprietary codecs
+        run: |
+          cef=$(grep -A1 '^name = "cef-dll-sys"' Cargo.lock | sed -n 's/^version = ".*+\(.*\)"//p')
+          tag=$(gh release list -R GabrielSantos23/perseus-cef --json tagName -q '.[].tagName' | grep "^$cef+" | head -1 || true)
+          if [ -z "$tag" ]; then echo "no codec build of CEF $cef yet: using the official one"; exit 0; fi
+          name="cef_binary_${tag}_windows64_minimal.tar.bz2"
+          dir="$RUNNER_TEMP/cef-codecs"
+          mkdir -p "$dir/$cef"
+          gh release download "$tag" -R GabrielSantos23/perseus-cef -p "$name" -p "$name.sha256" -D "$dir"
+          (cd "$dir" && sha256sum -c "$name.sha256")
+          tar -xjf "$dir/$name" -C "$dir/$cef"
+          mv "$dir/$cef/${name%.tar.bz2}" "$dir/$cef/cef_windows_x86_64"
+          printf '{"type":"minimal","name":"%s","sha1":""}' "$name" > "$dir/$cef/cef_windows_x86_64/archive.json"
+          echo "CEF_PATH=$dir" >> "$GITHUB_ENV"
+          echo "using CEF $tag with proprietary codecs"
+
       - uses: actions/cache@v4
         with:
           path: .cef
