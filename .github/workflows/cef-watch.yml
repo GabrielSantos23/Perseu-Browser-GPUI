@@ -1,32 +1,70 @@
 name: CEF watch
 
-# Opens or updates an issue labelled cef-update when Chrome, CEF or the cef
-# crate has shipped something newer than the pinned CEF. Chrome's releases are
-# its security fixes, and they only reach the browser through a CEF bump.
+# Once a day: if a newer `cef` crate (which follows CEF releases) is out,
+# move to it, check that everything still builds and passes, bump the patch
+# version, tag it and start the release. A failing build stops here, for a
+# person to look at.
 on:
   schedule:
-    - cron: "17 6 * * *"
+    - cron: "0 6 * * *"
   workflow_dispatch:
 
-# Only what it needs: reading the repo to find the pins, and the issue.
-# contents: read is what actions/checkout needs while the repo is private.
 permissions:
-  contents: read
-  issues: write
-
-concurrency:
-  group: cef-watch
-  cancel-in-progress: false
+  contents: write
+  actions: write
 
 jobs:
   watch:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      CEF_PATH: ${{ github.workspace }}/.cef
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - run: python3 scripts/cef_watch.py
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
+
+      - name: Look for a newer CEF
+        id: cef
+        run: |
+          current=$(grep -A1 '^name = "cef"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          latest=$(curl -sf -H "User-Agent: perseus-cef-watch" https://crates.io/api/v1/crates/cef | python -c "import json,sys; print(json.load(sys.stdin)['crate']['max_stable_version'])")
+          echo "current $current, latest $latest"
+          if [ "$current" != "$latest" ]; then echo "latest=$latest" >> "$GITHUB_OUTPUT"; fi
+
+      - name: Move to it
+        if: steps.cef.outputs.latest
+        run: |
+          latest=${{ steps.cef.outputs.latest }}
+          sed -i "s/^cef = { version = \"[^\"]*\"/cef = { version = \"$latest\"/" Cargo.toml
+          old=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          new=$(echo "$old" | awk -F. '{print $1"."$2"."$3+1}')
+          sed -i "0,/^version = \"$old\"/s//version = \"$new\"/" Cargo.toml
+          echo "NEW=$new" >> "$GITHUB_ENV"
+
+      - if: steps.cef.outputs.latest
+        run: choco install ninja -y
+      - if: steps.cef.outputs.latest
+        run: bash scripts/vendor-gpui.sh
+      - if: steps.cef.outputs.latest
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build and test
+        if: steps.cef.outputs.latest
+        run: |
+          cargo update -p cef
+          cargo update --workspace
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Tag and release
+        if: steps.cef.outputs.latest
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "CEF ${{ steps.cef.outputs.latest }}, version $NEW"
+          git tag "v$NEW"
+          git push origin HEAD "v$NEW"
+          # A push made with this token starts no workflow, so start it here.
+          gh workflow run release.yml -f tag="v$NEW"

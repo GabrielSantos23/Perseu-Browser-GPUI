@@ -1,0 +1,58 @@
+name: Release
+
+# Builds the browser and publishes it as a GitHub release, which the app's
+# updater (app/src/updates.rs) installs from. Runs for a pushed `v*` tag, or
+# by hand / from cef-watch.yml with a tag that already exists.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to release (must exist)
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      CEF_PATH: ${{ github.workspace }}/.cef
+      TAG: ${{ inputs.tag || github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+
+      - name: The tag matches the version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          test "v$version" = "$TAG" || { echo "tag $TAG but Cargo.toml says $version"; exit 1; }
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - run: choco install ninja -y
+      - run: bash scripts/vendor-gpui.sh
+
+      - uses: actions/cache@v4
+        with:
+          path: .cef
+          key: cef-${{ runner.os }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: cef-${{ runner.os }}-
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo run -p xtask -- release
+
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path target/release-bundle/Perseus -DestinationPath "Perseus-$env:VERSION-windows-x64.zip"
+
+      - name: Publish
+        run: gh release create "$TAG" "Perseus-$VERSION-windows-x64.zip" --title "Perseus $VERSION" --generate-notes

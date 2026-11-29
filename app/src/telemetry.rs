@@ -347,7 +347,7 @@ mod tests {
         );
         // What the person is told goes: versions, and `arch`.
         assert!(QUESTION.contains("versions and the kind of processor"));
-        assert!(include_str!("extensions/welcome.html").contains("Apple silicon or Intel"));
+        assert!(include_str!("extensions/welcome.html").contains("the kind of processor"));
         assert!(include_str!("extensions/settings.html").contains("the kind of processor"));
     }
 

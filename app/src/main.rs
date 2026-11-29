@@ -538,6 +538,7 @@ fn finish_launch(
     // there and still know their URLs and titles.
     cx.on_app_quit(|cx| {
         browser::finish_session(cx);
+        updates::apply_on_quit();
         async {}
     })
     .detach();
