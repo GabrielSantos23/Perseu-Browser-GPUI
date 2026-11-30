@@ -114,6 +114,12 @@ wrap_app! {
                     command_line,
                     "SuppressFullscreenFromUnfocusedView",
                 );
+
+                // Sign-in prompts through FedCM (Google's one-tap on TikTok
+                // and others) crashed the browser process: Chrome's dialog
+                // for them hangs off a Chrome window our tabs do not have.
+                // Sites fall back to their ordinary sign-in.
+                super::devtools_pipe::disable_feature(command_line, "FedCm");
             }
             if let Some(port) = self.config.remote_debugging_port {
                 command_line.append_switch_with_value(
