@@ -52,7 +52,8 @@ jobs:
           mkdir -p "$dir/$cef"
           gh release download "$tag" -R GabrielSantos23/perseus-cef -p "$name" -p "$name.sha256" -D "$dir"
           (cd "$dir" && sha256sum -c "$name.sha256")
-          tar -xjf "$dir/$name" -C "$dir/$cef"
+          # Git Bash's bzip2 fails on this archive; Windows' bsdtar does not.
+          /c/Windows/System32/tar.exe -xjf "$(cygpath -w "$dir/$name")" -C "$(cygpath -w "$dir/$cef")"
           mv "$dir/$cef/${name%.tar.bz2}" "$dir/$cef/cef_windows_x86_64"
           printf '{"type":"minimal","name":"%s","sha1":""}' "$name" > "$dir/$cef/cef_windows_x86_64/archive.json"
           echo "CEF_PATH=$dir" >> "$GITHUB_ENV"
