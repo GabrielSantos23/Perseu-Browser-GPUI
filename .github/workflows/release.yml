@@ -54,7 +54,12 @@ jobs:
           (cd "$dir" && sha256sum -c "$name.sha256")
           # Git Bash's bzip2 fails on this archive; Windows' bsdtar does not.
           /c/Windows/System32/tar.exe -xjf "$(cygpath -w "$dir/$name")" -C "$(cygpath -w "$dir/$cef")"
-          mv "$dir/$cef/${name%.tar.bz2}" "$dir/$cef/cef_windows_x86_64"
+          # The layout cef-dll-sys's own download gives: Release and
+          # Resources flattened, with the build files beside them.
+          x="$dir/$cef/${name%.tar.bz2}"; out="$dir/$cef/cef_windows_x86_64"
+          mv "$x/Release" "$out"
+          mv "$x"/Resources/* "$x/CMakeLists.txt" "$x/cmake" "$x/include" "$x/libcef_dll" "$x/CREDITS.html" "$out/"
+          rm -rf "$x"
           printf '{"type":"minimal","name":"%s","sha1":""}' "$name" > "$dir/$cef/cef_windows_x86_64/archive.json"
           echo "CEF_PATH=$dir" >> "$GITHUB_ENV"
           echo "using CEF $tag with proprietary codecs"
