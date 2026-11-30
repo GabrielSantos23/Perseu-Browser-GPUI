@@ -31,6 +31,21 @@ index 8590407e61..4c47dc6b8c 100644
          let comp_visual = unsafe { comp_device.CreateVisual() }?;
  
          Ok(Self {
+diff --git a/crates/gpui_windows/src/events.rs b/crates/gpui_windows/src/events.rs
+index e700cb0fc5..d1f400a683 100644
+--- a/crates/gpui_windows/src/events.rs
++++ b/crates/gpui_windows/src/events.rs
+@@ -150,6 +150,10 @@ impl WindowsWindowInner {
+             WM_MOUSEWHEEL => self.handle_mouse_wheel_msg(handle, wparam, lparam),
+             WM_MOUSEHWHEEL => self.handle_mouse_horizontal_wheel_msg(handle, wparam, lparam),
+             WM_SYSKEYUP => self.handle_syskeyup_msg(wparam, lparam),
++            // A lone Alt released in a child window (a CEF page) reaches us
++            // as SC_KEYMENU; the default enters menu mode, which never ends
++            // in a window without a menu and freezes the app and input.
++            WM_SYSCOMMAND if wparam.0 & 0xFFF0 == SC_KEYMENU as usize => Some(0),
+             WM_KEYUP => self.handle_keyup_msg(wparam, lparam),
+             WM_GPUI_KEYDOWN => self.handle_keydown_msg(wparam, lparam),
+             WM_CHAR => self.handle_char_msg(wparam),
 diff --git a/crates/gpui_windows/src/platform.rs b/crates/gpui_windows/src/platform.rs
 index d0ae3c764f..c81c1c4a57 100644
 --- a/crates/gpui_windows/src/platform.rs
