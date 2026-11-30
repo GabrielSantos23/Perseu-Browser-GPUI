@@ -1,9 +1,14 @@
 name: CEF watch
 
 # Once a day: if a newer `cef` crate (which follows CEF releases) is out,
-# move to it, check that everything still builds and passes, bump the patch
-# version, tag it and start the release. A failing build stops here, for a
-# person to look at.
+# first make sure GabrielSantos23/perseus-cef has built that CEF with the
+# proprietary codecs (starting the build, about a day, if it has not). Once
+# that build is published: move to it, check that everything still builds
+# and passes, bump the patch version, tag it and start the release. A failing
+# build stops here, for a person to look at.
+#
+# Starting a build in perseus-cef needs the secret PERSEUS_CEF_TOKEN: a
+# fine-grained token with Actions read and write on that repository.
 on:
   schedule:
     - cron: "0 6 * * *"
@@ -31,7 +36,18 @@ jobs:
           current=$(grep -A1 '^name = "cef"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
           latest=$(curl -sf -H "User-Agent: perseus-cef-watch" https://crates.io/api/v1/crates/cef | python -c "import json,sys; print(json.load(sys.stdin)['crate']['max_stable_version'])")
           echo "current $current, latest $latest"
-          if [ "$current" != "$latest" ]; then echo "latest=$latest" >> "$GITHUB_OUTPUT"; fi
+          if [ "$current" = "$latest" ]; then exit 0; fi
+          cef=${latest#*+}
+          if gh release list -R GabrielSantos23/perseus-cef --json tagName -q '.[].tagName' | grep -q "^$cef+"; then
+            echo "latest=$latest" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # No codec build yet: start one, unless one is already under way.
+          busy=$(gh run list -R GabrielSantos23/perseus-cef -w build.yml --json status,displayTitle             -q ".[] | select(.status != \"completed\") | select(.displayTitle | contains(\"$cef+\")) | .status")
+          if [ -n "$busy" ]; then echo "the codec build of CEF $cef is under way"; exit 0; fi
+          full=$(curl -sf https://cef-builds.spotifycdn.com/index.json | python -c "import json,sys; print(next(v['cef_version'] for v in json.load(sys.stdin)['windows64']['versions'] if v['cef_version'].startswith('$cef+')))")
+          GH_TOKEN=${{ secrets.PERSEUS_CEF_TOKEN }} gh workflow run build.yml -R GabrielSantos23/perseus-cef -f cef_version="$full" -f platforms=windows64
+          echo "started the codec build of CEF $full; the release follows once it is published"
 
       - name: Move to it
         if: steps.cef.outputs.latest

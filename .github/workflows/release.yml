@@ -40,13 +40,13 @@ jobs:
       - run: bash scripts/vendor-gpui.sh
 
       # CEF with H.264/AAC, built from source in GabrielSantos23/perseus-cef
-      # (the official builds leave them out). Until a build for this CEF
-      # version is published there, the official one is used, as before.
+      # (the official builds leave them out). Without one for this CEF
+      # version the release stops: the official CEF would break videos.
       - name: Use the CEF with proprietary codecs
         run: |
           cef=$(grep -A1 '^name = "cef-dll-sys"' Cargo.lock | sed -n 's/^version = ".*+\(.*\)"/\1/p')
           tag=$(gh release list -R GabrielSantos23/perseus-cef --json tagName -q '.[].tagName' | grep "^$cef+" | head -1 || true)
-          if [ -z "$tag" ]; then echo "no codec build of CEF $cef yet: using the official one"; exit 0; fi
+          if [ -z "$tag" ]; then echo "no codec build of CEF $cef in perseus-cef yet"; exit 1; fi
           name="cef_binary_${tag}_windows64_minimal.tar.bz2"
           dir="$RUNNER_TEMP/cef-codecs"
           mkdir -p "$dir/$cef"
