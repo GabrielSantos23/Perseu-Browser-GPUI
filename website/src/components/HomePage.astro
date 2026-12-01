@@ -16,14 +16,18 @@ const description = t(lang, 'home.description');
 const beta = t(lang, 'common.beta');
 ---
 
-<Base title={title} description={description} lang={lang}>
+<Base title={title} description={description} lang={lang} sky>
   <main>
-    <section class="hero">
-      <a class="beta" href="#known-issues">{beta}</a>
-      <h1 class="serif">{t(lang, 'home.hero.title')}</h1>
-    </section>
+    <div class="page-opening">
+      <div class="page-sky" data-sky aria-hidden="true"></div>
 
-    <Demo lang={lang} />
+      <section class="hero">
+        <a class="beta" href="#known-issues">{beta}</a>
+        <h1 class="serif">{t(lang, 'home.hero.title')}</h1>
+      </section>
+
+      <Demo lang={lang} />
+    </div>
     <Features lang={lang} />
     <KnownIssues lang={lang} />
 
@@ -38,3 +42,10 @@ const beta = t(lang, 'common.beta');
     </section>
   </main>
 </Base>
+
+<script>
+  import { mountSky } from '../scripts/sky';
+
+  const sky = document.querySelector<HTMLElement>('[data-sky]');
+  if (sky) mountSky(sky);
+</script>

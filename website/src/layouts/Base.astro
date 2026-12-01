@@ -8,9 +8,10 @@ interface Props {
   title: string;
   description: string;
   lang?: Lang;
+  sky?: boolean;
 }
 
-const { title, description, lang = 'en' } = Astro.props;
+const { title, description, lang = 'en', sky = false } = Astro.props;
 const address = new URL(Astro.url.pathname, Astro.site);
 const alternate = new URL(localePath(otherLang(lang), Astro.url.pathname), Astro.site);
 ---
@@ -40,7 +41,7 @@ const alternate = new URL(localePath(otherLang(lang), Astro.url.pathname), Astro
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content={new URL('/og.png', Astro.site)} />
   </head>
-  <body>
+  <body class={sky ? 'has-sky' : undefined}>
     <div class="wrap">
       <Header lang={lang} />
       <slot />
