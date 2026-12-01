@@ -133,6 +133,63 @@ h1, h2, h3, p { margin: 0; }
 }
 .lang:hover { border-color: var(--line-strong); color: var(--fg); }
 
+/* The opening: the page's sky sits behind the header, hero and demo, then
+   dissolves into the ground before the rest of the page. */
+
+.page-opening { position: relative; }
+.page-sky {
+  position: absolute;
+  top: -76px;
+  bottom: 0;
+  left: 50%;
+  width: 100vw;
+  overflow: hidden;
+  background: var(--bg);
+  pointer-events: none;
+  transform: translateX(-50%);
+}
+.page-sky::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(90deg, rgba(9, 9, 11, 0.35), transparent 60%),
+    linear-gradient(180deg, rgba(9, 9, 11, 0.22), transparent 30%, transparent 48%, rgba(9, 9, 11, 0.32) 76%, var(--bg));
+  pointer-events: none;
+}
+.page-sky[data-plain] {
+  background-image: url("/sky/day-1672.jpg");
+  background-size: cover;
+  background-position: 50% 50%;
+  background-repeat: no-repeat;
+}
+.sky-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.page-opening > .hero,
+.page-opening > .demo { position: relative; z-index: 1; }
+.site-header { position: relative; z-index: 2; }
+
+/* The header and the small print sit on daylight here, so the quiet greys
+   give way to white glass. */
+.has-sky .site-header nav a { color: rgba(255, 255, 255, 0.84); }
+.has-sky .site-header nav a:hover { color: #fff; }
+.has-sky .lang {
+  border-color: rgba(255, 255, 255, 0.4);
+  background: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.92);
+}
+.has-sky .lang:hover { border-color: rgba(255, 255, 255, 0.72); color: #fff; }
+.has-sky .hero .beta {
+  border-color: rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.14);
+  color: rgba(255, 255, 255, 0.94);
+}
+
 /* Hero: the headline and nothing else, close over the demo */
 
 .hero { padding: 72px 0 44px; }
@@ -157,6 +214,7 @@ h1, h2, h3, p { margin: 0; }
   font-size: clamp(44px, 6.6vw, 88px);
   line-height: 1;
   letter-spacing: -0.03em;
+  text-shadow: 0 2px 28px rgba(0, 0, 0, 0.28);
 }
 
 /* Download, and the footer */
