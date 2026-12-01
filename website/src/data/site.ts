@@ -1,4 +1,4 @@
-// What the pages say about Orbit in more than one place.
+// What the pages say about Perseus in more than one place.
 
 export const EMAIL = 'hello@browsewithorbit.com';
 
@@ -9,11 +9,10 @@ export const RETENTION_MONTHS = '84';
 
 // The repository. With null here, every link to it and every word about the
 // source is left out of the pages.
-export const GITHUB: string | null = 'https://github.com/emilnator/orbit';
+export const GITHUB: string | null = 'https://github.com/GabrielSantos23/Perseu-Browser-GPUI';
 
-// The latest disk image: updates.browsewithorbit.com sends this on to the
-// newest release (docs/release.md in the repository).
-export const DOWNLOAD_URL: string | null = 'https://updates.browsewithorbit.com/download';
+// Where the download buttons lead: the newest Windows build on GitHub.
+export const DOWNLOAD_URL: string | null = 'https://github.com/GabrielSantos23/Perseu-Browser-GPUI/releases';
 
 // Where visits to the site are counted (scripts/analytics.ts). The key is not
 // a secret: it can only send events. Null counts nothing.
@@ -22,7 +21,7 @@ export const POSTHOG: { key: string; host: string } | null = {
   host: 'https://eu.i.posthog.com',
 };
 
-export const REQUIRES = 'macOS 13 or later, on a Mac with Apple silicon';
+export const REQUIRES = 'Windows 10 or later';
 
 // The roadmap and the changelog are put away until the full release: their
 // pages are `_roadmap.astro` and `_changelog.astro`, which Astro leaves

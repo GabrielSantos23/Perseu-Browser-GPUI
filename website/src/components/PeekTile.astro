@@ -2,31 +2,34 @@
 // The Peek tile: a page, and the little window a shift-clicked link of it
 // opened, with what is in them, small.
 import Icon from './Icon.astro';
+import { t, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
 ---
 
 <article class="tile t-peek">
   <div class="copy">
-    <h3>Peek</h3>
-    <p>Shift-click a link and it opens in a little window over the page. Keep it, or let it go.</p>
+    <h3>{t(lang, 'feature.peek.title')}</h3>
+    <p>{t(lang, 'feature.peek.body')}</p>
   </div>
   <div class="v v-peek" aria-hidden="true">
-    <b class="t-h">This is Orbit.</b>
-    <p class="t-p">
-      The real one is a Mac app. Shift-click a link, like <u>the privacy page</u>, and it opens in a little window over the
-      page. Keep it as a tab, or let it go.
-    </p>
+    <b class="t-h">{t(lang, 'peek.title')}</b>
+    <p class="t-p" set:html={t(lang, 'peek.body')} />
     <div class="m-little">
       <div class="strip">
-        <span>browsewithorbit.com/privacy</span>
+        <span>{t(lang, 'peek.host')}</span>
         <Icon name="external-link" size={12} class="m-ico" />
         <Icon name="x" size={12} class="m-ico" />
       </div>
       <div class="pane">
-        <b class="t-h">Privacy</b>
-        <p class="t-p">What Orbit keeps on your Mac, and the few things it sends.</p>
+        <b class="t-h">{t(lang, 'peek.page.title')}</b>
+        <p class="t-p">{t(lang, 'peek.page.body')}</p>
         <p class="t-p">
-          <strong>No accounts and no ads.</strong> Your browsing stays on your Mac. The one thing we count is how many
-          people use Orbit, anonymously.
+          <strong>{t(lang, 'peek.page.strong')}</strong> {t(lang, 'peek.page.after')}
         </p>
       </div>
     </div>

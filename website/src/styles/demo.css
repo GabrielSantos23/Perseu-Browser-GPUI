@@ -1,8 +1,10 @@
-/* The demo: Orbit's window, drawn in the page */
+/* The demo: Perseus's window, drawn in the page */
 
+/* The stage only measures the window; the sky is inside it, not around it. */
+.demo { position: relative; }
+.demo-stage { container-type: inline-size; }
 /* The room the window takes is kept before the script has drawn it, so
    nothing under it moves when it appears. */
-.demo { position: relative; container-type: inline-size; }
 .demo-fit { position: relative; height: min(720px, 100cqw * 720 / 920); }
 
 .demo-fallback {
@@ -190,7 +192,7 @@
 @keyframes ob-tab-in { from { height: 0; opacity: 0; transform: translateY(-6px); } }
 .ob-tab.on { background: rgba(255, 255, 255, 0.12); border-color: var(--stroke); color: var(--text); }
 .ob-tab .title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ob-tab img, .ob-fav img { image-rendering: pixelated; }
+.ob-tab img, .ob-fav img { display: block; }
 .ob-tab .ob-x { visibility: hidden; width: 22px; height: 22px; }
 .ob-tab:hover .ob-x { visibility: visible; }
 .ob-tab .sound { color: var(--dim); }
@@ -480,28 +482,21 @@
 .pg p { margin-bottom: 14px; color: rgba(255, 255, 255, 0.62); }
 .pg a { color: inherit; cursor: pointer; }
 
-/* The planet behind Welcome: characters, most of it off the page's right
-   edge. Where the page is too narrow to keep it clear of the words, as in a
-   Split View, it is not there. */
-.pg-welcome { position: relative; overflow: hidden auto; container-type: inline-size; }
-.pg-welcome .pg-body { position: relative; }
-.pg-planet {
-  position: absolute;
-  top: 50%;
-  left: 100%;
-  margin: 0;
-  transform: translate(-46%, -50%) rotate(-12deg);
-  color: #6f6f6f;
-  font: 400 10px / 1 ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  font-variant-ligatures: none;
-  white-space: pre;
-  pointer-events: none;
-  user-select: none;
-  -webkit-user-select: none;
+/* Welcome, over the onboarding's sky: the same four layers, still, with a
+   shade on the left so the words stay readable. */
+.pg-welcome {
+  position: relative;
+  overflow: hidden auto;
+  background-color: #09090b;
+  background-image: linear-gradient(90deg, rgba(9, 9, 11, 0.82), rgba(9, 9, 11, 0.3) 65%, rgba(9, 9, 11, 0.5)),
+    url("/sky-3.svg"), url("/sky-2.svg"), url("/sky-1.svg"), url("/sky-0.svg");
+  background-size: cover;
+  background-position: 50% 50%;
+  background-repeat: no-repeat;
 }
-@container (max-width: 860px) { .pg-planet { display: none; } }
+.pg-welcome .pg-body { position: relative; }
 
-.pg-welcome img { image-rendering: pixelated; margin-bottom: 18px; }
+.pg-welcome img { width: 44px; height: auto; margin-bottom: 18px; }
 .pg-welcome ul { list-style: none; padding: 0; margin: 22px 0 0; border-top: 1px solid rgba(255, 255, 255, 0.08); }
 .pg-welcome li { display: flex; gap: 14px; padding: 12px 0; border-bottom: 1px solid rgba(255, 255, 255, 0.08); color: rgba(255, 255, 255, 0.62); }
 .pg-welcome li b { flex: none; width: 124px; color: #ececec; font-weight: 600; }

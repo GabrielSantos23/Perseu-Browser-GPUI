@@ -1,20 +1,24 @@
 ---
-// Orbit's window, drawn in the page by src/scripts/demo.js.
+// Perseus's window, drawn in the page by src/scripts/demo.js.
 import '../styles/demo.css';
+import { t, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
 ---
 
-<section class="demo" aria-label="A demo of Orbit you can click around in">
-  <div id="demo" class="demo-fit">
-    <noscript>
-      <p class="demo-fallback">
-        The demo needs JavaScript. Without it: picture a sidebar of tabs on the left, a page on the right, and nothing
-        else.
-      </p>
-    </noscript>
+<section class="demo" aria-label={t(lang, 'home.demo.aria')}>
+  <div class="demo-stage">
+    <div id="demo" class="demo-fit" data-lang={lang}>
+      <noscript>
+        <p class="demo-fallback">{t(lang, 'home.demo.noscript')}</p>
+      </noscript>
+    </div>
   </div>
-  <p class="demo-note">
-    <a href="#download">Try out the real Orbit</a>, it's faster.
-  </p>
+  <p class="demo-note" set:html={t(lang, 'home.demo.note')} />
 </section>
 
 <script>

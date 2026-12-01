@@ -1,0 +1,229 @@
+// Every string the site says, in English. `pt-br.ts` has the same keys.
+// Keys are grouped by where they appear. Placeholders in {braces} are filled
+// by `t()`; a string with HTML in it is put in the page with set:html.
+
+export const en = {
+  // In more than one place
+  "common.beta": "Beta",
+  "common.download": "Download",
+  "common.github": "GitHub",
+  "common.privacy": "Privacy",
+  "common.language": "Language",
+  "common.toPortuguese": "Português",
+  "common.toPortugueseAria": "Ver o site em português",
+  "common.toEnglish": "English",
+  "common.toEnglishAria": "View the site in English",
+  "common.notReleased": "Not released yet",
+
+  // The head of the front page
+  "home.title": "Perseus Browser · The fast, quiet browser",
+  "home.description":
+    "Perseus is the fast, quiet browser: Spaces, a sidebar and a command bar, with the web in the middle. Native, open source, and built on Chromium.",
+  "home.hero.title": "The fast, quiet browser",
+  "home.demo.aria": "A demo of Perseus you can click around in",
+  "home.demo.note": '<a href="#download">Try out the real Perseus</a>, it’s faster.',
+  "home.demo.noscript":
+    "The demo needs JavaScript. Without it: picture a sidebar of tabs on the left, a page on the right, and nothing else.",
+  "home.features.title": "What it does best",
+  "home.features.subtitle": 'And if you miss something, <a href="{github}">you can build it</a>.',
+  "home.bench.title": "How it performs",
+  "home.bench.sample": "Sample numbers, not measured yet",
+  "home.known.title": "Known issues",
+  "home.known.intro": "Perseus is a beta. This is what it doesn’t do yet.",
+  "home.known.1": "No passkeys, and no signing in with Windows Hello.",
+  "home.known.2": "No password generator.",
+  "home.known.3": "A site’s notifications only arrive while its tab is open. There are no push notifications.",
+  "home.known.4": "It needs {requires}.",
+  "home.known.5":
+    'Found something else? Choose Help › Send Feedback in Perseus, or write to <a href="mailto:{email}">{email}</a>.',
+  "home.closing.title": "Get Perseus",
+  "home.closing.free": "Free and open source.",
+  "home.closing.requires": "Windows 10 or later.",
+  "home.closing.download": "Download for Windows",
+
+  // The features grid
+  "feature.spaces.title": "Spaces",
+  "feature.spaces.body":
+    "One for work, one for home, one for the thing you build at night. Each has its own tabs and its own colors, and can keep its own sign-ins.",
+  "feature.bar.title": "One bar for everything",
+  "feature.bar.body":
+    "Ctrl+T, then type. It searches the web, jumps to a tab you already have open, runs a command, or does the sum.",
+  "feature.split.title": "Split View",
+  "feature.split.body": "Drag a tab onto a side of the page. Drag the gap to give one more room.",
+  "feature.peek.title": "Peek",
+  "feature.peek.body": "Shift-click a link and it opens in a little window over the page. Keep it, or let it go.",
+  "feature.ext.title": "Your Chrome extensions",
+  "feature.ext.body": "Install them straight from the Chrome Web Store. Each space can have its own set.",
+  "feature.bento.answer": "Answer",
+  "feature.bento.switch": "Switch to Tab",
+  "feature.bento.search": "Search",
+
+  // The peeking tile's little page
+  "peek.title": "This is Perseus.",
+  "peek.body":
+    "The real one is a Windows app. Shift-click a link, like <u>the privacy page</u>, and it opens in a little window over the page. Keep it as a tab, or let it go.",
+  "peek.host": "browsewithorbit.com/privacy",
+  "peek.page.title": "Privacy",
+  "peek.page.body": "What Perseus keeps on your PC, and the few things it sends.",
+  "peek.page.strong": "No accounts and no ads.",
+  "peek.page.after":
+    "Your browsing stays on your PC. The one thing we count is how many people use Perseus, anonymously.",
+
+  // The benchmarks
+  "bench.launch.name": "Launch",
+  "bench.launch.what": "From starting the app to its window being on screen.",
+  "bench.rest.name": "Memory at rest",
+  "bench.rest.what": "The whole browser with one small page open, left alone.",
+  "bench.ten.name": "Ten sites",
+  "bench.ten.what": "What the same ten sites add once they are open and settled.",
+
+  // The demo, drawn by scripts/demo.js
+  "demo.tab.welcome": "Welcome to Perseus",
+  "demo.tab.privacy": "Privacy · Perseus",
+  "demo.address.placeholder": "Search or enter address",
+  "demo.address.aria": "Search or enter address",
+  "demo.command.aria": "Command bar",
+  "demo.command.placeholder": "Search or Enter URL...",
+  "demo.newTab": "New Tab",
+  "demo.empty": "Nothing open here yet. Click New Tab.",
+  "demo.clearToday": "↓ Clear",
+  "demo.clearToday.title": "Clear Today’s Tabs",
+  "demo.space.work": "Work",
+  "demo.space.home": "Home",
+  "demo.space.project": "Side project",
+  "demo.space.new": "New Space",
+  "demo.space.name": "Space {number}",
+  "demo.space.aria": "{name} space",
+  "demo.command.split": "Split View",
+  "demo.command.split.hint": "two side by side columns",
+  "demo.command.sidebar": "Toggle Sidebar",
+  "demo.command.sidebar.hint": "hide show",
+  "demo.command.nextSpace": "Next Space",
+  "demo.command.previousSpace": "Previous Space",
+  "demo.command.newSpace": "New Space",
+  "demo.command.pin": "Pin Tab",
+  "demo.command.pin.hint": "unpin",
+  "demo.command.duplicate": "Duplicate Tab",
+  "demo.command.duplicate.hint": "copy clone",
+  "demo.command.close": "Close Tab",
+  "demo.command.reopen": "Reopen Closed Tab",
+  "demo.command.reopen.hint": "undo restore",
+  "demo.command.reload": "Reload",
+  "demo.command.reload.hint": "refresh",
+  "demo.command.nextTab": "Next Tab",
+  "demo.command.previousTab": "Previous Tab",
+  "demo.command.clearToday": "Clear Today",
+  "demo.command.clearToday.hint": "unpinned tabs",
+  "demo.result.switch": "Switch to Tab",
+  "demo.result.answer": "Answer",
+  "demo.result.open": "Open",
+  "demo.result.searchWikipedia": "Search Wikipedia",
+  "demo.button.toggleSidebar": "Toggle Sidebar",
+  "demo.button.back": "Back",
+  "demo.button.forward": "Forward",
+  "demo.button.reload": "Reload",
+  "demo.button.extensions": "Extensions",
+  "demo.button.closeTab": "Close Tab",
+  "demo.button.openAsTab": "Open as a Tab",
+  "demo.button.close": "Close",
+  "demo.unknown.title": "{host} may not show up here.",
+  "demo.unknown.body":
+    "Most sites refuse to be shown inside another page, and this demo is a page. The real Perseus is a browser, and opens anything.",
+  "demo.unknown.try": "Try it anyway",
+  "demo.unknown.open": "Open it in a new tab",
+  "demo.welcome.title": "This is Perseus. Well, a sketch of it.",
+  "demo.welcome.lead":
+    "The real one is a Windows app. This window is drawn in the page you are reading, but what is in its tabs is not: each one is the site itself, loaded as you open it. Scroll them, click around.",
+  "demo.welcome.spaces":
+    "Click the icons at the bottom of the sidebar. Each space has its own tabs and colors.",
+  "demo.welcome.commandBar":
+    "Click the address field or New Tab, then type a tab’s name, a command like “split”, an address, or a sum like ",
+  "demo.welcome.peek.before": "Shift-click a link, like ",
+  "demo.welcome.peek.link": "the privacy page",
+  "demo.welcome.peek.after": ", and it opens in a little window over the page.",
+  "demo.welcome.split": "Two pages side by side. Drag the gap between them.",
+  "demo.welcome.sidebar": "Hide it for the whole page, and bring it back from the left edge.",
+
+  "demo.welcome.row.commandBar": "Command bar",
+  "demo.welcome.row.sidebar": "Sidebar",
+  "demo.peek.hint": "Shift-click to peek",
+
+  // Privacy
+  "privacy.title": "Privacy",
+  "privacy.description": "What Perseus keeps on your PC, and the few things it sends.",
+  "privacy.lede":
+    "Perseus has no accounts and no ads. Your browsing stays on your PC. The one thing we count is how many people use Perseus, anonymously, and only if you say yes.",
+  "privacy.updated": "Last updated 28 November 2026",
+  "privacy.who.title": "Who to ask",
+  "privacy.who.body":
+    'Perseus is free and open source. The Perseus project is responsible for the little data described here. Questions go to <a href="mailto:{email}">{email}</a>.',
+  "privacy.local.title": "What stays on your PC",
+  "privacy.local.p1":
+    "Your history, open tabs, Spaces, pinned tabs, cookies, saved passwords, downloads, site permissions and settings are stored only on your PC, in <code>%LOCALAPPDATA%\\Perseus\\User Data</code>. Saved passwords and cookies are encrypted by Chromium with a key tied to your Windows account. (A build made for development, not signed by us, uses a fixed test key instead.) Nothing of this is synced to us or to anyone else.",
+  "privacy.local.p2":
+    "You can delete it under Settings, Clear browsing data, or by deleting that folder. Private windows keep their cookies and history in memory only, and forget them when they close.",
+  "privacy.local.p3":
+    "When you import from another browser, Perseus reads that browser’s bookmarks, history and list of extensions from its folder on your PC. It does not read that browser’s passwords or cookies. What it brings over stays on your PC like the rest.",
+  "privacy.usage.title": "Usage counts",
+  "privacy.usage.p1":
+    "To know how many people use Perseus, it asks the first time you open it whether it may send an anonymous signal. Nothing is sent unless you say yes. If you do, it sends:",
+  "privacy.usage.installed": '<strong><code>installed</code></strong>, once.',
+  "privacy.usage.active": '<strong><code>active_day</code></strong>, at most once a day while Perseus is running.',
+  "privacy.usage.p2":
+    "Each carries the name of the signal and exactly three facts: Perseus’s version (<code>app_version</code>), Windows’s version (<code>os_version</code>) and the kind of processor (<code>arch</code>, such as <code>x86_64</code>). Two more fields tell PostHog not to make a profile of it and not to work out a location. There is no ID: every signal gets a new random one, so no two can be tied together. Nothing about the sites you visit, what you type or your tabs is ever in it.",
+  "privacy.usage.p3":
+    'The signals go to <a href="https://posthog.com">PostHog</a>, on its EU cloud, which processes them for us as our processor. Like any request on the internet, they come from your IP address. We don’t keep it: PostHog is set to discard it. PostHog keeps the signals for {months} months, and then deletes them.',
+  "privacy.usage.p4":
+    'We send them on the basis of your consent (Article 6(1)(a) of the GDPR). You can withdraw it at any time in Settings, Privacy, and from then on nothing at all is sent. Perseus also sends nothing if <code>DO_NOT_TRACK=1</code> is set. Builds of Perseus made from the source code send nothing either: only official releases have the key it takes.',
+  "privacy.usage.code":
+    'The code that sends these is <a href="{github}/blob/main/app/src/telemetry.rs">app/src/telemetry.rs</a>, and it is all of it.',
+  "privacy.crash.title": "Crash reports",
+  "privacy.crash.p1":
+    "If Perseus crashes, Windows or Perseus writes a report on your PC. The next time you open Perseus, it asks whether to send a summary of it to us, every time, whatever you chose about usage counts. Nothing is sent unless you press Send.",
+  "privacy.crash.p2":
+    "The summary says where in Perseus’s code it crashed: the kind of crash, the file and line or the code addresses and function names involved and the parts of the app they are in, the versions of Perseus and Windows, and the kind of processor. The message a crash comes with is never sent, because it can quote what Perseus was working on; only which of a few fixed kinds of error it was. It goes to PostHog like the usage counts, with no ID and no IP address kept, and is kept as long. We use it only to find and fix the problem, on the basis of your consent, given by pressing Send.",
+  "privacy.crash.p3":
+    "Where a summary can’t be sent, Perseus offers Report… instead. That opens a new mail to us in your mail app with the whole crash report attached, so you can read all of it, and add to it or leave it, before you send it yourself. Once sent, it is an email to us like any other (see below).",
+  "privacy.else.title": "What else Perseus sends, and to whom",
+  "privacy.else.intro": "A browser has to talk to the internet. These are the other times Perseus does so on its own:",
+  "privacy.else.sites":
+    "<strong>Websites you visit</strong> receive what any browser sends them, such as your IP address and the pages you ask for. Their own privacy policies apply.",
+  "privacy.else.search":
+    "<strong>Your search engine.</strong> What you search for goes to the search engine you chose in Settings (Google unless you change it). Search suggestions are on to begin with: while you type in the command bar, what you have typed so far goes to that search engine, as you type, so it can suggest searches. Perseus doesn’t ask for suggestions in private windows, or for what looks like a web address. You can turn suggestions off in Settings.",
+  "privacy.else.ads":
+    "<strong>Blocking ads.</strong> If you choose Block Ads while setting Perseus up, it downloads the uBlock Origin Lite extension from Google’s Chrome Web Store servers.",
+  "privacy.else.store":
+    "<strong>Chrome Web Store.</strong> Extensions you install from the store, or bring over from another browser, are downloaded from Google. While you have any, Perseus asks Google’s update service (<code>clients2.google.com</code>) about every five hours whether there are newer versions. That sends their IDs and version numbers, and the version of Chromium Perseus is built on.",
+  "privacy.else.updates":
+    "<strong>Perseus updates.</strong> Perseus checks GitHub for a new release on its own, about once a day. The update list, the releases and the installer you download from this site all come from GitHub. So GitHub (part of Microsoft) receives your IP address and a user agent naming Perseus and its version, as with any web request, and nothing else about your PC. GitHub is in the US; what goes there goes under the EU-US Data Privacy Framework. To stop the daily check, turn off automatic updates in Settings.",
+  "privacy.else.chromium":
+    "<strong>Chromium.</strong> Perseus is built on Chromium, the open-source engine behind Chrome. Some of its features fetch what they need from Google’s servers, for example spell-check dictionaries for the languages you use.",
+  "privacy.else.extensions":
+    "<strong>Extensions you install</strong> can see and send data according to the permissions you gave them. Their own privacy policies apply.",
+  "privacy.site.title": "This website",
+  "privacy.site.p1":
+    "This site sets no cookies and stores nothing in your browser. It counts visits with PostHog, in its EU region: which page was opened, the site that led to it, the kind of browser and device, its language, screen size and time zone, and whether a download button was pressed. Nothing of what you click or type otherwise, and no recording of the visit.",
+  "privacy.site.p2":
+    "To tell one visitor from another without a cookie, PostHog’s servers make a code from your IP address, your browser’s name and a secret that is thrown away each day. The code cannot be turned back into the address, the address itself is not kept, and a visit one day cannot be tied to a visit the next. If your browser sends Do Not Track, nothing is counted. The legal basis is our legitimate interest in knowing whether the site is read.",
+  "privacy.site.p3":
+    "The site is hosted by Vercel, whose servers log IP addresses for a short time to deliver it and protect it from abuse.",
+  "privacy.site.p4":
+    "The window on the front page shows real websites. When you open one in it, from a tab or the command bar, that site is loaded from its own servers, as in any browser: it receives your IP address, and may set cookies of its own, under its own privacy policy. Until you do, nothing is loaded from any other site, and the visit counts are all that is sent to one.",
+  "privacy.email.title": "When you email us",
+  "privacy.email.body":
+    "We keep your message and address for as long as we need them to answer you and follow up, and no longer than 12 months after the conversation ends, unless the law requires us to keep them longer. The legal basis is our legitimate interest in answering you.",
+  "privacy.rights.title": "Your rights",
+  "privacy.rights.body":
+    'Under the GDPR you can ask us what personal data we hold about you, and ask us to correct or delete it, or to stop using it. Write to <a href="mailto:{email}">{email}</a>. You can also complain to your local data protection authority.',
+  "privacy.changes.title": "Changes",
+  "privacy.changes.body":
+    "If Perseus starts to handle data differently, we will update this page before that version is released, and change the date at the top.",
+
+  // A page that leads nowhere
+  "notFound.title": "Nothing here",
+  "notFound.description": "This page is not on Perseus’s site.",
+  "notFound.lede": "There is no page at this address. It may have moved, or never been.",
+  "notFound.back": "Back to the front page",
+} as const;
+
+export type TranslationKey = keyof typeof en;

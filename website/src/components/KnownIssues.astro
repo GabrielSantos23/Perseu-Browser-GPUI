@@ -3,21 +3,26 @@
 // where to say what else is wrong. The app's Help menu links here
 // (/#known-issues), so keep the id. Take a line out when the browser has it.
 import { EMAIL, REQUIRES } from '../data/site';
+import { t, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
 ---
 
 <section id="known-issues" class="known">
   <div class="section-head">
-    <h2 class="serif">Known issues</h2>
-    <p>Orbit is a beta. This is what it doesn't do yet.</p>
+    <h2 class="serif">{t(lang, 'home.known.title')}</h2>
+    <p>{t(lang, 'home.known.intro')}</p>
   </div>
   <ul>
-    <li>No passkeys, and no signing in with Touch ID.</li>
-    <li>No password generator.</li>
-    <li>A site's notifications only arrive while its tab is open. There are no push notifications.</li>
-    <li>It needs {REQUIRES}.</li>
-    <li>
-      Found something else? Choose Help › Send Feedback in Orbit, or write to <a href={`mailto:${EMAIL}`}>{EMAIL}</a>.
-    </li>
+    <li>{t(lang, 'home.known.1')}</li>
+    <li>{t(lang, 'home.known.2')}</li>
+    <li>{t(lang, 'home.known.3')}</li>
+    <li>{t(lang, 'home.known.4', { requires: REQUIRES })}</li>
+    <li set:html={t(lang, 'home.known.5', { email: EMAIL })} />
   </ul>
 </section>
 

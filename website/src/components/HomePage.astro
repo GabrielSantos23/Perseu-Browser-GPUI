@@ -1,0 +1,40 @@
+---
+import Base from '../layouts/Base.astro';
+import Demo from './Demo.astro';
+import Features from './Features.astro';
+import KnownIssues from './KnownIssues.astro';
+import { DOWNLOAD_URL, GITHUB } from '../data/site';
+import { t, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const title = t(lang, 'home.title');
+const description = t(lang, 'home.description');
+const beta = t(lang, 'common.beta');
+---
+
+<Base title={title} description={description} lang={lang}>
+  <main>
+    <section class="hero">
+      <a class="beta" href="#known-issues">{beta}</a>
+      <h1 class="serif">{t(lang, 'home.hero.title')}</h1>
+    </section>
+
+    <Demo lang={lang} />
+    <Features lang={lang} />
+    <KnownIssues lang={lang} />
+
+    <section id="download" class="closing">
+      <img src="/perseus.png" alt="" width="120" height="132" loading="lazy" />
+      <h2 class="serif">{t(lang, 'home.closing.title')}</h2>
+      <p>{GITHUB ? t(lang, 'home.closing.free') : 'Free.'} {t(lang, 'home.closing.requires')}</p>
+      <p class="get">
+        <a class="button" href={DOWNLOAD_URL ?? '#download'}>{t(lang, 'home.closing.download')}</a>
+        <a class="beta" href="#known-issues">{beta}</a>
+      </p>
+    </section>
+  </main>
+</Base>

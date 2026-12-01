@@ -1,12 +1,19 @@
 ---
 // The Split View tile: two pages in one window, with what is in them, small.
 // They are the two the demo's Work space opens with.
+import { t, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
 ---
 
 <article class="tile t-split">
   <div class="copy">
-    <h3>Split View</h3>
-    <p>Drag a tab onto a side of the page. Drag the gap to give one more room.</p>
+    <h3>{t(lang, 'feature.split.title')}</h3>
+    <p>{t(lang, 'feature.split.body')}</p>
   </div>
   <div class="v v-split" aria-hidden="true">
     <div class="pane">

@@ -1,4 +1,4 @@
-// The demo on the front page: Orbit's window drawn in HTML, to click around
+// The demo on the front page: Perseus's window drawn in HTML, to click around
 // in. The window is a drawing, and what is in its tabs is not: each tab is the
 // site itself, in an iframe, loaded when the tab is first shown.
 //
@@ -7,7 +7,7 @@
 // Today divider, New Tab, Today's tabs, spaces) is `render_sidebar` in
 // app/src/browser.rs, and a space's colors are `SpaceTheme` in app/src/style.rs.
 import { ICONS } from '../data/icons';
-import { turning } from './planet.js';
+import { t } from '../i18n';
 
 const el = (tag, cls, ...kids) => {
   const node = document.createElement(tag);
@@ -27,6 +27,8 @@ const ico = (name, size = 16) => {
 };
 
 const root = document.getElementById('demo');
+const LANG = root.dataset.lang || 'en';
+const tr = (key, vars) => t(LANG, key, vars);
 
 // A space's colors, as the browser makes them in dark mode.
 const hsl = (h, s, l, a = 1) =>
@@ -73,7 +75,7 @@ const tab = (title, host, icon, url, more) => ({ title, host, icon, url, ...more
 // here: most send a header that forbids it. Each of these was looked at in
 // the demo before it was added, and one that starts refusing has to go.
 const makeState = () => {
-  const welcome = tab('Welcome to Orbit', 'browsewithorbit.com', 'orbit', null, { pinned: true, page: 'welcome' });
+  const welcome = tab(tr('demo.tab.welcome'), 'browsewithorbit.com', 'perseus', null, { pinned: true, page: 'welcome' });
   return {
     current: 0,
     sidebar: true,
@@ -81,7 +83,7 @@ const makeState = () => {
     peek: null,
     spaces: [
       {
-        name: 'Work',
+        name: tr('demo.space.work'),
         icon: 'briefcase',
         theme: THEMES.mono,
         favorites: [
@@ -96,13 +98,13 @@ const makeState = () => {
           tab('GPUI', 'gpui.rs', 'code', 'https://www.gpui.rs/', { pinned: true }),
           tab('Astro Docs', 'docs.astro.build', 'rocket', 'https://docs.astro.build/en/getting-started/', { pinned: true }),
           tab('Practical Typography', 'practicaltypography.com', 'pencil', 'https://practicaltypography.com/'),
-          tab('Orbit · Wikipedia', 'en.wikipedia.org/wiki/Orbit', 'world', 'https://en.wikipedia.org/wiki/Orbit'),
+          tab('Perseus · Wikipedia', 'en.wikipedia.org/wiki/Perseus', 'world', 'https://en.wikipedia.org/wiki/Perseus'),
         ],
         active: welcome.id,
         split: null,
       },
       {
-        name: 'Home',
+        name: tr('demo.space.home'),
         icon: 'home',
         theme: THEMES.sunset,
         favorites: [
@@ -120,12 +122,12 @@ const makeState = () => {
         split: null,
       },
       {
-        name: 'Side project',
+        name: tr('demo.space.project'),
         icon: 'rocket',
         theme: THEMES.aurora,
         favorites: [],
         tabs: [
-          tab('Privacy · Orbit', 'browsewithorbit.com/privacy', 'orbit', '/privacy', { pinned: true }),
+          tab(tr('demo.tab.privacy'), 'browsewithorbit.com/privacy', 'perseus', '/privacy', { pinned: true }),
           tab('Vite', 'vite.dev', 'code', 'https://vite.dev/', { pinned: true }),
           tab('A Complete Guide to CSS Grid', 'css-tricks.com', 'star', 'https://css-tricks.com/snippets/css/complete-guide-grid/', { pinned: true }),
           tab('Grid Garden', 'cssgridgarden.com', 'plant', 'https://cssgridgarden.com/'),
@@ -192,7 +194,7 @@ const addSpace = () => {
   if (made >= NEW_SPACES.length) return nextSpace();
   const [theme, icon] = NEW_SPACES[made];
   state.spaces.push({
-    name: `Space ${state.spaces.length + 1}`,
+    name: tr('demo.space.name', { number: state.spaces.length + 1 }),
     icon,
     theme: THEMES[theme],
     favorites: [],
@@ -296,7 +298,7 @@ const toggleSplit = () => {
 
 // The links in the Welcome page. They lead to pages of this site.
 const LINKS = {
-  privacy: { title: 'Privacy · Orbit', host: 'browsewithorbit.com/privacy', icon: 'orbit', url: '/privacy' },
+  privacy: { title: tr('demo.tab.privacy'), host: 'browsewithorbit.com/privacy', icon: 'perseus', url: '/privacy' },
 };
 
 const openPeek = (link = LINKS.privacy) => {
@@ -311,21 +313,21 @@ const closePeek = () => {
 };
 
 // The command bar's commands: a few of app/src/actions.rs. The fourth of
-// each is its key in Orbit, left empty: the keys are not bound in the demo.
+// each is its key in Perseus, left empty: the keys are not bound in the demo.
 const COMMANDS = [
-  ['Split View', 'two side by side columns', 'layout-columns', '', toggleSplit],
-  ['Toggle Sidebar', 'hide show', 'layout-sidebar-left-collapse', '', toggleSidebar],
-  ['Next Space', '', 'arrow-right', '', () => nextSpace(1)],
-  ['Previous Space', '', 'arrow-left', '', () => nextSpace(-1)],
-  ['New Space', '', 'plus', '', addSpace],
-  ['Pin Tab', 'unpin', 'pin', '', togglePin],
-  ['Duplicate Tab', 'copy clone', 'copy', '', duplicateTab],
-  ['Close Tab', '', 'x', '', () => closeTab()],
-  ['Reopen Closed Tab', 'undo restore', 'refresh', '', () => reopenTab()],
-  ['Reload', 'refresh', 'refresh', '', () => reload()],
-  ['Next Tab', '', 'arrow-right', '', () => stepTab(1)],
-  ['Previous Tab', '', 'arrow-left', '', () => stepTab(-1)],
-  ['Clear Today', 'unpinned tabs', 'trash', '', clearToday],
+  [tr('demo.command.split'), tr('demo.command.split.hint'), 'layout-columns', '', toggleSplit],
+  [tr('demo.command.sidebar'), tr('demo.command.sidebar.hint'), 'layout-sidebar-left-collapse', '', toggleSidebar],
+  [tr('demo.command.nextSpace'), '', 'arrow-right', '', () => nextSpace(1)],
+  [tr('demo.command.previousSpace'), '', 'arrow-left', '', () => nextSpace(-1)],
+  [tr('demo.command.newSpace'), '', 'plus', '', addSpace],
+  [tr('demo.command.pin'), tr('demo.command.pin.hint'), 'pin', '', togglePin],
+  [tr('demo.command.duplicate'), tr('demo.command.duplicate.hint'), 'copy', '', duplicateTab],
+  [tr('demo.command.close'), '', 'x', '', () => closeTab()],
+  [tr('demo.command.reopen'), tr('demo.command.reopen.hint'), 'refresh', '', () => reopenTab()],
+  [tr('demo.command.reload'), tr('demo.command.reload.hint'), 'refresh', '', () => reload()],
+  [tr('demo.command.nextTab'), '', 'arrow-right', '', () => stepTab(1)],
+  [tr('demo.command.previousTab'), '', 'arrow-left', '', () => stepTab(-1)],
+  [tr('demo.command.clearToday'), tr('demo.command.clearToday.hint'), 'trash', '', clearToday],
 ];
 
 // Sums, as the command bar answers them: `2 * (3 + 4)` is 14.
@@ -380,7 +382,7 @@ const resultsFor = (typed) => {
   const switchTo = (index, t) => ({
     icon: t.icon,
     label: t.title,
-    hint: 'Switch to Tab',
+    hint: tr('demo.result.switch'),
     run: () => {
       state.current = index;
       state.spaces[index].active = t.id;
@@ -394,7 +396,7 @@ const resultsFor = (typed) => {
     return rows;
   }
   const answer = sum(query);
-  if (answer !== null) rows.push({ icon: 'chart-bar', label: `= ${answer}`, hint: 'Answer', run: () => {} });
+  if (answer !== null) rows.push({ icon: 'chart-bar', label: `= ${answer}`, hint: tr('demo.result.answer'), run: () => {} });
   state.spaces.forEach((s, index) => {
     for (const t of everyTab(s)) {
       if (rows.length < 4 && `${t.title} ${t.host}`.toLowerCase().includes(lower)) rows.push(switchTo(index, t));
@@ -405,14 +407,14 @@ const resultsFor = (typed) => {
   }
   if (/^(https?:\/\/)?[^\s/]+\.[a-z]{2,}(\/\S*)?$/i.test(query)) {
     const host = query.replace(/^https?:\/\//i, '').replace(/\/$/, '');
-    rows.push({ icon: 'world', label: host, hint: 'Open', run: () => openTab({ title: host, host, url: addressOf(query) }) });
+    rows.push({ icon: 'world', label: host, hint: tr('demo.result.open'), run: () => openTab({ title: host, host, url: addressOf(query) }) });
   }
   // A search engine will not be framed, and Wikipedia will.
   if (answer === null) {
     rows.push({
       icon: 'search',
       label: query,
-      hint: 'Search Wikipedia',
+      hint: tr('demo.result.searchWikipedia'),
       run: () =>
         openTab({
           title: query,
@@ -431,38 +433,35 @@ const heading = (text) => el('h2', '', text);
 const link = (text, to) => {
   const a = el('a', '', text);
   a.dataset.link = to;
-  a.title = 'Shift-click to peek';
+  a.title = tr('demo.peek.hint');
   return a;
 };
 
 // The one page that is drawn here and not loaded: there is no site to load
-// it from before Orbit is the browser showing it.
+// it from before Perseus is the browser showing it. The sky behind it is the
+// same landscape the app's onboarding draws, still: `demo.css` has it.
 const welcome = () => {
   const row = (name, ...text) => el('li', '', el('b', '', name), el('span', '', ...text));
   const key = (text) => el('kbd', '', text);
   const logo = el('img');
-  Object.assign(logo, { src: '/icon.svg', width: 44, height: 44, alt: '' });
-  // Behind the words, off the page's right edge: the planet, turning.
-  const sky = el('pre', 'pg-planet');
-  sky.setAttribute('aria-hidden', 'true');
+  Object.assign(logo, { src: '/perseus.png', width: 44, height: 48, alt: '' });
   return el(
     'div',
     'pg pg-welcome',
-    turning(sky),
     el(
       'div',
       'pg-body',
       logo,
-      heading('This is Orbit. Well, a sketch of it.'),
-      el('p', '', 'The real one is a Mac app. This window is drawn in the page you are reading, but what is in its tabs is not: each one is the site itself, loaded as you open it. Scroll them, click around.'),
+      heading(tr('demo.welcome.title')),
+      el('p', '', tr('demo.welcome.lead')),
       el(
         'ul',
         '',
-        row('Spaces', 'Click the icons at the bottom of the sidebar. Each space has its own tabs and colors.'),
-        row('Command bar', 'Click the address field or New Tab, then type a tab’s name, a command like “split”, an address, or a sum like ', key('128 * 12'), '.'),
-        row('Peek', 'Shift-click a link, like ', link('the privacy page', 'privacy'), ', and it opens in a little window over the page.'),
-        row('Split View', 'Two pages side by side. Drag the gap between them.'),
-        row('Sidebar', 'Hide it for the whole page, and bring it back from the left edge.'),
+        row(tr('feature.spaces.title'), tr('demo.welcome.spaces')),
+        row(tr('demo.welcome.row.commandBar'), tr('demo.welcome.commandBar'), key('128 * 12'), '.'),
+        row(tr('feature.peek.title'), tr('demo.welcome.peek.before'), link(tr('demo.welcome.peek.link'), 'privacy'), tr('demo.welcome.peek.after')),
+        row(tr('feature.split.title'), tr('demo.welcome.split')),
+        row(tr('demo.welcome.row.sidebar'), tr('demo.welcome.sidebar')),
       ),
     ),
   );
@@ -487,10 +486,10 @@ const site = (t, page) => {
 // So an address the demo does not know is not loaded until asked for twice.
 const unknown = (t, page) => {
   const host = t.host.split('/')[0];
-  const go = el('button', 'pg-button', 'Try it anyway');
+  const go = el('button', 'pg-button', tr('demo.unknown.try'));
   go.type = 'button';
   go.addEventListener('click', () => site(t, page));
-  const out = el('a', 'pg-button quiet', 'Open it in a new tab');
+  const out = el('a', 'pg-button quiet', tr('demo.unknown.open'));
   Object.assign(out, { href: t.url, target: '_blank', rel: 'noopener' });
   page.replaceChildren(
     el(
@@ -499,8 +498,8 @@ const unknown = (t, page) => {
       el(
         'div',
         'pg-body',
-        heading(`${host} may not show up here.`),
-        el('p', '', 'Most sites refuse to be shown inside another page, and this demo is a page. The real Orbit is a browser, and opens anything.'),
+        heading(tr('demo.unknown.title', { host })),
+        el('p', '', tr('demo.unknown.body')),
         el('div', 'pg-actions', go, out),
       ),
     ),
@@ -517,9 +516,9 @@ const fill = (t, page) => {
 // Drawing
 
 const tabIcon = (t, size = 16) => {
-  if (t.icon !== 'orbit') return ico(t.icon, size);
+  if (t.icon !== 'perseus') return ico(t.icon, size);
   const image = el('img');
-  Object.assign(image, { src: '/icon.svg', width: size + 2, height: size + 2, alt: '' });
+  Object.assign(image, { src: '/icon.png', width: size + 2, height: size + 2, alt: '' });
   return image;
 };
 
@@ -557,7 +556,7 @@ const tabRow = (t) => {
   const s = space();
   const row = el('div', `ob-tab ${s.active === t.id ? 'on' : ''}`, tabIcon(t), el('span', 'title', t.title));
   if (t.unread) row.append(el('span', 'ob-badge', String(t.unread)));
-  if (!t.pinned) row.append(button('ob-btn ob-x', 'Close Tab', ico('x', 14), () => closeTab(t.id)));
+  if (!t.pinned) row.append(button('ob-btn ob-x', tr('demo.button.closeTab'), ico('x', 14), () => closeTab(t.id)));
   row.addEventListener('click', () => activate(t.id));
   return row;
 };
@@ -585,15 +584,15 @@ const renderSidebar = (direction) => {
     'div',
     'ob-titlebar',
     el('div', 'ob-lights', el('i'), el('i'), el('i')),
-    button('ob-btn', 'Toggle Sidebar', ico('layout-sidebar-left-collapse', 17), toggleSidebar),
-    button('ob-btn', 'Back', ico('arrow-left', 17), () => {}),
-    button('ob-btn', 'Forward', ico('arrow-right', 17), () => {}),
-    button('ob-btn', 'Reload', ico('refresh', 16), reload),
+    button('ob-btn', tr('demo.button.toggleSidebar'), ico('layout-sidebar-left-collapse', 17), toggleSidebar),
+    button('ob-btn', tr('demo.button.back'), ico('arrow-left', 17), () => {}),
+    button('ob-btn', tr('demo.button.forward'), ico('arrow-right', 17), () => {}),
+    button('ob-btn', tr('demo.button.reload'), ico('refresh', 16), reload),
   );
 
   const address = el('div', `ob-address ${current ? '' : 'empty'}`);
   if (!current) address.append(ico('search', 15));
-  address.append(el('span', 'host', current ? current.host : 'Search or enter address'), button('ob-btn', 'Extensions', ico('puzzle', 16), () => {}));
+  address.append(el('span', 'host', current ? current.host : tr('demo.address.placeholder')), button('ob-btn', tr('demo.button.extensions'), ico('puzzle', 16), () => {}));
   address.addEventListener('click', openBar);
 
   const parts = [titlebar, address];
@@ -632,8 +631,8 @@ const renderSidebar = (direction) => {
   };
   const today = s.tabs.filter((t) => !t.pinned);
   const divider = el('div', 'ob-divider');
-  if (today.some((t) => t.id !== s.active)) divider.append(button('', 'Clear Today’s Tabs', '↓ Clear', clearToday));
-  const newTab = el('div', 'ob-tab ob-newtab', ico('plus', 16), el('span', 'title', 'New Tab'));
+  if (today.some((t) => t.id !== s.active)) divider.append(button('', tr('demo.clearToday.title'), tr('demo.clearToday'), clearToday));
+  const newTab = el('div', 'ob-tab ob-newtab', ico('plus', 16), el('span', 'title', tr('demo.newTab')));
   newTab.addEventListener('click', openBar);
   tabs.append(
     ...s.tabs.filter((t) => t.pinned).map(rowFor).filter(Boolean),
@@ -650,7 +649,7 @@ const renderSidebar = (direction) => {
     ...state.spaces.map((each, index) =>
       button(`ob-space ${index === state.current ? 'on' : ''}`, each.name, ico(each.icon, 17), () => switchSpace(index)),
     ),
-    button('ob-space', 'New Space', ico('plus', 16), addSpace),
+    button('ob-space', tr('demo.space.new'), ico('plus', 16), addSpace),
   );
   parts.push(spaces);
 
@@ -663,7 +662,7 @@ const renderSidebar = (direction) => {
 // `main`, and which are showing, and in what order, is CSS.
 const pages = new Map();
 const gap = el('div', 'ob-gap');
-const empty = el('div', 'ob-empty', 'Nothing open here yet. Click New Tab.');
+const empty = el('div', 'ob-empty', tr('demo.empty'));
 const peekLayer = el('div', 'ob-peek-layer');
 main.append(gap, empty, peekLayer);
 
@@ -733,8 +732,8 @@ const renderPeek = () => {
       'div',
       'ob-peek-top',
       el('span', 'host', peek.host),
-      button('ob-btn', 'Open as a Tab', ico('external-link', 15), () => openTab(peek)),
-      button('ob-btn', 'Close', ico('x', 15), closePeek),
+      button('ob-btn', tr('demo.button.openAsTab'), ico('external-link', 15), () => openTab(peek)),
+      button('ob-btn', tr('demo.button.close'), ico('x', 15), closePeek),
     ),
     fill(peek, el('div', 'ob-page')),
   );
@@ -817,8 +816,8 @@ function closeBar() {
 function openBar() {
   if (state.bar) return;
   const input = el('input');
-  Object.assign(input, { type: 'text', placeholder: 'Search or Enter URL...', spellcheck: false, autocomplete: 'off' });
-  input.setAttribute('aria-label', 'Command bar');
+  Object.assign(input, { type: 'text', placeholder: tr('demo.command.placeholder'), spellcheck: false, autocomplete: 'off' });
+  input.setAttribute('aria-label', tr('demo.command.aria'));
   const list = el('div', 'ob-results');
   const card = el('div', 'ob-bar', input, list);
   const scrim = el('div', 'ob-scrim');
@@ -829,7 +828,7 @@ function openBar() {
     const { rows, chosen } = state.bar;
     list.replaceChildren(
       ...rows.map((row, index) => {
-        const node = el('div', `ob-row ${index === chosen ? 'on' : ''}`, row.icon === 'orbit' ? tabIcon(row) : ico(row.icon, 17), el('span', 'label', row.label), el('span', 'hint', row.hint));
+        const node = el('div', `ob-row ${index === chosen ? 'on' : ''}`, row.icon === 'perseus' ? tabIcon(row) : ico(row.icon, 17), el('span', 'label', row.label), el('span', 'hint', row.hint));
         node.addEventListener('mousemove', () => {
           if (state.bar.chosen !== index) {
             state.bar.chosen = index;
@@ -901,8 +900,8 @@ window.addEventListener('blur', () => {
   });
 });
 
-// The demo is worked with the pointer. Orbit's shortcuts are not bound here:
-// the browser the page is in keeps most of them, and Arc and Orbit all of
+// The demo is worked with the pointer. Perseus's shortcuts are not bound here:
+// the browser the page is in keeps most of them, and Arc and Perseus all of
 // them, so they could not be relied on. Escape still closes what is open.
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && state.peek && !state.bar) closePeek();

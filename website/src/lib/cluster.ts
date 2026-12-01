@@ -1,4 +1,4 @@
-// Where Orbit puts the extensions that are not pinned: bubbles packed as the
+// Where Perseus puts the extensions that are not pinned: bubbles packed as the
 // cells of a honeycomb, round the end of the address pill. This is `places`
 // in app/src/browser/extensions/cluster.rs, by hand, so that the drawing of
 // it on the front page is laid out as the browser lays it out. If the comb

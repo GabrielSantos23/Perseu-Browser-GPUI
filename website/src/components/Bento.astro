@@ -6,6 +6,13 @@ import Icon from './Icon.astro';
 import { places } from '../lib/cluster';
 import SplitTile from './SplitTile.astro';
 import PeekTile from './PeekTile.astro';
+import { t, type Lang, type TranslationKey } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
 
 // The extensions tile: the ones that are not pinned, where the browser puts
 // them, round the end of the address pill. The first place is the way to the
@@ -15,11 +22,17 @@ const [LIST, ...BUBBLES] = places(EXTENSIONS.length, 100);
 const at = ([x, y]: [number, number], index: number) => `--x:${x}px;--y:${y}px;--i:${index}`;
 
 // The same spaces, and the same tabs, as the demo above opens with.
-const SPACES = [
+const SPACES: {
+  theme: string;
+  icon: string;
+  name: TranslationKey;
+  favorites: string[];
+  tabs: [string, string][];
+}[] = [
   {
     theme: 's1',
     icon: 'briefcase',
-    name: 'Work',
+    name: 'demo.space.work',
     favorites: ['pencil', 'book', 'message-circle'],
     tabs: [
       ['book', 'The Rust Book'],
@@ -31,7 +44,7 @@ const SPACES = [
   {
     theme: 's2',
     icon: 'home',
-    name: 'Home',
+    name: 'demo.space.home',
     favorites: ['star', 'book', 'chart-bar'],
     tabs: [
       ['world', 'Lisbon · Wikivoyage'],
@@ -43,7 +56,7 @@ const SPACES = [
   {
     theme: 's3',
     icon: 'rocket',
-    name: 'Side project',
+    name: 'demo.space.project',
     favorites: ['code', 'star', 'chart-bar'],
     tabs: [
       ['code', 'Vite'],
@@ -53,23 +66,19 @@ const SPACES = [
   },
 ];
 
-const BAR_ROWS = [
-  ['chart-bar', '= 1536', 'Answer'],
-  ['book', 'The Rust Book', 'Switch to Tab'],
-  ['layout-columns', 'Split View', '⌃⇧S'],
-  ['search', '128 * 12', 'Search'],
+const BAR_ROWS: { icon: string; label: string; hint: TranslationKey | '' }[] = [
+  { icon: 'chart-bar', label: '= 1536', hint: 'feature.bento.answer' },
+  { icon: 'book', label: 'The Rust Book', hint: 'feature.bento.switch' },
+  { icon: 'layout-columns', label: t(lang, 'demo.command.split'), hint: '' },
+  { icon: 'search', label: '128 * 12', hint: 'feature.bento.search' },
 ];
-
 ---
 
 <div class="bento">
   <article class="tile big w7 t-spaces">
     <div class="copy">
-      <h3>Spaces</h3>
-      <p>
-        One for work, one for home, one for the thing you build at night. Each has its own tabs and its own colors, and
-        can keep its own sign-ins.
-      </p>
+      <h3>{t(lang, 'feature.spaces.title')}</h3>
+      <p>{t(lang, 'feature.spaces.body')}</p>
     </div>
     <div class="v v-spaces" aria-hidden="true">
       {
@@ -77,7 +86,7 @@ const BAR_ROWS = [
           <div class={`m-side ${space.theme}`}>
             <div class="m-head">
               <Icon name={space.icon} size={15} class="m-ico" />
-              <span>{space.name}</span>
+              <span>{t(lang, space.name)}</span>
             </div>
             <div class="m-favs">
               {space.favorites.map((icon) => (
@@ -100,18 +109,18 @@ const BAR_ROWS = [
 
   <article class="tile big w5 t-bar">
     <div class="copy">
-      <h3>One bar for everything</h3>
-      <p>⌘T, then type. It searches the web, jumps to a tab you already have open, runs a command, or does the sum.</p>
+      <h3>{t(lang, 'feature.bar.title')}</h3>
+      <p>{t(lang, 'feature.bar.body')}</p>
     </div>
     <div class="v v-bar" aria-hidden="true">
       <div class="m-bar">
         <div class="m-input">128 * 12<b></b></div>
         {
-          BAR_ROWS.map(([icon, label, hint], index) => (
+          BAR_ROWS.map(({ icon, label, hint }, index) => (
             <div class:list={['m-row', { on: index === 0 }]}>
               <Icon name={icon} size={16} class="m-ico" />
               <span>{label}</span>
-              <em>{hint}</em>
+              <em>{hint ? t(lang, hint) : ''}</em>
             </div>
           ))
         }
@@ -119,13 +128,13 @@ const BAR_ROWS = [
     </div>
   </article>
 
-  <SplitTile />
-  <PeekTile />
+  <SplitTile lang={lang} />
+  <PeekTile lang={lang} />
 
   <article class="tile t-ext">
     <div class="copy">
-      <h3>Your Chrome extensions</h3>
-      <p>Install them straight from the Chrome Web Store. Each space can have its own set.</p>
+      <h3>{t(lang, 'feature.ext.title')}</h3>
+      <p>{t(lang, 'feature.ext.body')}</p>
     </div>
     <div class="v v-ext" aria-hidden="true" data-play>
       <div class="m-addr">
