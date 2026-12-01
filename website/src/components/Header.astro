@@ -1,17 +1,30 @@
 ---
 import { GITHUB, NAV } from '../data/site';
+import { localePath, otherLang, switchAria, switchLabel, t, type Lang } from '../i18n';
 
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
 const here = Astro.url.pathname.replace(/\/$/, '') || '/';
+const home = localePath(lang, '/');
+const alternate = localePath(otherLang(lang), Astro.url.pathname);
 ---
 
 <header class="site-header">
-  <a class="brand" href="/">
-    <img src="/mark.svg" alt="" width="42" height="31" />
-    Orbit
+  <a class="brand" href={home}>
+    <img src="/perseus.png" alt="" width="31" height="34" />
+    Perseus
   </a>
   <nav>
-    {NAV.map(({ href, label }) => <a href={href} aria-current={href === here ? 'page' : undefined}>{label}</a>)}
+    {NAV.map(({ href, label }) => <a href={localePath(lang, href)} aria-current={href === here ? 'page' : undefined}>{label}</a>)}
     {GITHUB && <a href={GITHUB}>GitHub</a>}
   </nav>
-  <a class="button small" href="/#download">Download</a>
+  <div class="header-actions">
+    <a class="lang" href={alternate} hreflang={otherLang(lang)} aria-label={t(lang, switchAria(lang))}>
+      {t(lang, switchLabel(lang))}
+    </a>
+    <a class="button small" href={localePath(lang, '/#download')}>{t(lang, 'common.download')}</a>
+  </div>
 </header>

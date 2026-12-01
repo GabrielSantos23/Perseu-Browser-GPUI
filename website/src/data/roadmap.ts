@@ -16,7 +16,7 @@ export const STAGES: Stage[] = [
     title: 'Now',
     items: [
       { title: 'Passkeys', detail: 'Signing in with iCloud Keychain and Touch ID, with your phone, and with a security key.' },
-      { title: 'A newer Chromium', detail: "Orbit follows Chromium's stable releases for their security fixes. The next engine is in testing." },
+      { title: 'A newer Chromium', detail: "Perseus follows Chromium's stable releases for their security fixes. The next engine is in testing." },
     ],
   },
   {
@@ -41,7 +41,7 @@ export const STAGES: Stage[] = [
     id: 'never',
     title: 'Not planned',
     items: [
-      { title: 'Windows and Linux', detail: 'Orbit is a Mac app, and leans on the Mac.' },
+      { title: 'macOS and Linux', detail: 'Perseus is a Windows app, and leans on Windows.' },
       { title: 'Manifest V2 extensions', detail: 'Chromium no longer loads them.' },
       { title: 'Accounts, ads or analytics' },
     ],

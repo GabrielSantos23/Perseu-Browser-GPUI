@@ -1,4 +1,4 @@
-# Orbit's website
+# Perseus's website
 
 The landing page, the roadmap and the changelog at browsewithorbit.com, built
 with [Astro](https://astro.build). Every page is built to plain HTML ahead of
@@ -21,17 +21,17 @@ npm run check      # types, in .astro and .ts files
 
 | | |
 |---|---|
-| `src/pages/` | A file per page: `index.astro`, `privacy.astro`, and `404.astro` for an address that leads nowhere. The roadmap and the changelog are put away until the full release, as `_roadmap.astro` and `_changelog.astro`: Astro builds no page from a file whose name starts with an underscore. `NAV` in `src/data/site.ts` says how to bring them back. |
+| `src/pages/` | A file per page: `index.astro`, `privacy.astro`, their `pt-br/` translations, and `404.astro` for an address that leads nowhere. The roadmap and the changelog are put away until the full release, as `_roadmap.astro` and `_changelog.astro`: Astro builds no page from a file whose name starts with an underscore. `NAV` in `src/data/site.ts` says how to bring them back. |
 | `src/layouts/` | `Base.astro` is the head, header and footer of every page. `Doc.astro` is a page of text on top of it. |
-| `src/components/` | The pieces of the front page: `Demo`, `Features`, `Bento` (and two of its tiles, `SplitTile` and `PeekTile`), `KnownIssues`, and `Icon`, `Header`, `Footer`. |
+| `src/i18n/` | The English and Brazilian Portuguese dictionaries, and the little that turns a language code into a route. |
+| `src/components/` | The pieces of the front page: `HomePage`, `PrivacyPage`, `Demo`, `Features`, `Bento` (and two of its tiles, `SplitTile` and `PeekTile`), `KnownIssues`, and `Icon`, `Header`, `Footer`. |
 | `src/content/changelog/` | A Markdown file per version. |
 | `src/data/` | What is said in more than one place: `site.ts` (links, the download address), `roadmap.ts`, `icons.ts`. |
 | `og/` | The picture a shared link shows: `og.html` is it as a page, and `npm run og` draws it with Chrome into `public/og.png`. Draw it again after changing the page. |
 | `src/scripts/demo.js` | The demo of the browser's window. |
-| `src/scripts/planet.js` | The planet on the demo's Welcome page, a frame at a time, as text. |
 | `src/lib/cluster.ts` | Where the extensions' bubbles go round the address pill: the app's reckoning (`cluster.rs`), by hand, for the drawing in the extensions tile. |
 | `src/styles/` | A stylesheet per concern. A page gets only the ones its components import. |
-| `public/` | Files served as they are: the app's icon (`icon.svg`, and drawn from it with `rsvg-convert` and ImageMagick, `favicon.ico` at 16 and 32 px and `apple-touch-icon.png` at 180 px, cropped to the icon's square), the same planet without the icon's background for use on the page (`mark.svg`), the two fonts with their licenses, `robots.txt` and `.well-known/security.txt` (its `Expires` is 28 November 2027: move it on before then). |
+| `public/` | Files served as they are: the app's logo (`perseus.png`), the icon tile (`icon.png`, and drawn from it `favicon.ico` at 16, 32 and 48 px and `apple-touch-icon.png` at 180 px), the onboarding sky (`sky-0.svg` to `sky-3.svg`), the two fonts with their licenses, `robots.txt` and `.well-known/security.txt` (its `Expires` is 28 November 2027: move it on before then). |
 
 ## Keeping it fast
 
@@ -93,7 +93,7 @@ feature, in a space's own colors, and those show once a space is switched to
 in the demo or the pointer is on the Spaces tile. The demo runs the width of
 the page (`--page`) and everything else sits in from it (`--column`).
 
-**The demo.** `demo.js` draws Orbit's window in HTML. It imitates the browser
+**The demo.** `demo.js` draws Perseus's window in HTML. It imitates the browser
 and shares no code with it, so it is kept true by hand: when the sidebar, the
 command bar or a space's colors change in `app/`, look at the demo too.
 
@@ -105,8 +105,8 @@ and look again now and then: a site that starts refusing shows as an empty
 page. An address typed into the command bar that the demo does not know
 (`FRAMED` in `demo.js`) gets a page saying so, with a button to try anyway.
 
-It is worked with the pointer. Orbit's shortcuts are not bound in it: a
-browser keeps Cmd-T, Cmd-W and Cmd-L from every page, and Arc and Orbit,
+It is worked with the pointer. Perseus's shortcuts are not bound in it: a
+browser keeps Ctrl-T, Ctrl-W and Ctrl-L from every page, and Arc and Perseus,
 having the same shortcuts, keep all of them, so they could not be relied on.
 What it has in their place is movement: a space's tabs and page come in from
 its side, a Split View opens like a door, the sidebar slides away. The
@@ -114,7 +114,7 @@ timings are in `demo.css`, and `--ease` there is the curve they share.
 
 ## Not real yet
 
-- The benchmarks under "How it performs" compare Orbit on an empty profile with Arc
+- The benchmarks under "How it performs" compare Perseus on an empty profile with Arc
   and Dia on one in daily use, because those two cannot be given an empty one
   from a script. The page does not say so; docs/benchmarks/README.md does.
   Measuring them on fresh accounts would make it like for like.

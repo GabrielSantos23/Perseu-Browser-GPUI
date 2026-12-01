@@ -1,0 +1,91 @@
+---
+// What the browser sends, and to whom. Keep it true to app/src/telemetry.rs
+// and to everything else the browser does on its own: change this page in the
+// same change as the code.
+import Doc from '../layouts/Doc.astro';
+import { EMAIL, GITHUB, RETENTION_MONTHS } from '../data/site';
+import { t, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const vars = { email: EMAIL, months: RETENTION_MONTHS, github: GITHUB ?? '' };
+---
+
+<Doc
+  title={t(lang, 'privacy.title')}
+  description={t(lang, 'privacy.description')}
+  lede={t(lang, 'privacy.lede')}
+  lang={lang}
+>
+  <section class="prose">
+    <p class="updated">{t(lang, 'privacy.updated')}</p>
+
+    <h2>{t(lang, 'privacy.who.title')}</h2>
+    <p set:html={t(lang, 'privacy.who.body', vars)} />
+
+    <h2>{t(lang, 'privacy.local.title')}</h2>
+    <p set:html={t(lang, 'privacy.local.p1')} />
+    <p set:html={t(lang, 'privacy.local.p2')} />
+    <p set:html={t(lang, 'privacy.local.p3')} />
+
+    <h2>{t(lang, 'privacy.usage.title')}</h2>
+    <p>{t(lang, 'privacy.usage.p1')}</p>
+    <ul>
+      <li set:html={t(lang, 'privacy.usage.installed')} />
+      <li set:html={t(lang, 'privacy.usage.active')} />
+    </ul>
+    <p set:html={t(lang, 'privacy.usage.p2')} />
+    <p set:html={t(lang, 'privacy.usage.p3', vars)} />
+    <p set:html={t(lang, 'privacy.usage.p4')} />
+    {
+      GITHUB && (
+        <p set:html={t(lang, 'privacy.usage.code', vars)} />
+      )
+    }
+
+    <h2>{t(lang, 'privacy.crash.title')}</h2>
+    <p>{t(lang, 'privacy.crash.p1')}</p>
+    <p set:html={t(lang, 'privacy.crash.p2')} />
+    <p set:html={t(lang, 'privacy.crash.p3')} />
+
+    <h2>{t(lang, 'privacy.else.title')}</h2>
+    <p>{t(lang, 'privacy.else.intro')}</p>
+    <ul>
+      <li set:html={t(lang, 'privacy.else.sites')} />
+      <li set:html={t(lang, 'privacy.else.search')} />
+      <li set:html={t(lang, 'privacy.else.ads')} />
+      <li set:html={t(lang, 'privacy.else.store')} />
+      <li set:html={t(lang, 'privacy.else.updates')} />
+      <li set:html={t(lang, 'privacy.else.chromium')} />
+      <li set:html={t(lang, 'privacy.else.extensions')} />
+    </ul>
+
+    <h2>{t(lang, 'privacy.site.title')}</h2>
+    <p set:html={t(lang, 'privacy.site.p1')} />
+    <p set:html={t(lang, 'privacy.site.p2')} />
+    <p set:html={t(lang, 'privacy.site.p3')} />
+    <p set:html={t(lang, 'privacy.site.p4')} />
+
+    <h2>{t(lang, 'privacy.email.title')}</h2>
+    <p set:html={t(lang, 'privacy.email.body')} />
+
+    <h2>{t(lang, 'privacy.rights.title')}</h2>
+    <p set:html={t(lang, 'privacy.rights.body', vars)} />
+
+    <h2>{t(lang, 'privacy.changes.title')}</h2>
+    <p set:html={t(lang, 'privacy.changes.body')} />
+  </section>
+</Doc>
+
+<style>
+  .prose { color: var(--muted); font-size: 16px; line-height: 1.65; }
+  .prose h2 { margin: 40px 0 10px; color: var(--fg); font-size: 20px; font-weight: 650; letter-spacing: -0.01em; }
+  .prose p { margin: 0 0 14px; }
+  .prose a { color: var(--fg); text-underline-offset: 3px; }
+  .prose code { font-family: ui-monospace, Menlo, monospace; font-size: 0.88em; color: var(--fg); }
+  .prose ul { margin: 0 0 14px; }
+  .prose .updated { color: var(--faint); font-size: 14px; }
+</style>

@@ -110,7 +110,7 @@ h1, h2, h3, p { margin: 0; }
   letter-spacing: -0.01em;
   text-decoration: none;
 }
-.brand img { image-rendering: pixelated; }
+.brand img { display: block; width: auto; height: 32px; }
 
 .site-header nav {
   display: flex;
@@ -120,6 +120,18 @@ h1, h2, h3, p { margin: 0; }
 }
 .site-header nav a { color: var(--muted); text-decoration: none; transition: color 0.15s ease; }
 .site-header nav a:hover, .site-header nav a[aria-current] { color: var(--fg); }
+
+.header-actions { display: flex; align-items: center; gap: 10px; }
+.lang {
+  padding: 6px 9px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  font-weight: 550;
+  line-height: 1;
+}
+.lang:hover { border-color: var(--line-strong); color: var(--fg); }
 
 /* Hero: the headline and nothing else, close over the demo */
 
@@ -162,7 +174,7 @@ h1, h2, h3, p { margin: 0; }
   line-height: 1.1;
   letter-spacing: -0.02em;
 }
-.closing img { image-rendering: pixelated; margin-bottom: 10px; }
+.closing img { width: 120px; height: auto; margin-bottom: 10px; }
 .closing p { color: var(--muted); margin-bottom: 14px; }
 .closing .get { display: flex; align-items: center; gap: 12px; margin: 0; }
 
@@ -184,7 +196,8 @@ footer a:hover { color: var(--fg); }
   :root { --gutter: 14px; --inset: 6px; }
   .site-header { height: 64px; }
   .site-header nav { display: none; }
-  .site-header .button { margin-left: auto; }
+  .site-header .header-actions { margin-left: auto; }
+  .site-header .button { margin-left: 0; }
   .closing h2 { font-size: 40px; }
   footer { flex-wrap: wrap; gap: 10px 20px; }
 }

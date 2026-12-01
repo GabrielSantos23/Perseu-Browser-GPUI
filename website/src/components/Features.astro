@@ -6,15 +6,22 @@ import '../styles/features.css';
 import Bento from './Bento.astro';
 import Benchmarks from './Benchmarks.astro';
 import { GITHUB } from '../data/site';
+import { t, type Lang } from '../i18n';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
 ---
 
 <section id="features" class="features">
   <div class="section-head">
-    <h2 class="serif">What it does best</h2>
-    {GITHUB && <p>And if you miss something, <a href={GITHUB}>you can build it</a>.</p>}
+    <h2 class="serif">{t(lang, 'home.features.title')}</h2>
+    {GITHUB && <p set:html={t(lang, 'home.features.subtitle', { github: GITHUB })} />}
   </div>
 
-  <Bento />
+  <Bento lang={lang} />
 
-  <Benchmarks />
+  <Benchmarks lang={lang} />
 </section>

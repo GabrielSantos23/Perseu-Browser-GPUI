@@ -21,7 +21,7 @@
   background: var(--card);
 }
 .bench h3 { color: var(--muted); font-size: 14px; font-weight: 500; }
-/* Orbit's own number, large. */
+/* Perseus's own number, large. */
 .bench .lead { margin-top: 10px; font-size: 64px; line-height: 1; letter-spacing: -0.03em; }
 .bench .lead small { margin-left: 4px; color: var(--muted); font-size: 22px; letter-spacing: 0; }
 .bench .what { margin-top: 10px; min-height: 3em; color: var(--muted); font-size: 14.5px; line-height: 1.5; }
