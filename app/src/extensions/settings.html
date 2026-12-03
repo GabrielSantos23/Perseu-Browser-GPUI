@@ -85,9 +85,26 @@
     <div class="row">
       <div>
         <label for="languages">Languages</label>
-        <p class="note">For websites and spell check, in order, like en-US, sv-SE. Takes effect after a restart.</p>
+        <p class="note">The languages websites are asked for, in order, like en-US, sv-SE. Takes effect after a restart.</p>
       </div>
       <input type="text" id="languages" placeholder="en-US, sv-SE" size="18">
+    </div>
+    <div class="row">
+      <div>
+        Check spelling
+        <p class="note">Underlines misspelled words in text fields. Right-click one for suggestions.</p>
+      </div>
+      <label class="switch"><input type="checkbox" data-setting="spellcheck" aria-label="Check spelling"><span></span></label>
+    </div>
+    <div class="row" id="spell-languages-row">
+      <div>
+        Spelling languages
+        <div id="spell-languages"></div>
+      </div>
+    </div>
+    <div class="row wrap" id="spell-add-row">
+      <select id="spell-language" aria-label="Spelling language to add"></select>
+      <button id="spell-add">Add</button>
     </div>
     <div class="row">
       <div>

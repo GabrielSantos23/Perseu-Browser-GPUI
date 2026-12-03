@@ -37,3 +37,6 @@ body { display: flex; flex-direction: column; }
 /* What to copy has the card's whole width, under the words about it. */
 #agent-setup { flex-wrap: wrap; }
 #agent-setup .command { flex: 0 0 100%; box-sizing: border-box; margin-top: 0; }
+
+/* Spell check's languages, while spell check is off. */
+#spell-languages-row.off, #spell-add-row.off { opacity: 0.5; }
