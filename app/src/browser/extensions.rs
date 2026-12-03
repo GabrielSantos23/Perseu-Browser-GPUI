@@ -1810,6 +1810,43 @@ impl Hub {
             return;
         }
         self.grant_active_tab(extension, cx);
+        // Chromium's own grant, which tabCapture checks, has to be in before
+        // the popup loads: Shazam's captures the tab as it opens.
+        let access = self.access_of(extension);
+        let target = (access.has("activeTab") || access.has("tabCapture"))
+            .then(|| self.active_target(cx))
+            .flatten();
+        let Some(target) = target else {
+            self.act_on_press(extension, anchor, cx);
+            return;
+        };
+        let extension = extension.to_string();
+        cx.spawn(async move |this, cx| {
+            let (id, page) = (extension.clone(), target);
+            let granted = cx
+                .background_executor()
+                .spawn(async move { gpui_cef::extensions::grant_action(&id, &page) })
+                .await;
+            if let Err(error) = granted {
+                log::debug!("Chromium did not grant {extension} the tab: {error}");
+            }
+            this.update(cx, |this, cx| this.act_on_press(&extension, anchor, cx))
+                .ok();
+        })
+        .detach();
+    }
+
+    /// The DevTools target of the page in front of the user.
+    fn active_target(&self, cx: &App) -> Option<String> {
+        let id = self.active_tab_id(cx)?;
+        self.tab_ids
+            .iter()
+            .find(|(_, tab)| **tab == id)
+            .map(|(target, _)| target.clone())
+    }
+
+    /// What pressing an extension does, once its grant is in.
+    fn act_on_press(&mut self, extension: &str, anchor: Point<Pixels>, cx: &mut Context<Self>) {
         if self.panel_on_click.contains(extension) {
             self.toggle_panel(extension, cx);
             return;
