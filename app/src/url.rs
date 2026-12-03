@@ -165,7 +165,10 @@ pub fn normalize_url(input: &str, engine: &SearchEngine) -> Option<String> {
         return Some(format!("{scheme}://{trimmed}"));
     }
 
-    Some(engine.url(trimmed))
+    Some(match bang_search(trimmed) {
+        Some((bang, query)) => fill_template(bang.template, query),
+        None => engine.url(trimmed),
+    })
 }
 
 /// Where a search template takes the query.
@@ -306,6 +309,68 @@ pub fn keyword_search<'a, 'b>(
         .iter()
         .find(|keyword| keyword.keyword.eq_ignore_ascii_case(word))?;
     Some((found, query))
+}
+
+/// A search somewhere else, reached by a `!` word at either end of the query:
+/// "!yt lofi" or "lofi !yt". It goes there whatever engine is chosen.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Bang {
+    pub trigger: &'static str,
+    pub name: &'static str,
+    pub template: &'static str,
+    /// Whose favicon stands for it.
+    pub domain: &'static str,
+}
+
+const fn bang(
+    trigger: &'static str,
+    name: &'static str,
+    template: &'static str,
+    domain: &'static str,
+) -> Bang {
+    Bang {
+        trigger,
+        name,
+        template,
+        domain,
+    }
+}
+
+#[rustfmt::skip] // one bang a line reads as a table
+pub const BANGS: &[Bang] = &[
+    bang("g", "Google", "https://www.google.com/search?q=%s", "google.com"),
+    bang("yt", "YouTube", "https://www.youtube.com/results?search_query=%s", "youtube.com"),
+    bang("gh", "GitHub", "https://github.com/search?q=%s", "github.com"),
+    bang("w", "Wikipedia", "https://en.wikipedia.org/w/index.php?search=%s", "wikipedia.org"),
+    bang("r", "Reddit", "https://www.reddit.com/search/?q=%s", "reddit.com"),
+    bang("m", "Google Maps", "https://www.google.com/maps/search/%s", "maps.google.com"),
+    bang("a", "Amazon", "https://www.amazon.com/s?k=%s", "amazon.com"),
+    bang("mdn", "MDN", "https://developer.mozilla.org/search?q=%s", "developer.mozilla.org"),
+    bang("crates", "crates.io", "https://crates.io/search?q=%s", "crates.io"),
+    bang("docs", "docs.rs", "https://docs.rs/releases/search?query=%s", "docs.rs"),
+    bang("npm", "npm", "https://www.npmjs.com/search?q=%s", "npmjs.com"),
+    bang("so", "Stack Overflow", "https://stackoverflow.com/search?q=%s", "stackoverflow.com"),
+];
+
+/// Which bang `input` starts or ends with, and what it searches for. An
+/// unknown bang is `None`, so it is searched for like any other words.
+pub fn bang_search(input: &str) -> Option<(&'static Bang, &str)> {
+    let input = input.trim();
+    let find = |word: &str| {
+        let trigger = word.strip_prefix('!')?;
+        BANGS
+            .iter()
+            .find(|bang| bang.trigger.eq_ignore_ascii_case(trigger))
+    };
+    let first = input
+        .split_once(char::is_whitespace)
+        .and_then(|(word, rest)| Some((find(word)?, rest.trim_start())));
+    let last = || {
+        input
+            .rsplit_once(char::is_whitespace)
+            .and_then(|(rest, word)| Some((find(word)?, rest.trim_end())))
+    };
+    first.or_else(last).filter(|(_, query)| !query.is_empty())
 }
 
 /// Puts a query in a template. In a query string a space may be a plus, but
@@ -768,6 +833,42 @@ mod tests {
         assert!(keyword_search("gh", &keywords).is_none());
         assert!(keyword_search("gh ", &keywords).is_none());
         assert!(keyword_search("ghost rust", &keywords).is_none());
+    }
+
+    #[test]
+    fn a_bang_at_either_end_searches_there() {
+        let (found, query) = bang_search("!gh rust gpui").unwrap();
+        assert_eq!((found.name, query), ("GitHub", "rust gpui"));
+        let (found, query) = bang_search("lofi beats  !YT ").unwrap();
+        assert_eq!((found.trigger, query), ("yt", "lofi beats"));
+        assert!(bang_search("!w").is_none());
+        assert!(bang_search("!w ").is_none());
+        assert!(bang_search("!nope gpui").is_none());
+        assert!(bang_search("rust !g gpui").is_none());
+        assert!(bang_search("g rust").is_none());
+        for bang in BANGS {
+            assert!(is_search_template(bang.template), "{}", bang.trigger);
+        }
+    }
+
+    #[test]
+    fn bangs_go_past_whichever_engine_is_chosen() {
+        let custom = SearchEngine::custom("Mine", "https://example.com/?q=%s");
+        for engine in [google(), custom.clone()] {
+            assert_eq!(
+                normalize_url("!w gpui", &engine).unwrap(),
+                "https://en.wikipedia.org/w/index.php?search=gpui"
+            );
+            assert_eq!(
+                normalize_url("zed !gh", &engine).unwrap(),
+                "https://github.com/search?q=zed"
+            );
+        }
+        // An unknown bang is just words to the chosen engine.
+        assert_eq!(
+            normalize_url("!zz gpui", &custom).unwrap(),
+            custom.url("!zz gpui")
+        );
     }
 
     #[test]
