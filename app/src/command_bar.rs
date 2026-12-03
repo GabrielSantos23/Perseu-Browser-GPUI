@@ -35,8 +35,8 @@ use crate::{
     style::*,
     text_input::{self, TextInput},
     url::{
-        bang_search, display_host, fill_template, is_address, keyword_search, normalize_url,
-        own_page, parse_suggestions,
+        bang_search, display_host, fill_template, find_bang, is_address, keyword_search,
+        normalize_url, own_page, parse_suggestions, Bang,
     },
 };
 
@@ -146,6 +146,15 @@ pub struct CommandBar {
     /// what debounces typing.
     fetch: Option<Task<()>>,
     history_lookup: Option<Task<()>>,
+    /// The site a bang turned into a chip searches, if one did.
+    chip: Option<&'static Bang>,
+    /// How far the chip has come in, and the bang it shows while it does,
+    /// which stays while it goes away again.
+    chip_in: Spring,
+    chip_drawn: Option<&'static Bang>,
+    /// The field's text as it was last time, untrimmed, to tell a Space typed
+    /// after a bang.
+    last_text: String,
     /// What the query was last time, to tell typing from deleting.
     last_query: String,
     /// The text has changed since the bar opened: an address it opened with
@@ -207,6 +216,9 @@ const CLOSING: (f32, f32) = (0.16, 1.);
 /// through as it fades into the field.
 const FOLDING: (f32, f32) = (0.11, 1.);
 const FOLLOWING: (f32, f32) = (0.2, 0.9);
+/// A chip comes in without overshoot and goes away faster than it came.
+const CHIP_IN: (f32, f32) = (0.22, 1.);
+const CHIP_OUT: (f32, f32) = (0.12, 1.);
 
 /// A value on a damped spring. Aimed somewhere new while it is moving, it
 /// keeps its speed, so nothing it drives ever jumps or stops dead.
@@ -303,6 +315,61 @@ fn asks_engine(query: &str, chosen: &settings::Settings, private_window: bool) -
         && search_elsewhere(query, &chosen.keywords).is_none()
 }
 
+/// The bang a Space just turned into a chip, and the text left in the field:
+/// `after` is `before` with one space typed right after a known leading
+/// "!bang". Pasted or retyped text never makes one.
+fn chip_on_space<'a>(before: &str, after: &'a str) -> Option<(&'static Bang, &'a str)> {
+    let (word, rest) = after.split_once(' ')?;
+    let bang = find_bang(word)?;
+    (before.strip_prefix(word) == Some(rest)).then(|| (bang, rest.trim_start()))
+}
+
+/// The text a chip turns back into, and the caret just after its bang.
+fn unchip(bang: &Bang, rest: &str) -> (String, usize) {
+    let word = format!("!{}", bang.trigger);
+    let caret = word.len();
+    let text = if rest.is_empty() {
+        word
+    } else {
+        format!("{word} {rest}")
+    };
+    (text, caret)
+}
+
+/// The first row while a chip is up: its site's search, or its front page
+/// before anything is typed.
+fn chip_row(bang: &Bang, query: &str) -> Suggestion {
+    if query.is_empty() {
+        return Suggestion::Go(bang.home_url());
+    }
+    Suggestion::Keyword {
+        name: bang.name.to_string(),
+        url: fill_template(bang.template, query),
+        query: query.to_string(),
+    }
+}
+
+/// Where to ask for suggestions for `query`: a chip's own site if it has
+/// any, else the engine. Nothing leaves a private window, or when
+/// suggestions are off.
+fn lookup_url(
+    query: &str,
+    chosen: &settings::Settings,
+    private_window: bool,
+    chip: Option<&Bang>,
+) -> Option<String> {
+    match chip {
+        Some(bang) if chosen.suggestions && !private_window => bang
+            .suggestions_url(query)
+            .or_else(|| chosen.engine().suggestions_url(query)),
+        Some(_) => None,
+        None if asks_engine(query, chosen, private_window) => {
+            chosen.engine().suggestions_url(query)
+        }
+        None => None,
+    }
+}
+
 /// The row for a search that goes somewhere other than the engine: one of the
 /// user's keywords, or else a bang.
 fn search_elsewhere(query: &str, keywords: &[crate::url::Keyword]) -> Option<Suggestion> {
@@ -375,6 +442,10 @@ impl CommandBar {
             suggested: (String::new(), Vec::new()),
             fetch: None,
             history_lookup: None,
+            chip: None,
+            chip_in: Spring::resting(0.),
+            chip_drawn: None,
+            last_text: initial_query.clone(),
             last_query: initial_query.clone(),
             typed: false,
             deleting: false,
@@ -419,6 +490,19 @@ impl CommandBar {
     }
 
     fn query_changed(&mut self, cx: &mut Context<Self>) {
+        let text = self.input.read(cx).text().to_string();
+        let before = std::mem::replace(&mut self.last_text, text.clone());
+        if self.chip.is_none() {
+            if let Some((bang, rest)) = chip_on_space(&before, &text) {
+                self.set_chip(Some(bang), cx);
+                self.last_text = rest.to_string();
+                // Its own Changed brings the suggestions up to date.
+                let rest = rest.to_string();
+                self.input
+                    .update(cx, |input, cx| input.set_text_with_caret(rest, 0, cx));
+                return;
+            }
+        }
         let query = self.query(cx);
         self.typed = true;
         self.deleting = self.last_query.len() > query.len() && self.last_query.starts_with(&query);
@@ -444,7 +528,10 @@ impl CommandBar {
     fn update_suggestions_with(&mut self, query: &str, cx: &mut Context<Self>) {
         let mut suggestions = Vec::new();
         let chosen = settings::current();
-        let elsewhere = search_elsewhere(query, &chosen.keywords);
+        let elsewhere = match self.chip {
+            Some(bang) => Some(chip_row(bang, query)),
+            None => search_elsewhere(query, &chosen.keywords),
+        };
         self.completion = self
             .find_completion(query, cx)
             .filter(|_| elsewhere.is_none());
@@ -452,6 +539,7 @@ impl CommandBar {
         self.input
             .update(cx, |input, cx| input.set_completion(suffix, cx));
         if query.is_empty() {
+            suggestions.extend(elsewhere);
             suggestions.extend(self.tabs.iter().take(6).cloned().map(Suggestion::Tab));
         } else {
             // A sum's answer comes first, so Enter copies it, unless the sum
@@ -464,6 +552,8 @@ impl CommandBar {
             let engine = chosen.engine();
             let completed = self.completion.as_ref().map(|found| found.url.clone());
             match (completed.clone(), normalize_url(query, &engine)) {
+                // The chip's row is the search: nothing goes to the engine.
+                _ if self.chip.is_some() => {}
                 (Some(url), _) => {
                     suggestions.push(Suggestion::Go(url));
                     suggestions.push(Suggestion::Search(query.to_string()));
@@ -556,10 +646,7 @@ impl CommandBar {
             }
         }));
         let chosen = settings::current();
-        if !asks_engine(&query, &chosen, self.private) {
-            return;
-        }
-        let Some(url) = chosen.engine().suggestions_url(&query) else {
+        let Some(url) = lookup_url(&query, &chosen, self.private, self.chip) else {
             return;
         };
         self.fetch = Some(cx.spawn(async move |this, cx| {
@@ -588,6 +675,7 @@ impl CommandBar {
     fn finish(&mut self, event: CommandBarEvent, cx: &mut Context<Self>) {
         if !std::mem::replace(&mut self.done, true) {
             cx.emit(event);
+            self.set_chip(None, cx);
             self.closing = Some(Instant::now());
             self.open.aim(0., CLOSING);
             if self.anchor.is_some() {
@@ -614,7 +702,10 @@ impl CommandBar {
             | Suggestion::Keyword { url, .. }
             | Suggestion::Visited { url, .. } => CommandBarEvent::Open { url, new_tab },
             Suggestion::Search(query) | Suggestion::Suggested(query) => CommandBarEvent::Open {
-                url: settings::current().engine().url(&query),
+                url: match self.chip {
+                    Some(bang) => fill_template(bang.template, &query),
+                    None => settings::current().engine().url(&query),
+                },
                 new_tab,
             },
             Suggestion::Tab(tab) => CommandBarEvent::SwitchToTab(tab.id),
@@ -635,6 +726,66 @@ impl CommandBar {
 
     fn confirm(&mut self, _: &Confirm, _: &mut Window, cx: &mut Context<Self>) {
         self.choose(self.selected, cx);
+    }
+
+    fn set_chip(&mut self, chip: Option<&'static Bang>, cx: &mut Context<Self>) {
+        self.chip = chip;
+        // The empty field says where a search goes, which also names it for
+        // a screen reader: the chip is drawn, not typed.
+        let placeholder = match chip {
+            Some(bang) => format!("Search {}", bang.name),
+            None => format!(
+                "Search {} or enter address",
+                settings::current().engine().name
+            ),
+        };
+        self.input
+            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
+        match chip {
+            Some(bang) => {
+                self.chip_drawn = Some(bang);
+                self.chip_in.aim(1., CHIP_IN);
+            }
+            None => self.chip_in.aim(0., CHIP_OUT),
+        }
+    }
+
+    /// Backspace before everything typed turns the chip back into its bang,
+    /// caret after it; anywhere else it deletes as usual.
+    fn backspace_chip(
+        &mut self,
+        _: &text_input::Backspace,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(bang) = self.chip else { return };
+        if !self.input.read(cx).caret_at_start() {
+            return;
+        }
+        cx.stop_propagation();
+        self.set_chip(None, cx);
+        let (text, caret) = unchip(bang, self.input.read(cx).text());
+        self.input
+            .update(cx, |input, cx| input.set_text_with_caret(text, caret, cx));
+    }
+
+    /// The chip's site's icon, from an open tab of that site: the browser
+    /// fetches icons only for pages it has loaded.
+    fn chip_icon(&self, bang: &Bang) -> gpui::AnyElement {
+        let dotted = format!(".{}", bang.domain);
+        let favicon = self.tabs.iter().find_map(|tab| {
+            let host = display_host(&tab.url);
+            (host == bang.domain || host.ends_with(&dotted))
+                .then(|| tab.favicon.clone())
+                .flatten()
+        });
+        match favicon {
+            Some(favicon) => img(ImageSource::Render(favicon))
+                .size(px(14.))
+                .rounded(px(3.))
+                .into_any_element(),
+            None => icon("search", rgba(colors().text_dim)).into_any_element(),
+        }
     }
 
     fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
@@ -1006,7 +1157,11 @@ impl Render for CommandBar {
             }
             Some(_) => window.request_animation_frame(),
             None => {
-                if appeared < 1.5 || !self.open.settled(0.001) || !self.list.settled(0.25) {
+                if appeared < 1.5
+                    || !self.open.settled(0.001)
+                    || !self.list.settled(0.25)
+                    || !self.chip_in.settled(0.001)
+                {
                     window.request_animation_frame();
                 }
             }
@@ -1044,6 +1199,34 @@ impl Render for CommandBar {
             rgba(floating & 0xffffff00 | shadow_alpha as u32).into(),
         )
         .blur_radius(px(6. + 34. * lift));
+        // The chip comes in from a little to the left as it fades in. Going,
+        // it only fades, over the bang its text has turned back into.
+        let chip_in = self.chip_in.value().clamp(0., 1.);
+        if self.chip.is_none() && self.chip_in.settled(0.01) {
+            self.chip_drawn = None;
+        }
+        let chip = self.chip_drawn.filter(|_| chip_in > 0.01).map(|bang| {
+            let leaving = self.chip.is_none();
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(4.))
+                .h(px(if compact { 22. } else { 28. }))
+                .px(px(if compact { 6. } else { 8. }))
+                .rounded(px(if compact { 6. } else { 8. }))
+                .bg(rgba(self.theme.glow() << 8 | 0x24))
+                .border_1()
+                .border_color(rgba(colors().stroke))
+                .text_size(px(if compact { 13. } else { 15. }))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(rgba(colors().text))
+                .opacity(chip_in)
+                .when(leaving, |chip| chip.absolute().left_0())
+                .when(!leaving, |chip| chip.ml(px(-6. * (1. - chip_in))))
+                .child(self.chip_icon(bang))
+                .child(SharedString::from(bang.name))
+        });
         let bar = div()
             .absolute()
             .left(origin.x)
@@ -1072,6 +1255,7 @@ impl Render for CommandBar {
                 )
             })
             .key_context(CONTEXT)
+            .capture_action(cx.listener(Self::backspace_chip))
             .on_action(cx.listener(Self::confirm))
             .on_action(cx.listener(Self::dismiss))
             .on_action(cx.listener(Self::select_next))
@@ -1149,11 +1333,15 @@ impl Render for CommandBar {
                     })
                     .child(
                         div()
+                            .relative()
                             .flex()
                             .flex_1()
                             .min_w_0()
+                            .items_center()
+                            .gap(px(6.))
                             .opacity(text_opacity)
-                            .child(self.input.clone()),
+                            .children(chip)
+                            .child(div().flex().flex_1().min_w_0().child(self.input.clone())),
                     ),
             )
             // The suggestions pour out below the field as it widens, and
@@ -1244,6 +1432,60 @@ mod tests {
     }
 
     #[test]
+    fn a_space_after_a_known_bang_makes_a_chip() {
+        let (bang, rest) = chip_on_space("!yt", "!yt ").unwrap();
+        assert_eq!((bang.trigger, rest), ("yt", ""));
+        let (bang, rest) = chip_on_space("!GH", "!GH ").unwrap();
+        assert_eq!((bang.name, rest), ("GitHub", ""));
+        // Typed before words already there, the words stay in the field.
+        assert_eq!(chip_on_space("!ytlofi", "!yt lofi").unwrap().1, "lofi");
+        assert!(chip_on_space("!qqqzz", "!qqqzz ").is_none());
+        assert!(chip_on_space("yt", "yt ").is_none());
+        // Pasted, or typed further along, it stays text.
+        assert!(chip_on_space("", "!yt lofi").is_none());
+        assert!(chip_on_space("!yt lofi", "!yt lofi ").is_none());
+    }
+
+    #[test]
+    fn backspace_at_the_start_turns_the_chip_back_into_text() {
+        let yt = find_bang("!yt").unwrap();
+        assert_eq!(unchip(yt, ""), ("!yt".to_string(), 3));
+        assert_eq!(unchip(yt, "lofi"), ("!yt lofi".to_string(), 3));
+        // The next Backspace deletes a letter of it, which makes no chip.
+        let (text, caret) = unchip(yt, "lofi");
+        let mut after = text.clone();
+        after.remove(caret - 1);
+        assert!(chip_on_space(&text, &after).is_none());
+        // Nor does the text it turns back into.
+        assert!(chip_on_space("lofi", &text).is_none());
+        assert!(chip_on_space("", "!yt").is_none());
+    }
+
+    #[test]
+    fn a_chip_searches_its_site_and_asks_it_for_suggestions() {
+        let chosen = settings::Settings::default();
+        let yt = find_bang("!yt").unwrap();
+        let Suggestion::Keyword { url, .. } = chip_row(yt, "lofi") else {
+            panic!("no search row");
+        };
+        assert_eq!(url, "https://www.youtube.com/results?search_query=lofi");
+        let Suggestion::Go(home) = chip_row(yt, "") else {
+            panic!("no home row");
+        };
+        assert_eq!(home, "https://youtube.com/");
+        assert!(lookup_url("lofi", &chosen, false, Some(yt))
+            .unwrap()
+            .contains("ds=yt"));
+        // A site with no suggestions of its own gets the engine's.
+        let npm = find_bang("!npm").unwrap();
+        assert_eq!(
+            lookup_url("gpui", &chosen, false, Some(npm)),
+            chosen.engine().suggestions_url("gpui")
+        );
+        assert_eq!(lookup_url("lofi", &chosen, true, Some(yt)), None);
+    }
+
+    #[test]
     fn a_bang_suggests_its_own_search() {
         let keywords = settings::Settings::default().keywords;
         let Some(Suggestion::Keyword { name, url, query }) =
@@ -1254,7 +1496,7 @@ mod tests {
         assert_eq!(name, "YouTube");
         assert_eq!(query, "lofi");
         assert_eq!(url, "https://www.youtube.com/results?search_query=lofi");
-        assert!(search_elsewhere("!zz lofi", &keywords).is_none());
+        assert!(search_elsewhere("!qqqzz lofi", &keywords).is_none());
         assert!(search_elsewhere("lofi", &keywords).is_none());
     }
 
@@ -1269,7 +1511,7 @@ mod tests {
         assert!(!asks_engine("gh gpui", &chosen, false));
         assert!(!asks_engine("!g gpui", &chosen, false));
         assert!(!asks_engine("gpui !yt", &chosen, false));
-        assert!(asks_engine("!zz gpui", &chosen, false));
+        assert!(asks_engine("!qqqzz gpui", &chosen, false));
         let off = settings::Settings {
             suggestions: false,
             ..settings::Settings::default()

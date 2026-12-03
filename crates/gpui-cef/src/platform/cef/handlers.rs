@@ -259,7 +259,10 @@ wrap_render_handler! {
             let started = std::time::Instant::now();
             let len = width as usize * height as usize * 4;
             let pixels = unsafe { std::slice::from_raw_parts(buffer, len) }.to_vec();
-            log::debug!(target: "perf", "on_paint {width}x{height} copy={:?}", started.elapsed());
+            log::trace!(target: "perf", "on_paint {width}x{height} copy={:?}", started.elapsed());
+            crate::perf::count("cef frame", 1);
+            // Each frame is a new image, so all of it goes up to the GPU again.
+            crate::perf::count("upload KB", len as u64 / 1024);
 
             if type_ != PaintElementType::POPUP {
                 self.state
@@ -490,8 +493,8 @@ wrap_display_handler! {
 
         /// Off-screen, CEF never touches the real cursor, so the page's
         /// choice is forwarded to gpui instead. A windowed page is a window
-        /// of its own, which gpui hears no mouse moves over: CEF sets the
-        /// cursor itself there.
+        /// of its own, which answers its own `WM_SETCURSOR`: CEF sets the
+        /// cursor itself there, without gpui redrawing the whole window.
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
@@ -499,9 +502,12 @@ wrap_display_handler! {
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> ::std::os::raw::c_int {
+            if self.state.shared.is_windowed() {
+                return 0;
+            }
             self.state.shared.set_cursor(cursor_style(type_));
             // Returning 1 tells CEF the cursor has been dealt with.
-            (!self.state.shared.is_windowed()).into()
+            1
         }
     }
 }

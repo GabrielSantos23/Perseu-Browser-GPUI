@@ -1,0 +1,55 @@
+diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/alloy/alloy_browser_host_impl.cc
+index 83bbddd..e4e6577 100644
+--- a/libcef/browser/alloy/alloy_browser_host_impl.cc
++++ b/libcef/browser/alloy/alloy_browser_host_impl.cc
+@@ -13,6 +13,7 @@
+ #include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/notimplemented.h"
++#include "cef/include/internal/cef_export.h"
+ #include "cef/libcef/browser/alloy/browser_platform_delegate_alloy.h"
+ #include "cef/libcef/browser/audio_capturer.h"
+ #include "cef/libcef/browser/browser_context.h"
+@@ -358,17 +359,27 @@ void AlloyBrowserHostImpl::WasResized() {
+ }
+ 
+ void AlloyBrowserHostImpl::WasHidden(bool hidden) {
+-  if (!IsWindowless()) {
+-    DCHECK(false) << "Window rendering is not disabled";
+-    return;
+-  }
+-
+   if (!CEF_CURRENTLY_ON_UIT()) {
+     CEF_POST_TASK(CEF_UIT,
+                   base::BindOnce(&CefBrowserHost::WasHidden, this, hidden));
+     return;
+   }
+ 
++  // A windowed browser is told too, the way Chrome tells a tab it leaves:
++  // the page then stops drawing and its timers slow down. Hiding the window
++  // alone does not do it, since Chromium takes the page for visible as long
++  // as its root window is.
++  if (!IsWindowless()) {
++    if (auto* contents = web_contents()) {
++      if (hidden) {
++        contents->WasHidden();
++      } else {
++        contents->WasShown();
++      }
++    }
++    return;
++  }
++
+   if (platform_delegate_) {
+     platform_delegate_->WasHidden(hidden);
+   }
+@@ -1328,3 +1339,9 @@ void AlloyBrowserHostImpl::UpdateDragOperation(
+                                             document_is_handling_drag);
+   }
+ }
++
++// Found by name, as the embedder's sign that WasHidden works for windowed
++// browsers in this build. Not part of the CEF API.
++extern "C" CEF_EXPORT int perseus_windowed_was_hidden() {
++  return 1;
++}

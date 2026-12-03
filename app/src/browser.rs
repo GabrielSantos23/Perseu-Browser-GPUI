@@ -3511,6 +3511,7 @@ impl BrowserWindow {
     /// What a tab shows in place of its icon while its page loads: an arc
     /// that turns.
     fn render_loading_mark(id: u64, color: gpui::Hsla) -> AnyElement {
+        gpui_cef::perf::count("loading spinner drawn", 1);
         gpui::svg()
             .path("icons/loader.svg")
             .size(px(16.))
@@ -4693,6 +4694,7 @@ impl Focusable for BrowserWindow {
 
 impl Render for BrowserWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        gpui_cef::perf::count("browser window render", 1);
         // Nothing to draw, and no spaces to draw it from: see `waiting`.
         if self.opening {
             return div().size_full().into_any_element();
