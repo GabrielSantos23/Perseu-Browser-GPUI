@@ -493,8 +493,8 @@ wrap_display_handler! {
 
         /// Off-screen, CEF never touches the real cursor, so the page's
         /// choice is forwarded to gpui instead. A windowed page is a window
-        /// of its own, which gpui hears no mouse moves over: CEF sets the
-        /// cursor itself there.
+        /// of its own, which answers its own `WM_SETCURSOR`: CEF sets the
+        /// cursor itself there, without gpui redrawing the whole window.
         fn on_cursor_change(
             &self,
             _browser: Option<&mut Browser>,
@@ -502,9 +502,12 @@ wrap_display_handler! {
             type_: CursorType,
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> ::std::os::raw::c_int {
+            if self.state.shared.is_windowed() {
+                return 0;
+            }
             self.state.shared.set_cursor(cursor_style(type_));
             // Returning 1 tells CEF the cursor has been dealt with.
-            (!self.state.shared.is_windowed()).into()
+            1
         }
     }
 }

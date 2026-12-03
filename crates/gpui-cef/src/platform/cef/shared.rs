@@ -281,16 +281,15 @@ impl Shared {
 
     /// Queues an event; the pump emits it on its next pass, with gpui's App
     /// free to be borrowed.
+    /// Status text does not repaint the view: hovering links sends it many
+    /// times a second, and whoever shows it repaints what it changed.
     pub(crate) fn push_event(&self, event: crate::WebviewEvent) {
-        crate::perf::count(
-            match &event {
-                crate::WebviewEvent::StatusText(_) => "dirty: status text",
-                _ => "dirty: event",
-            },
-            1,
-        );
+        if matches!(event, crate::WebviewEvent::StatusText(_)) {
+            crate::perf::count("status text", 1);
+        } else {
+            self.dirty_for("dirty: event");
+        }
         self.events.borrow_mut().push(event);
-        self.dirty.set(true);
         super::pump::schedule(0.);
     }
 

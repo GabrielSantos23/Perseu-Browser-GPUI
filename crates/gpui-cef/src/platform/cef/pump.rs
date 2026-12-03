@@ -599,7 +599,7 @@ fn tick_view(view: &View) {
     let messages = view.shared.take_messages();
     let events = view.shared.take_events();
     let dirty = view.shared.take_dirty();
-    if stale.is_empty() && !dirty {
+    if stale.is_empty() && messages.is_empty() && events.is_empty() && !dirty {
         return;
     }
 
