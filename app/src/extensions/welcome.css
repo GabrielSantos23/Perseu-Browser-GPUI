@@ -109,7 +109,6 @@ button.primary:focus-visible { outline-color: var(--dim); }
   /* As tall as its list, down to a little above the window's foot. */
   width: 232px; max-height: min(420px, calc(100vh - 300px)); padding: 6px;
   overflow-y: auto; overscroll-behavior: contain;
-  scrollbar-width: thin; scrollbar-color: var(--stroke) transparent;
   border: 1px solid var(--stroke); border-radius: 18px;
   background: color-mix(in srgb, var(--page) 86%, var(--text));
   box-shadow: 0 18px 50px #00000059;
