@@ -54,14 +54,28 @@ input[type="text"], input[type="search"], select {
   appearance: none; font: inherit; font-size: 13px; color: var(--text);
   background: var(--card); border: 1px solid var(--stroke); border-radius: 8px; padding: 6px 10px;
 }
-/* A choice says it is one: a chevron at its right end, in a grey that reads
+/* A choice says it is one: up and down chevrons at its right end, in a grey that reads
    on a light card and on a dark one, and a pointer over it. */
 select {
   padding-right: 28px; cursor: pointer;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6l6 -6'/%3E%3C/svg%3E");
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M8 9l4 -4l4 4'/%3E%3Cpath d='M16 15l-4 4l-4 -4'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: right 8px center; background-size: 14px;
 }
 select:hover { border-color: var(--dim); }
+/* The list a choice opens is the page's too, in its colors rather than the
+   system's: Chromium's customizable select. The chevron above stands in for
+   its own icon. */
+select, ::picker(select) { appearance: base-select; }
+select::picker-icon { display: none; }
+::picker(select) {
+  margin-block: 4px; padding: 4px; border: 1px solid var(--stroke); border-radius: 10px;
+  background: var(--page); color: var(--text); box-shadow: 0 8px 24px #00000040;
+}
+option { gap: 8px; padding: 6px 10px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+option:hover, option:focus-visible { background: var(--hover); outline: none; }
+option:checked { font-weight: 500; }
+option::checkmark { color: var(--dim); }
+select hr { margin: 4px 6px; border: 0; border-top: 1px solid var(--stroke); }
 input[type="text"]:focus-visible, input[type="search"]:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 input[type="search"] { width: 100%; font-size: 14px; padding: 8px 12px; margin-bottom: 20px; }
 .card { padding: 4px 16px; background: var(--card); border: 1px solid var(--stroke); border-radius: 12px; }

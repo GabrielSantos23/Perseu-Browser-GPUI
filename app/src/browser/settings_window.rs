@@ -3,8 +3,8 @@
 //! They were a page in a tab, and so in the way of the tabs they are about,
 //! at whatever width the page area had. Now they are a small window that
 //! comes up over the browser, as Arc's do: a title to hold it by, and under
-//! it the same page as before (`extensions/settings.html`), which has the row
-//! of tabs across its top. There is only ever one, brought forward when asked
+//! it the same page as before (`extensions/settings.html`), which has its
+//! sections down its left side. There is only ever one, brought forward when asked
 //! for again.
 
 use gpui::{

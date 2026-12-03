@@ -197,6 +197,8 @@ pub struct CommandBar {
 
 /// How wide the bar gets over the sidebar's address field, at least.
 const COMPACT_WIDTH: f32 = 460.;
+/// How far past a wide field the bar reaches on each side.
+const FIELD_SPILL: f32 = 8.;
 /// How much of the window is left clear below the bar at its tallest, and
 /// how few rows it shows however short the window is.
 const BELOW: f32 = 28.;
@@ -1170,15 +1172,23 @@ impl Render for CommandBar {
         // Over the address field it has the field's corners and grows from
         // the field's width to its own, never narrower than the field.
         let radius = if compact { 10. } else { 14. };
+        // A field wider than the bar would be, as on the window's title bar,
+        // has the bar spill a little past it on both sides, to cover it.
+        let spill = match self.anchor {
+            Some((_, field)) if field + 2. * FIELD_SPILL > COMPACT_WIDTH => {
+                FIELD_SPILL * out.clamp(0., 1.)
+            }
+            _ => 0.,
+        };
         let width = match self.anchor {
             Some((_, field)) => {
                 let grown = field.max(COMPACT_WIDTH);
-                px((field + (grown - field) * out).max(field))
+                px((field + (grown - field) * out).max(field) + 2. * spill)
             }
             None => px(600.).min(size.width * 0.9),
         };
         let origin = match self.anchor {
-            Some((anchor, _)) => anchor,
+            Some((anchor, _)) => anchor - gpui::point(px(spill), px(0.)),
             // A centered bar settles into place from a little above it.
             None => gpui::point(
                 (size.width - width) / 2.,

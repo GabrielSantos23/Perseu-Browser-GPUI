@@ -49,6 +49,7 @@ mod idle;
 mod import;
 mod links;
 mod little;
+mod load_fill;
 mod meeting;
 mod notice;
 mod notifications;
@@ -68,6 +69,7 @@ mod shared;
 mod site_info;
 mod space_dialog;
 mod split;
+mod tab_strip;
 mod tabdrag;
 mod unread;
 
@@ -384,6 +386,15 @@ fn nudge(along: f32) -> f32 {
 const SIDEBAR_RIGHT_PADDING: f32 = 4.;
 /// Space between the sidebar's edge and the page card.
 const PAGE_GAP: f32 = 6.;
+/// The bar over the page that holds the address when Settings puts it there.
+const TOOLBAR_HEIGHT: f32 = 34.;
+/// How tall the command bar's field is over an address: see `command_bar`.
+const COMMAND_FIELD_HEIGHT: f32 = 34.;
+/// The window's title bar when the address is in it: the address's height
+/// and a little room above and below.
+const ADDRESS_TITLEBAR_HEIGHT: f32 = 36.;
+/// The address pill on that bar, shorter than the sidebar's.
+const TITLEBAR_ADDRESS_HEIGHT: f32 = 28.;
 
 /// The address pill's hover group: what shows only while the pointer is on
 /// the pill belongs to it.
@@ -697,6 +708,11 @@ pub struct BrowserWindow {
     /// The address field is not drawn: the command bar has come out of it
     /// and lies over it, and the field's edge would show around the bar's.
     address_hidden: bool,
+    /// The dots filling the address pill while the page loads.
+    load_fill: Option<load_fill::LoadFill>,
+    /// Where the address pill on the title bar was last drawn, in the
+    /// window: the command bar grows out of it.
+    titlebar_address: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     find: Option<LineEdit>,
     find_focus: FocusHandle,
     root_focus: FocusHandle,
@@ -717,6 +733,17 @@ pub struct BrowserWindow {
     swipe_release: Option<SidebarSlide>,
 
     show_sidebar: bool,
+    /// The sidebar was kept open when the tabs went on top, and comes back
+    /// when they leave.
+    sidebar_before_tabs: bool,
+    /// Where the open tab or strip menu was drawn, for a hole in a windowed
+    /// page under it: with the tabs on top it hangs over the page.
+    menu_place: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
+    /// A menu dropped from the strip of tabs on top, and where.
+    strip_menu: Option<(tab_strip::StripMenu, gpui::Point<Pixels>)>,
+    /// Whether a tab, folder or strip menu was open last frame: see
+    /// `close_menus_for_page`.
+    menu_was_open: bool,
     /// The sidebar is hidden but floating over the page for now, because the
     /// pointer went to the window's left edge.
     peeking: bool,
@@ -853,6 +880,8 @@ impl BrowserWindow {
             command_bar: None,
             leaving_command_bar: None,
             address_hidden: false,
+            load_fill: None,
+            titlebar_address: Default::default(),
             find: None,
             find_focus: cx.focus_handle(),
             root_focus: cx.focus_handle(),
@@ -863,6 +892,10 @@ impl BrowserWindow {
             swipe: None,
             swipe_release: None,
             show_sidebar: true,
+            sidebar_before_tabs: false,
+            menu_place: Default::default(),
+            strip_menu: None,
+            menu_was_open: false,
             peeking: false,
             peek_task: None,
             top_bar: false,
@@ -1217,6 +1250,10 @@ impl BrowserWindow {
         }
         // Toggling while peeking keeps the sidebar out for good.
         // The page then makes room for it, from under the floating sidebar.
+        // With the tabs on top there is no sidebar to bring out.
+        if self.tabs_on_top() {
+            return;
+        }
         let shown = self.sidebar_visible();
         let (from, _) = self.sidebar_progress();
         let (dock_from, _) = self.dock_progress();
@@ -1239,6 +1276,55 @@ impl BrowserWindow {
     /// run, and an agent's window.
     fn has_no_sidebar(&self) -> bool {
         self.onboarding || self.is_agent()
+    }
+
+    /// Whether the address bar is in the bar over the page, not the sidebar.
+    fn address_in_top_bar(&self) -> bool {
+        (crate::settings::current().address_in_top_bar || self.tabs_on_top())
+            && !self.has_no_sidebar()
+    }
+
+    /// Whether Settings has the tabs across the top, with no sidebar: the
+    /// spaces, folders, downloads and media drop down from the strip.
+    fn tabs_on_top(&self) -> bool {
+        matches!(crate::settings::current().tab_layout.as_str(), "docked" | "compact")
+            && !self.has_no_sidebar()
+    }
+
+    /// Whether the address is in the row of tabs itself, Compact's way.
+    fn address_in_strip(&self) -> bool {
+        self.tabs_on_top() && crate::settings::current().tab_layout == "compact"
+    }
+
+    /// Whether the address is on the window's own title bar, beside its
+    /// buttons. Fullscreen has no title bar, and it goes over the page then.
+    fn address_in_titlebar(&self, window: &Window) -> bool {
+        self.address_in_top_bar()
+            && !self.tabs_on_top()
+            && crate::window_chrome::titlebar_height(window) > 0.
+    }
+
+    /// Where a menu `width` wide that drops from the address bar hangs, in
+    /// the window: under the sidebar's field, or at the right of the bar
+    /// over the page, under the buttons it comes from.
+    pub(super) fn address_menu_at(&self, width: f32, window: &Window) -> gpui::Point<Pixels> {
+        if !self.address_in_top_bar() {
+            return point(px(10.), px(TITLEBAR_HEIGHT + 42.));
+        }
+        // Under the pill in the strip, from its left.
+        if let Some(pill) = self.titlebar_address.get().filter(|_| self.address_in_strip()) {
+            return point(pill.left(), pill.bottom() + px(6.));
+        }
+        let right = f32::from(window.viewport_size().width) - PAGE_MARGIN;
+        let address_bottom = if self.address_in_titlebar(window) {
+            (ADDRESS_TITLEBAR_HEIGHT + TITLEBAR_ADDRESS_HEIGHT) / 2.
+        } else {
+            self.titlebar_height(window) + PAGE_MARGIN + TOOLBAR_HEIGHT
+        };
+        point(
+            px((right - width).max(PAGE_MARGIN)),
+            px(address_bottom + 6.),
+        )
     }
 
     /// Floats the hidden sidebar out over the page, or puts it back, with
@@ -1278,6 +1364,9 @@ impl BrowserWindow {
             return;
         }
         let peeking = self.peeking;
+        if self.tabs_on_top() {
+            return;
+        }
         let wanted = if peeking {
             // Keep it out while the pointer is over it, or close to it.
             x <= self.visible_sidebar_width + 24.
@@ -1313,6 +1402,21 @@ impl BrowserWindow {
         // The first run is the whole window, with no bar over it.
         if self.onboarding {
             0.
+        } else if self.address_in_titlebar(window) || self.tabs_on_top() {
+            if window.is_fullscreen() {
+                return 0.;
+            }
+            // It holds the address, so it stays with the sidebar away too,
+            // unless Settings has it come out only for the pointer. Typing
+            // in the command bar, it is out: the bar grows from it.
+            let out = !crate::settings::current().auto_hide_top_bar
+                || self.top_bar
+                || self.command_bar.is_some();
+            if out {
+                ADDRESS_TITLEBAR_HEIGHT
+            } else {
+                0.
+            }
         } else if self.show_sidebar || self.top_bar || self.has_no_sidebar() {
             crate::window_chrome::titlebar_height(window)
         } else {
@@ -1324,11 +1428,22 @@ impl BrowserWindow {
     /// pointer on the window's top edge, and goes once the pointer leaves
     /// it. Out, it pushes the page down instead of floating over it.
     fn top_bar_on_mouse_move(&mut self, y: f32, window: &mut Window, cx: &mut Context<Self>) {
-        if self.show_sidebar || self.has_no_sidebar() {
+        let auto_hiding = (self.address_in_titlebar(window) || self.tabs_on_top())
+            && crate::settings::current().auto_hide_top_bar;
+        if !auto_hiding && (self.show_sidebar || self.has_no_sidebar() || self.address_in_top_bar())
+        {
             return;
         }
+        // Out for the command bar or a menu of its own, it stays out.
+        if self.command_bar.is_some() || self.extensions_open {
+            return;
+        }
+        let bar = match auto_hiding {
+            true => ADDRESS_TITLEBAR_HEIGHT,
+            false => crate::window_chrome::TITLEBAR_HEIGHT,
+        };
         let wanted = if self.top_bar {
-            y <= crate::window_chrome::TITLEBAR_HEIGHT + PAGE_MARGIN
+            y <= bar + PAGE_MARGIN
         } else {
             y <= PAGE_MARGIN
         };
@@ -2790,12 +2905,27 @@ impl BrowserWindow {
         let right =
             SIDEBAR_RIGHT_PADDING + (10. - SIDEBAR_RIGHT_PADDING) * inset / FLOATING_SIDEBAR_INSET;
         let field = self.visible_sidebar_width - 10. - right;
-        let anchor = (!new_tab && self.sidebar_visible()).then(|| {
-            (
-                gpui::point(px(inset + 10.), px(TITLEBAR_HEIGHT - inset + 2.)),
-                field,
-            )
-        });
+        // From the bar over the page it centers too: shortcut: no grow-out
+        // animation from that field, add one if it feels abrupt.
+        let anchor = if self.address_in_top_bar() {
+            // Over the top bar's pill, a little taller than it, so the
+            // bar covers it whole as it grows.
+            let pill = self.titlebar_address.get().filter(|_| !new_tab);
+            pill.map(|pill| {
+                let over = (COMMAND_FIELD_HEIGHT - f32::from(pill.size.height)).max(0.) / 2.;
+                (
+                    gpui::point(pill.origin.x, pill.origin.y - px(over)),
+                    f32::from(pill.size.width),
+                )
+            })
+        } else {
+            (!new_tab && self.sidebar_visible() && !self.address_in_top_bar()).then(|| {
+                (
+                    gpui::point(px(inset + 10.), px(TITLEBAR_HEIGHT - inset + 2.)),
+                    field,
+                )
+            })
+        };
         // History is the profile's, so the bar completes from this space's.
         let profile = profile_key(self.space().profile.as_deref());
         let theme = self.space().theme.clone();
@@ -3368,30 +3498,92 @@ impl BrowserWindow {
                     .h_full()
                     .window_control_area(gpui::WindowControlArea::Drag),
             )
+            .child(self.render_settings_button(cx))
+            .child(crate::window_chrome::controls(window.is_maximized()))
+    }
+
+    /// Settings, on the window's title bar.
+    fn render_settings_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("open-settings")
+            .role(Role::Button)
+            .aria_label("Settings")
+            .flex()
+            .items_center()
+            .justify_center()
+            .w(px(36.))
+            .h_full()
+            // Centred between the window's top and the page's.
+            .pt(px(PAGE_MARGIN / 2.))
+            .cursor_pointer()
+            .hover(|style| style.bg(rgba(colors().glass_hover)))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
+            .child(
+                gpui::svg()
+                    .path("icons/settings.svg")
+                    .size(px(13.))
+                    .text_color(rgba(colors().text_dim)),
+            )
+    }
+
+    /// The window's title bar with the address in it, as Settings can have
+    /// it: the sidebar's toggle over the sidebar, then back, forward, reload
+    /// and the address, starting where the page does, then Settings and the
+    /// window's buttons. Its empty parts drag the window.
+    fn render_address_titlebar(&self, window: &Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let (docked, _) = self.dock_progress();
+        // Room for the toggle with the sidebar away.
+        let lead = ((self.visible_sidebar_width + PAGE_GAP) * docked).max(44.);
+        let drag = |id: &'static str| {
+            div()
+                .id(id)
+                .h_full()
+                .window_control_area(gpui::WindowControlArea::Drag)
+        };
+        div()
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .h(px(ADDRESS_TITLEBAR_HEIGHT))
+            .on_mouse_down(MouseButton::Left, window_drag_handle)
             .child(
                 div()
-                    .id("open-settings")
-                    .role(Role::Button)
-                    .aria_label("Settings")
                     .flex()
+                    .flex_shrink_0()
                     .items_center()
-                    .justify_center()
-                    .w(px(36.))
+                    .w(px(lead))
                     .h_full()
-                    // Centred between the window's top and the page's.
-                    .pt(px(PAGE_MARGIN / 2.))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(rgba(colors().glass_hover)))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
-                    .child(
-                        gpui::svg()
-                            .path("icons/settings.svg")
-                            .size(px(13.))
-                            .text_color(rgba(colors().text_dim)),
-                    ),
+                    .pl(px(8.))
+                    .child(self.render_sidebar_toggle(cx))
+                    .child(drag("window-drag-lead").flex_1()),
             )
+            .child(self.render_nav_buttons(cx))
+            // A column, so the pill stretches across it.
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .ml(px(6.))
+                    .relative()
+                    .child(self.render_address_bar(TITLEBAR_ADDRESS_HEIGHT, cx))
+                    .child(self.measure_address()),
+            )
+            .child(drag("window-drag").flex_shrink_0().w(px(24.)))
+            .child(self.render_settings_button(cx))
             .child(crate::window_chrome::controls(window.is_maximized()))
+    }
+
+    /// Notes where the address pill is, for the command bar to grow from.
+    fn measure_address(&self) -> impl IntoElement {
+        let place = self.titlebar_address.clone();
+        gpui::canvas(move |bounds, _, _| place.set(Some(bounds)), |_, _, _, _| {})
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
     }
 
     /// The strip at the top of the sidebar. It drags the window.
@@ -3413,13 +3605,55 @@ impl BrowserWindow {
             SidebarLayout::Fullscreen => strip
                 .child(self.render_sidebar_toggle(cx))
                 .child(div().flex_1())
-                .child(self.render_nav_buttons(cx)),
+                .when(!self.address_in_top_bar(), |strip| {
+                    strip.child(self.render_nav_buttons(cx))
+                }),
             SidebarLayout::Window => strip
                 .pl(px(8. - self.sidebar_inset))
                 .child(self.render_sidebar_toggle(cx))
                 .child(div().flex_1())
-                .child(self.render_nav_buttons(cx)),
+                .when(!self.address_in_top_bar(), |strip| {
+                    strip.child(self.render_nav_buttons(cx))
+                }),
         }
+    }
+
+    /// The bar over the page, when Settings puts the address there: back,
+    /// forward and reload, then the address across the rest. With the
+    /// sidebar away it offers to bring it back. It drags the window.
+    fn render_toolbar(&self, window: &Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.address_in_top_bar()
+            || self.address_in_titlebar(window)
+            || self.address_in_strip()
+            || self.is_page_fullscreen()
+        {
+            return None;
+        }
+        Some(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap(px(6.))
+                .h(px(TOOLBAR_HEIGHT))
+                .mb(px(PAGE_GAP))
+                .on_mouse_down(MouseButton::Left, window_drag_handle)
+                .when(!self.sidebar_visible() && !self.tabs_on_top(), |bar| {
+                    bar.child(self.render_sidebar_toggle(cx))
+                })
+                .child(self.render_nav_buttons(cx))
+                // A column, so the pill stretches across it.
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .flex_1()
+                        .min_w_0()
+                        .relative()
+                        .child(self.render_address_bar(TOOLBAR_HEIGHT, cx))
+                        .child(self.measure_address()),
+                ),
+        )
     }
 
     /// The text of a field being edited, with a caret, or with the whole text
@@ -3462,7 +3696,7 @@ impl BrowserWindow {
     /// it, or a magnifying glass and a prompt when there is no page. The
     /// page's controls wait at the far end until the pointer is on the pill.
     /// Clicking it opens the command bar on the URL, as Cmd-L does.
-    fn render_address_bar(&self, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_address_bar(&self, height: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let url = self.active_tab().map(|tab| tab.url(cx)).unwrap_or_default();
         let url = crate::extensions::display_url(&url);
         let empty = url.is_empty();
@@ -3479,7 +3713,7 @@ impl BrowserWindow {
             .flex_shrink_0()
             .items_center()
             .gap(px(8.))
-            .h(px(34.))
+            .h(px(height))
             .pl(px(if empty { 10. } else { 12. }))
             .pr(px(4.))
             .rounded(px(10.))
@@ -3488,6 +3722,8 @@ impl BrowserWindow {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, _, window, cx| this.open_command_bar(false, window, cx)))
             .when(self.address_hidden, |pill| pill.opacity(0.))
+            // First, so the address and the buttons are drawn over it.
+            .children(self.render_load_fill().filter(|_| !empty))
             .when(empty, |pill| {
                 pill.child(icon("search", rgba(colors().text_faint)))
             })
@@ -3637,6 +3873,10 @@ impl BrowserWindow {
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event, _, cx| this.open_tab_menu(id, event, cx)),
+            )
+            .on_mouse_down(
+                MouseButton::Middle,
+                cx.listener(move |this, _, window, cx| this.close_tab(id, window, cx)),
             )
             .when(self.tab_menu_is_on(id), |row| {
                 row.bg(rgba(colors().glass_hover))
@@ -3871,10 +4111,14 @@ impl BrowserWindow {
         let split = self.links.splits.partner(id).is_some();
         let can_split = !favorite && !split && self.active.is_some_and(|active| active != id);
         let in_folder = tab.folder.is_some();
-        let left = position
-            .x
-            .min(px(self.visible_sidebar_width - TAB_MENU_WIDTH - 6.))
-            .max(px(6.));
+        let left = match self.tabs_on_top() {
+            // Kept in the window by `snap_to_window_with_margin` below.
+            true => position.x,
+            false => position
+                .x
+                .min(px(self.visible_sidebar_width - TAB_MENU_WIDTH - 6.))
+                .max(px(6.)),
+        };
         let action = |run: fn(&mut Self, u64, &mut Window, &mut Context<Self>)| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 this.tab_menu = None;
@@ -3898,6 +4142,7 @@ impl BrowserWindow {
                 this.tab_menu = None;
                 cx.notify();
             }))
+            .child(self.measure_menu())
             .when(pinned && loaded, |menu| {
                 menu.child(
                     menu_item("tab-menu-unload", "minus", "Unload Tab", false).on_click(action(
@@ -4013,18 +4258,27 @@ impl BrowserWindow {
             .gap(px(2.))
             .drag_over::<gpui::ExternalPaths>(|style, _, _, _| style.bg(rgba(colors().glass_hover)))
             .on_drop(cx.listener(Self::open_dropped_files))
-            .child(self.render_titlebar(layout, cx))
-            .child(self.render_address_bar(cx))
-            .child(div().h(px(6.)))
+            // On the window's title bar, the address has the toggle beside it.
+            .when(
+                !(self.address_in_top_bar() && layout == SidebarLayout::Window),
+                |sidebar| sidebar.child(self.render_titlebar(layout, cx)),
+            )
+            .when(!self.address_in_top_bar(), |sidebar| {
+                sidebar
+                    .child(self.render_address_bar(TOOLBAR_HEIGHT, cx))
+                    .child(div().h(px(6.)))
+            })
             .children(self.render_favorites(cx))
             .child(self.render_space_tabs(cx))
             .children(self.render_downloads(cx))
             .children(self.render_sharing(cx))
             .children(self.render_media_controls(cx))
             .child(self.render_space_switcher(cx))
-            .children(self.render_tab_menu(cx))
-            .children(self.render_folder_menu(cx))
-            .children(self.render_extensions_menu(cx))
+            .when(!self.tabs_on_top(), |sidebar| {
+                sidebar
+                    .children(self.render_tab_menu(cx))
+                    .children(self.render_folder_menu(cx))
+            })
     }
 
     /// The current space: its pinned tabs, a
@@ -4126,7 +4380,13 @@ impl BrowserWindow {
                 div()
                     .flex_1()
                     .min_h(px(12.))
-                    .on_mouse_down(MouseButton::Left, window_drag_handle),
+                    .on_mouse_down(MouseButton::Left, window_drag_handle)
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                            this.open_empty_menu(event.position, cx)
+                        }),
+                    ),
                 DropSlot::TodayEnd,
                 cx,
             ));
@@ -4722,7 +4982,13 @@ impl Render for BrowserWindow {
             }))
             .child(self.render_backdrop(window))
             .when(top > 0., |this| {
-                this.child(self.render_window_titlebar(window, cx))
+                if self.tabs_on_top() {
+                    this.child(self.render_tab_strip(window, cx))
+                } else if self.address_in_titlebar(window) {
+                    this.child(self.render_address_titlebar(window, cx).into_any_element())
+                } else {
+                    this.child(self.render_window_titlebar(window, cx).into_any_element())
+                }
             })
             .child(div().relative().flex_1().min_h_0().child(content))
             .into_any_element()
@@ -4733,6 +4999,8 @@ impl BrowserWindow {
     fn render_open(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         // `shown` runs from 0 (sidebar hidden) to 1 (sidebar out). While it is
         // between, redraw every frame until the slide settles.
+        self.sync_tabs_on_top();
+        self.close_menus_for_page(window, cx);
         let (shown, revealing) = self.sidebar_progress();
         let (docked, docking) = self.dock_progress();
         let sliding = revealing || docking;
@@ -4748,6 +5016,7 @@ impl BrowserWindow {
         self.sync_split(window, cx);
         self.sync_link_drop(window, cx);
         self.sync_window_title(window, cx);
+        self.sync_load_fill(window, cx);
         // The store's button wears the theme of its tab's space, as it is now.
         self.sync_store_buttons(cx);
         self.sync_install_prompt(window, cx);
@@ -4989,6 +5258,7 @@ impl BrowserWindow {
             self.cluster_spots()
         };
         spots.extend(drop_spot.and_then(clear_of_sidebar));
+        spots.extend(self.menu_spot(window));
         // And one under a tab in hand, which is drawn under the page too.
         let in_hand = self.dragged_tab_spot(&spots).and_then(clear_of_sidebar);
         spots.extend(in_hand);
@@ -5299,6 +5569,7 @@ impl BrowserWindow {
                     // An agent's window: its strip, whether or not a page
                     // is under it.
                     .children(self.render_agent_strip(cx))
+                    .children(self.render_toolbar(window, cx))
                     .children(find_strip)
                     .child(
                         div()
@@ -5331,6 +5602,16 @@ impl BrowserWindow {
                     ),
             )
             .children(self.render_extension_panel(window, cx))
+            // Over the sidebar and the bar over the page alike, so it shows
+            // whichever holds the address.
+            .children(self.render_extensions_menu(window, cx))
+            // With the tabs on top their menu hangs from the strip, over
+            // the page and over the floating sidebar alike.
+            .when(self.tabs_on_top(), |root| {
+                root.children(self.render_tab_menu(cx))
+                    .children(self.render_folder_menu(cx))
+            })
+            .children(self.render_strip_menu(cx))
             // After the page, so it is on top of it while floating.
             .children(sidebar)
             // What the hole for a tab in hand shows around the tab: its own

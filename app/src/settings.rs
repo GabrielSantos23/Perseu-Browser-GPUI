@@ -28,6 +28,9 @@ const MAX_KEYWORDS: usize = 64;
 const MAX_LANGUAGES: usize = 8;
 const MAX_NAME: usize = 64;
 const MAX_TEMPLATE: usize = 2048;
+/// Where the tabs go: down a sidebar, or across the top of the window, in
+/// a row of their own or sharing one with the address.
+const TAB_LAYOUTS: &[&str] = &["sidebar", "docked", "compact"];
 /// The engine id that means the user's own.
 const CUSTOM_ENGINE: &str = "custom";
 /// The settings that switch on an experimental feature, as Settings ›
@@ -63,6 +66,14 @@ pub struct Settings {
     pub tab_sleep_minutes: Option<u64>,
     /// Whether a video being watched floats when its tab is left.
     pub float_videos: bool,
+    /// One of [`TAB_LAYOUTS`].
+    pub tab_layout: String,
+    /// Whether the address bar sits in a bar over the page instead of at the
+    /// top of the sidebar.
+    pub address_in_top_bar: bool,
+    /// Whether the bar over the page hides until the pointer reaches the
+    /// top of the window.
+    pub auto_hide_top_bar: bool,
     /// Whether agents outside Orbit may use it: Orbit then listens on its
     /// agent socket (see `crate::agent`). Off until the person turns it on,
     /// under Settings › Experimental (see [`EXPERIMENTAL`]).
@@ -95,6 +106,9 @@ impl Default for Settings {
             today_archive_hours: Some(DEFAULT_TODAY_ARCHIVE),
             tab_sleep_minutes: Some(DEFAULT_TAB_SLEEP),
             float_videos: true,
+            tab_layout: "sidebar".into(),
+            address_in_top_bar: false,
+            auto_hide_top_bar: false,
             agents: false,
             link_routes: Vec::new(),
             onboarded: false,
@@ -209,6 +223,14 @@ impl Settings {
             }
         }
         settings.float_videos = boolean("float_videos", settings.float_videos);
+        if let Some(layout) = value["tab_layout"]
+            .as_str()
+            .filter(|l| TAB_LAYOUTS.contains(l))
+        {
+            settings.tab_layout = layout.to_string();
+        }
+        settings.address_in_top_bar = boolean("address_in_top_bar", settings.address_in_top_bar);
+        settings.auto_hide_top_bar = boolean("auto_hide_top_bar", settings.auto_hide_top_bar);
         settings.agents = boolean("agents", settings.agents);
         if let Some(routes) = routes_from(&value["link_routes"]) {
             settings.link_routes = routes;
@@ -243,6 +265,9 @@ impl Settings {
             "today_archive_hours": self.today_archive_hours,
             "tab_sleep_minutes": self.tab_sleep_minutes,
             "float_videos": self.float_videos,
+            "tab_layout": self.tab_layout,
+            "address_in_top_bar": self.address_in_top_bar,
+            "auto_hide_top_bar": self.auto_hide_top_bar,
             "agents": self.agents,
             "link_routes": routes_json(&self.link_routes),
             "onboarded": self.onboarded,
@@ -303,6 +328,15 @@ impl Settings {
                     choice_from(value, TAB_SLEEP_CHOICES).ok_or_else(invalid)?;
             }
             "float_videos" => next.float_videos = flag()?,
+            "tab_layout" => {
+                let layout = value
+                    .as_str()
+                    .filter(|layout| TAB_LAYOUTS.contains(layout))
+                    .ok_or_else(invalid)?;
+                next.tab_layout = layout.to_string();
+            }
+            "address_in_top_bar" => next.address_in_top_bar = flag()?,
+            "auto_hide_top_bar" => next.auto_hide_top_bar = flag()?,
             "agents" => next.agents = flag()?,
             "usage_counts" => next.usage_counts = Some(flag()?),
             "link_routes" => {
@@ -333,7 +367,11 @@ impl Settings {
 /// What the Settings page can offer that is not itself a setting.
 pub fn choices() -> Value {
     let engines: Vec<_> = SearchEngine::built_in_names()
-        .map(|(id, name)| json!({ "id": id, "name": name }))
+        .map(|(id, name)| {
+            // Its front page, for the site the list shows beside its name.
+            let home = SearchEngine::built_in(id).map(|engine| engine.home_url().to_string());
+            json!({ "id": id, "name": name, "home": home })
+        })
         .collect();
     json!({
         "engines": engines,
@@ -446,6 +484,9 @@ mod tests {
             today_archive_hours: None,
             tab_sleep_minutes: Some(60),
             float_videos: false,
+            tab_layout: "compact".into(),
+            address_in_top_bar: true,
+            auto_hide_top_bar: true,
             agents: true,
             link_routes: vec![LinkRoute {
                 site: "github.com/acme".into(),
@@ -585,6 +626,10 @@ mod tests {
         assert!(refused("nonsense", json!(1)));
         assert!(refused("suggestions", json!("yes")));
         assert!(refused("float_videos", json!(1)));
+        assert!(refused("address_in_top_bar", json!("top")));
+        assert!(refused("tab_layout", json!("floating")));
+        assert!(refused("tab_layout", json!(1)));
+        assert!(refused("auto_hide_top_bar", json!("yes")));
         assert!(refused("agents", json!("on")));
         assert!(refused("search_engine", json!("altavista")));
         assert!(refused("search_engine", json!("custom")));
