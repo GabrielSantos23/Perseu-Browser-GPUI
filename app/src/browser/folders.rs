@@ -666,10 +666,14 @@ impl BrowserWindow {
     pub(super) fn render_folder_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, position) = self.folder_menu?;
         self.space().folders.iter().find(|folder| folder.id == id)?;
-        let left = position
-            .x
-            .min(px(self.visible_sidebar_width - TAB_MENU_WIDTH - 6.))
-            .max(px(6.));
+        let left = match self.tabs_on_top() {
+            // Kept in the window by `snap_to_window_with_margin`.
+            true => position.x,
+            false => position
+                .x
+                .min(px(self.visible_sidebar_width - TAB_MENU_WIDTH - 6.))
+                .max(px(6.)),
+        };
         let action = |run: fn(&mut Self, u64, &mut Window, &mut Context<Self>)| {
             cx.listener(move |this: &mut Self, _: &gpui::ClickEvent, window, cx| {
                 this.folder_menu = None;
@@ -686,6 +690,7 @@ impl BrowserWindow {
                 this.folder_menu = None;
                 cx.notify();
             }))
+            .child(self.measure_menu())
             .child(
                 menu_item("folder-menu-rename", "pencil", "Rename", false).on_click(action(
                     |this, id, window, cx| this.start_folder_edit(id, window, cx),
