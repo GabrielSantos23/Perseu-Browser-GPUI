@@ -78,6 +78,7 @@ impl BrowserWindow {
         let loading = self
             .active_webview()
             .is_some_and(|page| page.read(cx).is_loading());
+        let mut loaded = None;
         let fill = &mut self.load_fill;
         match (active, loading) {
             (Some(tab), true) => {
@@ -101,6 +102,7 @@ impl BrowserWindow {
                     } else {
                         let reached = loading_progress(now - under_way.started);
                         under_way.finished = Some((now, reached));
+                        loaded = Some(under_way.tab);
                     }
                 }
             }
@@ -110,6 +112,10 @@ impl BrowserWindow {
         }
         if fill.is_some() {
             window.request_animation_frame();
+        }
+        // The page is in: a picture of it, for the next launch.
+        if let Some(tab) = loaded {
+            self.snapshot_soon(tab, cx);
         }
     }
 

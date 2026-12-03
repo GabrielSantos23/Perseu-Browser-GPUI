@@ -67,6 +67,7 @@ mod settings_window;
 mod share;
 mod shared;
 mod site_info;
+mod snapshot;
 mod space_dialog;
 mod split;
 mod tab_strip;
@@ -741,6 +742,8 @@ pub struct BrowserWindow {
     menu_place: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     /// A menu dropped from the strip of tabs on top, and where.
     strip_menu: Option<(tab_strip::StripMenu, gpui::Point<Pixels>)>,
+    /// Pictures of pages, for the tabs a launch brings back.
+    snapshots: snapshot::Snapshots,
     /// Whether a tab, folder or strip menu was open last frame: see
     /// `close_menus_for_page`.
     menu_was_open: bool,
@@ -895,6 +898,7 @@ impl BrowserWindow {
             sidebar_before_tabs: false,
             menu_place: Default::default(),
             strip_menu: None,
+            snapshots: Default::default(),
             menu_was_open: false,
             peeking: false,
             peek_task: None,
@@ -1976,6 +1980,7 @@ impl BrowserWindow {
         if closed.is_empty() {
             return;
         }
+        self.forget_snapshots(closed.iter().map(|closed| closed.tab.url.clone()).collect(), cx);
         self.undo_closed.push(closed);
         let over = self.undo_closed.len().saturating_sub(UNDO_CLOSED_KEPT);
         self.undo_closed.drain(..over);
@@ -4790,6 +4795,9 @@ impl BrowserWindow {
                     .flex_1()
                     .min_h_0()
                     .child(div().size_full().child(webview))
+                    // A tab a launch brought back: its page as it was,
+                    // blurred, until it is in again.
+                    .children(self.render_snapshot())
                     // While the agent has the window, the page takes
                     // nothing from the person.
                     .children(guard)
@@ -5017,6 +5025,7 @@ impl BrowserWindow {
         self.sync_link_drop(window, cx);
         self.sync_window_title(window, cx);
         self.sync_load_fill(window, cx);
+        self.sync_snapshots(window, cx);
         // The store's button wears the theme of its tab's space, as it is now.
         self.sync_store_buttons(cx);
         self.sync_install_prompt(window, cx);
@@ -5259,6 +5268,7 @@ impl BrowserWindow {
         };
         spots.extend(drop_spot.and_then(clear_of_sidebar));
         spots.extend(self.menu_spot(window));
+        spots.extend(self.snapshot_hole(page_radius));
         // And one under a tab in hand, which is drawn under the page too.
         let in_hand = self.dragged_tab_spot(&spots).and_then(clear_of_sidebar);
         spots.extend(in_hand);
