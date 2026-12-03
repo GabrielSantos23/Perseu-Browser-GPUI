@@ -422,8 +422,13 @@ impl Drop for Session {
 }
 
 /// Loads an unpacked extension into the running browser and says its id.
-pub fn load(path: &Path) -> Result<String, String> {
-    let answer = call("Extensions.loadUnpacked", json!({ "path": path }))?;
+/// `incognito` lets it into off-the-record contexts, which the private
+/// windows' are; loading again over it changes that live.
+pub fn load(path: &Path, incognito: bool) -> Result<String, String> {
+    let answer = call(
+        "Extensions.loadUnpacked",
+        json!({ "path": path, "enableInIncognito": incognito }),
+    )?;
     answer
         .get("id")
         .and_then(Value::as_str)

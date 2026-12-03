@@ -250,8 +250,18 @@ fn page_entries(target: &ContextTarget) -> Vec<MenuEntry> {
 /// The right-click menu for what was clicked: whatever that was, then what any
 /// page offers.
 pub(super) fn context_menu(target: &ContextTarget) -> Vec<MenuEntry> {
-    let mut menu = private_context_menu(target);
-    let extensions = super::extensions::context_menu_items(target);
+    with_extensions(browser_entries(target), super::extensions::context_menu_items(target))
+}
+
+/// The same with only the rows of extensions let into private windows.
+/// Choosing one tells the extension the page and the selection, which a
+/// private window keeps from the rest.
+pub(super) fn private_context_menu(target: &ContextTarget) -> Vec<MenuEntry> {
+    let extensions = super::extensions::private_context_menu_items(target);
+    with_extensions(browser_entries(target), extensions)
+}
+
+fn with_extensions(mut menu: Vec<MenuEntry>, extensions: Vec<MenuEntry>) -> Vec<MenuEntry> {
     if !extensions.is_empty() {
         menu.push(MenuEntry::Separator);
         menu.extend(extensions);
@@ -259,9 +269,8 @@ pub(super) fn context_menu(target: &ContextTarget) -> Vec<MenuEntry> {
     menu
 }
 
-/// The same without extensions' rows. Choosing one tells the extension the page
-/// and the selection, which a private window keeps to itself.
-pub(super) fn private_context_menu(target: &ContextTarget) -> Vec<MenuEntry> {
+/// The browser's own rows.
+fn browser_entries(target: &ContextTarget) -> Vec<MenuEntry> {
     let groups = [
         spelling_entries(target),
         link_entries(target),
