@@ -548,8 +548,7 @@ impl BrowserWindow {
         let hub = hub_entity.read(cx);
         let tab = self.tab_for_badges(hub, cx);
         let mut bubbles: Vec<Bubble> = hub
-            .extensions
-            .iter()
+            .shown_in(self.is_private())
             .filter(|extension| !hub.is_pinned(&extension.info))
             .map(|extension| Bubble {
                 id: extension.id.clone().into(),
