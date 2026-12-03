@@ -352,16 +352,63 @@ pub const BANGS: &[Bang] = &[
     bang("so", "Stack Overflow", "https://stackoverflow.com/search?q=%s", "stackoverflow.com"),
 ];
 
+/// The bang a word such as "!yt" names, if it is a known one: one of ours,
+/// else one of DuckDuckGo's.
+pub fn find_bang(word: &str) -> Option<&'static Bang> {
+    let trigger = word.strip_prefix('!')?;
+    BANGS
+        .iter()
+        .find(|bang| bang.trigger.eq_ignore_ascii_case(trigger))
+        .or_else(|| duckduckgo_bangs().get(&trigger.to_lowercase()))
+}
+
+/// DuckDuckGo's bangs by trigger, read the first time one is typed. The list
+/// is `scripts/update_bangs.py`'s trim of https://duckduckgo.com/bang.js.
+fn duckduckgo_bangs() -> &'static std::collections::HashMap<String, Bang> {
+    static BANGS: std::sync::OnceLock<std::collections::HashMap<String, Bang>> =
+        std::sync::OnceLock::new();
+    BANGS.get_or_init(|| {
+        let rows: Vec<[&'static str; 4]> = serde_json::from_str(include_str!("bangs.json"))
+            .unwrap_or_else(|error| {
+                log::error!("the bundled bang list does not read: {error}");
+                Vec::new()
+            });
+        rows.into_iter()
+            .filter(|[_, _, _, template]| is_search_template(template))
+            .map(|[trigger, name, domain, template]| {
+                (
+                    trigger.to_lowercase(),
+                    bang(trigger, name, template, domain),
+                )
+            })
+            .collect()
+    })
+}
+
+impl Bang {
+    /// Where the site's own suggestions for `query` are, for the few that
+    /// answer in the OpenSearch format [`parse_suggestions`] reads.
+    pub fn suggestions_url(&self, query: &str) -> Option<String> {
+        let template = match self.trigger {
+            "g" => ENGINES[0].3,
+            "yt" => "https://suggestqueries.google.com/complete/search?client=chrome&ds=yt&q=%s",
+            "w" => "https://en.wikipedia.org/w/api.php?action=opensearch&format=json&search=%s",
+            _ => return None,
+        };
+        Some(fill_template(template, query))
+    }
+
+    /// The site's front page, for a bang with nothing typed after it.
+    pub fn home_url(&self) -> String {
+        format!("https://{}/", self.domain)
+    }
+}
+
 /// Which bang `input` starts or ends with, and what it searches for. An
 /// unknown bang is `None`, so it is searched for like any other words.
 pub fn bang_search(input: &str) -> Option<(&'static Bang, &str)> {
     let input = input.trim();
-    let find = |word: &str| {
-        let trigger = word.strip_prefix('!')?;
-        BANGS
-            .iter()
-            .find(|bang| bang.trigger.eq_ignore_ascii_case(trigger))
-    };
+    let find = find_bang;
     let first = input
         .split_once(char::is_whitespace)
         .and_then(|(word, rest)| Some((find(word)?, rest.trim_start())));
@@ -843,7 +890,15 @@ mod tests {
         assert_eq!((found.trigger, query), ("yt", "lofi beats"));
         assert!(bang_search("!w").is_none());
         assert!(bang_search("!w ").is_none());
-        assert!(bang_search("!nope gpui").is_none());
+        assert!(bang_search("!qqqzz gpui").is_none());
+        // DuckDuckGo's, beside ours, which win where both have one.
+        let (found, _) = bang_search("!imdb dune").unwrap();
+        assert_eq!(found.domain, "www.imdb.com");
+        assert_eq!(find_bang("!docs").unwrap().domain, "docs.rs");
+        assert!(duckduckgo_bangs().len() > 10_000);
+        for bang in duckduckgo_bangs().values() {
+            assert!(is_search_template(bang.template), "{}", bang.trigger);
+        }
         assert!(bang_search("rust !g gpui").is_none());
         assert!(bang_search("g rust").is_none());
         for bang in BANGS {
@@ -866,8 +921,8 @@ mod tests {
         }
         // An unknown bang is just words to the chosen engine.
         assert_eq!(
-            normalize_url("!zz gpui", &custom).unwrap(),
-            custom.url("!zz gpui")
+            normalize_url("!qqqzz gpui", &custom).unwrap(),
+            custom.url("!qqqzz gpui")
         );
     }
 
