@@ -202,9 +202,20 @@ fn apply_privacy(cx: &App) {
     eval_in_core(&format!("window.__orbitPrivacy?.({wanted})"), cx);
 }
 
+/// Chromium leaves an unchanged pref alone, so this is cheap to repeat.
+fn apply_spelling(cx: &App) {
+    let current = settings::current();
+    let languages = crate::spelling::dictionaries(&current.spellcheck_languages);
+    cx.global::<crate::Engine>()
+        .0
+        .set_spellcheck(current.spellcheck, &languages);
+}
+
 /// The hidden page is up: what had to wait for it can go ahead.
 fn on_core_ready(cx: &mut App) {
     apply_privacy(cx);
+    // Here and not at start: the main profile's prefs are loaded by now.
+    apply_spelling(cx);
     refresh_history(crate::extensions::MAIN_PROFILE, cx);
     // A first run's window has waited for this: its page can load now. The
     // page says when it is done, and only then is the profile through it.
@@ -456,6 +467,7 @@ fn change_setting(request: &Value, cx: &mut App) {
         Ok(changed) => {
             settings::set(changed);
             apply_privacy(cx);
+            apply_spelling(cx);
             if key == "usage_counts" {
                 crate::telemetry::send_due(cx);
             }
@@ -725,6 +737,7 @@ fn finish_import(imported: sync::Imported, cx: &mut App) {
     }
     settings::set(imported.settings);
     apply_privacy(cx);
+    apply_spelling(cx);
     send_settings(None, cx);
     let sync::Imported {
         spaces, favorites, ..
