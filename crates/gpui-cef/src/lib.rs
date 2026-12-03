@@ -36,6 +36,7 @@ mod devtools_router;
 mod options;
 mod page;
 mod panics;
+pub mod perf;
 mod platform;
 
 pub use options::{CookieSpec, RuntimeOptions, SameSite, WebviewOptions};

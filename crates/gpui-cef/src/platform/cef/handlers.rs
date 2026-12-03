@@ -259,7 +259,10 @@ wrap_render_handler! {
             let started = std::time::Instant::now();
             let len = width as usize * height as usize * 4;
             let pixels = unsafe { std::slice::from_raw_parts(buffer, len) }.to_vec();
-            log::debug!(target: "perf", "on_paint {width}x{height} copy={:?}", started.elapsed());
+            log::trace!(target: "perf", "on_paint {width}x{height} copy={:?}", started.elapsed());
+            crate::perf::count("cef frame", 1);
+            // Each frame is a new image, so all of it goes up to the GPU again.
+            crate::perf::count("upload KB", len as u64 / 1024);
 
             if type_ != PaintElementType::POPUP {
                 self.state

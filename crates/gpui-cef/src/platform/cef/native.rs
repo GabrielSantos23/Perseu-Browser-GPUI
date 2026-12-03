@@ -34,9 +34,9 @@ use windows::{
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GetAncestor, GetForegroundWindow,
                 GetParent, GetWindowRect, IsChild, IsWindowVisible, RegisterClassW, SetParent,
-                SetWindowPos, ShowWindow, GA_ROOT, SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE,
-                SW_SHOWNA, WINDOW_EX_STYLE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN, WS_CLIPSIBLINGS,
-                WS_VISIBLE,
+                SetWindowPos, ShowWindow, GA_ROOT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+                SW_HIDE, SW_SHOWNA, WINDOW_EX_STYLE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
+                WS_CLIPSIBLINGS, WS_VISIBLE,
             },
         },
     },
@@ -44,6 +44,13 @@ use windows::{
 
 fn hwnd(pointer: *mut c_void) -> HWND {
     HWND(pointer)
+}
+
+/// Whether this CEF tells Chromium a windowed page is hidden itself, as
+/// `cef-windowed-was-hidden.patch` makes it do.
+fn cef_hides_pages() -> bool {
+    static PATCHED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *PATCHED.get_or_init(|| super::passwords::symbol(c"perseus_windowed_was_hidden").is_some())
 }
 
 /// gpui's window, which CEF's window is made a child of.
@@ -86,6 +93,9 @@ struct ClipState {
     /// What the region last given was made from. Each new region is a
     /// repaint of the page, so one that would change nothing is not given.
     region: RefCell<Option<Region>>,
+    /// CEF's window is down to nothing while the page is hidden: see
+    /// [`NativeView::shrink`].
+    shrunk: Cell<bool>,
 }
 
 #[derive(PartialEq)]
@@ -190,6 +200,7 @@ impl NativeView {
                 holes: RefCell::new(Vec::new()),
                 frame: Cell::new(None),
                 region: RefCell::new(None),
+                shrunk: Cell::new(false),
             }));
             let view = Self {
                 page,
@@ -301,15 +312,17 @@ impl NativeView {
                 height,
                 SWP_NOZORDER | SWP_NOACTIVATE,
             );
-            let _ = SetWindowPos(
-                self.page,
-                None,
-                0,
-                0,
-                page_width,
-                page_height,
-                SWP_NOZORDER | SWP_NOACTIVATE,
-            );
+            if !self.state().shrunk.get() {
+                let _ = SetWindowPos(
+                    self.page,
+                    None,
+                    0,
+                    0,
+                    page_width,
+                    page_height,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
         }
         *self.state().holes.borrow_mut() = local;
         self.apply_region();
@@ -393,8 +406,45 @@ impl NativeView {
             if hidden {
                 self.reclaim_keyboard();
                 let _ = ShowWindow(self.clip, SW_HIDE);
-            } else if !IsWindowVisible(self.clip).as_bool() {
-                let _ = ShowWindow(self.clip, SW_SHOWNA);
+                self.shrink(true);
+            } else {
+                self.shrink(false);
+                if !IsWindowVisible(self.clip).as_bool() {
+                    let _ = ShowWindow(self.clip, SW_SHOWNA);
+                }
+            }
+        }
+    }
+
+    /// On a CEF without `cef-windowed-was-hidden.patch`, Chromium goes on
+    /// drawing a hidden page, since only `was_hidden` would tell it and stock
+    /// CEF ignores that for a windowed browser. Down to 0x0 it has nothing to
+    /// draw. The page lays out again at its size when it comes back.
+    ///
+    /// shortcut: scripts in a hidden page still run at full speed, and it lays
+    /// out twice per tab switch; drop this once every build ships the patched
+    /// CEF (docs/codecs.md).
+    fn shrink(&self, shrunk: bool) {
+        if cef_hides_pages() || self.state().shrunk.replace(shrunk) == shrunk {
+            return;
+        }
+        // Back to the size `set_frame` last gave it, if it has had one yet.
+        let size = match shrunk {
+            true => Some((0, 0)),
+            false => self.state().frame.get().map(|frame| (frame[4], frame[5])),
+        };
+        if let Some((width, height)) = size {
+            // SAFETY: a live window of this thread.
+            unsafe {
+                let _ = SetWindowPos(
+                    self.page,
+                    None,
+                    0,
+                    0,
+                    width,
+                    height,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE,
+                );
             }
         }
     }

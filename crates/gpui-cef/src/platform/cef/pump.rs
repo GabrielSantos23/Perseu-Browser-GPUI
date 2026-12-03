@@ -520,6 +520,7 @@ fn on_tick(state: &PumpState) {
         Err(_) => return,
     };
 
+    crate::perf::flush();
     for view in views {
         crate::panics::guard("a page's events", || tick_view(&view));
         check_after_panics(Some(&view.cx));
@@ -605,6 +606,7 @@ fn tick_view(view: &View) {
     let mut cx = view.cx.clone();
     let _ = view.webview.update(&mut cx, |_, cx| {
         // Release the textures the CPU path is done with.
+        crate::perf::count("texture freed", stale.len() as u64);
         for frame in stale {
             cx.drop_image(frame, None);
         }
@@ -615,6 +617,7 @@ fn tick_view(view: &View) {
             cx.emit(event);
         }
         if dirty {
+            crate::perf::count("webview notify", 1);
             cx.notify();
         }
     });
