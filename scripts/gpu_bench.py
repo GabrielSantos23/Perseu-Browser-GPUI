@@ -105,6 +105,20 @@ def wheel(notches):
     user32.mouse_event(MOUSEEVENTF_WHEEL, 0, 0, ctypes.c_int(-120 * notches).value & 0xFFFFFFFF, 0)
 
 
+class CURSORINFO(ctypes.Structure):
+    _fields_ = [("cbSize", wt.DWORD), ("flags", wt.DWORD), ("hCursor", wt.HANDLE), ("pt", wt.POINT)]
+
+
+user32.LoadCursorW.restype = wt.HANDLE
+HAND = user32.LoadCursorW(None, ctypes.c_void_p(32649))  # IDC_HAND
+
+
+def cursor():
+    info = CURSORINFO(cbSize=ctypes.sizeof(CURSORINFO))
+    user32.GetCursorInfo(ctypes.byref(info))
+    return info.hCursor
+
+
 def move(x, y):
     user32.SetCursorPos(int(x), int(y))
 
@@ -515,11 +529,14 @@ def run(args):
             # Over the article's text and links, a sweep every couple of seconds.
             x0, x1 = rect.left + (rect.right - rect.left) // 4, rect.right - (rect.right - rect.left) // 4
             y0, y1 = rect.top + 250, rect.bottom - 100
-            step = 0
+            step = hands = 0
             while time.time() < until:
                 step += 1
                 move(x0 + (step * 37) % (x1 - x0), y0 + (step * 23) % (y1 - y0))
                 time.sleep(1 / 60)
+                hands += cursor() == HAND
+            # Over links the page's cursor must still show: none at all means it broke.
+            print(f"    hand cursor in {hands} of {step} samples")
 
         if "hover" in want:
             move(*center)

@@ -31,7 +31,7 @@ use sha2::{Digest as _, Sha256};
 
 use access::Access;
 use crx::{check_zip, id_of_key, open_crx};
-use updates::compare;
+pub use updates::{compare, is_version};
 
 /// Where the bridge goes in an extension. Chromium reserves names starting
 /// with an underscore.
@@ -116,8 +116,6 @@ const PAGE_FILES: &[(&str, &str)] = &[
     ("sky-1.svg", include_str!("extensions/sky-1.svg")),
     ("sky-2.svg", include_str!("extensions/sky-2.svg")),
     ("sky-3.svg", include_str!("extensions/sky-3.svg")),
-    ("about.html", include_str!("extensions/about.html")),
-    ("about.js", include_str!("extensions/about.js")),
     ("probe.html", PROBE_PAGE),
 ];
 /// Orbit's pages: what follows `perseus://`, and the page's own file.
@@ -128,7 +126,6 @@ const PAGES: &[(&str, &str)] = &[
     ("downloads", "downloads.html"),
     ("reader", "reader.html"),
     ("welcome", "welcome.html"),
-    ("about", "about.html"),
 ];
 /// Set once Chromium has loaded Orbit's own extension: before that its pages
 /// have nothing to load from.
@@ -223,8 +220,8 @@ fn root() -> Option<PathBuf> {
 }
 
 /// What the pages' `{{…}}` placeholders stand for: the browser's name, so it
-/// is spelled out only in `brand.rs`, and what the About page shows.
-fn placeholders() -> [(&'static str, String); 9] {
+/// is spelled out only in `brand.rs`, and what Settings' About tab shows.
+fn placeholders() -> [(&'static str, String); 14] {
     let (cef, chromium) = gpui_cef::engine_version().unwrap_or(("unknown", "unknown"));
     [
         ("{{name}}", crate::brand::NAME.into()),
@@ -232,12 +229,21 @@ fn placeholders() -> [(&'static str, String); 9] {
         ("{{version}}", env!("CARGO_PKG_VERSION").into()),
         ("{{cef_version}}", cef.into()),
         ("{{chromium_version}}", chromium.into()),
-        ("{{license}}", crate::brand::LICENSE.into()),
-        // Empty while there is none, and about.js hides its row.
+        ("{{commit}}", env!("PERSEUS_COMMIT").into()),
+        ("{{commit_date}}", env!("PERSEUS_COMMIT_DATE").into()),
+        ("{{rustc}}", env!("PERSEUS_RUSTC").into()),
         (
-            "{{source_url}}",
-            crate::brand::SOURCE_URL.unwrap_or_default().into(),
+            "{{os}}",
+            if cfg!(windows) {
+                "Windows"
+            } else {
+                std::env::consts::OS
+            }
+            .into(),
         ),
+        ("{{arch}}", std::env::consts::ARCH.into()),
+        ("{{license}}", crate::brand::LICENSE.into()),
+        ("{{source_url}}", crate::brand::SOURCE_URL.into()),
         ("{{website_url}}", crate::brand::WEBSITE_URL.into()),
         ("{{scheme}}", crate::brand::SCHEME.into()),
     ]
@@ -1604,10 +1610,6 @@ mod tests {
             own_address_in(&core, &url).as_deref(),
             Some("perseus://extensions")
         );
-        assert_eq!(
-            display_url(&page_url_in(CORE_ID, "about").unwrap()),
-            "perseus://about"
-        );
     }
 
     #[test]
@@ -1655,7 +1657,6 @@ mod tests {
             current("reader.html?id=3#top")
         );
         assert_eq!(current_address("orbit://history"), current("history.html"));
-        assert_eq!(current_address("perseus://about"), current("about.html"));
         for kept in [
             format!("chrome-extension://{old}/orbit_bridge/host.html"),
             format!("chrome-extension://{old}/popup.html"),
@@ -1709,10 +1710,6 @@ mod tests {
     fn every_page_comes_with_its_files() {
         for (_, file) in PAGES {
             assert!(PAGE_FILES.iter().any(|(name, _)| name == file), "{file}");
-            // It shows only what is filled in when it is written.
-            if *file == "about.html" {
-                continue;
-            }
             let script = file.replace(".html", ".js");
             assert!(
                 PAGE_FILES.iter().any(|(name, _)| *name == script),

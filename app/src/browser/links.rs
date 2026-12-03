@@ -262,11 +262,17 @@ pub(super) fn incoming_url(raw: &str) -> Option<String> {
 }
 
 /// The `file:` URL of a local path.
+/// A Windows path, `C:\a\b`, comes to `file:///C:/a/b`.
 pub(super) fn file_url(path: &Path) -> String {
-    let mut url = String::from("file://");
-    for byte in path.to_string_lossy().bytes() {
+    let path = path.to_string_lossy().replace('\\', "/");
+    let mut url = String::from(if path.starts_with('/') {
+        "file://"
+    } else {
+        "file:///"
+    });
+    for byte in path.bytes() {
         match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' => {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'/' | b':' => {
                 url.push(byte as char)
             }
             _ => url.push_str(&format!("%{byte:02X}")),
@@ -870,6 +876,10 @@ mod tests {
         assert_eq!(
             file_url(Path::new("/a b/é#.pdf")),
             "file:///a%20b/%C3%A9%23.pdf"
+        );
+        assert_eq!(
+            file_url(Path::new(r"D:\Perseus\THIRD_PARTY_NOTICES.txt")),
+            "file:///D:/Perseus/THIRD_PARTY_NOTICES.txt"
         );
     }
 }

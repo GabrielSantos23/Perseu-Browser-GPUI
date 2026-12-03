@@ -322,7 +322,8 @@ fn on_page_request(request: &Value, cx: &mut App) {
         ("settings" | "history", "history-changed") => {
             History::global(cx).update(cx, |history, cx| history.reload(cx));
         }
-        ("about", "notices") => show_notice(request["which"].as_str().unwrap_or_default(), cx),
+        ("settings", "notices") => show_notice(request["which"].as_str().unwrap_or_default(), cx),
+        ("settings", "check-update") => check_for_update(cx),
         ("downloads", _) => on_downloads_request(action, request, cx),
         ("reader", "load") => {
             let id = request["id"].as_u64();
@@ -514,7 +515,7 @@ fn run_command(name: &str, cx: &mut App) {
 }
 
 /// The notices xtask puts beside the executable, by the name
-/// the About page asks for each by. Nothing else can be asked for.
+/// Settings' About tab asks for each by. Nothing else can be asked for.
 fn notice_file(which: &str) -> Option<&'static str> {
     match which {
         "third-party" => Some("THIRD_PARTY_NOTICES.txt"),
@@ -527,7 +528,7 @@ fn notice_file(which: &str) -> Option<&'static str> {
 /// shows both kinds, and they are the bundle's own, never a page's.
 fn show_notice(which: &str, cx: &mut App) {
     let Some(name) = notice_file(which) else {
-        log::warn!("the About page asked for a notice that does not exist: {which}");
+        log::warn!("Settings asked for a notice that does not exist: {which}");
         return;
     };
     let path = std::env::current_exe()
@@ -543,6 +544,63 @@ fn show_notice(which: &str, cx: &mut App) {
             None => this.show_toast(format!("This build has no {name}"), cx),
         })
         .ok();
+}
+
+/// Asks GitHub for the newest release, off the main thread, and tells
+/// Settings' About tab how this build compares: checking, then current,
+/// available or error.
+fn check_for_update(cx: &mut App) {
+    post("settings", json!({ "update": { "state": "checking" } }), cx);
+    let latest = cx.background_executor().spawn(async { latest_release() });
+    cx.spawn(async move |cx| {
+        let update = match latest.await {
+            Ok(answer) => match newer_release(&answer, env!("CARGO_PKG_VERSION")) {
+                Ok(Some((version, url))) => {
+                    json!({ "state": "available", "version": version, "url": url })
+                }
+                Ok(None) => json!({ "state": "current" }),
+                Err(error) => json!({ "state": "error", "error": error }),
+            },
+            Err(error) => json!({ "state": "error", "error": error }),
+        };
+        cx.update(|cx| post("settings", json!({ "update": update }), cx));
+    })
+    .detach();
+}
+
+fn latest_release() -> Result<Value, String> {
+    let response = ureq::AgentBuilder::new()
+        .timeout(Duration::from_secs(10))
+        .build()
+        .get(crate::brand::LATEST_RELEASE)
+        .set("Accept", "application/vnd.github+json")
+        .call();
+    let body = match response {
+        Ok(response) => response.into_string(),
+        Err(ureq::Error::Status(404, _)) => {
+            return Err("there are no releases on GitHub yet".into())
+        }
+        Err(error) => {
+            log::warn!("update check: {error}");
+            return Err("GitHub could not be reached".into());
+        }
+    };
+    let body = body.map_err(|error| format!("GitHub's answer could not be read ({error})"))?;
+    serde_json::from_str(&body).map_err(|_| "GitHub's answer made no sense".into())
+}
+
+/// The newest release's version and page, if it is newer than `current`.
+/// The page must be on the repository's own site: it is what Download opens.
+fn newer_release(answer: &Value, current: &str) -> Result<Option<(String, String)>, String> {
+    let tag = answer["tag_name"].as_str().unwrap_or_default();
+    let version = tag.trim_start_matches(['v', 'V']);
+    let url = answer["html_url"].as_str().unwrap_or_default();
+    let ours = format!("{}/releases/", crate::brand::SOURCE_URL);
+    if !crate::extensions::is_version(version) || !url.starts_with(&ours) {
+        return Err("GitHub's answer made no sense".into());
+    }
+    let newer = crate::extensions::compare(version, current).is_gt();
+    Ok(newer.then(|| (version.to_string(), url.to_string())))
 }
 
 /// Only this picker sets the downloads folder, so no page can name one.
@@ -701,7 +759,7 @@ impl BrowserWindow {
     pub(super) fn on_page_actions<E: InteractiveElement>(element: E, cx: &mut Context<Self>) -> E {
         element
             .on_action(cx.listener(|this, _: &ShowAbout, window, cx| {
-                this.open_own_page("about", window, cx)
+                this.open_settings_at(Some("about"), window, cx)
             }))
             .on_action(
                 cx.listener(|this, _: &ShowSettings, window, cx| this.open_settings(window, cx)),
@@ -728,6 +786,11 @@ impl BrowserWindow {
 
     /// Shows the settings, in their own window over this one.
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_at(None, window, cx)
+    }
+
+    /// Shows the settings on one of their tabs, `about` say.
+    fn open_settings_at(&mut self, tab: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(url) = page_url("settings") else {
             return self.open_own_page("settings", window, cx);
         };
@@ -738,11 +801,22 @@ impl BrowserWindow {
         // Not from in here: opening a window while this one is being
         // updated is one window too many for gpui to hold at once.
         // Dev tool: ORBIT_DEV_SETTINGS=<tab> opens them on that tab.
-        let url = match crate::dev::var("ORBIT_DEV_SETTINGS") {
-            Ok(tab) if tab.bytes().all(|byte| byte.is_ascii_lowercase()) => format!("{url}#{tab}"),
-            _ => url,
+        let tab = tab.map(str::to_string).or_else(|| {
+            crate::dev::var("ORBIT_DEV_SETTINGS")
+                .ok()
+                .filter(|tab| tab.bytes().all(|byte| byte.is_ascii_lowercase()))
+        });
+        let url = match &tab {
+            Some(tab) => format!("{url}#{tab}"),
+            None => url,
         };
-        cx.defer(move |cx| super::settings_window::show(url, Some(around), cx));
+        cx.defer(move |cx| {
+            super::settings_window::show(url, Some(around), cx);
+            // Already open, the window keeps its address: the page moves itself.
+            if let Some(tab) = tab {
+                post("settings", json!({ "tab": tab }), cx);
+            }
+        });
     }
 
     /// Shows `perseus://<name>`, in the tab already on it if there is one.
@@ -923,6 +997,21 @@ mod tests {
         assert_eq!(notice_file("third-party"), Some("THIRD_PARTY_NOTICES.txt"));
         assert_eq!(notice_file("chromium"), Some("CREDITS.html"));
         assert_eq!(notice_file("../../etc/passwd"), None);
+    }
+
+    #[test]
+    fn only_a_newer_release_on_our_own_page_is_an_update() {
+        let page = format!("{}/releases/tag/v9.0.0", crate::brand::SOURCE_URL);
+        let release = |tag: &str, url: &str| json!({ "tag_name": tag, "html_url": url });
+        assert_eq!(
+            newer_release(&release("v9.0.0", &page), "0.1.10"),
+            Ok(Some(("9.0.0".into(), page.clone())))
+        );
+        assert_eq!(newer_release(&release("0.1.10", &page), "0.1.10"), Ok(None));
+        assert_eq!(newer_release(&release("v0.1.9", &page), "0.1.10"), Ok(None));
+        assert!(newer_release(&release("nightly", &page), "0.1.10").is_err());
+        let elsewhere = "https://example.com/releases/tag/v9.0.0";
+        assert!(newer_release(&release("v9.0.0", elsewhere), "0.1.10").is_err());
     }
 
     #[test]

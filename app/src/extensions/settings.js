@@ -131,7 +131,47 @@ const showAgents = ({ agents: on }, spaces, tool) => {
   }));
 };
 
+// The About tab. Updates are checked only when asked, by the browser: it
+// says checking, then current, available or error.
+const UPDATE_STATUS = {
+  checking: () => 'Checking GitHub for a newer release…',
+  current: () => 'You have the newest version.',
+  available: ({ version }) => `Version ${version} is out.`,
+  error: ({ error }) => `Update check failed: ${error}. Try again in a moment.`,
+};
+let releaseUrl;
+const showUpdate = (update) => {
+  element('update-status').textContent = UPDATE_STATUS[update.state]?.(update) ?? '';
+  element('update-check').disabled = update.state === 'checking';
+  releaseUrl = update.state === 'available' ? update.url : undefined;
+  element('update-download').hidden = !releaseUrl;
+};
+element('update-check').onclick = () => orbit.send('check-update');
+// The settings window sends a page it is led away to over to the browser.
+element('update-download').onclick = () => { location.href = releaseUrl; };
+element('about-copy').onclick = async () => {
+  const rows = [...element('build-info').querySelectorAll('.row')].filter((row) => row.querySelector('span'));
+  const text = rows.map((row) => `${row.firstElementChild.textContent}: ${row.querySelector('span').textContent}`);
+  const button = element('about-copy');
+  try {
+    await navigator.clipboard.writeText(['{{name}}', ...text].join('\n'));
+    button.textContent = 'Copied';
+  } catch {
+    button.textContent = 'Copy failed';
+  }
+  setTimeout(() => { button.textContent = 'Copy'; }, 1600);
+};
+element('notices').onclick = () => orbit.send('notices', { which: 'third-party' });
+element('credits').onclick = () => orbit.send('notices', { which: 'chromium' });
+
+orbit.listen(({ tab, update }) => {
+  if (tab) showTab(tab);
+  if (update) showUpdate(update);
+});
+
 orbit.listen(({ settings, choices, defaultBrowser, openAtLogin, savesPasswords, usageCounts, error, sites, spaces, agentSpaces, agentTool: tool }) => {
+  // Word for the About tab alone, heard above.
+  if (!settings && !spaces && !error) return;
   // Word of the spaces alone: one was added, renamed or removed.
   if (!settings && spaces) {
     if (current) showRoutes(current, spaces);

@@ -339,10 +339,10 @@ class Inputs(unittest.TestCase):
         self.assertEqual([entry[0] for entry in selected], ["mailto"])
 
     def test_the_test_extension_lands_where_orbit_looks(self):
-        with tempfile.TemporaryDirectory() as home:
-            smoke.write_test_extension(pathlib.Path(home))
-            folder = "Library/Application Support/Orbit Browser/Extensions/smoke"
-            manifest = json.loads((pathlib.Path(home) / folder / "manifest.json").read_text())
+        with tempfile.TemporaryDirectory() as profile:
+            smoke.write_test_extension(pathlib.Path(profile))
+            folder = pathlib.Path(profile) / "Extensions/smoke"
+            manifest = json.loads((folder / "manifest.json").read_text())
         self.assertEqual(manifest["manifest_version"], 3)
         self.assertEqual(manifest["permissions"], smoke.EXTENSION_APIS)
 
@@ -579,8 +579,9 @@ class Sources(unittest.TestCase):
         self.assertIn(f'join("{smoke.SESSION_FILE}")', self.source("app/src/session.rs"))
         self.assertIn(f'join("{smoke.PREFS_FILE}")', self.source("app/src/prefs.rs"))
         brand = self.source("app/src/brand.rs")
-        support, name = smoke.SUPPORT_DIR.split("/", 1)[1].rsplit("/", 1)
-        self.assertIn(f'join("{support}").join(NAME)', brand)
+        name, folder = smoke.PROFILE_DIR.split("/")
+        self.assertIn(f'app_dir_in(local).join("{folder}")', brand)
+        self.assertIn("local.join(NAME)", brand)
         self.assertIn(f'\n        "{name}"\n', brand)
         self.assertIn("crate::brand::profile_dir()", self.source("app/src/prefs.rs"))
         settings = self.source("app/src/settings.rs")
@@ -675,7 +676,8 @@ class Launching(unittest.TestCase):
 
     def test_it_starts_onboarded_in_a_home_of_its_own(self):
         self.wait_for("started 1111")
-        self.assertEqual(self.app.profile, self.scratch / "home" / smoke.SUPPORT_DIR)
+        self.assertEqual(self.app.profile, self.scratch / "local" / smoke.PROFILE_DIR)
+        self.assertEqual(self.app.environment["LOCALAPPDATA"], str(self.scratch / "local"))
         settings = smoke.read_json(self.app.profile / smoke.SETTINGS_FILE)
         self.assertEqual(settings, {"onboarded": True})
         self.assertEqual(self.app.environment["HOME"], str(self.scratch / "home"))
