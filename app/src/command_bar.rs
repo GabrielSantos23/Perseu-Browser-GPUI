@@ -35,8 +35,8 @@ use crate::{
     style::*,
     text_input::{self, TextInput},
     url::{
-        display_host, fill_template, is_address, keyword_search, normalize_url, own_page,
-        parse_suggestions,
+        bang_search, display_host, fill_template, is_address, keyword_search, normalize_url,
+        own_page, parse_suggestions,
     },
 };
 
@@ -300,7 +300,24 @@ fn asks_engine(query: &str, chosen: &settings::Settings, private_window: bool) -
         && !private_window
         && !is_address(query)
         && own_page(query).is_none()
-        && keyword_search(query, &chosen.keywords).is_none()
+        && search_elsewhere(query, &chosen.keywords).is_none()
+}
+
+/// The row for a search that goes somewhere other than the engine: one of the
+/// user's keywords, or else a bang.
+fn search_elsewhere(query: &str, keywords: &[crate::url::Keyword]) -> Option<Suggestion> {
+    let (name, template, words) = match keyword_search(query, keywords) {
+        Some((keyword, words)) => (keyword.name.clone(), keyword.template.as_str(), words),
+        None => {
+            let (bang, words) = bang_search(query)?;
+            (bang.name.to_string(), bang.template, words)
+        }
+    };
+    Some(Suggestion::Keyword {
+        name,
+        url: fill_template(template, words),
+        query: words.to_string(),
+    })
 }
 
 impl CommandBar {
@@ -427,10 +444,10 @@ impl CommandBar {
     fn update_suggestions_with(&mut self, query: &str, cx: &mut Context<Self>) {
         let mut suggestions = Vec::new();
         let chosen = settings::current();
-        let keyword = keyword_search(query, &chosen.keywords);
+        let elsewhere = search_elsewhere(query, &chosen.keywords);
         self.completion = self
             .find_completion(query, cx)
-            .filter(|_| keyword.is_none());
+            .filter(|_| elsewhere.is_none());
         let suffix = self.completion.as_ref().map(|found| found.suffix.clone());
         self.input
             .update(cx, |input, cx| input.set_completion(suffix, cx));
@@ -443,13 +460,7 @@ impl CommandBar {
             if crate::calc::is_plainly_a_sum(query) {
                 suggestions.extend(answer.take());
             }
-            if let Some((keyword, words)) = keyword {
-                suggestions.push(Suggestion::Keyword {
-                    name: keyword.name.clone(),
-                    url: fill_template(&keyword.template, words),
-                    query: words.to_string(),
-                });
-            }
+            suggestions.extend(elsewhere);
             let engine = chosen.engine();
             let completed = self.completion.as_ref().map(|found| found.url.clone());
             match (completed.clone(), normalize_url(query, &engine)) {
@@ -1233,6 +1244,21 @@ mod tests {
     }
 
     #[test]
+    fn a_bang_suggests_its_own_search() {
+        let keywords = settings::Settings::default().keywords;
+        let Some(Suggestion::Keyword { name, url, query }) =
+            search_elsewhere("lofi !yt", &keywords)
+        else {
+            panic!("no bang row");
+        };
+        assert_eq!(name, "YouTube");
+        assert_eq!(query, "lofi");
+        assert_eq!(url, "https://www.youtube.com/results?search_query=lofi");
+        assert!(search_elsewhere("!zz lofi", &keywords).is_none());
+        assert!(search_elsewhere("lofi", &keywords).is_none());
+    }
+
+    #[test]
     fn nothing_typed_in_a_private_window_goes_to_the_search_engine() {
         let chosen = settings::Settings::default();
         assert!(chosen.suggestions);
@@ -1241,6 +1267,9 @@ mod tests {
         // Addresses and keyword searches never go, private or not.
         assert!(!asks_engine("example.com", &chosen, false));
         assert!(!asks_engine("gh gpui", &chosen, false));
+        assert!(!asks_engine("!g gpui", &chosen, false));
+        assert!(!asks_engine("gpui !yt", &chosen, false));
+        assert!(asks_engine("!zz gpui", &chosen, false));
         let off = settings::Settings {
             suggestions: false,
             ..settings::Settings::default()
