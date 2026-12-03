@@ -42,9 +42,12 @@ logged, and the popup opens anyway.
 
 ## Windows
 
-Orbit on Windows runs the stock CEF download, so it gets none of
-`patches/cef` until there is a Windows build of CEF with them;
-`scripts/build-cef-codecs.sh` builds for Apple Silicon only. The stock-CEF
+Released Windows builds take CEF from GabrielSantos23/perseus-cef
+(`.github/workflows/release.yml`), not the stock download, and that repo
+carries this patch (`patches/chromium-extension-action-grant.patch`) in its
+build. A local build on the stock CEF download keeps the old error, which
+`press()` logs before opening the popup; `scripts/build-cef-codecs.sh` builds
+for Apple Silicon only. The stock-CEF
 alternatives do not hold up: `--allowlisted-extension-id` opens every
 allowlisted private API to the extension (`SimpleFeature::IsAvailableToContext`),
 and CEF's `CefAudioHandler` starts only when a page turns audible
