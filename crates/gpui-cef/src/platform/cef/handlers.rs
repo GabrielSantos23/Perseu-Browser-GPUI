@@ -120,6 +120,12 @@ wrap_app! {
                 // for them hangs off a Chrome window our tabs do not have.
                 // Sites fall back to their ordinary sign-in.
                 super::devtools_pipe::disable_feature(command_line, "FedCm");
+
+                // Thin scrollbars that take no room and fade when idle, on
+                // every page, frame and popup; a site's own scrollbar styles
+                // still win. On hover Chromium adds a track and arrows, which
+                // was judged acceptable. The Fluent* names are gone in 158.
+                super::devtools_pipe::enable_feature(command_line, "OverlayScrollbar");
             }
             if let Some(port) = self.config.remote_debugging_port {
                 command_line.append_switch_with_value(

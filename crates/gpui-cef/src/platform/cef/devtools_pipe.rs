@@ -278,7 +278,17 @@ pub(crate) fn add_switches(command_line: &mut CommandLine, extensions: &[PathBuf
 /// processes from helper apps a CEF bundle does not have, and none of them
 /// starts. Setting the switch to a value of our own took CEF's list away.
 pub(crate) fn disable_feature(command_line: &mut CommandLine, feature: &str) {
-    let name: CefString = "disable-features".into();
+    add_feature(command_line, "disable-features", feature);
+}
+
+/// Switches one of Chromium's features on, keeping every feature that is on
+/// already, for the same reason as [`disable_feature`].
+pub(crate) fn enable_feature(command_line: &mut CommandLine, feature: &str) {
+    add_feature(command_line, "enable-features", feature);
+}
+
+fn add_feature(command_line: &mut CommandLine, switch: &str, feature: &str) {
+    let name: CefString = switch.into();
     let already = CefString::from(&command_line.switch_value(Some(&name))).to_string();
     let features = with_feature(&already, feature);
     command_line.append_switch_with_value(Some(&name), Some(&features.as_str().into()));
