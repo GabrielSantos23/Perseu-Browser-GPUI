@@ -1,5 +1,5 @@
-//! The notices every bundle carries in `Contents/Resources`, which the About
-//! page opens: `THIRD_PARTY_NOTICES.txt`, written here from what goes into
+//! The notices every bundle carries in `Contents/Resources`, which Settings' About
+//! tab opens: `THIRD_PARTY_NOTICES.txt`, written here from what goes into
 //! the build, and CEF's own `CREDITS.html`, for Chromium and everything in
 //! it.
 //!

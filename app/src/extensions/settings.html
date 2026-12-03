@@ -43,6 +43,10 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6"/><path d="M10 9h4"/><path d="M10 3v6l-4 11a.7 .7 0 0 0 .5 1h11a.7 .7 0 0 0 .5 -1l-4 -11v-6"/></svg>
     <span>Experimental</span>
   </button>
+  <button role="tab" id="tab-about" data-tab="about" aria-controls="pane-about" aria-selected="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M12 9h.01"/><path d="M11 12h1v4h1"/></svg>
+    <span>About</span>
+  </button>
 </nav>
 <div class="panes">
 <main>
@@ -280,6 +284,64 @@
         <p class="note">AI tools you run on this PC, such as Claude Code, can browse in a window of their own. Set them up under Agents once this is on.</p>
       </div>
       <label class="switch"><input type="checkbox" data-setting="agents" aria-label="Let agents use {{short_name}}"><span></span></label>
+    </div>
+  </section>
+  </section>
+
+  <section class="pane" id="pane-about" role="tabpanel" aria-labelledby="tab-about" hidden>
+  <section class="card">
+    <div class="row">
+      <div>
+        {{name}} {{version}}
+        <p class="note" id="update-status" role="status">Updates are not checked on their own.</p>
+      </div>
+      <button class="primary" id="update-download" hidden>Download</button>
+      <button id="update-check">Check for Updates</button>
+    </div>
+  </section>
+
+  <h2 class="group">This build</h2>
+  <section class="card" id="build-info">
+    <div class="row"><div>Version</div><span>{{version}}</span></div>
+    <div class="row"><div>Commit</div><span>{{commit}}, {{commit_date}}</span></div>
+    <div class="row"><div>Chromium</div><span>{{chromium_version}}</span></div>
+    <div class="row"><div>CEF</div><span>{{cef_version}}</span></div>
+    <div class="row"><div>Rust</div><span>{{rustc}}</span></div>
+    <div class="row"><div>System</div><span>{{os}} {{arch}}</span></div>
+    <div class="row">
+      <div><p class="note">All of the above as text, for a bug report.</p></div>
+      <button id="about-copy">Copy</button>
+    </div>
+  </section>
+
+  <h2 class="group">Links</h2>
+  <section class="card">
+    <div class="row"><div>Source code</div><a href="{{source_url}}">GitHub</a></div>
+    <div class="row"><div>Release notes</div><a href="{{source_url}}/releases">All releases</a></div>
+    <div class="row"><div>Website</div><a href="{{website_url}}">{{website_url}}</a></div>
+    <div class="row"><div>License</div><span>{{license}}</span></div>
+  </section>
+
+  <h2 class="group">Third-party notices</h2>
+  <section class="card">
+    <div class="row"><div>Chromium and the Chromium Embedded Framework (CEF)</div><span>BSD</span></div>
+    <div class="row"><div>gpui, from the Zed editor</div><span>Apache-2.0</span></div>
+    <div class="row"><div>FFmpeg, inside Chromium</div><span>LGPL-2.1</span></div>
+    <div class="row"><div>Tabler Icons</div><span>MIT</span></div>
+    <div class="row"><div>Emoji names, from Unicode CLDR</div><span>Unicode-3.0</span></div>
+    <div class="row">
+      <div>
+        Third-party notices
+        <p class="note">Every Rust crate in {{short_name}} and the parts above, with their licenses in full.</p>
+      </div>
+      <button id="notices">Show</button>
+    </div>
+    <div class="row">
+      <div>
+        Chromium credits
+        <p class="note">The open-source projects inside Chromium, with their licenses.</p>
+      </div>
+      <button id="credits">Show</button>
     </div>
   </section>
   </section>
