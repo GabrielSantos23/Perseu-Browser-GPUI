@@ -474,10 +474,10 @@ EXTENSION_APIS = ["history", "bookmarks", "downloads", "sessions", "topSites"]
 EXTENSION_WORKER = "orbit-smoke-worker.js"
 
 
-def write_test_extension(home):
-    """Leaves an extension where Orbit looks for installed ones, in the fake
-    HOME, asking for the APIs the audit tried from a real one."""
-    folder = home / SUPPORT_DIR / EXTENSIONS_DIR / "smoke"
+def write_test_extension(profile):
+    """Leaves an extension where Perseus looks for installed ones, in the
+    throwaway profile, asking for the APIs the audit tried from a real one."""
+    folder = profile / EXTENSIONS_DIR / "smoke"
     folder.mkdir(parents=True)
     manifest = {
         "manifest_version": 3,
@@ -602,7 +602,8 @@ class TestSite:
 # Orbit's own files. The names and shapes are from app/src/session.rs,
 # app/src/prefs.rs and app/src/settings.rs.
 
-SUPPORT_DIR = "Library/Application Support/Orbit Browser"
+# The profile, under LOCALAPPDATA: `profile_dir_in` in app/src/brand.rs.
+PROFILE_DIR = "Perseus/User Data"
 EXTENSIONS_DIR = "Extensions"
 SESSION_FILE = "session.json"
 PREFS_FILE = "ui-preferences.json"
@@ -2638,14 +2639,18 @@ class App:
         self.downloads.mkdir()
         home = scratch / "home"
         home.mkdir()
-        write_test_extension(home)
+        local = scratch / "local"
+        self.profile = local / PROFILE_DIR
+        self.profile.mkdir(parents=True)
+        write_test_extension(self.profile)
         # The welcome page would take the front and hide the tab under test.
-        self.profile = home / SUPPORT_DIR
-        self.profile.mkdir(parents=True, exist_ok=True)
         (self.profile / SETTINGS_FILE).write_text('{"onboarded": true}')
         self.environment = dict(
             os.environ,
             HOME=str(home),
+            USERPROFILE=str(home),
+            # Windows keeps the profile here, not under HOME.
+            LOCALAPPDATA=str(local),
             ORBIT_DEV_BACKGROUND="1",
             # What `command` sends is only taken with this.
             ORBIT_DEV_COMMANDS="1",
