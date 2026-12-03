@@ -1681,11 +1681,9 @@ impl Element for WebviewSurface {
             });
             log::debug!(target: "perf", "drawn {}x{}", drawn.0, drawn.1);
         }
-        // The page's cursor is applied here, in both modes. Off-screen, CEF
-        // never sets a real cursor. Windowed, it could, but gpui re-applies
-        // the cursor of whatever is under the mouse on every redraw, falling
-        // back to an arrow, so a cursor Chromium set would not last; CEF is
-        // told the cursor is handled (`on_cursor_change`) and gpui shows it.
+        // Off-screen, CEF never sets a real cursor, so gpui shows the page's.
+        // Windowed, Chromium sets it on its own window and this stays an arrow,
+        // which gpui only applies over its own window.
         window.set_cursor_style(self.shared.cursor(), hitbox);
 
         // A windowed page takes text input natively.

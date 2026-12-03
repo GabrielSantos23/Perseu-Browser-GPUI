@@ -96,7 +96,7 @@ unsafe extern "C" fn on_prompt_gone(_user_data: *mut c_void, browser: c_int, id:
 }
 
 /// Looks `name` up among libcef.dll's exports.
-fn symbol(name: &CStr) -> Option<*mut c_void> {
+pub(crate) fn symbol(name: &CStr) -> Option<*mut c_void> {
     use windows::{
         core::{PCSTR, PCWSTR},
         Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress},

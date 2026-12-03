@@ -271,7 +271,7 @@ impl Shared {
 
     pub(crate) fn push_message(&self, message: String) {
         self.messages.borrow_mut().push(message);
-        self.dirty.set(true);
+        self.dirty_for("dirty: message");
     }
 
     /// The messages posted since the last call.
@@ -281,9 +281,15 @@ impl Shared {
 
     /// Queues an event; the pump emits it on its next pass, with gpui's App
     /// free to be borrowed.
+    /// Status text does not repaint the view: hovering links sends it many
+    /// times a second, and whoever shows it repaints what it changed.
     pub(crate) fn push_event(&self, event: crate::WebviewEvent) {
+        if matches!(event, crate::WebviewEvent::StatusText(_)) {
+            crate::perf::count("status text", 1);
+        } else {
+            self.dirty_for("dirty: event");
+        }
         self.events.borrow_mut().push(event);
-        self.dirty.set(true);
         super::pump::schedule(0.);
     }
 
@@ -499,14 +505,14 @@ impl Shared {
         }
 
         self.view.put(frame);
-        self.dirty.set(true);
+        self.dirty_for("dirty: frame");
     }
 
     /// The popup layer CEF paints for `<select>` dropdowns and the like.
     pub(crate) fn put_popup_frame(&self, frame: Frame) {
         log::debug!("popup frame");
         self.popup.put(frame);
-        self.dirty.set(true);
+        self.dirty_for("dirty: popup frame");
     }
 
     pub(crate) fn set_popup_visible(&self, visible: bool) {
@@ -516,14 +522,14 @@ impl Shared {
             // Keeping the last frame around would leave a ghost dropdown behind.
             self.popup.clear();
         }
-        self.dirty.set(true);
+        self.dirty_for("dirty: popup shown");
     }
 
     /// Where the popup goes, in the webview's own coordinate space.
     pub(crate) fn set_popup_rect(&self, rect: Bounds<Pixels>) {
         log::debug!("popup rect {rect:?}");
         self.popup_rect.set(rect);
-        self.dirty.set(true);
+        self.dirty_for("dirty: popup rect");
     }
 
     pub(crate) fn with_frame<R>(&self, f: impl FnOnce(Option<&Frame>) -> R) -> R {
@@ -819,7 +825,7 @@ impl Shared {
 
     pub(crate) fn set_title(&self, title: String) {
         *self.title.borrow_mut() = title;
-        self.dirty.set(true);
+        self.dirty_for("dirty: title");
     }
 
     /// Starts a favicon download and returns its ticket for
@@ -836,7 +842,7 @@ impl Shared {
             return;
         }
         *self.favicon.borrow_mut() = icon;
-        self.dirty.set(true);
+        self.dirty_for("dirty: favicon");
     }
 
     pub(crate) fn favicon(&self) -> Option<Arc<RenderImage>> {
@@ -845,14 +851,14 @@ impl Shared {
 
     pub(crate) fn set_url(&self, url: String) {
         *self.url.borrow_mut() = url;
-        self.dirty.set(true);
+        self.dirty_for("dirty: url");
     }
 
     pub(crate) fn set_load_state(&self, is_loading: bool, can_go_back: bool, can_go_forward: bool) {
         self.is_loading.set(is_loading);
         self.can_go_back.set(can_go_back);
         self.can_go_forward.set(can_go_forward);
-        self.dirty.set(true);
+        self.dirty_for("dirty: load state");
     }
 
     pub(crate) fn is_loading(&self) -> bool {
@@ -870,7 +876,7 @@ impl Shared {
     pub(crate) fn set_cursor(&self, cursor: CursorStyle) {
         if self.cursor.replace(cursor) != cursor {
             // The cursor is applied while painting, so a repaint has to happen.
-            self.dirty.set(true);
+            self.dirty_for("dirty: cursor");
         }
     }
 
@@ -922,8 +928,14 @@ impl Shared {
     /// Has the pump repaint the application soon, for state kept outside
     /// this struct (see `media`).
     pub(crate) fn mark_dirty(&self) {
-        self.dirty.set(true);
+        self.dirty_for("dirty: other");
         super::pump::schedule(0.);
+    }
+
+    /// Marks the view for a redraw, counting why (see `crate::perf`).
+    fn dirty_for(&self, why: &'static str) {
+        crate::perf::count(why, 1);
+        self.dirty.set(true);
     }
 }
 

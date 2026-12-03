@@ -139,6 +139,17 @@ impl TextInput {
         }
     }
 
+    /// Replaces what the empty field shows, which is also its name for a
+    /// screen reader when it has no other.
+    pub fn set_placeholder(
+        &mut self,
+        placeholder: impl Into<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.placeholder = placeholder.into();
+        cx.notify();
+    }
+
     /// Names the field for screen readers, when its placeholder does not.
     pub fn set_accessible_label(&mut self, label: impl Into<SharedString>) {
         self.accessible_label = Some(label.into());
@@ -199,6 +210,27 @@ impl TextInput {
         };
         cx.emit(Changed);
         cx.notify();
+    }
+
+    /// Replaces the text and puts the caret at `caret`.
+    pub fn set_text_with_caret(
+        &mut self,
+        text: impl Into<SharedString>,
+        caret: usize,
+        cx: &mut Context<Self>,
+    ) {
+        self.content = text.into();
+        self.marked_range = None;
+        self.selection_reversed = false;
+        let caret = caret.min(self.content.len());
+        self.selected_range = caret..caret;
+        cx.emit(Changed);
+        cx.notify();
+    }
+
+    /// The caret is before everything, with nothing selected or being composed.
+    pub fn caret_at_start(&self) -> bool {
+        self.selected_range == (0..0) && self.marked_range.is_none()
     }
 
     /// Replaces what is shown after the cursor.
