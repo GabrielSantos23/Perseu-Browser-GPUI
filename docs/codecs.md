@@ -81,6 +81,7 @@ from outside. They are in `patches/cef`, apart from the gpui patch in `patches`:
 | `chromium-save-prompt-seam.patch` | `chromium/src` | Chrome's password manager wants to show its save and update bubble in a Chrome window, which our tabs do not have. This hands that question to the embedder and takes the answer back. The password never leaves Chromium. |
 | `cef-save-prompt-bridge.patch` | `chromium/src/cef` | Exports that seam from the framework as two C functions, `bark_passwords_set_handler` and `bark_passwords_answer`. They are not part of the CEF API, so the `cef` crate's bindings are unchanged: `crates/gpui-cef` finds them by name, and does without on a CEF that lacks them. |
 | `cef-password-manager-pages.patch` | `chromium/src/cef` | Lets `chrome://password-manager` and `chrome://password-manager-internals` open in our tabs. |
+| `cef-windowed-was-hidden.patch` | `chromium/src/cef` | Makes `CefBrowserHost::WasHidden` work for windowed browsers, which stock CEF ignores: a tab left behind is then hidden to Chromium, as in Chrome, and stops drawing (about 12% GPU with ten tabs open, measured with `scripts/gpu_bench.py`). Exports `perseus_windowed_was_hidden`, which `crates/gpui-cef` looks for: without it, a hidden tab's view is shrunk to nothing instead. |
 
 The name says which tree a patch is for: `chromium-*.patch` or `cef-*.patch`. Each
 is a `git diff` made in that tree. To change one, edit the files in the checkout,
