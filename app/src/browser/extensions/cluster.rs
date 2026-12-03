@@ -32,7 +32,7 @@ use gpui::{
     Pixels, Point, Role, SharedString,
 };
 
-use super::{Hub, BUTTON_SIZE, MENU_TOP};
+use super::{Hub, BUTTON_SIZE};
 use crate::{browser::BrowserWindow, extensions, style::*};
 
 /// How long the pointer rests on the pinned extensions before the rest show.
@@ -660,7 +660,8 @@ impl BrowserWindow {
                 }
                 // Under the address, as a pinned button's popup hangs.
                 let left = (event.position().x - px(BUTTON_SIZE)).max(px(8.));
-                let anchor = window.bounds().origin + point(left, px(MENU_TOP));
+                let top = this.address_menu_at(0., window).y;
+                let anchor = window.bounds().origin + point(left, top);
                 let (hub, id) = (hub.clone(), id.to_string());
                 // After this update, as for a pinned button.
                 cx.defer(move |cx| hub.update(cx, |hub, cx| hub.press(&id, anchor, cx)));

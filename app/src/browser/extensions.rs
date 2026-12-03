@@ -2486,8 +2486,6 @@ fn shown_pins(pinned: &[String], here: impl Fn(&str) -> bool) -> Vec<&String> {
         .collect()
 }
 const BUTTON_SIZE: f32 = 26.;
-/// How far down the window the extensions list opens: under the address.
-const MENU_TOP: f32 = TITLEBAR_HEIGHT + 42.;
 const MENU_MAX_WIDTH: f32 = 260.;
 /// Past this the list scrolls, keeping Manage Extensions in reach.
 const MENU_LIST_MAX_HEIGHT: f32 = 360.;
@@ -2772,7 +2770,8 @@ impl BrowserWindow {
                 // Under the button, its left edge a little left of the press:
                 // as Chrome's popups hang from their button.
                 let left = (event.position().x - px(BUTTON_SIZE)).max(px(8.));
-                let anchor = window.bounds().origin + point(left, px(MENU_TOP));
+                let top = this.address_menu_at(0., window).y;
+                let anchor = window.bounds().origin + point(left, top);
                 let (hub, id) = (hub.clone(), id.clone());
                 // After this update: gpui holds this window out of reach
                 // during it, and the hub has to see its tabs.
@@ -2915,7 +2914,12 @@ impl BrowserWindow {
 
     /// The puzzle button's list: each extension, and the way to manage them.
     /// It stays within the sidebar, since a windowed page cannot be drawn over.
-    pub(super) fn render_extensions_menu(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn render_extensions_menu(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let at = self.address_menu_at(MENU_MAX_WIDTH, window);
         if !self.extensions_open {
             return None;
         }
@@ -2938,7 +2942,7 @@ impl BrowserWindow {
                     let (hub, id) = (hub_entity.clone(), id.clone());
                     cx.listener(move |this, _: &gpui::ClickEvent, window, cx| {
                         this.close_extensions_menu(cx);
-                        let anchor = window.bounds().origin + point(px(10.), px(MENU_TOP));
+                        let anchor = window.bounds().origin + at;
                         let (hub, id) = (hub.clone(), id.clone());
                         // After this update, as for a pinned button.
                         cx.defer(move |cx| hub.update(cx, |hub, cx| hub.press(&id, anchor, cx)));
@@ -3065,7 +3069,7 @@ impl BrowserWindow {
         Some(
             gpui::deferred(
                 gpui::anchored()
-                    .position(point(px(10.), px(MENU_TOP)))
+                    .position(at)
                     .snap_to_window_with_margin(px(8.))
                     .child(menu),
             )
