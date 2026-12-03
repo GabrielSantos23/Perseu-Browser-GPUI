@@ -1822,7 +1822,7 @@ impl Hub {
         };
         let extension = extension.to_string();
         cx.spawn(async move |this, cx| {
-            let (id, page) = (extension.clone(), target);
+            let (id, page) = (extension.clone(), target.clone());
             let granted = cx
                 .background_executor()
                 .spawn(async move { gpui_cef::extensions::grant_action(&id, &page) })
@@ -1830,8 +1830,14 @@ impl Hub {
             if let Err(error) = granted {
                 log::debug!("Chromium did not grant {extension} the tab: {error}");
             }
-            this.update(cx, |this, cx| this.act_on_press(&extension, anchor, cx))
-                .ok();
+            this.update(cx, |this, cx| {
+                // The popup and onClicked read the tab in front: one the user
+                // switched to meanwhile was never granted.
+                if this.active_target(cx).as_deref() == Some(target.as_str()) {
+                    this.act_on_press(&extension, anchor, cx);
+                }
+            })
+            .ok();
         })
         .detach();
     }
