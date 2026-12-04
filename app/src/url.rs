@@ -215,6 +215,34 @@ const ENGINES: &[(&str, &str, &str, &str, &str)] = &[
         "https://search.brave.com/api/suggest?q=%s",
         "https://search.brave.com/",
     ),
+    (
+        "startpage",
+        "Startpage",
+        "https://www.startpage.com/sp/search?query=%s",
+        "https://www.startpage.com/osuggestions?q=%s",
+        "https://www.startpage.com/",
+    ),
+    (
+        "yahoo",
+        "Yahoo",
+        "https://search.yahoo.com/search?p=%s",
+        "https://search.yahoo.com/sugg/ff?command=%s&output=fxjson&appid=ffd2",
+        "https://search.yahoo.com/",
+    ),
+    (
+        "yandex",
+        "Yandex",
+        "https://yandex.com/search/?text=%s",
+        "https://suggest.yandex.com/suggest-ff.cgi?part=%s&uil=en",
+        "https://yandex.com/",
+    ),
+    (
+        "wikipedia",
+        "Wikipedia",
+        "https://en.wikipedia.org/w/index.php?search=%s",
+        "https://en.wikipedia.org/w/api.php?action=opensearch&search=%s",
+        "https://en.wikipedia.org/",
+    ),
 ];
 
 /// Somewhere to search.

@@ -5,9 +5,9 @@
 //! because gpui cannot draw over a windowed page.
 
 use gpui::{
-    div, point, prelude::*, px, rgba, App, Context, Div, ElementId, EventEmitter, FocusHandle,
-    FontWeight, KeyDownEvent, MouseButton, Pixels, Point, Role, SharedString, Stateful,
-    Subscription, Window, WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
+    div, prelude::*, px, rgba, App, Context, Div, ElementId, EventEmitter, FocusHandle, FontWeight,
+    KeyDownEvent, MouseButton, Pixels, Point, Role, SharedString, Stateful, Subscription, Window,
+    WindowBackgroundAppearance, WindowBounds, WindowKind, WindowOptions,
 };
 use gpui_cef::{PageSecurity, SiteCertificate};
 
@@ -18,9 +18,8 @@ use crate::{
     url::display_host,
 };
 
-/// How wide the popover is, and how far down it hangs from the address.
+/// How wide the popover is.
 const WIDTH: f32 = 320.;
-const ANCHOR_TOP: f32 = TITLEBAR_HEIGHT + 42.;
 const SECONDS_PER_DAY: i64 = 86_400;
 
 /// The popover is done with. `deactivated`: because something else was clicked,
@@ -137,7 +136,12 @@ fn format_date(seconds: i64) -> String {
 }
 
 impl SiteInfo {
-    fn new(url: &str, security: Option<PageSecurity>, cx: &mut Context<Self>) -> Self {
+    fn new(
+        url: &str,
+        security: Option<PageSecurity>,
+        anchor: Point<Pixels>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let origin = site_settings::origin_of(url);
         Self {
             permissions: site_settings::permissions(url),
@@ -145,7 +149,7 @@ impl SiteInfo {
             host: display_host(url),
             connection: connection(url, security.as_ref()),
             certificate: security.and_then(|security| security.certificate),
-            anchor: point(px(10.), px(ANCHOR_TOP)),
+            anchor,
             focus: cx.focus_handle(),
             done: false,
             _activation: None,
@@ -432,7 +436,8 @@ impl BrowserWindow {
         let security = self
             .active_webview()
             .and_then(|page| page.read(cx).page_security());
-        let info = cx.new(|cx| SiteInfo::new(&url, security, cx));
+        let anchor = self.address_menu_at(WIDTH, window);
+        let info = cx.new(|cx| SiteInfo::new(&url, security, anchor, cx));
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(window.bounds())),
             titlebar: None,

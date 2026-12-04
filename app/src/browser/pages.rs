@@ -461,6 +461,11 @@ fn clear_own_history(hours: Option<u64>, cx: &mut App) {
         .detach();
 }
 
+/// Changes one setting from the browser itself, as the Settings page would.
+pub(super) fn set_setting(key: &str, value: Value, cx: &mut App) {
+    change_setting(&json!({ "key": key, "value": value }), cx);
+}
+
 fn change_setting(request: &Value, cx: &mut App) {
     let key = request["key"].as_str().unwrap_or_default();
     match settings::current().with_change(key, &request["value"]) {
@@ -474,6 +479,8 @@ fn change_setting(request: &Value, cx: &mut App) {
             if key == "agents" {
                 crate::agent::apply_setting(cx);
             }
+            // Windows draw from the settings in force: some change how they look.
+            cx.refresh_windows();
             send_settings(None, cx);
         }
         Err(error) => send_settings(Some(error), cx),

@@ -263,6 +263,14 @@ wrap_permission_handler! {
             callback: Option<&mut MediaAccessCallback>,
         ) -> ::std::os::raw::c_int {
             let Some(callback) = callback else { return 0 };
+            // A tab's own sound or picture (`chromeMediaSource: 'tab'`) is no
+            // kind CEF names, so it asks for nothing. Chromium checked the
+            // extension's grant for that tab before it handed out the stream
+            // id, and a prompt for nothing would sit unseen on its popup.
+            if requested_permissions == 0 {
+                callback.cont(0);
+                return 1;
+            }
             self.media.queue(
                 origin_text(requesting_origin),
                 media_wants(requested_permissions),

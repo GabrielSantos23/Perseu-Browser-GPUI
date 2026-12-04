@@ -259,8 +259,23 @@
     return current.tabs.find((known) => known.id === tab?.id);
   };
 
+  // `capture` looks for "the current tab" in Chromium's tab strip, which
+  // Orbit's pages are not in. Capturing it by id works.
+  const tabCapture = chrome.tabCapture;
+  if (tabCapture?.getMediaStreamId) {
+    api(tabCapture, 'capture', async (options = {}) => {
+      const id = await tabCapture.getMediaStreamId({ targetTabId: await activeId() });
+      const source = (wanted, extra = {}) =>
+        wanted && { ...extra, mandatory: { ...extra.mandatory, chromeMediaSource: 'tab', chromeMediaSourceId: id } };
+      return navigator.mediaDevices.getUserMedia({
+        audio: source(options.audio, options.audioConstraints),
+        video: source(options.video, options.videoConstraints),
+      });
+    });
+  }
+
   if (tabs) {
-    api(tabs, 'query', async (info = {}) => query(info, await state()));
+    api(tabs, 'query',async (info = {}) => query(info, await state()));
     api(tabs, 'get', async (id) => {
       const tab = (await state()).tabs.find((tab) => tab.id === id);
       if (!tab) throw new Error(`No tab with id: ${id}.`);
