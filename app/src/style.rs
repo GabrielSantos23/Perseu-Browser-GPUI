@@ -5,11 +5,14 @@
 //! at some opacity, so the blurred desktop and the space's color behind the
 //! window tint the whole UI.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    cell::Cell,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use gpui::{
-    div, prelude::*, px, rgba, svg, BoxShadow, Div, Hsla, MouseDownEvent, SharedString, Window,
-    WindowAppearance,
+    div, linear_color_stop, linear_gradient, prelude::*, px, rgba, svg, Background, BoxShadow, Div,
+    Hsla, MouseDownEvent, SharedString, Window, WindowAppearance,
 };
 
 /// Every color the UI draws with, as RGBA.
@@ -331,11 +334,11 @@ pub fn space_backdrop(theme: &SpaceTheme, size: gpui::Size<gpui::Pixels>) -> Div
             gpui::linear_color_stop(rgba(top << 8 | p.tint_top_alpha), 0.),
             gpui::linear_color_stop(rgba(bottom << 8 | p.tint_bottom_alpha), 1.),
         ))
-        .child(glow)
+        .when(crate::dev::var("ORBIT_DEV_NO_GLOW").is_err(), |d| d.child(glow))
         // Without the grain a little of it stays, too faint to see as grain:
         // a dark gradient has only a handful of shades to cross the window
         // with, and they show as bands, in arcs where the glow is.
-        .child(grain(
+        .when(crate::dev::var("ORBIT_DEV_NO_GRAIN").is_err(), |d| d.child(grain(
             size,
             if theme.grain {
                 if is_dark() {
@@ -346,7 +349,7 @@ pub fn space_backdrop(theme: &SpaceTheme, size: gpui::Size<gpui::Pixels>) -> Div
             } else {
                 DITHER
             },
-        ))
+        )))
 }
 
 /// How strong the grain is when it only breaks up the bands of a gradient.
@@ -448,10 +451,37 @@ pub fn glass(element: Div) -> Div {
         ])
 }
 
+thread_local! {
+    /// The space tint, top and bottom, of the window being drawn: menus and
+    /// cards take it on, as the notice cards do.
+    static SURFACE_TINT: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
+}
+
+/// Set by each browser window as it draws, before anything in it asks for
+/// [`surface_bg`].
+pub fn set_surface_tint(tint: Option<(u32, u32)>) {
+    SURFACE_TINT.set(tint);
+}
+
+/// A menu's or a card's ground: the space's tint from top to bottom at
+/// `fallback`'s alpha, or `fallback` (0xRRGGBBAA) with no space to take it
+/// from.
+pub fn surface_bg(fallback: u32) -> Background {
+    let alpha = fallback & 0xff;
+    match SURFACE_TINT.get() {
+        Some((top, bottom)) => linear_gradient(
+            180.,
+            linear_color_stop(rgba(top << 8 | alpha), 0.),
+            linear_color_stop(rgba(bottom << 8 | alpha), 1.),
+        ),
+        None => rgba(fallback).into(),
+    }
+}
+
 /// A floating glass panel over the page: command bar, find bar, toasts.
 pub fn floating_glass() -> Div {
     div()
-        .bg(rgba(colors().glass_over_page))
+        .bg(surface_bg(colors().glass_over_page))
         .border_1()
         .border_color(rgba(colors().stroke))
         .shadow(vec![
@@ -465,7 +495,7 @@ pub fn floating_glass() -> Div {
 /// `menu_item`s, 4px inside it, so their corners follow its own.
 pub fn menu_surface() -> Div {
     div()
-        .bg(rgba(colors().menu))
+        .bg(surface_bg(colors().menu))
         .border_1()
         .border_color(rgba(colors().stroke))
         .shadow(vec![
@@ -593,6 +623,9 @@ pub fn space_card_color(
 /// sharp edge, and they show as lines down the sidebar, curling round the
 /// page's corner.
 pub fn page_card_shadow() -> Vec<BoxShadow> {
+    if crate::dev::var("ORBIT_DEV_NO_SHADOW").is_ok() {
+        return vec![];
+    }
     let (down, blur) = if is_dark() { (3., 10.) } else { (12., 32.) };
     vec![
         BoxShadow::new(px(0.), px(down), rgba(colors().shadow).into()).blur_radius(px(blur)),

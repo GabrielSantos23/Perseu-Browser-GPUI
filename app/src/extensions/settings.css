@@ -173,5 +173,5 @@ body { display: grid; grid-template-columns: 200px minmax(0, 720px); justify-con
 .thumb-sidebar i:last-child { top: 6%; left: 34%; right: 4%; height: 7%; }
 .thumb-floating i { top: 8%; left: 18%; right: 18%; height: 8%; border-radius: 4px; }
 .thumb-floating::after { content: ''; position: absolute; top: 24%; left: 26%; right: 26%; height: 8%; border-radius: 4px; background: var(--bar); opacity: 0.6; }
-#address-row.off, #auto-hide-row.off { opacity: 0.5; }
+#address-row.off, #auto-hide-row.off, #spell-languages-row.off, #spell-add-row.off { opacity: 0.5; }
 @media (max-width: 640px) { .layout-options { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

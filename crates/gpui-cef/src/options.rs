@@ -21,8 +21,6 @@ pub struct RuntimeOptions {
     pub extensions: Vec<std::path::PathBuf>,
     /// Where downloads go. `None` means `~/Downloads`.
     pub download_dir: Option<std::path::PathBuf>,
-    /// Languages to spell check, like `en-US`. Empty leaves it to Chromium.
-    pub spellcheck_languages: Vec<String>,
     /// Languages to ask websites for, most preferred first. Empty leaves it to
     /// Chromium.
     pub accept_languages: Vec<String>,
@@ -52,7 +50,6 @@ impl Default for RuntimeOptions {
             extensions_enabled: false,
             extensions: Vec::new(),
             download_dir: None,
-            spellcheck_languages: Vec::new(),
             accept_languages: Vec::new(),
             ignore_command_line: false,
             dev_switches: false,

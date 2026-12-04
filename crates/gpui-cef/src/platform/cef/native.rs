@@ -33,10 +33,10 @@ use windows::{
             Input::KeyboardAndMouse::{GetFocus, SetFocus},
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, GetAncestor, GetForegroundWindow,
-                GetParent, GetWindowRect, IsChild, IsWindowVisible, RegisterClassW, SetParent,
-                SetWindowPos, ShowWindow, GA_ROOT, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
-                SW_HIDE, SW_SHOWNA, WINDOW_EX_STYLE, WNDCLASSW, WS_CHILD, WS_CLIPCHILDREN,
-                WS_CLIPSIBLINGS, WS_VISIBLE,
+                GetParent, GetWindowRect, IsChild, IsIconic, IsWindowVisible, RegisterClassW,
+                SetParent, SetWindowPos, ShowWindow, GA_ROOT, SWP_NOACTIVATE, SWP_NOMOVE,
+                SWP_NOZORDER, SW_HIDE, SW_SHOWNA, WINDOW_EX_STYLE, WNDCLASSW, WS_CHILD,
+                WS_CLIPCHILDREN, WS_CLIPSIBLINGS, WS_VISIBLE,
             },
         },
     },
@@ -489,5 +489,11 @@ impl NativeView {
     fn in_front(&self) -> bool {
         // SAFETY: plain queries.
         unsafe { GetAncestor(self.host, GA_ROOT) == GetForegroundWindow() }
+    }
+
+    /// Whether the window the page is in is minimized.
+    pub(crate) fn window_minimized(&self) -> bool {
+        // SAFETY: plain queries.
+        unsafe { IsIconic(GetAncestor(self.host, GA_ROOT)).as_bool() }
     }
 }

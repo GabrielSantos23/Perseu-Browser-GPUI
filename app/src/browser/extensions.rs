@@ -51,7 +51,7 @@ use crate::{
     style::*,
 };
 
-pub(super) use self::menus::context_menu_items;
+pub(super) use self::menus::{context_menu_items, private_context_menu_items};
 pub(super) use self::store_page::{StorePages, PREFIX as STORE_PREFIX};
 
 /// What the popup's size reports start with, among its messages.
@@ -230,6 +230,8 @@ pub(crate) struct Hub {
     extensions: Vec<Extension>,
     disabled: Vec<Disabled>,
     windows: Vec<(i64, WindowHandle<BrowserWindow>)>,
+    /// Which of [`Self::windows`] are private. The main hub's only.
+    private_windows: HashSet<i64>,
     seen: Snapshot,
     badges: HashMap<(String, Option<i64>), Badge>,
     popup_pages: HashMap<(String, Option<i64>), String>,
@@ -367,6 +369,24 @@ fn launched_id(dir: &Path, cx: &App) -> Option<String> {
         .map(|(id, _)| id.clone())
 }
 
+/// Loads again, let into private windows, what may run there: Chromium
+/// forgets that between launches. Before any host page opens, which loading
+/// over an extension would leave dead. Orbit's own goes too, for the private
+/// tabs' ids.
+// shortcut: tabs that loaded before this lose an allowed extension's content
+// scripts until they reload; load these with the incognito flag at launch
+// if Chromium ever offers a switch for it.
+fn let_into_private(loaded: &[(String, PathBuf)]) {
+    for (_, dir) in loaded {
+        let wanted = extensions::info(dir).is_ok_and(|info| info.in_private);
+        if wanted {
+            if let Err(error) = gpui_cef::extensions::load(dir, true) {
+                log::warn!("could not let {} into private windows: {error}", dir.display());
+            }
+        }
+    }
+}
+
 /// Quits, saving the session as Quit does, and opens Orbit again once this
 /// process has gone: Chromium adds extensions to a profile other than the
 /// main one only as it launches.
@@ -387,8 +407,14 @@ fn all_hubs(cx: &App) -> Vec<Entity<Hub>> {
 
 impl Hub {
     /// Hooks a new browser window up to every hub, and starts the main
-    /// profile's hub with the first one.
-    fn attach(profile: Option<String>, window: &mut Window, cx: &mut Context<BrowserWindow>) {
+    /// profile's hub with the first one. A private window joins the main
+    /// profile's hub only: see [`BrowserWindow::space_hub`].
+    fn attach(
+        profile: Option<String>,
+        private: bool,
+        window: &mut Window,
+        cx: &mut Context<BrowserWindow>,
+    ) {
         let browser = cx.entity();
         let Some(handle) = window.window_handle().downcast::<BrowserWindow>() else {
             return;
@@ -413,7 +439,11 @@ impl Hub {
         }
         // One number for the window, whichever hub an extension asks.
         let id = next_window_id();
-        for hub in all_hubs(cx) {
+        let hubs = match private {
+            true => hub(cx).into_iter().collect(),
+            false => all_hubs(cx),
+        };
+        for hub in hubs {
             cx.observe(&hub, |this, _, cx| {
                 this.sync_store_buttons(cx);
                 cx.notify();
@@ -421,6 +451,9 @@ impl Hub {
             .detach();
             hub.update(cx, |hub, cx| {
                 hub.windows.push((id, handle));
+                if private {
+                    hub.private_windows.insert(id);
+                }
                 let observer = cx.observe(&browser, |hub, _, cx| hub.schedule_sync(cx));
                 hub._observers.push(observer);
             });
@@ -440,7 +473,9 @@ impl Hub {
         let Some(main) = hub(cx) else { return };
         let (windows, pinned) = {
             let main = main.read(cx);
-            (main.windows.clone(), main.pinned.clone())
+            let mut windows = main.windows.clone();
+            windows.retain(|(id, _)| !main.private_windows.contains(id));
+            (windows, main.pinned.clone())
         };
         let key = profile_key(Some(profile));
         let hub = cx.new(|_| Hub {
@@ -536,6 +571,13 @@ impl Hub {
                     }
                 }
             };
+            let loaded = cx
+                .background_executor()
+                .spawn(async move {
+                    let_into_private(&loaded);
+                    loaded
+                })
+                .await;
             this.update(cx, |this, cx| {
                 cx.set_global(Launched(loaded));
                 this.load_for_profile(cx);
@@ -917,6 +959,10 @@ impl Hub {
             "enable" => self.enable(key, cx),
             "disable" => self.disable(key, cx),
             "remove" => self.remove(key, cx),
+            // Private windows run the main profile's extensions only.
+            "allow-private" | "deny-private" if self.is_main() => {
+                self.set_private(key, action == "allow-private", cx)
+            }
             "options" => {
                 let id = self
                     .extensions
@@ -956,6 +1002,8 @@ impl Hub {
             "note": self.update_note,
             "hasBlocker": self.has(extensions::UBLOCK_LITE),
             "space": self.space_name(cx),
+            // Whether the rows offer private windows: see `set_private`.
+            "private": self.is_main(),
         });
         // Through the main profile's page, which is where Orbit's pages are.
         eval_in_core(&format!("window.__orbitManage?.({state})"), cx);
@@ -1065,11 +1113,11 @@ impl Hub {
             return;
         }
         let disabled = self.disabled.remove(index);
-        let dir = disabled.info.dir.clone();
+        let (dir, in_private) = (disabled.info.dir.clone(), disabled.info.in_private);
         cx.spawn(async move |this, cx| {
             let loaded = cx
                 .background_executor()
-                .spawn(async move { gpui_cef::extensions::load(&dir) })
+                .spawn(async move { gpui_cef::extensions::load(&dir, in_private) })
                 .await;
             this.update(cx, |this, cx| match loaded {
                 Ok(id) => {
@@ -1084,6 +1132,62 @@ impl Hub {
                     this.offer = Some(Offer::Failed(error));
                     cx.notify();
                 }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    /// Lets an extension into private windows or takes it out, the open ones
+    /// too. Loading it again over itself is how Chromium hears of it, which
+    /// restarts it, as an update does.
+    fn set_private(&mut self, key: &str, allowed: bool, cx: &mut Context<Self>) {
+        let is_it = |info: &Info| extensions::folder_key(&info.dir) == key;
+        let found = match self.extensions.iter().find(|e| is_it(&e.info)) {
+            Some(running) => Some((Some(running.id.clone()), running.info.dir.clone(), true)),
+            None => self
+                .disabled
+                .iter()
+                .find(|disabled| is_it(&disabled.info))
+                .map(|disabled| (disabled.id.clone(), disabled.info.dir.clone(), false)),
+        };
+        let Some((id, dir, running)) = found else {
+            return;
+        };
+        if let Err(error) = extensions::set_allowed_in_private(&dir, allowed) {
+            self.toast(error, cx);
+            self.send_manage_state(cx);
+            return;
+        }
+        let running_infos = self.extensions.iter_mut().map(|e| &mut e.info);
+        let disabled_infos = self.disabled.iter_mut().map(|d| &mut d.info);
+        for info in running_infos.chain(disabled_infos).filter(|info| is_it(info)) {
+            info.in_private = allowed;
+        }
+        self.refresh_shortcuts(cx);
+        self.send_manage_state(cx);
+        cx.notify();
+        // One Chromium has yet to load is told as it loads.
+        if id.is_none() {
+            return;
+        }
+        cx.spawn(async move |this, cx| {
+            let loaded = cx
+                .background_executor()
+                .spawn(async move { gpui_cef::extensions::load(&dir, allowed) })
+                .await;
+            this.update(cx, |this, cx| match loaded {
+                // Its host page went with the copy it replaced. One turned
+                // off stays off, however it is loaded.
+                Ok(id) if running => {
+                    let info = this.extension(&id).map(|extension| extension.info.clone());
+                    this.forget_pages_of(&id, cx);
+                    if let Some(info) = info {
+                        this.add(id, info, cx);
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => log::error!("could not change where an extension runs: {error}"),
             })
             .ok();
         })
@@ -1146,6 +1250,71 @@ impl Hub {
             .unwrap_or_default()
     }
 
+    /// Whether an extension may see and act on private windows: as in
+    /// Chrome, only one the user let in.
+    fn sees_private(&self, extension: &str) -> bool {
+        self.extension(extension)
+            .is_some_and(|extension| extension.info.in_private)
+    }
+
+    /// The extensions that show in a window, private or not.
+    fn shown_in(&self, private: bool) -> impl Iterator<Item = &Extension> {
+        self.extensions
+            .iter()
+            .filter(move |extension| shows_in(&extension.info, private))
+    }
+
+    /// Whether the window in front is a private one.
+    fn front_is_private(&self, cx: &App) -> bool {
+        self.focused_window(cx)
+            .is_some_and(|(id, _)| self.private_windows.contains(&id))
+    }
+
+    /// Whether an extension may act on the window in front, as a shortcut or a
+    /// menu item would have it.
+    fn may_act_here(&self, extension: &str, cx: &App) -> bool {
+        self.sees_private(extension) || !self.front_is_private(cx)
+    }
+
+    /// Tabs and windows as this extension may have them.
+    fn snapshot_for(&self, extension: &str, cx: &App) -> Snapshot {
+        let snapshot = self.snapshot(cx);
+        match self.sees_private(extension) {
+            true => snapshot,
+            false => without_private(&snapshot),
+        }
+    }
+
+    /// Whether a call reaches into a private window this extension may not
+    /// see. Chrome answers as if there were no such tab or window.
+    fn reaches_private(&self, extension: &str, method: &str, first: &Value, cx: &App) -> bool {
+        if self.sees_private(extension) {
+            return false;
+        }
+        let snapshot = self.snapshot(cx);
+        let private_tab = |id: i64| {
+            let tab = snapshot.tabs.iter().find(|tab| tab["id"] == id);
+            tab.is_some_and(|tab| tab["incognito"] == true)
+        };
+        let private_window = |id: i64| self.private_windows.contains(&id);
+        match method {
+            "tabs.remove" => first
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_i64)
+                .any(private_tab),
+            "tabs.update" => first.as_i64().is_some_and(private_tab),
+            "windows.update" | "windows.remove" => first.as_i64().is_some_and(private_window),
+            "tabs.captureVisibleTab" => match first.as_i64() {
+                Some(id) => private_window(id),
+                None => self.front_is_private(cx),
+            },
+            "action.openPopup" | "sidePanel.open" => self.front_is_private(cx),
+            _ => false,
+        }
+    }
+
     /// The tabs activeTab lets an extension see right now.
     fn granted_tabs(&self, extension: &str) -> HashSet<i64> {
         self.active_tabs
@@ -1169,7 +1338,7 @@ impl Hub {
         if !self.access_of(extension).has("activeTab") {
             return;
         }
-        let snapshot = self.snapshot(cx);
+        let snapshot = self.snapshot_for(extension, cx);
         let tab = self
             .active_tab_id(cx)
             .and_then(|id| snapshot.tabs.iter().find(|tab| tab["id"] == id));
@@ -1219,12 +1388,13 @@ impl Hub {
                     });
                     tab.map(|tab| {
                         let id = tab["id"].as_i64().unwrap_or_default();
+                        let incognito = tab["incognito"].clone();
                         let tab = self.tab_seen_by(&later.extension, tab);
                         if *as_window {
                             json!({
                                 "id": TAB_WINDOW_BASE + id,
                                 "focused": true,
-                                "incognito": false,
+                                "incognito": incognito,
                                 "type": "normal",
                                 "state": "normal",
                                 "alwaysOnTop": false,
@@ -1268,9 +1438,12 @@ impl Hub {
                 Err(format!("This extension does not have {permission}"))
             }
         };
+        if self.reaches_private(extension, &call.method, first, cx) {
+            return Err("No tab or window with that id".into());
+        }
         match call.method.as_str() {
             "state" => {
-                let snapshot = self.snapshot(cx);
+                let snapshot = self.snapshot_for(extension, cx);
                 let granted = self.granted_tabs(extension);
                 let tabs: Vec<_> = snapshot
                     .tabs
@@ -1443,7 +1616,16 @@ impl Hub {
             None => super::home_url(),
         };
         let background = properties["active"].as_bool() == Some(false);
-        let (window_id, handle) = self.focused_window(cx).ok_or("No window")?;
+        // One kept out of private windows gets an ordinary one, as in Chrome.
+        let ordinary = || {
+            let mut windows = self.windows.iter();
+            windows.find(|(id, _)| !self.private_windows.contains(id)).copied()
+        };
+        let (window_id, handle) = self
+            .focused_window(cx)
+            .filter(|_| self.may_act_here(extension, cx))
+            .or_else(ordinary)
+            .ok_or("No window")?;
         let profile = self.profile.clone();
         let tab = handle
             .update(cx, |this, window, cx| {
@@ -1676,7 +1858,7 @@ impl Hub {
         let mut window = json!({
             "id": id,
             "focused": focused,
-            "incognito": false,
+            "incognito": self.private_windows.contains(&id),
             "type": kind,
             "state": "normal",
             "alwaysOnTop": false,
@@ -1756,16 +1938,23 @@ impl Hub {
             return;
         }
         let events = changes(&self.seen, &now);
+        // What those kept out of private windows hear: as if there were none.
+        let ordinary = changes(&without_private(&self.seen), &without_private(&now));
         self.prune_for_tabs(&now);
         self.seen = now;
-        for (name, args) in events {
-            for extension in &self.extensions {
+        for extension in &self.extensions {
+            let heard = if extension.info.in_private {
+                &events
+            } else {
+                &ordinary
+            };
+            for (name, args) in heard {
                 let granted = self.granted_tabs(&extension.id);
-                let Some(args) = access::event_for(name, &extension.info.access, &granted, &args)
+                let Some(args) = access::event_for(name, &extension.info.access, &granted, args)
                 else {
                     continue;
                 };
-                let script = format!("window.__orbitEvent?.({}, {args})", Value::from(name));
+                let script = format!("window.__orbitEvent?.({}, {args})", Value::from(*name));
                 extension.host.read(cx).eval(&script);
             }
         }
@@ -1806,7 +1995,8 @@ impl Hub {
             .popup_closed
             .as_ref()
             .is_some_and(|(closed, at)| closed == extension && at.elapsed() < POPUP_REOPEN_GUARD);
-        if just_closed {
+        // Its shortcut, pressed in a private window it is kept out of.
+        if just_closed || !self.may_act_here(extension, cx) {
             return;
         }
         self.grant_active_tab(extension, cx);
@@ -1874,7 +2064,7 @@ impl Hub {
     /// The active tab, the way this extension is allowed to have it.
     fn active_tab_for(&self, extension: &str, cx: &App) -> Value {
         let tab = self.active_tab_id(cx).and_then(|id| {
-            self.snapshot(cx)
+            self.snapshot_for(extension, cx)
                 .tabs
                 .into_iter()
                 .find(|tab| tab["id"] == id)
@@ -2158,7 +2348,7 @@ impl Hub {
                         let info = extensions::install_for(&item, &key)?;
                         // Chromium loads live into the main profile only.
                         let id = match main {
-                            true => Some(gpui_cef::extensions::load(&info.dir)?),
+                            true => Some(gpui_cef::extensions::load(&info.dir, info.in_private)?),
                             false => None,
                         };
                         Ok::<_, String>((id, info))
@@ -2337,6 +2527,8 @@ fn manage_entry(info: &Info) -> Value {
         "enabled": info.enabled,
         "options": info.options.is_some(),
         "abilities": info.abilities,
+        "inPrivate": info.in_private,
+        "neverPrivate": info.never_private,
     })
 }
 
@@ -2369,6 +2561,29 @@ fn badge_color(color: &Value) -> Option<u32> {
         }
         6 => Some(value << 8 | 0xff),
         _ => None,
+    }
+}
+
+/// Whether an extension shows in a window: in a private one, only if it was
+/// let in. Elsewhere as ever.
+fn shows_in(info: &Info, private_window: bool) -> bool {
+    !private_window || info.in_private
+}
+
+/// The tabs and windows with the private ones taken out, for an extension
+/// kept out of them. With a private window in front, none is.
+fn without_private(snapshot: &Snapshot) -> Snapshot {
+    let ordinary = |item: &&Value| item["incognito"] != true;
+    let windows: Vec<Value> = snapshot.windows.iter().filter(ordinary).cloned().collect();
+    let focused = match windows.iter().any(|window| window["id"] == snapshot.focused) {
+        true => snapshot.focused,
+        // chrome.windows.WINDOW_ID_NONE.
+        false => -1,
+    };
+    Snapshot {
+        tabs: snapshot.tabs.iter().filter(ordinary).cloned().collect(),
+        windows,
+        focused,
     }
 }
 
@@ -2548,9 +2763,14 @@ impl BrowserWindow {
         }
     }
 
-    /// The hub for [`Self::extensions_profile`], if it has started.
+    /// The hub for [`Self::extensions_profile`], if it has started. A private
+    /// window's pages are the main profile's off the record, whatever space
+    /// they are in, so only its extensions can run there.
     fn space_hub(&self, cx: &App) -> Option<Entity<Hub>> {
-        hub_for(self.extensions_profile(), cx)
+        match self.is_private() {
+            true => hub(cx),
+            false => hub_for(self.extensions_profile(), cx),
+        }
     }
 
     /// Starts the extensions of a profile about to be used. Later: this
@@ -2564,8 +2784,9 @@ impl BrowserWindow {
     /// Joins this window to the extensions. Call once, as it opens.
     pub(super) fn attach_extensions(window: &mut Window, cx: &mut Context<Self>) {
         cx.defer_in(window, |this, window, cx| {
-            let profile = this.extensions_profile().map(str::to_string);
-            Hub::attach(profile, window, cx)
+            let private = this.is_private();
+            let profile = this.extensions_profile().filter(|_| !private);
+            Hub::attach(profile.map(str::to_string), private, window, cx)
         });
     }
 
@@ -2628,7 +2849,7 @@ impl BrowserWindow {
             "audible": false,
             "mutedInfo": { "muted": page.is_audio_muted() },
             "status": if page.is_loading() { "loading" } else { "complete" },
-            "incognito": false,
+            "incognito": self.is_private(),
             "discarded": false,
             "autoDiscardable": true,
             "groupId": -1,
@@ -2856,12 +3077,12 @@ impl BrowserWindow {
         let mut pinned = Vec::new();
         let mut cluster = None;
         let mut stand_in = false;
-        // Private windows are kept away from extensions.
-        if let Some(hub_entity) = self.space_hub(cx).filter(|_| !self.is_private()) {
+        if let Some(hub_entity) = self.space_hub(cx) {
             let hub = hub_entity.read(cx);
             let tab = self.tab_for_badges(hub, cx);
             let mut shown = Vec::new();
-            for extension in &hub.extensions {
+            let here: Vec<_> = hub.shown_in(self.is_private()).collect();
+            for extension in &here {
                 let badge = hub
                     .badge(&extension.id, tab)
                     .map(|badge| (SharedString::from(badge.text.clone()), badge.color));
@@ -2875,7 +3096,7 @@ impl BrowserWindow {
                     ));
                 }
             }
-            stand_in = shown.is_empty() && !hub.extensions.is_empty();
+            stand_in = shown.is_empty() && !here.is_empty();
             let count = shown.len().max(1) as f32;
             for (id, key, path, badge) in shown {
                 pinned.push(Self::render_pinned_extension(
@@ -2966,12 +3187,11 @@ impl BrowserWindow {
         if !self.extensions_open {
             return None;
         }
-        let hub_entity = self.space_hub(cx).filter(|_| !self.is_private())?;
+        let hub_entity = self.space_hub(cx)?;
         let hub = hub_entity.read(cx);
         let tab = self.tab_for_badges(hub, cx);
         let rows: Vec<_> = hub
-            .extensions
-            .iter()
+            .shown_in(self.is_private())
             .map(|extension| {
                 let id = extension.id.clone();
                 let badge = hub
@@ -3065,6 +3285,7 @@ impl BrowserWindow {
             .occlude()
             .w(px(width))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_extensions_menu(cx)))
+            .child(self.measure_menu())
             .when(empty, |menu| {
                 menu.child(
                     div()
@@ -3291,6 +3512,56 @@ mod tests {
 
     fn names(events: &[(&'static str, Value)]) -> Vec<&'static str> {
         events.iter().map(|(name, _)| *name).collect()
+    }
+
+    /// An ordinary window 1 with tab 10, and private window 2 with tab 20.
+    fn with_private(focused: i64) -> Snapshot {
+        let private_tab = json!({ "id": 20, "windowId": 2, "active": true, "incognito": true });
+        Snapshot {
+            tabs: vec![tab(10, true, "a"), private_tab],
+            windows: vec![
+                json!({ "id": 1, "incognito": false }),
+                json!({ "id": 2, "incognito": true }),
+            ],
+            focused,
+        }
+    }
+
+    #[test]
+    fn one_kept_out_of_private_windows_never_sees_them() {
+        let seen = without_private(&with_private(1));
+        assert_eq!(seen.tabs.len(), 1);
+        assert_eq!(seen.tabs[0]["id"], 10);
+        assert_eq!(seen.windows, [json!({ "id": 1, "incognito": false })]);
+        assert_eq!(seen.focused, 1);
+        // With the private window in front, no window has the focus.
+        assert_eq!(without_private(&with_private(2)).focused, -1);
+    }
+
+    #[test]
+    fn a_private_tab_opening_is_no_event_for_one_kept_out() {
+        let before = snapshot(vec![tab(10, true, "a")]);
+        let after = with_private(2);
+        let all = changes(&before, &after);
+        assert!(names(&all).contains(&"tabs.onCreated"));
+        let ordinary = changes(&without_private(&before), &without_private(&after));
+        assert!(!names(&ordinary).contains(&"tabs.onCreated"));
+        assert!(!names(&ordinary).contains(&"windows.onCreated"));
+    }
+
+    #[test]
+    fn only_extensions_let_in_show_in_a_private_window() {
+        let dir = std::env::temp_dir().join(format!("orbit-shows-in-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let manifest = json!({ "manifest_version": 3, "name": "A", "version": "1" });
+        std::fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        let mut info = extensions::info(&dir).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        assert!(!info.in_private, "off unless the user lets it in");
+        assert!(shows_in(&info, false));
+        assert!(!shows_in(&info, true));
+        info.in_private = true;
+        assert!(shows_in(&info, true) && shows_in(&info, false));
     }
 
     #[test]
