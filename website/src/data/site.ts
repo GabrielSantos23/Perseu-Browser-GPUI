@@ -1,3 +1,5 @@
+import type { TranslationKey } from '../i18n';
+
 // What the pages say about Perseus in more than one place.
 
 export const EMAIL = 'hello@browsewithorbit.com';
@@ -23,8 +25,8 @@ export const POSTHOG: { key: string; host: string } | null = {
 
 export const REQUIRES = 'Windows 10 or later';
 
-// The roadmap and the changelog are put away until the full release: their
-// pages are `_roadmap.astro` and `_changelog.astro`, which Astro leaves
-// unbuilt for the underscore. To bring them back, rename the files, and add
-// { href: '/roadmap', label: 'Roadmap' } and its like here and in the footer.
-export const NAV: { href: string; label: string }[] = [];
+// The header's links, in both languages: `label` is a key of `i18n/en.ts`.
+// The roadmap is put away until the full release: its page is
+// `_roadmap.astro`, which Astro leaves unbuilt for the underscore. To bring
+// it back, rename the file and add { href: '/roadmap', label: ... } here.
+export const NAV: { href: string; label: TranslationKey }[] = [{ href: '/changelog', label: 'common.changelog' }];

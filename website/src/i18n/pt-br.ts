@@ -6,6 +6,7 @@ export const ptBR: Record<TranslationKey, string> = {
   "common.download": "Baixar",
   "common.github": "GitHub",
   "common.privacy": "Privacidade",
+  "common.changelog": "Novidades",
   "common.language": "Idioma",
   "common.toPortuguese": "Português",
   "common.toPortugueseAria": "Ver o site em português",
@@ -144,6 +145,13 @@ export const ptBR: Record<TranslationKey, string> = {
   "demo.welcome.row.commandBar": "Barra de comandos",
   "demo.welcome.row.sidebar": "Barra lateral",
   "demo.peek.hint": "Clique com Shift para espiar",
+
+  // Changelog
+  "changelog.title": "Novidades",
+  "changelog.description": "O que mudou no Perseus, versão por versão.",
+  "changelog.lede":
+    "O que mudou no Perseus, versão por versão, da mais nova para a mais antiga. O Perseus se atualiza sozinho, então a versão do topo é a que você tem depois de reiniciá-lo. As notas são em inglês.",
+  "changelog.unreleased": "Ainda não lançada",
 
   "privacy.title": "Privacidade",
   "privacy.description": "O que o Perseus guarda no seu PC e as poucas coisas que ele envia.",
