@@ -6,8 +6,9 @@
 //! a bar under it.
 
 use gpui::{
-    div, point, prelude::*, px, rgba, AnyElement, Bounds, Context, DragMoveEvent, ElementId, Focusable,
-    InteractiveElement, MouseButton, MouseDownEvent, Pixels, Role, SharedString, Stateful, Window,
+    div, point, prelude::*, px, rgba, AnyElement, Bounds, Context, DragMoveEvent, ElementId,
+    Focusable, InteractiveElement, MouseButton, MouseDownEvent, Pixels, Role, SharedString,
+    Stateful, Window,
 };
 
 use super::{
@@ -72,7 +73,10 @@ impl BrowserWindow {
         }
         if on_top {
             self.peeking = false;
-        } else if self.strip_menu.is_some_and(|(menu, _)| menu != StripMenu::Empty) {
+        } else if self
+            .strip_menu
+            .is_some_and(|(menu, _)| menu != StripMenu::Empty)
+        {
             self.strip_menu = None;
         }
     }
@@ -122,7 +126,8 @@ impl BrowserWindow {
     /// The hole a windowed page needs for a menu hanging over it from the
     /// strip.
     pub(super) fn menu_spot(&self, window: &mut Window) -> Option<(Bounds<Pixels>, Pixels)> {
-        let open = self.tab_menu.is_some() || self.strip_menu.is_some() || self.folder_menu.is_some();
+        let open =
+            self.tab_menu.is_some() || self.strip_menu.is_some() || self.folder_menu.is_some();
         if !open {
             self.menu_place.set(None);
             return None;
@@ -145,7 +150,12 @@ impl BrowserWindow {
             .tree()
             .rows(|_| true, false)
             .into_iter()
-            .filter(|row| matches!(row, Row::Pin { depth: 0, .. } | Row::Folder { depth: 0, .. }))
+            .filter(|row| {
+                matches!(
+                    row,
+                    Row::Pin { depth: 0, .. } | Row::Folder { depth: 0, .. }
+                )
+            })
             .collect();
         let today = &self.tabs()[self.pinned_count()..];
         let dragging = self.dragging_tab.is_some();
@@ -177,87 +187,85 @@ impl BrowserWindow {
                 .h(px(TAB_HEIGHT))
                 .child(div().w(px(1.)).h(px(16.)).bg(rgba(colors().stroke)))
         };
-        let strip = div()
-            .id("tab-strip")
-            .role(Role::TabList)
-            .aria_label("Tabs")
-            .flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .items_center()
-            .gap(px(2.))
-            .overflow_x_scroll()
-            .children(
-                space
-                    .favorites
-                    .iter()
-                    .map(|tab| self.render_strip_tab(tab, DropSlot::Favorite(tab.id), true, roomy, cx)),
-            )
-            .when(space.favorites.is_empty() && dragging, |strip| {
-                strip.child(Self::strip_drop_zone(
-                    drop_target("strip-favorites", "star", "Drop here for Favorites"),
-                    DropSlot::FavoritesEnd,
-                    cx,
-                ))
-            })
-            .when(!space.favorites.is_empty(), |strip| {
-                strip.child(divider("strip-after-favorites"))
-            })
-            .children(pins.iter().filter_map(|row| match *row {
-                Row::Pin { id, .. } => {
-                    let tab = self.tabs().iter().find(|tab| tab.id == id)?;
-                    Some(self.render_strip_tab(tab, DropSlot::Tab(id), true, roomy, cx))
-                }
-                Row::Folder { id, .. } => self.render_strip_folder(id, cx),
-            }))
-            .when(pins.is_empty() && dragging, |strip| {
-                strip.child(Self::strip_drop_zone(
-                    drop_target("strip-pins", "pin", "Drop here to pin"),
-                    DropSlot::PinnedStart,
-                    cx,
-                ))
-            })
-            .when(!pins.is_empty() || dragging, |strip| {
-                strip.child(Self::strip_drop_zone(
-                    divider("strip-after-pins"),
-                    DropSlot::TodayStart,
-                    cx,
-                ))
-            })
-            .children(
-                today
-                    .iter()
-                    .map(|tab| self.render_strip_tab(tab, DropSlot::Tab(tab.id), false, roomy, cx)),
-            )
-            .child(Self::strip_drop_zone(
-                self.icon_button("strip-new-tab", "plus", true, cx, |this, window, cx| {
-                    this.open_command_bar(true, window, cx)
+        let strip =
+            div()
+                .id("tab-strip")
+                .role(Role::TabList)
+                .aria_label("Tabs")
+                .flex()
+                .flex_1()
+                .min_w_0()
+                .h_full()
+                .items_center()
+                .gap(px(2.))
+                .overflow_x_scroll()
+                .children(space.favorites.iter().map(|tab| {
+                    self.render_strip_tab(tab, DropSlot::Favorite(tab.id), true, roomy, cx)
+                }))
+                .when(space.favorites.is_empty() && dragging, |strip| {
+                    strip.child(Self::strip_drop_zone(
+                        drop_target("strip-favorites", "star", "Drop here for Favorites"),
+                        DropSlot::FavoritesEnd,
+                        cx,
+                    ))
                 })
-                .aria_label("New Tab")
-                .flex_shrink_0(),
-                DropSlot::TodayEnd,
-                cx,
-            ))
-            // The rest drags the window, and takes a tab to the end of Today.
-            // Dragged by hand, not as Windows' caption: a right-click there
-            // would bring up the system's window menu, not this one.
-            .child(Self::strip_drop_zone(
-                div()
-                    .id("strip-drag")
-                    .flex_1()
-                    .min_w(px(24.))
-                    .h_full()
-                    .on_mouse_down(MouseButton::Left, crate::style::window_drag_handle)
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(|this, event: &MouseDownEvent, _, cx| {
-                            this.open_empty_menu(event.position, cx)
-                        }),
-                    ),
-                DropSlot::TodayEnd,
-                cx,
-            ));
+                .when(!space.favorites.is_empty(), |strip| {
+                    strip.child(divider("strip-after-favorites"))
+                })
+                .children(pins.iter().filter_map(|row| match *row {
+                    Row::Pin { id, .. } => {
+                        let tab = self.tabs().iter().find(|tab| tab.id == id)?;
+                        Some(self.render_strip_tab(tab, DropSlot::Tab(id), true, roomy, cx))
+                    }
+                    Row::Folder { id, .. } => self.render_strip_folder(id, cx),
+                }))
+                .when(pins.is_empty() && dragging, |strip| {
+                    strip.child(Self::strip_drop_zone(
+                        drop_target("strip-pins", "pin", "Drop here to pin"),
+                        DropSlot::PinnedStart,
+                        cx,
+                    ))
+                })
+                .when(!pins.is_empty() || dragging, |strip| {
+                    strip.child(Self::strip_drop_zone(
+                        divider("strip-after-pins"),
+                        DropSlot::TodayStart,
+                        cx,
+                    ))
+                })
+                .children(
+                    today.iter().map(|tab| {
+                        self.render_strip_tab(tab, DropSlot::Tab(tab.id), false, roomy, cx)
+                    }),
+                )
+                .child(Self::strip_drop_zone(
+                    self.icon_button("strip-new-tab", "plus", true, cx, |this, window, cx| {
+                        this.open_command_bar(true, window, cx)
+                    })
+                    .aria_label("New Tab")
+                    .flex_shrink_0(),
+                    DropSlot::TodayEnd,
+                    cx,
+                ))
+                // The rest drags the window, and takes a tab to the end of Today.
+                // Dragged by hand, not as Windows' caption: a right-click there
+                // would bring up the system's window menu, not this one.
+                .child(Self::strip_drop_zone(
+                    div()
+                        .id("strip-drag")
+                        .flex_1()
+                        .min_w(px(24.))
+                        .h_full()
+                        .on_mouse_down(MouseButton::Left, crate::style::window_drag_handle)
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                                this.open_empty_menu(event.position, cx)
+                            }),
+                        ),
+                    DropSlot::TodayEnd,
+                    cx,
+                ));
         div()
             .flex()
             .flex_shrink_0()
@@ -366,16 +374,18 @@ impl BrowserWindow {
             .when(self.tab_menu_is_on(id), |tab| {
                 tab.bg(rgba(colors().glass_hover))
             })
-            .on_click(cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
-                if this.is_renaming_tab(id) {
-                    return;
-                }
-                if event.click_count() == 2 && !icon_only {
-                    this.start_tab_rename(id, window, cx);
-                } else {
-                    this.activate(id, window, cx);
-                }
-            }))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                    if this.is_renaming_tab(id) {
+                        return;
+                    }
+                    if event.click_count() == 2 && !icon_only {
+                        this.start_tab_rename(id, window, cx);
+                    } else {
+                        this.activate(id, window, cx);
+                    }
+                }),
+            )
             .on_mouse_down(
                 MouseButton::Right,
                 cx.listener(move |this, event, _, cx| this.open_tab_menu(id, event, cx)),
@@ -392,7 +402,9 @@ impl BrowserWindow {
                         div()
                             .flex_shrink_0()
                             .when(!selected && !roomy, |close| {
-                                close.invisible().group_hover(group, |style| style.visible())
+                                close
+                                    .invisible()
+                                    .group_hover(group, |style| style.visible())
                             })
                             .child(
                                 self.tab_button(
@@ -409,7 +421,8 @@ impl BrowserWindow {
             // first one rides on its corner.
             .when(icon_only, |tile| {
                 tile.children(
-                    self.render_request_mark(tab, cx).map(IntoElement::into_any_element)
+                    self.render_request_mark(tab, cx)
+                        .map(IntoElement::into_any_element)
                         .or_else(|| self.render_unread_badge(tab, cx))
                         .map(|mark| div().absolute().top(px(-3.)).right(px(-3.)).child(mark)),
                 )
@@ -421,7 +434,9 @@ impl BrowserWindow {
     fn render_space_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let name = self.space().name.trim();
         let name = SharedString::from(if name.is_empty() { "Space" } else { name }.to_string());
-        let open = self.strip_menu.is_some_and(|(menu, _)| menu == StripMenu::Space);
+        let open = self
+            .strip_menu
+            .is_some_and(|(menu, _)| menu == StripMenu::Space);
         div()
             .id("strip-space")
             .role(Role::Button)
@@ -457,12 +472,11 @@ impl BrowserWindow {
     fn render_strip_folder(&self, id: u64, cx: &mut Context<Self>) -> Option<AnyElement> {
         let folder = self.space().folders.iter().find(|folder| folder.id == id)?;
         let name = SharedString::from(folder.name.trim().to_string());
-        let open = self.strip_menu.is_some_and(|(menu, _)| menu == StripMenu::Folder(id));
+        let open = self
+            .strip_menu
+            .is_some_and(|(menu, _)| menu == StripMenu::Folder(id));
         // The tab showing is in it: the folder says so, as a tab would.
-        let showing = self
-            .folder_tabs(id)
-            .iter()
-            .any(|tab| self.shows_tab(*tab));
+        let showing = self.folder_tabs(id).iter().any(|tab| self.shows_tab(*tab));
         let chip = if showing {
             glass(div())
         } else {
@@ -504,7 +518,10 @@ impl BrowserWindow {
                         cx.notify();
                     }),
                 )
-                .child(icon(if open { "folder-open" } else { "folder" }, rgba(colors().text_dim)))
+                .child(icon(
+                    if open { "folder-open" } else { "folder" },
+                    rgba(colors().text_dim),
+                ))
                 .when(!name.is_empty(), |chip| {
                     chip.child(div().min_w_0().truncate().child(name))
                 })
@@ -696,14 +713,15 @@ impl BrowserWindow {
         let has_today = self.tabs().len() > self.pinned_count();
         let can_reopen = !self.recently_closed().is_empty();
         let layout = crate::settings::current().tab_layout.clone();
-        let mut items: Vec<AnyElement> = vec![
-            with_keys(super::menu_item("empty-new-tab", "plus", "New tab", false), "Ctrl+T")
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    close(this);
-                    this.open_command_bar(true, window, cx);
-                }))
-                .into_any_element(),
-        ];
+        let mut items: Vec<AnyElement> = vec![with_keys(
+            super::menu_item("empty-new-tab", "plus", "New tab", false),
+            "Ctrl+T",
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            close(this);
+            this.open_command_bar(true, window, cx);
+        }))
+        .into_any_element()];
         // A new folder is named in its row, which only the sidebar has.
         if in_sidebar {
             items.push(
@@ -745,7 +763,11 @@ impl BrowserWindow {
                 super::menu_item(
                     "empty-fold",
                     "fold",
-                    if folded { "Unfold pinned tabs" } else { "Fold pinned tabs" },
+                    if folded {
+                        "Unfold pinned tabs"
+                    } else {
+                        "Fold pinned tabs"
+                    },
                     false,
                 )
                 .on_click(cx.listener(move |this, _, _, cx| {
@@ -769,9 +791,24 @@ impl BrowserWindow {
                 .into_any_element(),
         );
         let choices: [(&'static str, &'static str, &'static str, &'static str); 3] = [
-            ("empty-layout-sidebar", "layout-sidebar-left-expand", "Sidebar", "sidebar"),
-            ("empty-layout-docked", "layout-navbar", "Tabs on top", "docked"),
-            ("empty-layout-compact", "layout-navbar", "Compact tabs on top", "compact"),
+            (
+                "empty-layout-sidebar",
+                "layout-sidebar-left-expand",
+                "Sidebar",
+                "sidebar",
+            ),
+            (
+                "empty-layout-docked",
+                "layout-navbar",
+                "Tabs on top",
+                "docked",
+            ),
+            (
+                "empty-layout-compact",
+                "layout-navbar",
+                "Compact tabs on top",
+                "compact",
+            ),
         ];
         for (id, symbol, label, value) in choices {
             let on = layout == value;
@@ -878,7 +915,15 @@ fn strip_menu_row(
         .cursor_pointer()
         .when(on, |row| row.bg(rgba(colors().glass_active)))
         .hover(|style| style.bg(rgba(colors().glass_hover)))
-        .child(div().flex().flex_shrink_0().size(px(16.)).items_center().justify_center().child(lead))
+        .child(
+            div()
+                .flex()
+                .flex_shrink_0()
+                .size(px(16.))
+                .items_center()
+                .justify_center()
+                .child(lead),
+        )
         .child(div().flex_1().min_w_0().truncate().child(label))
 }
 
