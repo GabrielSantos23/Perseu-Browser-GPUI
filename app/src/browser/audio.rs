@@ -566,7 +566,7 @@ impl BrowserWindow {
 
         let listening = matches!(song, Some(SongState::Listening));
         let subtitle = SharedString::from(match song {
-            Some(SongState::Listening) => "Listeningâ€¦".to_string(),
+            Some(SongState::Listening) => "Listening…".to_string(),
             Some(SongState::Found(found)) => found.artist.clone(),
             Some(SongState::Said(text, _)) => text.to_string(),
             None => media
