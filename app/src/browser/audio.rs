@@ -31,6 +31,8 @@ const MAX_REPORT: usize = 1024;
 const MAX_NAME: usize = 100;
 /// How long the player says why it could not name a song.
 const SAY_FOR: Duration = Duration::from_secs(6);
+/// How long the player stays after what it plays pauses or ends on its own.
+const LINGER: Duration = Duration::from_secs(5);
 /// How often the open player's clock moves.
 const TICK: Duration = Duration::from_millis(500);
 const MAX_FRAME_ID: usize = 32;
@@ -132,6 +134,8 @@ struct TabAudio {
     paused_here: bool,
     /// When it last started playing, on `AudioState::clock`.
     started: u64,
+    /// When something heard stopped on its own, so the player lingers for [`LINGER`].
+    stopped: Option<Instant>,
     /// The last thing a frame said it was playing, and when.
     media: Option<(MediaInfo, Instant)>,
 }
@@ -143,6 +147,10 @@ impl TabAudio {
 
     fn is_audible(&self) -> bool {
         self.frames.values().any(|audible| *audible)
+    }
+
+    fn lingers(&self) -> bool {
+        self.stopped.is_some_and(|at| at.elapsed() < LINGER)
     }
 }
 
@@ -181,6 +189,7 @@ impl AudioState {
         let clock = self.clock;
         let audio = self.tabs.entry(tab).or_default();
         let was_playing = audio.is_playing();
+        let was_audible = audio.is_audible();
         let media_changed = match report.media {
             Some(media) if audio.media.as_ref().map(|(known, _)| known) != Some(&media) => {
                 audio.media = Some((media, Instant::now()));
@@ -197,10 +206,13 @@ impl AudioState {
         } || media_changed;
         if audio.is_playing() {
             audio.paused_here = false;
+            audio.stopped = None;
             if !was_playing {
                 audio.started = clock;
             }
-        } else if !audio.paused_here {
+        } else if was_audible {
+            audio.stopped = Some(Instant::now());
+        } else if !audio.paused_here && !audio.lingers() {
             self.tabs.remove(&tab);
         }
         changed
@@ -225,6 +237,7 @@ impl AudioState {
     pub(super) fn tab_shown(&mut self, tab: u64) {
         if let Some(audio) = self.tabs.get_mut(&tab) {
             audio.paused_here = false;
+            audio.stopped = None;
         }
     }
 
@@ -266,7 +279,9 @@ impl AudioState {
     fn player(&self, skip: impl Fn(u64) -> bool) -> Option<u64> {
         self.tabs
             .iter()
-            .filter(|(id, audio)| !skip(**id) && (audio.is_audible() || audio.paused_here))
+            .filter(|(id, audio)| {
+                !skip(**id) && (audio.is_audible() || audio.paused_here || audio.lingers())
+            })
             .max_by_key(|(_, audio)| (audio.is_audible(), audio.started))
             .map(|(id, _)| *id)
     }
@@ -281,6 +296,20 @@ impl BrowserWindow {
                     if let Some(report) = parse_report(message) {
                         if this.page_ui.audio.report(tab_id, report) {
                             cx.notify();
+                            // Lingering after it stopped, the player goes once that runs out.
+                            if this
+                                .page_ui
+                                .audio
+                                .tabs
+                                .get(&tab_id)
+                                .is_some_and(TabAudio::lingers)
+                            {
+                                cx.spawn(async move |this, cx| {
+                                    cx.background_executor().timer(LINGER).await;
+                                    this.update(cx, |_, cx| cx.notify()).ok();
+                                })
+                                .detach();
+                            }
                         }
                     }
                 }
@@ -820,6 +849,8 @@ mod tests {
         let mut audio = AudioState::default();
         audio.report(1, report("a", true, true));
         audio.report(1, report("a", false, false));
+        assert_eq!(audio.player(|_| false), Some(1));
+        audio.tabs.get_mut(&1).unwrap().stopped = Some(Instant::now() - LINGER);
         assert_eq!(audio.player(|_| false), None);
     }
 

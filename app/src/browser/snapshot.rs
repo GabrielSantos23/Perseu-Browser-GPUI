@@ -310,6 +310,13 @@ impl BrowserWindow {
             && (!loading || now - veil.since >= LONGEST_WAIT)
         {
             veil.lifting = Some(now);
+            // Animation frames stop when the window is covered or idle: without
+            // this wake-up the picture could stay over the live page.
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(LIFT).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
         }
         if veil.lifting.is_some() {
             window.request_animation_frame();
