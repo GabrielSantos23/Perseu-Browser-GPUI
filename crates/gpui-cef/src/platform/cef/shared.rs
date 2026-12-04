@@ -475,18 +475,20 @@ impl Shared {
     /// Moves the native view to the laid-out bounds. It skips frames it is
     /// already at.
     fn apply_native_frame(&self, view: super::native::NativeView) {
-        // The sidebar's hole, with the page faint in it, or else the spots,
-        // with none of the page in them.
-        let holes: Vec<_> = match self.overlay.get() {
-            Some(overlay) => vec![overlay],
-            None => {
-                let spots = self.spots.borrow();
-                spots
+        // The sidebar's hole, with the page faint in it, and the spots, with
+        // none of the page in them. The caller keeps them apart: on macOS two
+        // holes that meet cancel out.
+        let holes: Vec<_> = self
+            .overlay
+            .get()
+            .into_iter()
+            .chain(
+                self.spots
+                    .borrow()
                     .iter()
-                    .map(|(bounds, radius)| (*bounds, *radius, 0.))
-                    .collect()
-            }
-        };
+                    .map(|(bounds, radius)| (*bounds, *radius, 0.)),
+            )
+            .collect();
         view.set_frame(self.bounds.get(), self.held_size.get(), &holes);
     }
 

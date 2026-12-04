@@ -60,6 +60,7 @@ const ICONS: &[(&str, &[u8])] = icons![
     "download",
     "external-link",
     "eye-off",
+    "file",
     "flask",
     "flask-filled",
     "fold",

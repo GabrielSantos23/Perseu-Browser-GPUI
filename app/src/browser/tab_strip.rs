@@ -121,13 +121,26 @@ impl BrowserWindow {
         }
         self.menu_was_open =
             self.tab_menu.is_some() || self.strip_menu.is_some() || self.folder_menu.is_some();
+        // The downloads menu holds the focus itself, for Escape: the page
+        // taking it is the click outside.
+        if self.downloads_open
+            && self
+                .tabs_in_view()
+                .filter_map(|tab| tab.webview.as_ref())
+                .any(|page| page.read(cx).focus_handle(cx).is_focused(window))
+        {
+            self.close_downloads_menu(cx);
+        }
     }
 
-    /// The hole a windowed page needs for a menu hanging over it from the
-    /// strip.
+    /// The hole a windowed page needs for a menu hanging over it. Each menu
+    /// that can reach over the page measures itself with [`Self::measure_menu`].
     pub(super) fn menu_spot(&self, window: &mut Window) -> Option<(Bounds<Pixels>, Pixels)> {
-        let open =
-            self.tab_menu.is_some() || self.strip_menu.is_some() || self.folder_menu.is_some();
+        let open = self.tab_menu.is_some()
+            || self.strip_menu.is_some()
+            || self.folder_menu.is_some()
+            || self.downloads_open
+            || self.extensions_open;
         if !open {
             self.menu_place.set(None);
             return None;
@@ -275,19 +288,21 @@ impl BrowserWindow {
             .gap(px(4.))
             .child(self.render_space_button(cx))
             .when(self.address_in_strip(), |row| {
-                row.child(self.render_nav_buttons(cx)).child(
-                    // A column, so the pill stretches across it.
-                    div()
-                        .flex()
-                        .flex_col()
-                        .flex_shrink(1.)
-                        .w(px(STRIP_ADDRESS_WIDTH))
-                        .min_w(px(160.))
-                        .mr(px(4.))
-                        .relative()
-                        .child(self.render_address_bar(TITLEBAR_ADDRESS_HEIGHT, cx))
-                        .child(self.measure_address()),
-                )
+                row.child(self.render_nav_buttons(cx))
+                    .child(
+                        // A column, so the pill stretches across it.
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_shrink(1.)
+                            .w(px(STRIP_ADDRESS_WIDTH))
+                            .min_w(px(160.))
+                            .mr(px(4.))
+                            .relative()
+                            .child(self.render_address_bar(TITLEBAR_ADDRESS_HEIGHT, cx))
+                            .child(self.measure_address()),
+                    )
+                    .child(div().mr(px(4.)).child(self.render_downloads_button(cx)))
             })
             .child(strip)
             .child(self.render_settings_button(cx))
@@ -617,14 +632,11 @@ impl BrowserWindow {
                         .into_any_element(),
                 );
                 // What the sidebar kept under the tabs.
-                let extras: Vec<AnyElement> = [
-                    self.render_downloads(cx),
-                    self.render_sharing(cx),
-                    self.render_media_controls(cx),
-                ]
-                .into_iter()
-                .flatten()
-                .collect();
+                let extras: Vec<AnyElement> =
+                    [self.render_sharing(cx), self.render_media_controls(cx)]
+                        .into_iter()
+                        .flatten()
+                        .collect();
                 if !extras.is_empty() {
                     items.push(menu_separator().into_any_element());
                     items.extend(extras);

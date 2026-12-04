@@ -3296,6 +3296,7 @@ impl BrowserWindow {
             .occlude()
             .w(px(width))
             .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_extensions_menu(cx)))
+            .child(self.measure_menu())
             .when(empty, |menu| {
                 menu.child(
                     div()
