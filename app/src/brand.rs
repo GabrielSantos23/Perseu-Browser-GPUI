@@ -44,7 +44,7 @@ pub const OLD_SCHEME: &str = "orbit";
 
 /// Where the source and the website are.
 pub const SOURCE_URL: &str = "https://github.com/GabrielSantos23/Perseu-Browser-GPUI";
-pub const WEBSITE_URL: &str = "https://browsewithorbit.com";
+pub const WEBSITE_URL: &str = "https://perseus-browser.vercel.app";
 
 /// The license the browser's own code is under.
 pub const LICENSE: &str = "GPL-3.0";
