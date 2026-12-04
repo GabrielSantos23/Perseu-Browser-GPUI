@@ -5,7 +5,10 @@
 //! are doing. Any script in the page can post the same thing, so a report is
 //! only ever trusted for what the tab's row shows.
 
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gpui::{div, prelude::*, px, rgba, AnyElement, Context, ElementId, Entity, SharedString};
 use gpui_cef::{Webview, WebviewEvent};
@@ -21,6 +24,8 @@ const MAX_REPORT: usize = 128;
 const MAX_FRAME_ID: usize = 32;
 /// How many frames of one tab are listened to. A page can make up any number.
 const MAX_FRAMES: usize = 32;
+/// How long the player stays after what it plays pauses or ends on its own.
+const LINGER: Duration = Duration::from_secs(5);
 
 /// Pauses what is playing, and marks it for [`RESUME`].
 const PAUSE: &str = r#"document.querySelectorAll('video, audio').forEach(media => {
@@ -69,6 +74,8 @@ struct TabAudio {
     paused_here: bool,
     /// When it last started playing, on `AudioState::clock`.
     started: u64,
+    /// When something heard stopped on its own, so the player lingers for [`LINGER`].
+    stopped: Option<Instant>,
 }
 
 impl TabAudio {
@@ -78,6 +85,10 @@ impl TabAudio {
 
     fn is_audible(&self) -> bool {
         self.frames.values().any(|audible| *audible)
+    }
+
+    fn lingers(&self) -> bool {
+        self.stopped.is_some_and(|at| at.elapsed() < LINGER)
     }
 }
 
@@ -96,6 +107,7 @@ impl AudioState {
         let clock = self.clock;
         let audio = self.tabs.entry(tab).or_default();
         let was_playing = audio.is_playing();
+        let was_audible = audio.is_audible();
         let changed = if !report.playing {
             audio.frames.remove(&report.frame).is_some()
         } else if audio.frames.len() < MAX_FRAMES || audio.frames.contains_key(&report.frame) {
@@ -105,10 +117,13 @@ impl AudioState {
         };
         if audio.is_playing() {
             audio.paused_here = false;
+            audio.stopped = None;
             if !was_playing {
                 audio.started = clock;
             }
-        } else if !audio.paused_here {
+        } else if was_audible {
+            audio.stopped = Some(Instant::now());
+        } else if !audio.paused_here && !audio.lingers() {
             self.tabs.remove(&tab);
         }
         changed
@@ -133,6 +148,7 @@ impl AudioState {
     pub(super) fn tab_shown(&mut self, tab: u64) {
         if let Some(audio) = self.tabs.get_mut(&tab) {
             audio.paused_here = false;
+            audio.stopped = None;
         }
     }
 
@@ -148,7 +164,9 @@ impl AudioState {
     fn player(&self, skip: impl Fn(u64) -> bool) -> Option<u64> {
         self.tabs
             .iter()
-            .filter(|(id, audio)| !skip(**id) && (audio.is_audible() || audio.paused_here))
+            .filter(|(id, audio)| {
+                !skip(**id) && (audio.is_audible() || audio.paused_here || audio.lingers())
+            })
             .max_by_key(|(_, audio)| (audio.is_audible(), audio.started))
             .map(|(id, _)| *id)
     }
@@ -163,6 +181,14 @@ impl BrowserWindow {
                     if let Some(report) = parse_report(message) {
                         if this.page_ui.audio.report(tab_id, report) {
                             cx.notify();
+                            // Lingering after it stopped, the player goes once that runs out.
+                            if this.page_ui.audio.tabs.get(&tab_id).is_some_and(TabAudio::lingers) {
+                                cx.spawn(async move |this, cx| {
+                                    cx.background_executor().timer(LINGER).await;
+                                    this.update(cx, |_, cx| cx.notify()).ok();
+                                })
+                                .detach();
+                            }
                         }
                     }
                 }
@@ -419,6 +445,8 @@ mod tests {
         let mut audio = AudioState::default();
         audio.report(1, report("a", true, true));
         audio.report(1, report("a", false, false));
+        assert_eq!(audio.player(|_| false), Some(1));
+        audio.tabs.get_mut(&1).unwrap().stopped = Some(Instant::now() - LINGER);
         assert_eq!(audio.player(|_| false), None);
     }
 
