@@ -618,6 +618,8 @@ fn check_for_update(cx: &mut App) {
     cx.spawn(async move |cx| {
         let update = match found.await {
             Ok(crate::updates::Found::Staged(version)) => {
+                // The sidebar's Restart row shows up too.
+                cx.update(|cx| cx.refresh_windows());
                 json!({ "state": "ready", "version": version })
             }
             Ok(crate::updates::Found::UpToDate) => json!({ "state": "current" }),
