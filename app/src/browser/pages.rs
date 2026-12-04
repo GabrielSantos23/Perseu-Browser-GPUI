@@ -167,10 +167,11 @@ pub(super) fn send_spaces(cx: &App) {
 }
 
 /// The colors of the space in front, for Settings to be laid in.
+/// Taken from what the active window last told, not read from the window:
+/// this runs while a window is being updated, and reading it then panics.
 fn space_theme(cx: &App) -> Value {
-    frontmost_window(cx)
-        .and_then(|window| window.read(cx).ok())
-        .map_or(Value::Null, |this| theme_colors(&this.space().theme))
+    cx.try_global::<SentTheme>()
+        .map_or(Value::Null, |sent| sent.0.clone())
 }
 
 /// A space's colors as Settings takes them: its ground, as the window's
