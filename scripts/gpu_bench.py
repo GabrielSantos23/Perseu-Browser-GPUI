@@ -464,7 +464,7 @@ def run(args):
         )
         if args.osr:
             env["ORBIT_OSR"] = "1"
-        command = [exe, *TABS]
+        command = [exe, *args.arg, *TABS]
         helper = "perseus_helper.exe"
     else:
         exe = args.exe or (CHROME if args.browser == "chrome" else EDGE)
@@ -475,6 +475,7 @@ def run(args):
             "--no-first-run",
             "--no-default-browser-check",
             "--new-window",
+            *args.arg,
             *TABS,
         ]
         helper = Path(exe).name
@@ -636,6 +637,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("browser", choices=["perseus", "chrome", "edge"])
     parser.add_argument("--exe", help="the browser's executable")
+    parser.add_argument("--arg", action="append", default=[], help="a switch for the browser, such as --disable-features=X; repeatable")
     parser.add_argument("--osr", action="store_true", help="Perseus with ORBIT_OSR=1")
     parser.add_argument("--out", default=str(ROOT / "target" / "gpu-bench"))
     parser.add_argument("--label", help="name of the result file")
