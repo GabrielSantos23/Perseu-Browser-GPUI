@@ -559,6 +559,7 @@ fn finish_launch(
     startup_mark("set up, opening windows");
     open_first_windows(first, arrivals, cx);
     startup_mark("windows opened");
+    updates::show_changes(cx);
     updates::start();
     telemetry::start(cx);
     if activate {

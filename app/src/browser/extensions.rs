@@ -381,7 +381,10 @@ fn let_into_private(loaded: &[(String, PathBuf)]) {
         let wanted = extensions::info(dir).is_ok_and(|info| info.in_private);
         if wanted {
             if let Err(error) = gpui_cef::extensions::load(dir, true) {
-                log::warn!("could not let {} into private windows: {error}", dir.display());
+                log::warn!(
+                    "could not let {} into private windows: {error}",
+                    dir.display()
+                );
             }
         }
     }
@@ -1161,7 +1164,10 @@ impl Hub {
         }
         let running_infos = self.extensions.iter_mut().map(|e| &mut e.info);
         let disabled_infos = self.disabled.iter_mut().map(|d| &mut d.info);
-        for info in running_infos.chain(disabled_infos).filter(|info| is_it(info)) {
+        for info in running_infos
+            .chain(disabled_infos)
+            .filter(|info| is_it(info))
+        {
             info.in_private = allowed;
         }
         self.refresh_shortcuts(cx);
@@ -1619,7 +1625,9 @@ impl Hub {
         // One kept out of private windows gets an ordinary one, as in Chrome.
         let ordinary = || {
             let mut windows = self.windows.iter();
-            windows.find(|(id, _)| !self.private_windows.contains(id)).copied()
+            windows
+                .find(|(id, _)| !self.private_windows.contains(id))
+                .copied()
         };
         let (window_id, handle) = self
             .focused_window(cx)
@@ -2575,7 +2583,10 @@ fn shows_in(info: &Info, private_window: bool) -> bool {
 fn without_private(snapshot: &Snapshot) -> Snapshot {
     let ordinary = |item: &&Value| item["incognito"] != true;
     let windows: Vec<Value> = snapshot.windows.iter().filter(ordinary).cloned().collect();
-    let focused = match windows.iter().any(|window| window["id"] == snapshot.focused) {
+    let focused = match windows
+        .iter()
+        .any(|window| window["id"] == snapshot.focused)
+    {
         true => snapshot.focused,
         // chrome.windows.WINDOW_ID_NONE.
         false => -1,

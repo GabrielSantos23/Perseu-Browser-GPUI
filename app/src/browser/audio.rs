@@ -38,8 +38,6 @@ const TICK: Duration = Duration::from_millis(500);
 const MAX_FRAME_ID: usize = 32;
 /// How many frames of one tab are listened to. A page can make up any number.
 const MAX_FRAMES: usize = 32;
-/// How long the player stays after what it plays pauses or ends on its own.
-const LINGER: Duration = Duration::from_secs(5);
 
 /// Pauses what is playing, and marks it for [`RESUME`].
 const PAUSE: &str = r#"document.querySelectorAll('video, audio').forEach(media => {
@@ -299,7 +297,13 @@ impl BrowserWindow {
                         if this.page_ui.audio.report(tab_id, report) {
                             cx.notify();
                             // Lingering after it stopped, the player goes once that runs out.
-                            if this.page_ui.audio.tabs.get(&tab_id).is_some_and(TabAudio::lingers) {
+                            if this
+                                .page_ui
+                                .audio
+                                .tabs
+                                .get(&tab_id)
+                                .is_some_and(TabAudio::lingers)
+                            {
                                 cx.spawn(async move |this, cx| {
                                     cx.background_executor().timer(LINGER).await;
                                     this.update(cx, |_, cx| cx.notify()).ok();

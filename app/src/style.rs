@@ -334,22 +334,26 @@ pub fn space_backdrop(theme: &SpaceTheme, size: gpui::Size<gpui::Pixels>) -> Div
             gpui::linear_color_stop(rgba(top << 8 | p.tint_top_alpha), 0.),
             gpui::linear_color_stop(rgba(bottom << 8 | p.tint_bottom_alpha), 1.),
         ))
-        .when(crate::dev::var("ORBIT_DEV_NO_GLOW").is_err(), |d| d.child(glow))
+        .when(crate::dev::var("ORBIT_DEV_NO_GLOW").is_err(), |d| {
+            d.child(glow)
+        })
         // Without the grain a little of it stays, too faint to see as grain:
         // a dark gradient has only a handful of shades to cross the window
         // with, and they show as bands, in arcs where the glow is.
-        .when(crate::dev::var("ORBIT_DEV_NO_GRAIN").is_err(), |d| d.child(grain(
-            size,
-            if theme.grain {
-                if is_dark() {
-                    0.045
+        .when(crate::dev::var("ORBIT_DEV_NO_GRAIN").is_err(), |d| {
+            d.child(grain(
+                size,
+                if theme.grain {
+                    if is_dark() {
+                        0.045
+                    } else {
+                        0.06
+                    }
                 } else {
-                    0.06
-                }
-            } else {
-                DITHER
-            },
-        )))
+                    DITHER
+                },
+            ))
+        })
 }
 
 /// How strong the grain is when it only breaks up the bands of a gradient.

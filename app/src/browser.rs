@@ -1321,8 +1321,10 @@ impl BrowserWindow {
     /// Whether Settings has the tabs across the top, with no sidebar: the
     /// spaces, folders, downloads and media drop down from the strip.
     fn tabs_on_top(&self) -> bool {
-        matches!(crate::settings::current().tab_layout.as_str(), "docked" | "compact")
-            && !self.has_no_sidebar()
+        matches!(
+            crate::settings::current().tab_layout.as_str(),
+            "docked" | "compact"
+        ) && !self.has_no_sidebar()
     }
 
     /// Whether the address is in the row of tabs itself, Compact's way.
@@ -1346,7 +1348,11 @@ impl BrowserWindow {
             return point(px(10.), px(TITLEBAR_HEIGHT + 42.));
         }
         // Under the pill in the strip, from its left.
-        if let Some(pill) = self.titlebar_address.get().filter(|_| self.address_in_strip()) {
+        if let Some(pill) = self
+            .titlebar_address
+            .get()
+            .filter(|_| self.address_in_strip())
+        {
             return point(pill.left(), pill.bottom() + px(6.));
         }
         let right = f32::from(window.viewport_size().width) - PAGE_MARGIN;
@@ -2027,7 +2033,10 @@ impl BrowserWindow {
         if closed.is_empty() {
             return;
         }
-        self.forget_snapshots(closed.iter().map(|closed| closed.tab.url.clone()).collect(), cx);
+        self.forget_snapshots(
+            closed.iter().map(|closed| closed.tab.url.clone()).collect(),
+            cx,
+        );
         self.undo_closed.push(closed);
         let over = self.undo_closed.len().saturating_sub(UNDO_CLOSED_KEPT);
         self.undo_closed.drain(..over);
@@ -3582,7 +3591,8 @@ impl BrowserWindow {
                     let open = this
                         .strip_menu
                         .is_some_and(|(menu, _)| menu == tab_strip::StripMenu::Settings);
-                    this.strip_menu = (!open).then_some((tab_strip::StripMenu::Settings, event.position));
+                    this.strip_menu =
+                        (!open).then_some((tab_strip::StripMenu::Settings, event.position));
                     this.tab_menu = None;
                     cx.notify();
                 }),
@@ -3707,7 +3717,11 @@ impl BrowserWindow {
                 .items_center()
                 .gap(px(6.))
                 .h(px(height))
-                .mb(px(if self.tabs_on_top() { DOCKED_GAP } else { PAGE_GAP }))
+                .mb(px(if self.tabs_on_top() {
+                    DOCKED_GAP
+                } else {
+                    PAGE_GAP
+                }))
                 .on_mouse_down(MouseButton::Left, window_drag_handle)
                 .when(!self.sidebar_visible() && !self.tabs_on_top(), |bar| {
                     bar.child(self.render_sidebar_toggle(cx))
@@ -5078,9 +5092,7 @@ impl Render for BrowserWindow {
             return div().size_full().into_any_element();
         }
         // Menus and cards drawn from here on take this window's space colors.
-        crate::style::set_surface_tint(
-            (self.current < self.spaces.len()).then(|| self.tint()),
-        );
+        crate::style::set_surface_tint((self.current < self.spaces.len()).then(|| self.tint()));
         // An open Settings page is laid in the colors of the space in front.
         if window.is_window_active() && self.current < self.spaces.len() {
             pages::follow_space_theme(&self.space().theme, cx);
