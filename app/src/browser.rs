@@ -63,7 +63,6 @@ mod pip;
 pub mod profiles;
 mod rename;
 mod session;
-mod settings_window;
 mod share;
 mod shared;
 mod site_info;
@@ -1041,7 +1040,7 @@ impl BrowserWindow {
             .detach();
         }
         Self::dev_call(window, cx);
-        // Dev tool: ORBIT_DEV_SETTINGS=<tab> opens the settings window a
+        // Dev tool: ORBIT_DEV_SETTINGS=<tab> opens the settings tab a
         // while after the window is up, on that tab ("1" for the first):
         // late enough for ORBIT_DEV_NEW_SPACE=create to have made its space,
         // so they can be seen in a color.
@@ -4966,6 +4965,10 @@ impl Render for BrowserWindow {
         // Nothing to draw, and no spaces to draw it from: see `waiting`.
         if self.opening {
             return div().size_full().into_any_element();
+        }
+        // An open Settings page is laid in the colors of the space in front.
+        if window.is_window_active() && self.current < self.spaces.len() {
+            pages::follow_space_theme(&self.space().theme, cx);
         }
         // Keys have to reach the window's commands even before anything in
         // it was clicked: with nothing focused they would stop at the title
