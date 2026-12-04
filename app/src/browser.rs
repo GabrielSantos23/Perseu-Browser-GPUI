@@ -4267,6 +4267,11 @@ impl BrowserWindow {
                 !(self.address_in_top_bar() && layout == SidebarLayout::Window),
                 |sidebar| sidebar.child(self.render_titlebar(layout, cx)),
             )
+            // Without that strip, a floating card's top needs padding like its sides.
+            .when(
+                self.address_in_top_bar() && layout == SidebarLayout::Window,
+                |sidebar| sidebar.pt(px(10. * self.sidebar_inset / FLOATING_SIDEBAR_INSET)),
+            )
             .when(!self.address_in_top_bar(), |sidebar| {
                 sidebar
                     .child(self.render_address_bar(TOOLBAR_HEIGHT, cx))
