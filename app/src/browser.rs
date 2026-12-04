@@ -416,6 +416,9 @@ pub(in crate::browser) const FLOATING_SIDEBAR_RADIUS: f32 = 12.;
 pub(crate) const PEEK_SLIDE_IN: Duration = Duration::from_millis(210);
 /// How long it takes to go away again: sooner, as nobody is waiting for it.
 const PEEK_SLIDE_OUT: Duration = Duration::from_millis(140);
+/// How much slower the sidebar peeks out and back for a download that
+/// started, which nobody's pointer asked for: it is to be noticed.
+const SLOW_PEEK: f32 = 2.5;
 /// How much of the page shows through the peeking sidebar: none, as text
 /// under the tabs made both hard to read.
 const FLOATING_SIDEBAR_PAGE_OPACITY: f32 = 0.;
@@ -750,6 +753,8 @@ pub struct BrowserWindow {
     /// The sidebar is hidden but floating over the page for now, because the
     /// pointer went to the window's left edge.
     peeking: bool,
+    /// Whether the peek under way is a download's, at [`SLOW_PEEK`].
+    slow_peek: bool,
     /// A pending peek in or out (see `peek_on_mouse_move`).
     peek_task: Option<Task<()>>,
     /// With the sidebar hidden the title bar is too, but out for now,
@@ -802,6 +807,17 @@ pub struct BrowserWindow {
     /// When that list last closed: a press on the button closes it first, and
     /// must not then open it again.
     extensions_closed: Option<Instant>,
+    downloads_open: bool,
+    /// When it last closed, so the press that closed it does not reopen it.
+    downloads_closed: Option<Instant>,
+    downloads_focus: FocusHandle,
+    /// Where the downloads button was last drawn: its menu hangs from it, and
+    /// a download that starts flies to it.
+    downloads_button: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
+    /// When the icon of a download that just started sets off.
+    download_flight: Option<Instant>,
+    /// Ends the flight, and puts back what came out for it.
+    download_reveal: Option<Task<()>>,
     /// The dialog a space is made or changed in, while it is open.
     space_dialog: Option<space_dialog::OpenDialog>,
     /// When Reload was last pressed, and which press that was: its arrow
@@ -901,6 +917,7 @@ impl BrowserWindow {
             snapshots: Default::default(),
             menu_was_open: false,
             peeking: false,
+            slow_peek: false,
             peek_task: None,
             top_bar: false,
             top_bar_task: None,
@@ -925,6 +942,12 @@ impl BrowserWindow {
             page_ui: Default::default(),
             extensions_open: false,
             extensions_closed: None,
+            downloads_open: false,
+            downloads_closed: None,
+            downloads_focus: cx.focus_handle(),
+            downloads_button: Default::default(),
+            download_flight: None,
+            download_reveal: None,
             reload_pressed: None,
             space_dialog: None,
             extension_cluster: Default::default(),
@@ -1347,8 +1370,16 @@ impl BrowserWindow {
         if self.peeking != peeking && !self.show_sidebar {
             let (from, _) = self.sidebar_progress();
             self.peeking = peeking;
+            self.slow_peek = false;
             self.start_sidebar_slide(from, cx);
         }
+    }
+
+    /// [`Self::set_peeking`], at [`SLOW_PEEK`].
+    fn set_peeking_slowly(&mut self, peeking: bool, cx: &mut Context<Self>) {
+        let changed = self.peeking != peeking;
+        self.set_peeking(peeking, cx);
+        self.slow_peek = changed;
     }
 
     /// Slides from `from`, where the sidebar was before its state changed,
@@ -1370,6 +1401,7 @@ impl BrowserWindow {
             return;
         }
         if self.show_sidebar
+            || self.downloads_open
             || self.sidebar_drag.is_some()
             || self.dragging_tab.is_some()
             || self.is_page_fullscreen()
@@ -1448,7 +1480,7 @@ impl BrowserWindow {
             return;
         }
         // Out for the command bar or a menu of its own, it stays out.
-        if self.command_bar.is_some() || self.extensions_open {
+        if self.command_bar.is_some() || self.extensions_open || self.downloads_open {
             return;
         }
         let bar = match auto_hiding {
@@ -1516,6 +1548,10 @@ impl BrowserWindow {
             (PEEK_SLIDE_IN, ease_peek_in)
         } else {
             (PEEK_SLIDE_OUT, ease_peek_out)
+        };
+        let duration = match floating && self.slow_peek {
+            true => duration.mul_f32(SLOW_PEEK),
+            false => duration,
         };
         Self::slide_progress(
             self.sidebar_slide.as_ref(),
@@ -3669,7 +3705,8 @@ impl BrowserWindow {
                         .relative()
                         .child(self.render_address_bar(TOOLBAR_HEIGHT, cx))
                         .child(self.measure_address()),
-                ),
+                )
+                .when(self.tabs_on_top(), |bar| bar.child(self.render_downloads_button(cx))),
         )
     }
 
@@ -4287,7 +4324,6 @@ impl BrowserWindow {
             })
             .children(self.render_favorites(cx))
             .child(self.render_space_tabs(cx))
-            .children(self.render_downloads(cx))
             .children(self.render_sharing(cx))
             .children(self.render_media_controls(cx))
             .child(self.render_space_switcher(cx))
@@ -4499,7 +4535,12 @@ impl BrowserWindow {
     /// Dropping a tab on a space's icon moves the tab there. Over a windowed
     /// page, which toasts cannot float on, toasts show here for a moment.
     fn render_space_switcher(&self, cx: &mut Context<Self>) -> AnyElement {
-        if let Some(toast) = self.toast.clone().filter(|_| self.page_is_windowed(cx)) {
+        // The toast takes the row, but not from under an open downloads menu.
+        if let Some(toast) = self
+            .toast
+            .clone()
+            .filter(|_| self.page_is_windowed(cx) && !self.downloads_open)
+        {
             return div()
                 .flex()
                 .flex_shrink_0()
@@ -4595,6 +4636,25 @@ impl BrowserWindow {
                     .gap(px(SPACE_ICON_GAP))
                     .children(spaces),
             )
+            // With the tabs on top, the button is beside the address instead.
+            .when(!self.tabs_on_top(), |row| {
+                row.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .child(self.render_downloads_button(cx)),
+                )
+                .when(self.downloads_open, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .bottom(px(34.))
+                            .left_0()
+                            .w_full()
+                            .child(self.render_downloads_menu(cx)),
+                    )
+                })
+            })
             .child(
                 div().absolute().right_0().child(
                     self.icon_button("new-space", "plus", true, cx, |this, window, cx| {
@@ -4979,6 +5039,10 @@ impl Render for BrowserWindow {
         if self.opening {
             return div().size_full().into_any_element();
         }
+        // Menus and cards drawn from here on take this window's space colors.
+        crate::style::set_surface_tint(
+            (self.current < self.spaces.len()).then(|| self.tint()),
+        );
         // Keys have to reach the window's commands even before anything in
         // it was clicked: with nothing focused they would stop at the title
         // bar's wrapper below, which has none.
@@ -5263,7 +5327,8 @@ impl BrowserWindow {
             .filter(|_| self.dragging_tab.is_some())
             .map(|(card, radius, _)| (card, radius));
         let overlay = overlay.filter(|_| sidebar_hole.is_none());
-        let clear_of_sidebar = |(place, radius): (Bounds<Pixels>, Pixels)| match sidebar_hole {
+        let card = sidebar_hole.or(overlay.map(|(card, radius, _)| (card, radius)));
+        let clear_of_sidebar = |(place, radius): (Bounds<Pixels>, Pixels)| match card {
             Some((card, _)) if place.intersects(&card) => {
                 let left = card.right();
                 (place.right() > left).then(|| {
@@ -5279,13 +5344,19 @@ impl BrowserWindow {
             self.cluster_spots()
         };
         spots.extend(drop_spot.and_then(clear_of_sidebar));
-        spots.extend(self.menu_spot(window));
+        let menu_spot = self.menu_spot(window).and_then(clear_of_sidebar);
+        spots.extend(menu_spot);
         spots.extend(self.snapshot_hole(page_radius));
         // And one under a tab in hand, which is drawn under the page too.
         let in_hand = self.dragged_tab_spot(&spots).and_then(clear_of_sidebar);
         spots.extend(in_hand);
         spots.extend(sidebar_hole);
         spots.extend(notice_holes.iter().map(|hole| (*hole, px(notice::RADIUS))));
+        // The floating sidebar's hole has the page to itself, but for an
+        // open menu reaching past it, which is never under the page.
+        if overlay.is_some() {
+            spots = menu_spot.into_iter().collect();
+        }
         let page = match (self.render_crash_card(cx), self.active_webview()) {
             (Some(card), _) => card,
             (None, Some(webview)) => {
@@ -5634,6 +5705,8 @@ impl BrowserWindow {
                     .children(self.render_folder_menu(cx))
             })
             .children(self.render_strip_menu(cx))
+            .children(self.render_top_downloads_menu(cx))
+            .children(self.render_download_flight(window))
             // After the page, so it is on top of it while floating.
             .children(sidebar)
             // What the hole for a tab in hand shows around the tab: its own
