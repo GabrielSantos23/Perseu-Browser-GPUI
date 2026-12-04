@@ -8,6 +8,7 @@ export const en = {
   "common.download": "Download",
   "common.github": "GitHub",
   "common.privacy": "Privacy",
+  "common.changelog": "Changelog",
   "common.language": "Language",
   "common.toPortuguese": "Português",
   "common.toPortugueseAria": "Ver o site em português",
@@ -147,6 +148,13 @@ export const en = {
   "demo.welcome.row.commandBar": "Command bar",
   "demo.welcome.row.sidebar": "Sidebar",
   "demo.peek.hint": "Shift-click to peek",
+
+  // Changelog
+  "changelog.title": "Changelog",
+  "changelog.description": "What changed in Perseus, version by version.",
+  "changelog.lede":
+    "What changed in Perseus, version by version, newest first. Perseus updates itself, so the version at the top is the one you have once it restarts.",
+  "changelog.unreleased": "Not released yet",
 
   // Privacy
   "privacy.title": "Privacy",

@@ -12,6 +12,7 @@ const { lang } = Astro.props;
 ---
 
 <footer>
+  <a href={localePath(lang, '/changelog')}>{t(lang, 'common.changelog')}</a>
   <a href={localePath(lang, '/privacy')}>{t(lang, 'common.privacy')}</a>
   <a href={`mailto:${EMAIL}`}>{EMAIL}</a>
 </footer>
