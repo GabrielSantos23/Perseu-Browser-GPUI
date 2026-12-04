@@ -26,6 +26,8 @@ pub(super) enum StripMenu {
     /// What a right-click on the empty part of the strip or the sidebar
     /// offers: new tabs, clearing them, and the layout.
     Empty,
+    /// The menu button's: spaces, new tabs and windows, Orbit's own pages, Quit.
+    Settings,
 }
 
 const STRIP_MENU_WIDTH: f32 = 260.;
@@ -34,10 +36,10 @@ const STRIP_MENU_MAX_HEIGHT: f32 = 520.;
 /// window.
 const STRIP_ADDRESS_WIDTH: f32 = 360.;
 
-/// A tab with its title, at its widest and narrowest. Narrower than it can
-/// show its icon, the strip scrolls.
+/// A tab with its title, at its widest and narrowest. Past the narrowest,
+/// which still reads a short title, the strip scrolls, the wheel too.
 const TAB_MAX_WIDTH: f32 = 220.;
-const TAB_MIN_WIDTH: f32 = 44.;
+const TAB_MIN_WIDTH: f32 = 120.;
 const TAB_HEIGHT: f32 = 28.;
 /// A pin or a favorite: only its icon.
 const ICON_TAB_WIDTH: f32 = 32.;
@@ -72,7 +74,10 @@ impl BrowserWindow {
         }
         if on_top {
             self.peeking = false;
-        } else if self.strip_menu.is_some_and(|(menu, _)| menu != StripMenu::Empty) {
+        } else if self
+            .strip_menu
+            .is_some_and(|(menu, _)| !matches!(menu, StripMenu::Empty | StripMenu::Settings))
+        {
             self.strip_menu = None;
         }
     }
@@ -562,26 +567,9 @@ impl BrowserWindow {
         let mut items: Vec<AnyElement> = Vec::new();
         match menu {
             StripMenu::Empty => items = self.empty_menu_items(cx),
+            StripMenu::Settings => items = self.settings_menu_items(cx),
             StripMenu::Space => {
-                for (index, space) in self.spaces.iter().enumerate() {
-                    let on = index == self.current;
-                    let name = space.name.trim();
-                    let name = if name.is_empty() { "Space" } else { name };
-                    items.push(
-                        strip_menu_row(
-                            ElementId::NamedInteger("strip-space-row".into(), index as u64),
-                            SharedString::from(name.to_string()),
-                            Self::render_space_icon(space, on),
-                            on,
-                        )
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            close(this);
-                            this.enter_space(index, None, window, cx);
-                            cx.notify();
-                        }))
-                        .into_any_element(),
-                    );
-                }
+                items = self.space_rows(false, cx);
                 items.push(menu_separator().into_any_element());
                 items.push(
                     super::menu_item("strip-new-space", "plus", "New Space", false)
@@ -661,10 +649,20 @@ impl BrowserWindow {
             }
         }
         // From the strip it drops under it; the empty menu is where the
-        // click was.
-        let position = match menu {
-            StripMenu::Empty => at,
-            _ => point(at.x, px(ADDRESS_TITLEBAR_HEIGHT)),
+        // click was; the menu button's hangs from its right edge.
+        let (position, anchor) = match menu {
+            StripMenu::Empty => (at, gpui::Anchor::TopLeft),
+            StripMenu::Settings => match self.settings_button.get() {
+                Some(button) => (
+                    button.bottom_right() + point(px(0.), px(4.)),
+                    gpui::Anchor::TopRight,
+                ),
+                None => (at, gpui::Anchor::TopRight),
+            },
+            _ => (
+                point(at.x, px(ADDRESS_TITLEBAR_HEIGHT)),
+                gpui::Anchor::TopLeft,
+            ),
         };
         let menu = menu_surface()
             .id("strip-menu")
@@ -682,6 +680,7 @@ impl BrowserWindow {
         Some(
             gpui::deferred(
                 gpui::anchored()
+                    .anchor(anchor)
                     .position(position)
                     .snap_to_window_with_margin(px(8.))
                     .child(menu),
@@ -689,6 +688,179 @@ impl BrowserWindow {
             .into_any_element(),
         )
     }
+
+    /// A row for each space, the one showing lit; with `keys`, the shortcut
+    /// to each of the first nine.
+    fn space_rows(&self, keys: bool, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        const SPACE_KEYS: [&str; 9] = [
+            "Alt+1", "Alt+2", "Alt+3", "Alt+4", "Alt+5", "Alt+6", "Alt+7", "Alt+8", "Alt+9",
+        ];
+        let close = |this: &mut Self| this.strip_menu = None;
+        self.spaces
+            .iter()
+            .enumerate()
+            .map(|(index, space)| {
+                let on = index == self.current;
+                let name = space.name.trim();
+                let name = if name.is_empty() { "Space" } else { name };
+                let row = strip_menu_row(
+                    ElementId::NamedInteger("strip-space-row".into(), index as u64),
+                    SharedString::from(name.to_string()),
+                    Self::render_space_icon(space, on),
+                    on,
+                );
+                match SPACE_KEYS.get(index).filter(|_| keys) {
+                    Some(keys) => with_keys(row, keys),
+                    None => row,
+                }
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    close(this);
+                    this.enter_space(index, None, window, cx);
+                    cx.notify();
+                }))
+                .into_any_element()
+            })
+            .collect()
+    }
+
+    /// What the menu button offers, as the app menu of a browser would.
+    fn settings_menu_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use crate::actions::*;
+        let mut items = vec![div()
+            .px_2()
+            .pt_1()
+            .pb(px(2.))
+            .text_xs()
+            .text_color(rgba(colors().text_faint))
+            .child("Spaces")
+            .into_any_element()];
+        items.extend(self.space_rows(true, cx));
+        let row = |id: &'static str,
+                   symbol: &'static str,
+                   label: &'static str,
+                   keys: Option<&'static str>,
+                   action: Box<dyn gpui::Action>,
+                   danger: bool,
+                   cx: &mut Context<Self>| {
+            let row = super::menu_item(id, symbol, label, danger);
+            match keys {
+                Some(keys) => with_keys(row, keys),
+                None => row,
+            }
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.strip_menu = None;
+                cx.notify();
+                window.dispatch_action(action.boxed_clone(), cx);
+            }))
+            .into_any_element()
+        };
+        items.extend([
+            row(
+                "gear-edit-space",
+                "pencil",
+                "Edit space",
+                None,
+                Box::new(EditSpace),
+                false,
+                cx,
+            ),
+            row(
+                "gear-new-space",
+                "plus",
+                "New space",
+                None,
+                Box::new(NewSpace),
+                false,
+                cx,
+            ),
+            menu_separator().into_any_element(),
+            row(
+                "gear-new-tab",
+                "plus",
+                "New tab",
+                Some("Ctrl+T"),
+                Box::new(NewTab),
+                false,
+                cx,
+            ),
+            row(
+                "gear-new-window",
+                "layout-navbar",
+                "New window",
+                Some("Ctrl+N"),
+                Box::new(NewWindow),
+                false,
+                cx,
+            ),
+            row(
+                "gear-private",
+                "eye-off",
+                "New private window",
+                Some("Ctrl+Shift+N"),
+                Box::new(NewPrivateWindow),
+                false,
+                cx,
+            ),
+            menu_separator().into_any_element(),
+            row(
+                "gear-history",
+                "history",
+                "History",
+                Some("Ctrl+H"),
+                Box::new(ShowHistory),
+                false,
+                cx,
+            ),
+            row(
+                "gear-extensions",
+                "puzzle",
+                "Extensions",
+                None,
+                Box::new(ManageExtensions),
+                false,
+                cx,
+            ),
+            row(
+                "gear-downloads",
+                "download",
+                "Downloads",
+                Some("Ctrl+J"),
+                Box::new(ShowDownloads),
+                false,
+                cx,
+            ),
+            row(
+                "gear-settings",
+                "settings",
+                "Settings",
+                Some("Ctrl+,"),
+                Box::new(ShowSettings),
+                false,
+                cx,
+            ),
+            row(
+                "gear-feedback",
+                "message-circle",
+                "Send feedback",
+                None,
+                Box::new(SendFeedback),
+                false,
+                cx,
+            ),
+            menu_separator().into_any_element(),
+            row(
+                "gear-quit",
+                "x",
+                concat!("Quit ", crate::brand::short_name!()),
+                Some("Ctrl+Shift+Q"),
+                Box::new(Quit),
+                true,
+                cx,
+            ),
+        ]);
+        items
+    }
+
 
     fn empty_menu_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let close = |this: &mut Self| this.strip_menu = None;
@@ -797,7 +969,7 @@ impl BrowserWindow {
     fn strip_tab_width(&self, window_width: f32) -> f32 {
         let today = self.tabs().len() - self.pinned_count();
         let icons = self.pinned_count() + self.space().favorites.len();
-        // The space's name, new tab, Settings and the window's buttons, and
+        // The space's name, new tab, the menu button and the window's buttons, and
         // in Compact the address and the buttons beside it.
         let address = match self.address_in_strip() {
             true => STRIP_ADDRESS_WIDTH + 100.,
