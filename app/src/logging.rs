@@ -22,7 +22,7 @@ const CAP: u64 = 5 * 1024 * 1024;
 
 /// What is logged when `RUST_LOG` says nothing: the browser's own crates at
 /// info, everyone else's only when something is wrong.
-const DEFAULT_FILTER: &str = "warn,orbit_browser=info,gpui_cef=info,orbit_agent=info";
+const DEFAULT_FILTER: &str = "warn,perseus=info,orbit_browser=info,gpui_cef=info,orbit_agent=info";
 
 /// Whether this is a signed release, which keeps stderr quiet.
 const SIGNED_RELEASE: bool = option_env!("ORBIT_SIGNED_RELEASE").is_some();
