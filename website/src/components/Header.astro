@@ -18,7 +18,7 @@ const alternate = localePath(otherLang(lang), Astro.url.pathname);
     Perseus
   </a>
   <nav>
-    {NAV.map(({ href, label }) => <a href={localePath(lang, href)} aria-current={href === here ? 'page' : undefined}>{label}</a>)}
+    {NAV.map(({ href, label }) => <a href={localePath(lang, href)} aria-current={localePath(lang, href) === here ? 'page' : undefined}>{t(lang, label)}</a>)}
     {GITHUB && <a href={GITHUB}>GitHub</a>}
   </nav>
   <div class="header-actions">
