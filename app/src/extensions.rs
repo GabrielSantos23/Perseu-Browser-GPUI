@@ -31,7 +31,7 @@ use sha2::{Digest as _, Sha256};
 
 use access::Access;
 use crx::{check_zip, id_of_key, open_crx};
-pub use updates::{compare, is_version};
+pub use updates::compare;
 
 /// Where the bridge goes in an extension. Chromium reserves names starting
 /// with an underscore.
