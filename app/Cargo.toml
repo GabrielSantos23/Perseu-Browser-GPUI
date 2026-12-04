@@ -42,6 +42,9 @@ futures = "0.3"
 # Reading other browsers' history and keeping what came of it for the command
 # bar. Windows has no SQLite of its own, so it is built in.
 rusqlite = { version = "0.32", features = ["bundled"] }
+# Naming the song playing: Shazam's signature, made as SongRec makes it.
+chfft = "0.3"
+crc32fast = "1"
 
 [dev-dependencies]
 # Signing test packages: `ring` can check an RSA signature but not make a key.
@@ -56,10 +59,17 @@ windows = { version = "0.62", features = [
   "Win32_Foundation",
   "Win32_Globalization",
   "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
+  "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
   "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_System_Variant",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_WindowsAndMessaging",
 ] }
+# `#[implement]`, for the callback that hands over the audio recording.
+windows-core = "0.62"
 
 [build-dependencies]
 embed-resource = "3.0.11"
