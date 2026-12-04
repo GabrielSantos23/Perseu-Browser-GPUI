@@ -17,7 +17,10 @@ use std::{
 };
 
 use base64::Engine as _;
-use gpui::{div, img, prelude::*, px, AnyElement, Bounds, ImageSource, ObjectFit, Pixels, RenderImage, Window};
+use gpui::{
+    div, img, prelude::*, px, AnyElement, Bounds, ImageSource, ObjectFit, Pixels, RenderImage,
+    Window,
+};
 
 use super::BrowserWindow;
 
@@ -130,9 +133,17 @@ fn lifted(lifting: Duration) -> f32 {
 impl BrowserWindow {
     /// The tabs a launch brought back, before the first of them shows.
     pub(super) fn note_restored_tabs(&mut self) {
-        let ids: Vec<u64> = self.spaces.iter().flat_map(|space| {
-            space.tabs.iter().chain(space.favorites.iter()).map(|tab| tab.id)
-        }).collect();
+        let ids: Vec<u64> = self
+            .spaces
+            .iter()
+            .flat_map(|space| {
+                space
+                    .tabs
+                    .iter()
+                    .chain(space.favorites.iter())
+                    .map(|tab| tab.id)
+            })
+            .collect();
         self.snapshots.waiting.extend(ids);
     }
 
@@ -214,7 +225,9 @@ impl BrowserWindow {
     pub(super) fn sync_snapshots(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
         if !self.snapshots.started && self.keeps_snapshots() {
             self.snapshots.started = true;
-            cx.background_executor().spawn(async { forget_old() }).detach();
+            cx.background_executor()
+                .spawn(async { forget_old() })
+                .detach();
             cx.spawn_in(window, async move |this, cx| loop {
                 cx.background_executor().timer(EVERY).await;
                 let going = this.update_in(cx, |this, window, cx| {
@@ -254,7 +267,11 @@ impl BrowserWindow {
                         .spawn(async move { read_pictures(&path) })
                         .await;
                     this.update(cx, |this, cx| {
-                        let veil = this.snapshots.veil.as_mut().filter(|veil| veil.tab == active);
+                        let veil = this
+                            .snapshots
+                            .veil
+                            .as_mut()
+                            .filter(|veil| veil.tab == active);
                         match (veil, pictures) {
                             (Some(veil), Some(pictures)) => veil.pictures = Some(pictures),
                             (Some(_), None) => this.snapshots.veil = None,
@@ -345,7 +362,14 @@ impl BrowserWindow {
                         .opacity(1. - cleared)
                         .child(picture(blurred))
                         // A little darker, so it reads as waiting.
-                        .child(div().absolute().top_0().left_0().size_full().bg(gpui::rgba(0x0000_0030))),
+                        .child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left_0()
+                                .size_full()
+                                .bg(gpui::rgba(0x0000_0030)),
+                        ),
                 )
                 .into_any_element(),
         )
