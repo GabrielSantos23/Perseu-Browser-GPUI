@@ -1,8 +1,9 @@
 //! Updates from the GitHub releases of this repository. A while after
-//! starting, the latest release is looked up; if it is newer, its zip is
-//! downloaded and unpacked beside the temp folder, and when the browser
-//! quits a small PowerShell script waits for it to exit and copies the new
-//! files over the install folder. The next start is the new version.
+//! starting, and every few hours after, the latest release is looked up; if
+//! it is newer, its zip is downloaded and unpacked beside the temp folder,
+//! and the sidebar says so. Only Restart installs it: the browser quits, a
+//! small PowerShell script waits for it to exit, copies the new files over
+//! the install folder and starts the new version.
 
 use std::{
     path::{Path, PathBuf},
@@ -28,7 +29,7 @@ static STAGED: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
 /// Held while a check runs, so the background one and one asked for never
 /// download into the same folder at once.
 static CHECKING: Mutex<()> = Mutex::new(());
-/// Start the new version once the update is copied in: Restart was asked.
+/// Restart was asked: install the staged update as the browser quits.
 static RELAUNCH: AtomicBool = AtomicBool::new(false);
 /// How often the background check runs while the browser stays open.
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
@@ -128,8 +129,13 @@ pub fn check() -> Result<Found, String> {
     let Some((version, asset)) = newer_zip(&release)? else {
         return Ok(Found::UpToDate);
     };
-    log::info!("downloading update {version}");
     let dir = std::env::temp_dir().join("perseus-update").join(&version);
+    // Downloaded by an earlier run that quit without restarting.
+    let unpacked = dir.join("files");
+    if dir.join("ready").is_file() {
+        return Ok(stage(version, unpacked));
+    }
+    log::info!("downloading update {version}");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let zip = dir.join("update.zip");
@@ -142,18 +148,39 @@ pub fn check() -> Result<Found, String> {
     let mut file = std::fs::File::create(&zip).map_err(|e| e.to_string())?;
     std::io::copy(&mut body, &mut file).map_err(|e| e.to_string())?;
     drop(file);
-    let unpacked = dir.join("files");
     std::fs::create_dir_all(&unpacked).map_err(|e| e.to_string())?;
     unzip(&zip, &unpacked)?;
-    // The zip holds a `Perseus` folder; take what is in it.
-    let root = unpacked.join("Perseus");
-    let root = if root.is_dir() { root } else { unpacked };
-    if !root.join("perseus.exe").is_file() {
+    if !root_of(&unpacked).join("perseus.exe").is_file() {
         return Err("the update has no perseus.exe".into());
     }
-    log::info!("update {version} is ready, installed when the browser quits");
-    *STAGED.lock().unwrap_or_else(|e| e.into_inner()) = Some((version.clone(), root));
-    Ok(Found::Staged(version))
+    // Written last, so a download cut off halfway is never reused.
+    std::fs::write(dir.join("ready"), "").map_err(|e| e.to_string())?;
+    Ok(stage(version, unpacked))
+}
+
+/// The zip holds a `Perseus` folder; what is in it is the install.
+fn root_of(unpacked: &Path) -> PathBuf {
+    let root = unpacked.join("Perseus");
+    if root.is_dir() {
+        root
+    } else {
+        unpacked.to_path_buf()
+    }
+}
+
+fn stage(version: String, unpacked: PathBuf) -> Found {
+    log::info!("update {version} is ready, installed on restart");
+    *STAGED.lock().unwrap_or_else(|e| e.into_inner()) = Some((version.clone(), root_of(&unpacked)));
+    Found::Staged(version)
+}
+
+/// The version of the update waiting for Restart, if there is one.
+pub fn ready() -> Option<String> {
+    STAGED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .map(|(version, _)| version.clone())
 }
 
 fn unzip(zip: &Path, into: &Path) -> Result<(), String> {
@@ -174,31 +201,35 @@ fn unzip(zip: &Path, into: &Path) -> Result<(), String> {
 }
 
 /// Checks a minute after starting, then every [`EVERY`] while the browser
-/// stays open, until an update is staged.
-pub fn start() {
-    let spawned = std::thread::Builder::new()
-        .name("updates".into())
-        .spawn(|| {
-            std::thread::sleep(Duration::from_secs(60));
-            loop {
-                match check() {
-                    Ok(Found::Staged(_)) => return,
-                    Ok(Found::UpToDate) => log::info!("no update: {VERSION} is the newest"),
-                    Err(error) => log::warn!("could not check for updates: {error}"),
+/// stays open, until an update is staged; then the windows show it.
+pub fn start(cx: &mut App) {
+    cx.spawn(async move |cx| {
+        cx.background_executor()
+            .timer(Duration::from_secs(60))
+            .await;
+        loop {
+            match cx.background_executor().spawn(async { check() }).await {
+                Ok(Found::Staged(_)) => {
+                    cx.update(|cx| cx.refresh_windows());
+                    return;
                 }
-                std::thread::sleep(EVERY);
+                Ok(Found::UpToDate) => log::info!("no update: {VERSION} is the newest"),
+                Err(error) => log::warn!("could not check for updates: {error}"),
             }
-        });
-    if let Err(error) = spawned {
-        log::warn!("could not start the update check: {error}");
-    }
+            cx.background_executor().timer(EVERY).await;
+        }
+    })
+    .detach();
 }
 
-/// On quit: hands a staged update to a script that waits for this process,
-/// the launcher that relaunched it (`devtools_pipe`) and CEF's helpers to
-/// exit, and copies it over the install folder; after [`restart`], it then
-/// starts the new version.
+/// On quit after [`restart`]: hands the staged update to a script that
+/// waits for this process, the launcher that relaunched it (`devtools_pipe`)
+/// and CEF's helpers to exit, copies it over the install folder and starts
+/// the new version. A plain quit leaves it staged for a later Restart.
 pub fn apply_on_quit() {
+    if !RELAUNCH.load(Ordering::Relaxed) {
+        return;
+    }
     let Some((version, source)) = STAGED.lock().unwrap_or_else(|e| e.into_inner()).take() else {
         return;
     };
@@ -209,31 +240,46 @@ pub fn apply_on_quit() {
         return;
     };
     let quote = |path: &Path| path.display().to_string().replace('\'', "''");
-    let mut script = format!(
-        "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
+    // What the script did, in a log of its own: it runs after the browser's has closed.
+    let log = crate::brand::logs_dir()
+        .unwrap_or_else(std::env::temp_dir)
+        .join("update.log");
+    let script = format!(
+        "Start-Transcript -Path '{log}' -Force; \
+         Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
          Get-Process perseus,perseus_helper -ErrorAction SilentlyContinue | \
          Where-Object {{ $_.Path -like '{target}\\*' }} | Wait-Process -Timeout 30; \
          Start-Sleep -Seconds 1; \
-         Copy-Item -Path '{source}\\*' -Destination '{target}' -Recurse -Force",
+         Copy-Item -Path '{source}\\*' -Destination '{target}' -Recurse -Force; \
+         Start-Process '{target}\\perseus.exe'",
         pid = std::process::id(),
         source = quote(&source),
         target = quote(&target),
+        log = quote(&log),
     );
-    if RELAUNCH.load(Ordering::Relaxed) {
-        script += &format!("; Start-Process '{}'", quote(&target.join("perseus.exe")));
-    }
     use std::os::windows::process::CommandExt;
-    // CREATE_NO_WINDOW | DETACHED_PROCESS: no console, outlives us.
-    let spawned = std::process::Command::new("powershell.exe")
-        .args([
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-Command",
-            &script,
-        ])
-        .creation_flags(0x0800_0000 | 0x0000_0008)
-        .spawn();
+    let spawn = |flags: u32| {
+        std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                &script,
+            ])
+            .creation_flags(flags)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+    };
+    // CREATE_NO_WINDOW: a console no one sees. Not DETACHED_PROCESS: without
+    // any console powershell.exe exits at once, and no update ever installed.
+    // CREATE_BREAKAWAY_FROM_JOB: out of the job a launcher may have put the
+    // browser in, which could end the script with it; a job that allows no
+    // breakaway refuses that flag.
+    let hidden = 0x0800_0000;
+    let spawned = spawn(hidden | 0x0100_0000).or_else(|_| spawn(hidden));
     match spawned {
         Ok(_) => log::info!("installing update {version} once the browser has quit"),
         Err(error) => log::warn!("could not install update {version}: {error}"),
@@ -253,7 +299,11 @@ pub fn restart(cx: &mut App) {
 pub fn check_for_updates(_: &CheckForUpdates, cx: &mut App) {
     let task = cx.background_executor().spawn(async { check() });
     cx.spawn(async move |cx| {
-        let (title, detail, answers): (_, _, &[&str]) = match task.await {
+        let found = task.await;
+        if matches!(found, Ok(Found::Staged(_))) {
+            cx.update(|cx| cx.refresh_windows());
+        }
+        let (title, detail, answers): (_, _, &[&str]) = match found {
             Ok(Found::UpToDate) => (
                 "You're up to date".to_string(),
                 format!("Perseus {VERSION} is the latest version."),
@@ -261,7 +311,7 @@ pub fn check_for_updates(_: &CheckForUpdates, cx: &mut App) {
             ),
             Ok(Found::Staged(version)) => (
                 format!("Perseus {version} is ready"),
-                "It is installed when you quit Perseus, or now if you restart.".to_string(),
+                "It installs when you restart Perseus.".to_string(),
                 &["Restart Now", "Later"],
             ),
             Err(error) => ("Could not check for updates".to_string(), error, &["OK"]),
