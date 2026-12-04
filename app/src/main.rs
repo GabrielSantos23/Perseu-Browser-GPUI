@@ -560,7 +560,7 @@ fn finish_launch(
     open_first_windows(first, arrivals, cx);
     startup_mark("windows opened");
     updates::show_changes(cx);
-    updates::start();
+    updates::start(cx);
     telemetry::start(cx);
     if activate {
         cx.activate(true);
