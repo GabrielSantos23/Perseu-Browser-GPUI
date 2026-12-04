@@ -110,6 +110,35 @@ const showRoutes = ({ link_routes: routes }, spaces) => {
   if (names.has(Number(chosen))) select.value = chosen;
 };
 
+// "Português (Brasil) — Portuguese (Brazil)": its own name, then English's.
+const languageName = (code) => {
+  const own = new Intl.DisplayNames([code], { type: 'language', languageDisplay: 'standard' }).of(code);
+  const english = new Intl.DisplayNames(['en'], { type: 'language', languageDisplay: 'standard' }).of(code);
+  const capital = own.charAt(0).toLocaleUpperCase(code) + own.slice(1);
+  return capital === english ? english : `${capital} — ${english}`;
+};
+
+// Spell check's languages: the chosen ones to remove, the others to add.
+const showSpelling = ({ spellcheck: on, spellcheck_languages: chosen }, supported) => {
+  element('spell-languages').replaceChildren(...chosen.map((code) => {
+    const row = orbit.node('p', 'note', `${languageName(code)} `);
+    const remove = orbit.node('button', '', 'Remove');
+    remove.setAttribute('aria-label', `Remove ${languageName(code)}`);
+    remove.onclick = () => set('spellcheck_languages', chosen.filter((other) => other !== code));
+    row.append(remove);
+    return row;
+  }));
+  if (!chosen.length) element('spell-languages').replaceChildren(orbit.node('p', 'note', 'None yet.'));
+  const others = supported
+    .filter((code) => !chosen.includes(code))
+    .map((code) => [code, languageName(code)])
+    .sort(([, a], [, b]) => a.localeCompare(b));
+  element('spell-language').replaceChildren(...others.map(([code, name]) => option(code, name)));
+  for (const id of ['spell-languages-row', 'spell-add-row']) element(id).classList.toggle('off', !on);
+  element('spell-language').disabled = !on || !others.length;
+  element('spell-add').disabled = !on || !others.length;
+};
+
 const showChoices = (settings, choices) => {
   for (const select of document.querySelectorAll('[data-choice]')) {
     const key = select.dataset.choice;
@@ -238,6 +267,7 @@ orbit.listen(({ settings, choices, defaultBrowser, openAtLogin, savesPasswords, 
   showKeywords(settings);
   showRoutes(settings, spaces ?? []);
   showChoices(settings, choices);
+  showSpelling(settings, choices.spellcheck_languages);
   showLayout(settings);
   showSites(sites ?? []);
   showAgents(settings, agentSpaces ?? [], tool);
@@ -311,6 +341,9 @@ element('route-add').onclick = () => {
   const added = { site: element('route-site').value, space: Number(element('route-space').value) };
   set('link_routes', [...current.link_routes, added]);
   element('route-site').value = '';
+};
+element('spell-add').onclick = () => {
+  set('spellcheck_languages', [...current.spellcheck_languages, element('spell-language').value]);
 };
 element('languages').onchange = () => {
   const tags = element('languages').value.split(',').map((tag) => tag.trim());

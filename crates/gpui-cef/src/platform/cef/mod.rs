@@ -207,6 +207,26 @@ impl Runtime {
         page::control_download(id, action);
     }
 
+    /// Turns spell check on or off and sets its languages, Chromium's
+    /// dictionary codes like `pt-BR`, in every profile open now and every one
+    /// opened after. Private pages follow the main profile: Chromium gives
+    /// them its spell checker. Takes effect at once, without a restart.
+    pub fn set_spellcheck(&self, enabled: bool, languages: &[String]) {
+        SPELLCHECK.with(|current| *current.borrow_mut() = Some((enabled, languages.to_vec())));
+        let contexts = PROFILES.with(|profiles| {
+            let profiles = profiles.borrow();
+            profiles
+                .values()
+                .filter(|profile| profile.loaded.load(Ordering::Acquire))
+                .map(|profile| profile.context.clone())
+                .chain(cef::request_context_get_global_context())
+                .collect::<Vec<_>>()
+        });
+        for context in contexts {
+            apply_spellcheck(&context, enabled, languages);
+        }
+    }
+
     /// Forgets what Chromium decided for `url` in every profile. A prompt that
     /// was answered is kept by Chromium as well, and left alone, a site whose
     /// permission was revoked would go on getting its old answer without
@@ -324,7 +344,6 @@ pub fn init(options: RuntimeOptions) -> crate::Result<Runtime> {
         log_to_stderr: options.log_to_stderr,
         extensions_enabled: options.extensions_enabled,
         extensions: options.extensions.clone(),
-        spellcheck_languages: options.spellcheck_languages.clone(),
         plain_arguments: options.ignore_command_line.then(|| {
             let argv: Vec<String> = std::env::args_os()
                 .map(|argument| argument.to_string_lossy().into_owned())
@@ -361,6 +380,9 @@ thread_local! {
     /// pages use it.
     static PROFILES: RefCell<HashMap<std::path::PathBuf, Profile>> =
         RefCell::new(HashMap::new());
+    /// What [`Runtime::set_spellcheck`] was last given, for profiles that
+    /// open after it.
+    static SPELLCHECK: RefCell<Option<(bool, Vec<String>)>> = const { RefCell::new(None) };
     /// Popups that have opened and are waiting to be adopted.
     static POPUPS: RefCell<HashMap<crate::PopupId, ReadyPopup>> = RefCell::new(HashMap::new());
     static NEXT_POPUP: Cell<u64> = const { Cell::new(1) };
@@ -390,9 +412,39 @@ wrap_request_context_handler! {
     }
 
     impl RequestContextHandler {
-        fn on_request_context_initialized(&self, _context: Option<&mut RequestContext>) {
+        fn on_request_context_initialized(&self, context: Option<&mut RequestContext>) {
+            // A profile keeps its own prefs: one closed while spell check
+            // changed would otherwise come back with the old languages.
+            if let (Some(context), Some((enabled, languages))) =
+                (context, SPELLCHECK.with(|current| current.borrow().clone()))
+            {
+                apply_spellcheck(context, enabled, &languages);
+            }
             self.loaded.store(true, Ordering::Release);
         }
+    }
+}
+
+fn apply_spellcheck(context: &RequestContext, enabled: bool, languages: &[String]) {
+    use cef::{ImplListValue as _, ImplPreferenceManager as _, ImplValue as _};
+    let set = |name: &str, mut value: cef::Value| {
+        // Not `CefString::default()`: that one reaches CEF as a null `error`,
+        // and CEF turns the call down for it without a word.
+        let mut error = CefString::from("");
+        if context.set_preference(Some(&name.into()), Some(&mut value), Some(&mut error)) == 0 {
+            log::warn!("could not set {name}: {error}");
+        }
+    };
+    if let (Some(value), Some(mut list)) = (cef::value_create(), cef::list_value_create()) {
+        for (index, language) in languages.iter().enumerate() {
+            list.set_string(index, Some(&language.as_str().into()));
+        }
+        value.set_list(Some(&mut list));
+        set("spellcheck.dictionaries", value);
+    }
+    if let Some(value) = cef::value_create() {
+        value.set_bool(enabled.into());
+        set("browser.enable_spellchecking", value);
     }
 }
 

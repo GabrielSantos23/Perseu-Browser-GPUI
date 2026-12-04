@@ -22,7 +22,6 @@ pub(crate) struct AppConfig {
     /// See [`crate::RuntimeOptions::extensions_enabled`].
     pub(crate) extensions_enabled: bool,
     pub(crate) extensions: Vec<std::path::PathBuf>,
-    pub(crate) spellcheck_languages: Vec<String>,
     /// With [`crate::RuntimeOptions::ignore_command_line`], the addresses the
     /// process was started with, put back once CEF has cleared the rest so
     /// that a second launch still hands them to the copy already running.
@@ -48,12 +47,6 @@ wrap_app! {
             command_line.append_switch(Some(&"no-startup-window".into()));
             command_line.append_switch(Some(&"noerrdialogs".into()));
             command_line.append_switch(Some(&"hide-crash-restore-bubble".into()));
-            if !self.config.spellcheck_languages.is_empty() {
-                command_line.append_switch_with_value(
-                    Some(&"override-spell-check-lang".into()),
-                    Some(&self.config.spellcheck_languages.join(",").as_str().into()),
-                );
-            }
 
             // An escape hatch for when the child processes will not start. Not
             // for everyday use: turning the sandbox off removes Chromium's
