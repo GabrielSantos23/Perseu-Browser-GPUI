@@ -26,7 +26,9 @@ use crate::{
     history::{self, History},
     prefs, reader, settings,
     settings::Settings,
-    site_settings, sync,
+    site_settings,
+    style::SpaceTheme,
+    sync,
 };
 
 /// How many reader articles stay around for Back and Forward.
@@ -147,15 +149,54 @@ fn send_settings(error: Option<String>, cx: &App) {
             "spaces": space_choices(cx),
             "agentSpaces": crate::agent::space_levels(cx),
             "agentTool": crate::agent::tool_path(),
+            "theme": space_theme(cx),
             "error": error,
         }),
         cx,
     );
 }
 
-/// The spaces changed. An open Settings page lists them, for its routes.
+/// The spaces changed. An open Settings page lists them, for its routes,
+/// and takes the colors of the one in front.
 pub(super) fn send_spaces(cx: &App) {
-    post("settings", json!({ "spaces": space_choices(cx) }), cx);
+    post(
+        "settings",
+        json!({ "spaces": space_choices(cx), "theme": space_theme(cx) }),
+        cx,
+    );
+}
+
+/// The colors of the space in front, for Settings to be laid in.
+fn space_theme(cx: &App) -> Value {
+    frontmost_window(cx)
+        .and_then(|window| window.read(cx).ok())
+        .map_or(Value::Null, |this| theme_colors(&this.space().theme))
+}
+
+/// A space's colors as Settings takes them: its ground, as the window's
+/// tint starts, and its own color. They follow light and dark mode.
+fn theme_colors(theme: &SpaceTheme) -> Value {
+    let hex = |color: u32| format!("#{color:06x}");
+    json!({ "ground": hex(theme.tint().0), "accent": hex(theme.accent()) })
+}
+
+/// The colors Settings was last told.
+struct SentTheme(Value);
+impl Global for SentTheme {}
+
+/// Tells Settings the colors of the space the active window shows, when
+/// they are not the ones it has: the space was switched, its theme edited,
+/// the mode changed or another window came forward.
+pub(super) fn follow_space_theme(theme: &SpaceTheme, cx: &mut App) {
+    let colors = theme_colors(theme);
+    if cx
+        .try_global::<SentTheme>()
+        .is_some_and(|sent| sent.0 == colors)
+    {
+        return;
+    }
+    cx.set_global(SentTheme(colors.clone()));
+    cx.defer(move |cx| post("settings", json!({ "theme": colors }), cx));
 }
 
 /// The spaces a link from another app can be sent to.
@@ -804,39 +845,43 @@ impl BrowserWindow {
             .on_action(cx.listener(|this, _: &LoadUnpackedExtension, _, cx| this.load_unpacked(cx)))
     }
 
-    /// Shows the settings, in their own window over this one.
+    /// Shows the settings, in a tab at `perseus://settings`, as Chrome does.
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open_settings_at(None, window, cx)
     }
 
-    /// Shows the settings on one of their tabs, `about` say.
+    /// Shows the settings on one of their sections, `about` say.
     fn open_settings_at(&mut self, tab: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(url) = page_url("settings") else {
             return self.open_own_page("settings", window, cx);
         };
-        let around = (
-            window.bounds(),
-            window.display(cx).map(|display| display.id()),
-        );
-        // Not from in here: opening a window while this one is being
-        // updated is one window too many for gpui to hold at once.
         // Dev tool: ORBIT_DEV_SETTINGS=<tab> opens them on that tab.
         let tab = tab.map(str::to_string).or_else(|| {
             crate::dev::var("ORBIT_DEV_SETTINGS")
                 .ok()
                 .filter(|tab| tab.bytes().all(|byte| byte.is_ascii_lowercase()))
         });
-        let url = match &tab {
+        let at = match &tab {
             Some(tab) => format!("{url}#{tab}"),
-            None => url,
+            None => url.clone(),
         };
-        cx.defer(move |cx| {
-            super::settings_window::show(url, Some(around), cx);
-            // Already open, the window keeps its address: the page moves itself.
-            if let Some(tab) = tab {
-                post("settings", json!({ "tab": tab }), cx);
+        // The page keeps its section in the address's #, so a tab already on
+        // the settings is found whatever section it shows.
+        let open = self
+            .all_tabs()
+            .find(|each| each.url(cx).split('#').next() == Some(url.as_str()))
+            .map(|each| each.id);
+        match open {
+            _ if self.is_private() || self.is_agent() => {
+                cx.defer(move |cx| show_outside_private(at, cx))
             }
-        });
+            Some(id) => self.activate(id, window, cx),
+            None => self.open_tab(at, window, cx),
+        }
+        // Already open, the page moves itself to the section.
+        if let Some(tab) = tab {
+            post("settings", json!({ "tab": tab }), cx);
+        }
     }
 
     /// Shows `perseus://<name>`, in the tab already on it if there is one.
