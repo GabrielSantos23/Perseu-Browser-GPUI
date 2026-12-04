@@ -38,6 +38,8 @@ const TICK: Duration = Duration::from_millis(500);
 const MAX_FRAME_ID: usize = 32;
 /// How many frames of one tab are listened to. A page can make up any number.
 const MAX_FRAMES: usize = 32;
+/// How long the player stays after what it plays pauses or ends on its own.
+const LINGER: Duration = Duration::from_secs(5);
 
 /// Pauses what is playing, and marks it for [`RESUME`].
 const PAUSE: &str = r#"document.querySelectorAll('video, audio').forEach(media => {
@@ -560,7 +562,7 @@ impl BrowserWindow {
 
         let listening = matches!(song, Some(SongState::Listening));
         let subtitle = SharedString::from(match song {
-            Some(SongState::Listening) => "Listening…".to_string(),
+            Some(SongState::Listening) => "Listeningâ€¦".to_string(),
             Some(SongState::Found(found)) => found.artist.clone(),
             Some(SongState::Said(text, _)) => text.to_string(),
             None => media
