@@ -41,7 +41,8 @@ class SetDate(unittest.TestCase):
         again = changelog.set_date(dated, datetime.date(2026, 12, 5))
         self.assertIn("date: 2026-12-05\n---\n", again)
         self.assertNotIn("2026-12-04", again)
-        self.assertTrue(again.endswith(text.partition("\n---\n")[2]))
+        self.assertNotIn("<!--", dated)
+        self.assertTrue(again.endswith("- **What went wrong.** That it no longer does.\n"))
 
 
 if __name__ == "__main__":
