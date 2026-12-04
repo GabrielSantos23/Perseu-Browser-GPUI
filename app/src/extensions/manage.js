@@ -12,7 +12,7 @@ const send = (action, key) => channel.postMessage({ action, key });
 // How long Remove waits for the second press.
 const CONFIRM_WINDOW = 3000;
 
-const row = (extension) => {
+const row = (extension, offersPrivate) => {
   const node = template.content.firstElementChild.cloneNode(true);
   const part = (selector) => node.querySelector(selector);
   node.classList.toggle('off', !extension.enabled);
@@ -41,15 +41,24 @@ const row = (extension) => {
     }, CONFIRM_WINDOW);
   };
 
-  const toggle = part('input');
+  const toggle = part('.switch input');
   toggle.checked = extension.enabled;
   toggle.setAttribute('aria-label', `Turn ${extension.name} on or off`);
   toggle.onchange = () => send(toggle.checked ? 'enable' : 'disable', extension.key);
+
+  // Only the main profile's extensions can run in private windows.
+  part('.private').hidden = !offersPrivate;
+  const allow = part('.private input');
+  allow.checked = extension.inPrivate;
+  allow.disabled = extension.neverPrivate;
+  allow.onchange = () => send(allow.checked ? 'allow-private' : 'deny-private', extension.key);
+  part('.private-note').hidden = extension.neverPrivate;
+  part('.private-never').hidden = !extension.neverPrivate;
   return node;
 };
 
 channel.onmessage = ({ data }) => {
-  list.replaceChildren(...data.extensions.map(row));
+  list.replaceChildren(...data.extensions.map((extension) => row(extension, data.private)));
   empty.hidden = data.extensions.length > 0;
   blocker.hidden = data.hasBlocker;
   update.disabled = data.checking;

@@ -890,6 +890,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "chfft"
+version = "0.3.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "103be009e532bf7f2cdbf24dc76953f55c83f03bac8a8ced0d2a21b639907dc0"
+dependencies = [
+ "num-complex",
+ "num-traits",
+]
+
+[[package]]
 name = "chrono"
 version = "0.4.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3992,6 +4002,8 @@ version = "0.1.10"
 dependencies = [
  "base64 0.22.1",
  "cef",
+ "chfft",
+ "crc32fast",
  "embed-resource",
  "env_logger",
  "futures",
@@ -4012,6 +4024,7 @@ dependencies = [
  "unicode-segmentation",
  "ureq 2.12.1",
  "windows 0.62.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]

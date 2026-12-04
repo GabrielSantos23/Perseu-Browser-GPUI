@@ -17,7 +17,7 @@ mod updates;
 
 use std::{
     cmp::Ordering,
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Read as _,
     path::{Path, PathBuf},
@@ -162,6 +162,8 @@ const STORE_DOWNLOAD: &str = "https://clients2.google.com/service/update2/crx?re
 pub const UBLOCK_LITE: &str = "ddkjiahejlhfcafbddmgiahcphecmpfh";
 /// Which pinned extensions show beside the address, by folder.
 const PINS_FILE: &str = "pins.json";
+/// Which extensions may run in private windows, by folder.
+const PRIVATE_FILE: &str = "private.json";
 /// A Manifest V3 extension that does the job of one Chromium no longer runs.
 pub struct Replacement {
     old_id: &'static str,
@@ -210,6 +212,12 @@ pub struct Info {
     pub commands: Vec<commands::Command>,
     /// `oauth2` from the manifest: the client and scopes it signs in with.
     pub oauth2: Option<(String, Vec<String>)>,
+    /// Its manifest keeps it out of private windows: `"incognito":
+    /// "not_allowed"`.
+    pub never_private: bool,
+    /// Runs in private windows too: the user let it, or it is Orbit's own,
+    /// which tells the private tabs' ids.
+    pub in_private: bool,
 }
 
 /// The folder in the profile that installed extensions are in.
@@ -628,6 +636,54 @@ pub fn set_only_in(dir: &Path, profile: &str) {
     remove_disabled_marker(dir);
 }
 
+/// Kept beside the extensions' folders like [`MEMBERS_FILE`], so an update
+/// leaves it be: the folders let into private windows.
+fn private_path(dir: &Path) -> Option<PathBuf> {
+    Some(dir.parent()?.join(PRIVATE_FILE))
+}
+
+fn read_private(dir: &Path) -> BTreeSet<String> {
+    private_path(dir)
+        .and_then(|path| fs::read_to_string(path).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Whether the user let an extension into private windows. Off unless they
+/// did, as in Chrome.
+pub fn allowed_in_private(dir: &Path) -> bool {
+    read_private(dir).contains(&folder_key(dir))
+}
+
+/// Lets an extension into private windows, or takes it out. One whose
+/// manifest says `"incognito": "not_allowed"` cannot be let in.
+pub fn set_allowed_in_private(dir: &Path, allowed: bool) -> Result<(), String> {
+    if allowed && never_private(dir) {
+        return Err("This extension does not run in private windows".into());
+    }
+    let mut all = read_private(dir);
+    let changed = match allowed {
+        true => all.insert(folder_key(dir)),
+        false => all.remove(&folder_key(dir)),
+    };
+    let Some(path) = private_path(dir).filter(|_| changed) else {
+        return Ok(());
+    };
+    let text = serde_json::to_string(&all).unwrap_or_default();
+    crate::prefs::write_atomic(&path, text.as_bytes())
+        .map_err(|error| format!("could not save it: {error}"))
+}
+
+/// The manifest's `"incognito": "not_allowed"`. `spanning` and `split` both
+/// may be let in.
+fn never_private(dir: &Path) -> bool {
+    read_original_manifest(dir).is_ok_and(|manifest| manifest_never_private(&manifest))
+}
+
+fn manifest_never_private(manifest: &Map<String, Value>) -> bool {
+    manifest.get("incognito").and_then(Value::as_str) == Some("not_allowed")
+}
+
 /// A stable name for an extension, which unlike its id is known even when it
 /// is not loaded.
 pub fn folder_key(dir: &Path) -> String {
@@ -1027,6 +1083,9 @@ pub fn info(dir: &Path) -> Result<Info, String> {
         ),
         commands: commands::parse(&manifest),
         oauth2: manifest.get("oauth2").and_then(identity::oauth2),
+        never_private: manifest_never_private(&original),
+        in_private: is_core(dir)
+            || (!manifest_never_private(&original) && allowed_in_private(dir)),
     })
 }
 
@@ -1431,6 +1490,9 @@ pub fn uninstall(dir: &Path) {
     if is_ours {
         // First: a folder that stays behind is then ignored.
         forget_install(dir);
+        if let Err(error) = set_allowed_in_private(dir, false) {
+            log::warn!("{error}");
+        }
         if let Err(error) = fs::remove_dir_all(dir) {
             log::warn!("could not delete {}: {error}", dir.display());
         }
@@ -2319,6 +2381,43 @@ mod tests {
         assert_eq!(set_state_in(&dir, "profile-work", None), 1);
         assert_eq!(set_state_in(&dir, MAIN_PROFILE, None), 0);
         assert!(members(&dir).is_empty());
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn private_windows_are_off_until_allowed_and_that_is_kept() {
+        let root = scratch("private");
+        let (a, b) = (root.join("a"), root.join("b"));
+        extension_folder(&a, "1");
+        extension_folder(&b, "1");
+        assert!(!allowed_in_private(&a));
+        assert!(!info(&a).unwrap().in_private);
+        set_allowed_in_private(&a, true).unwrap();
+        // Read back from the file, as the next launch would.
+        assert!(allowed_in_private(&a) && !allowed_in_private(&b));
+        assert!(info(&a).unwrap().in_private);
+        // An update replaces the folder and keeps the say.
+        extension_folder(&a, "2");
+        assert!(info(&a).unwrap().in_private);
+        set_allowed_in_private(&a, false).unwrap();
+        assert!(!allowed_in_private(&a));
+        fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_manifest_that_says_not_allowed_cannot_be_let_in() {
+        let root = scratch("private-never");
+        let dir = root.join("a");
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = json!({ "manifest_version": 3, "name": "A", "version": "1", "incognito": "not_allowed" });
+        fs::write(dir.join("manifest.json"), manifest.to_string()).unwrap();
+        assert!(set_allowed_in_private(&dir, true).is_err());
+        assert!(!allowed_in_private(&dir));
+        let info = info(&dir).unwrap();
+        assert!(info.never_private && !info.in_private);
+        // Even a flag left from before the manifest said so.
+        fs::write(root.join(PRIVATE_FILE), r#"["a"]"#).unwrap();
+        assert!(!super::info(&dir).unwrap().in_private);
         fs::remove_dir_all(&root).ok();
     }
 

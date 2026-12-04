@@ -240,16 +240,18 @@ impl Menus {
 
     /// The rows for a right-click, numbered from `first`, and what each number
     /// stands for. An extension with several items gets a submenu of its own
-    /// name, as in Chrome, so none can pass for the browser's.
+    /// name, as in Chrome, so none can pass for the browser's. Only the
+    /// extensions `shows` lets through take part.
     pub fn build(
         &self,
         target: &ContextTarget,
         first: u32,
         last: u32,
+        shows: impl Fn(&str) -> bool,
     ) -> (Vec<MenuEntry>, Vec<Choice>) {
         let mut entries = Vec::new();
         let mut choices = Vec::new();
-        for owner in &self.owners {
+        for owner in self.owners.iter().filter(|owner| shows(&owner.extension)) {
             let mut built = owner.entries(None, target, first, last, &mut choices);
             match built.len() {
                 0 => {}
@@ -388,7 +390,7 @@ mod tests {
     }
 
     fn built(menus: &Menus, target: &ContextTarget) -> Vec<String> {
-        labels(&menus.build(target, 1000, 2000).0)
+        labels(&menus.build(target, 1000, 2000, |_| true).0)
     }
 
     #[test]
@@ -481,7 +483,7 @@ mod tests {
         menus
             .create("b", "B", &json!({ "id": 7, "title": "Y" }))
             .unwrap();
-        let (entries, choices) = menus.build(&page(), 1000, 2000);
+        let (entries, choices) = menus.build(&page(), 1000, 2000, |_| true);
         assert_eq!(labels(&entries), ["X", "Y"]);
         assert_eq!(choices[1].extension, "b");
         let info = menus.choose(&choices[1], &page()).unwrap();
@@ -574,7 +576,7 @@ mod tests {
                 .create("e", "E", &json!({ "id": id, "title": "x" }))
                 .unwrap();
         }
-        let (_, choices) = menus.build(&page(), 1000, 1003);
+        let (_, choices) = menus.build(&page(), 1000, 1003, |_| true);
         assert_eq!(choices.len(), 3);
     }
 }

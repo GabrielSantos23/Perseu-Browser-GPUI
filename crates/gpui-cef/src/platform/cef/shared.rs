@@ -175,6 +175,10 @@ pub(crate) struct Shared {
     native_frame_dirty: Cell<bool>,
     native_hidden: Cell<Option<bool>>,
     native_keyboard: Cell<Option<bool>>,
+    /// Whether the app hid the page, and whether its window is minimized
+    /// (windowed mode): Chromium is told it is hidden if either is true.
+    app_hidden: Cell<bool>,
+    minimized: Cell<bool>,
     /// Windowed mode: the gpui view of the window the page was last laid out
     /// in, while that is not the window its view is in yet.
     native_parent: Cell<Option<usize>>,
@@ -237,6 +241,8 @@ impl Shared {
             native_frame_dirty: Cell::new(false),
             native_hidden: Cell::new(None),
             native_keyboard: Cell::new(None),
+            app_hidden: Cell::new(false),
+            minimized: Cell::new(false),
             native_parent: Cell::new(None),
             window: Cell::new(None),
             reserved_shortcuts: RefCell::new(Vec::new()),
@@ -469,18 +475,20 @@ impl Shared {
     /// Moves the native view to the laid-out bounds. It skips frames it is
     /// already at.
     fn apply_native_frame(&self, view: super::native::NativeView) {
-        // The sidebar's hole, with the page faint in it, or else the spots,
-        // with none of the page in them.
-        let holes: Vec<_> = match self.overlay.get() {
-            Some(overlay) => vec![overlay],
-            None => {
-                let spots = self.spots.borrow();
-                spots
+        // The sidebar's hole, with the page faint in it, and the spots, with
+        // none of the page in them. The caller keeps them apart: on macOS two
+        // holes that meet cancel out.
+        let holes: Vec<_> = self
+            .overlay
+            .get()
+            .into_iter()
+            .chain(
+                self.spots
+                    .borrow()
                     .iter()
-                    .map(|(bounds, radius)| (*bounds, *radius, 0.))
-                    .collect()
-            }
-        };
+                    .map(|(bounds, radius)| (*bounds, *radius, 0.)),
+            )
+            .collect();
         view.set_frame(self.bounds.get(), self.held_size.get(), &holes);
     }
 
@@ -623,6 +631,30 @@ impl Shared {
         self.native_view
             .get()
             .is_some_and(|view| view.has_keyboard())
+    }
+
+    /// Records whether the app hid the page, and returns whether Chromium
+    /// should take it as hidden.
+    pub(crate) fn set_app_hidden(&self, hidden: bool) -> bool {
+        self.app_hidden.set(hidden);
+        hidden || self.minimized.get()
+    }
+
+    /// Windowed: hides the page from Chromium while its window is minimized,
+    /// as Chrome does, so it stops drawing and throttles its timers. Its view
+    /// stays as it is, so it need not lay out again on restore. Only a CEF
+    /// with `cef-windowed-was-hidden.patch` acts on it.
+    pub(crate) fn watch_minimized(&self) {
+        let Some(view) = self.native_view.get() else {
+            return;
+        };
+        let minimized = view.window_minimized();
+        if self.minimized.replace(minimized) != minimized && !self.app_hidden.get() {
+            if let Some(host) = self.host() {
+                use cef::ImplBrowserHost as _;
+                host.was_hidden(minimized as _);
+            }
+        }
     }
 
     pub(crate) fn request_native_keyboard(&self, page: bool) {
@@ -1064,6 +1096,17 @@ mod tests {
         // CEF reports the cursor on every move; repeats must not force repaints.
         shared.set_cursor(CursorStyle::PointingHand);
         assert!(!shared.take_dirty());
+    }
+
+    #[test]
+    fn a_minimized_window_keeps_its_page_hidden() {
+        let shared = Shared::new("about:blank".into());
+        assert!(!shared.set_app_hidden(false));
+        assert!(shared.set_app_hidden(true));
+
+        // The app shows the tab while its window is minimized: still hidden.
+        shared.minimized.set(true);
+        assert!(shared.set_app_hidden(false));
     }
 
     #[test]

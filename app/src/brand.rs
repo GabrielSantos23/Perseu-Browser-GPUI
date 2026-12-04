@@ -48,7 +48,7 @@ pub const SOURCE_URL: &str = "https://github.com/GabrielSantos23/Perseu-Browser-
 /// update check.
 pub const LATEST_RELEASE: &str =
     "https://api.github.com/repos/GabrielSantos23/Perseu-Browser-GPUI/releases/latest";
-pub const WEBSITE_URL: &str = "https://browsewithorbit.com";
+pub const WEBSITE_URL: &str = "https://perseus-browser.vercel.app";
 
 /// The license the browser's own code is under.
 pub const LICENSE: &str = "GPL-3.0";

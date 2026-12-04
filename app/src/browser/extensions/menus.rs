@@ -1,6 +1,6 @@
 //! Extension items in the page's right-click menu, and keyboard shortcuts.
 
-use std::cell::RefCell;
+use std::{cell::RefCell, collections::HashSet};
 
 use gpui::{App, Context, Keystroke};
 use gpui_cef::{ContextTarget, MenuEntry, MAX_MENU_COMMAND};
@@ -25,6 +25,8 @@ thread_local! {
     static MENUS: RefCell<Menus> = RefCell::default();
     /// What the numbers of the last menu shown stand for.
     static SHOWN: RefCell<Vec<Choice>> = const { RefCell::new(Vec::new()) };
+    /// The extensions let into private windows, by id, for their menus.
+    static IN_PRIVATE: RefCell<HashSet<String>> = RefCell::default();
 }
 
 pub(super) fn update_menus<T>(change: impl FnOnce(&mut Menus) -> T) -> T {
@@ -33,10 +35,22 @@ pub(super) fn update_menus<T>(change: impl FnOnce(&mut Menus) -> T) -> T {
 
 /// The rows extensions add to a right-click menu.
 pub(in crate::browser) fn context_menu_items(target: &ContextTarget) -> Vec<MenuEntry> {
+    items_of(target, |_| true)
+}
+
+/// The same in a private window: only from extensions let in there.
+pub(in crate::browser) fn private_context_menu_items(target: &ContextTarget) -> Vec<MenuEntry> {
+    IN_PRIVATE.with(|allowed| {
+        let allowed = allowed.borrow();
+        items_of(target, |extension| allowed.contains(extension))
+    })
+}
+
+fn items_of(target: &ContextTarget, shows: impl Fn(&str) -> bool) -> Vec<MenuEntry> {
     let (entries, choices) = MENUS.with(|menus| {
         menus
             .borrow()
-            .build(target, FIRST_COMMAND, MAX_MENU_COMMAND)
+            .build(target, FIRST_COMMAND, MAX_MENU_COMMAND, shows)
     });
     SHOWN.with(|shown| *shown.borrow_mut() = choices);
     entries
@@ -103,8 +117,13 @@ impl Hub {
         self._observers.push(interceptor);
     }
 
-    /// Works out the shortcuts anew, for when the extensions change.
+    /// Works out the shortcuts anew, for when the extensions change, and
+    /// which may put rows in a private window's menu.
     pub(super) fn refresh_shortcuts(&mut self, cx: &mut Context<Self>) {
+        if self.is_main() {
+            let allowed = self.shown_in(true).map(|extension| extension.id.clone());
+            IN_PRIVATE.with(|ids| *ids.borrow_mut() = allowed.collect());
+        }
         let extensions = self
             .extensions
             .iter()
@@ -122,6 +141,9 @@ impl Hub {
 
     /// The user pressed a shortcut, which counts as pressing the extension.
     fn run_command(&mut self, extension: &str, command: &Command, cx: &mut Context<Self>) {
+        if !self.may_act_here(extension, cx) {
+            return;
+        }
         if command.opens_action() {
             let anchor = self.default_anchor(cx);
             self.press(extension, anchor, cx);
@@ -138,6 +160,9 @@ impl Hub {
     }
 
     fn on_menu_chosen(&mut self, choice: Choice, target: &ContextTarget, cx: &mut App) {
+        if !self.may_act_here(&choice.extension, cx) {
+            return;
+        }
         let Some(info) = update_menus(|menus| menus.choose(&choice, target)) else {
             return;
         };

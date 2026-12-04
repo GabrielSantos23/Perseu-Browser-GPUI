@@ -168,7 +168,7 @@ impl Hub {
                 .spawn(async move {
                     let info = extensions::install_update(&update)?;
                     let id = if info.enabled {
-                        Some(gpui_cef::extensions::load(&info.dir)?)
+                        Some(gpui_cef::extensions::load(&info.dir, info.in_private)?)
                     } else {
                         None
                     };

@@ -643,11 +643,6 @@ fn main() {
         download_dir: dev::var_os("ORBIT_DOWNLOAD_DIR")
             .map(Into::into)
             .or_else(|| chosen.downloads_dir.clone()),
-        spellcheck_languages: if chosen.languages.is_empty() {
-            spelling::languages()
-        } else {
-            chosen.languages.clone()
-        },
         accept_languages: chosen.languages.clone(),
         // `open -a … --args --remote-debugging-port=…` or `--load-extension`
         // would otherwise reach Chromium, and with it every session in the

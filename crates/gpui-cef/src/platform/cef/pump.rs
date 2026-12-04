@@ -628,6 +628,7 @@ fn tick_view(view: &View) {
 /// page's view received back to gpui.
 fn tick_windowed(view: &View) {
     view.shared.apply_native();
+    view.shared.watch_minimized();
 
     let shortcuts = view.shared.take_shortcuts();
     let page_got_focus = view.shared.take_page_got_focus();
