@@ -1,0 +1,32 @@
+diff --git a/libcef/browser/alloy/alloy_browser_host_impl.cc b/libcef/browser/alloy/alloy_browser_host_impl.cc
+index 83bbddd..264cb7b 100644
+--- a/libcef/browser/alloy/alloy_browser_host_impl.cc
++++ b/libcef/browser/alloy/alloy_browser_host_impl.cc
+@@ -33,6 +33,7 @@
+ #include "cef/libcef/common/request_impl.h"
+ #include "cef/libcef/common/values_impl.h"
+ #include "chrome/browser/file_select_helper.h"
++#include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
+ #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
+ #include "chrome/common/webui_url_constants.h"
+ #include "components/input/native_web_keyboard_event.h"
+@@ -1103,6 +1104,19 @@ void AlloyBrowserHostImpl::RequestMediaAccessPermission(
+     content::WebContents* web_contents,
+     const content::MediaStreamRequest& request,
+     content::MediaResponseCallback callback) {
++  // A tab's own sound or picture (chrome.tabCapture) is no device CEF's
++  // permission handler can name, so it could only ever deny it. Chrome's
++  // TabCaptureAccessHandler checks the extension's grant in the
++  // TabCaptureRegistry, as it does for a Chrome window. No extension is
++  // passed: the stream id from getMediaStreamId carries it.
++  if (request.audio_type ==
++          blink::mojom::MediaStreamType::GUM_TAB_AUDIO_CAPTURE ||
++      request.video_type ==
++          blink::mojom::MediaStreamType::GUM_TAB_VIDEO_CAPTURE) {
++    MediaCaptureDevicesDispatcher::GetInstance()->ProcessMediaAccessRequest(
++        web_contents, request, std::move(callback), /*extension=*/nullptr);
++    return;
++  }
+   auto returned_callback = media_access_query::RequestMediaAccessPermission(
+       this, request, std::move(callback), /*default_disallow=*/true);
+   // Callback should not be returned.

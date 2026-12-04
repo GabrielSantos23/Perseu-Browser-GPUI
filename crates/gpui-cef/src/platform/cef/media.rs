@@ -264,9 +264,11 @@ wrap_permission_handler! {
         ) -> ::std::os::raw::c_int {
             let Some(callback) = callback else { return 0 };
             // A tab's own sound or picture (`chromeMediaSource: 'tab'`) is no
-            // kind CEF names, so it asks for nothing. Chromium checked the
-            // extension's grant for that tab before it handed out the stream
-            // id, and a prompt for nothing would sit unseen on its popup.
+            // kind CEF names, so it asks for nothing, and any answer to it is
+            // a denial (CEF's media_access_query.cc). Deny it at once rather
+            // than leave a prompt for nothing unseen on a popup. Perseus's CEF
+            // (perseus-cef's cef-tab-capture-media.patch) hands these to
+            // Chrome's tab-capture handler, so they do not reach here.
             if requested_permissions == 0 {
                 callback.cont(0);
                 return 1;

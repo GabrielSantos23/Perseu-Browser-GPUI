@@ -1294,8 +1294,10 @@ impl BrowserWindow {
     /// Whether Settings has the tabs across the top, with no sidebar: the
     /// spaces, folders, downloads and media drop down from the strip.
     fn tabs_on_top(&self) -> bool {
-        matches!(crate::settings::current().tab_layout.as_str(), "docked" | "compact")
-            && !self.has_no_sidebar()
+        matches!(
+            crate::settings::current().tab_layout.as_str(),
+            "docked" | "compact"
+        ) && !self.has_no_sidebar()
     }
 
     /// Whether the address is in the row of tabs itself, Compact's way.
@@ -1319,7 +1321,11 @@ impl BrowserWindow {
             return point(px(10.), px(TITLEBAR_HEIGHT + 42.));
         }
         // Under the pill in the strip, from its left.
-        if let Some(pill) = self.titlebar_address.get().filter(|_| self.address_in_strip()) {
+        if let Some(pill) = self
+            .titlebar_address
+            .get()
+            .filter(|_| self.address_in_strip())
+        {
             return point(pill.left(), pill.bottom() + px(6.));
         }
         let right = f32::from(window.viewport_size().width) - PAGE_MARGIN;
@@ -1983,7 +1989,10 @@ impl BrowserWindow {
         if closed.is_empty() {
             return;
         }
-        self.forget_snapshots(closed.iter().map(|closed| closed.tab.url.clone()).collect(), cx);
+        self.forget_snapshots(
+            closed.iter().map(|closed| closed.tab.url.clone()).collect(),
+            cx,
+        );
         self.undo_closed.push(closed);
         let over = self.undo_closed.len().saturating_sub(UNDO_CLOSED_KEPT);
         self.undo_closed.drain(..over);
