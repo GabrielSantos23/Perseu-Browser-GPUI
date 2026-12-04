@@ -17,6 +17,10 @@
 # `AsyncApp::is_busy`, so CEF's pump can tell that a message came from a
 # loop nested inside a gpui update and wait. It also drops SC_KEYMENU: Alt
 # released in a page sent it, and the menu mode it starts froze the app.
+# And on Windows it stops gpui presenting every vsync for a second after
+# quick input (each mouse move over the window): there presenting renders the
+# whole scene again on the GPU, unchanged, and that alone kept moving the
+# pointer over the sidebar at about 30% of the GPU.
 set -euo pipefail
 
 ZED_REV=ef075910c99ce2c8fd07da4174e7c3bb71513f35
