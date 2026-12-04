@@ -61,6 +61,8 @@ body { display: grid; grid-template-columns: 208px minmax(0, 1fr); }
 #agent-setup { flex-wrap: wrap; }
 #agent-setup .command { flex: 0 0 100%; box-sizing: border-box; margin-top: 0; }
 
+/* Spell check's languages, while spell check is off. */
+#spell-languages-row.off, #spell-add-row.off { opacity: 0.5; }
 /* The search engine list: each engine's icon, name and site, the one in
    use marked by a bar at its left, and a way to add one at the end. */
 #engine::picker(select) { min-width: 300px; position-area: block-end span-inline-start; }

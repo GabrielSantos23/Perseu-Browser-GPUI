@@ -55,9 +55,14 @@ pub struct Settings {
     pub keywords: Vec<Keyword>,
     /// `None` means `~/Downloads`.
     pub downloads_dir: Option<PathBuf>,
-    /// Language tags like `en-US`, most preferred first. Empty leaves it to
-    /// Chromium.
+    /// Language tags like `en-US`, most preferred first, for websites. Empty
+    /// leaves it to Chromium.
     pub languages: Vec<String>,
+    /// Whether text fields are spell checked.
+    pub spellcheck: bool,
+    /// Chromium dictionary codes like `pt-BR` to check spelling in, apart
+    /// from `languages`: what a person writes in is not always what they read.
+    pub spellcheck_languages: Vec<String>,
     pub block_third_party_cookies: bool,
     pub do_not_track: bool,
     /// Hours until an idle Today tab is archived. `None` keeps them.
@@ -101,6 +106,8 @@ impl Default for Settings {
             }],
             downloads_dir: None,
             languages: Vec::new(),
+            spellcheck: true,
+            spellcheck_languages: crate::spelling::default_languages(),
             block_third_party_cookies: false,
             do_not_track: false,
             today_archive_hours: Some(DEFAULT_TODAY_ARCHIVE),
@@ -163,6 +170,17 @@ fn languages_from(value: &Value) -> Option<Vec<String>> {
         .collect()
 }
 
+/// Only codes from Chromium's own list, each once.
+fn spellcheck_languages_from(value: &Value) -> Option<Vec<String>> {
+    let list = languages_from(value)?;
+    let known = |code: &String| crate::spelling::SUPPORTED.contains(&code.as_str());
+    let once = list
+        .iter()
+        .enumerate()
+        .all(|(index, code)| !list[..index].contains(code));
+    (list.iter().all(known) && once).then_some(list)
+}
+
 /// A choice from a short list, or null for never. `None` when it is neither.
 fn choice_from(value: &Value, choices: &[u64]) -> Option<Option<u64>> {
     match value {
@@ -206,6 +224,17 @@ impl Settings {
             .filter(|path| path.is_absolute());
         if let Some(languages) = languages_from(&value["languages"]) {
             settings.languages = languages;
+        }
+        settings.spellcheck = boolean("spellcheck", settings.spellcheck);
+        // A file from before spell check had its own list checked
+        // `languages`, when there were any.
+        let spellcheck_languages = match value.get("spellcheck_languages") {
+            Some(list) => spellcheck_languages_from(list),
+            None => Some(crate::spelling::dictionaries(&settings.languages))
+                .filter(|list| !list.is_empty()),
+        };
+        if let Some(languages) = spellcheck_languages {
+            settings.spellcheck_languages = languages;
         }
         settings.block_third_party_cookies = boolean(
             "block_third_party_cookies",
@@ -260,6 +289,8 @@ impl Settings {
             "keywords": keywords,
             "downloads_dir": self.downloads_dir.as_ref().map(|path| path.to_string_lossy()),
             "languages": self.languages,
+            "spellcheck": self.spellcheck,
+            "spellcheck_languages": self.spellcheck_languages,
             "block_third_party_cookies": self.block_third_party_cookies,
             "do_not_track": self.do_not_track,
             "today_archive_hours": self.today_archive_hours,
@@ -316,6 +347,11 @@ impl Settings {
             "languages" => {
                 next.languages = languages_from(value)
                     .ok_or("Languages are tags like en-US, separated by commas")?;
+            }
+            "spellcheck" => next.spellcheck = flag()?,
+            "spellcheck_languages" => {
+                next.spellcheck_languages = spellcheck_languages_from(value)
+                    .ok_or("Spell check takes up to 8 languages from the list")?;
             }
             "block_third_party_cookies" => next.block_third_party_cookies = flag()?,
             "do_not_track" => next.do_not_track = flag()?,
@@ -377,6 +413,7 @@ pub fn choices() -> Value {
         "engines": engines,
         "today_archive_hours": TODAY_ARCHIVE_CHOICES,
         "tab_sleep_minutes": TAB_SLEEP_CHOICES,
+        "spellcheck_languages": crate::spelling::SUPPORTED,
     })
 }
 
@@ -479,6 +516,8 @@ mod tests {
             keywords: Vec::new(),
             downloads_dir: Some(r"C:\Users\me\Stuff".into()),
             languages: vec!["sv-SE".into(), "en".into()],
+            spellcheck: false,
+            spellcheck_languages: vec!["pt-BR".into(), "es".into()],
             block_third_party_cookies: true,
             do_not_track: true,
             today_archive_hours: None,
@@ -636,6 +675,10 @@ mod tests {
         assert!(refused("today_archive_hours", json!(13)));
         assert!(refused("tab_sleep_minutes", json!(-1)));
         assert!(refused("languages", json!(["../../x"])));
+        assert!(refused("spellcheck", json!("on")));
+        assert!(refused("spellcheck_languages", json!(["pt"])));
+        assert!(refused("spellcheck_languages", json!(["en-US", "en-US"])));
+        assert!(refused("spellcheck_languages", json!("en-US")));
         assert!(refused(
             "link_routes",
             json!([{ "site": "javascript:x", "space": 1 }])
@@ -696,6 +739,35 @@ mod tests {
             .unwrap();
         let route = &settings.link_routes[0];
         assert_eq!((route.site.as_str(), route.space), ("github.com/acme", 7));
+    }
+
+    #[test]
+    fn spell_check_has_its_own_languages() {
+        let defaults = Settings::default();
+        assert!(defaults.spellcheck);
+        assert_eq!(
+            defaults.spellcheck_languages,
+            crate::spelling::default_languages()
+        );
+        assert!(defaults.spellcheck_languages.contains(&"en-US".to_string()));
+        // Before it had its own list, spell check went by `languages`.
+        let older = Settings::from_json(&json!({ "languages": ["pt", "en-US"] }));
+        assert_eq!(older.spellcheck_languages, ["pt-BR", "en-US"]);
+        let chosen = Settings::default()
+            .with_change("spellcheck_languages", &json!(["en-US", "pt-BR"]))
+            .unwrap()
+            .with_change("spellcheck", &json!(false))
+            .unwrap();
+        let back = Settings::from_json(&chosen.to_json());
+        assert_eq!(back.spellcheck_languages, ["en-US", "pt-BR"]);
+        assert!(!back.spellcheck);
+        // None at all stays none.
+        let none = Settings::default()
+            .with_change("spellcheck_languages", &json!([]))
+            .unwrap();
+        assert!(Settings::from_json(&none.to_json())
+            .spellcheck_languages
+            .is_empty());
     }
 
     #[test]
