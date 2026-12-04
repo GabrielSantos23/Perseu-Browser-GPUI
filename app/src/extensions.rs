@@ -31,7 +31,7 @@ use sha2::{Digest as _, Sha256};
 
 use access::Access;
 use crx::{check_zip, id_of_key, open_crx};
-pub use updates::{compare, is_version};
+pub use updates::compare;
 
 /// Where the bridge goes in an extension. Chromium reserves names starting
 /// with an underscore.
@@ -1084,8 +1084,7 @@ pub fn info(dir: &Path) -> Result<Info, String> {
         commands: commands::parse(&manifest),
         oauth2: manifest.get("oauth2").and_then(identity::oauth2),
         never_private: manifest_never_private(&original),
-        in_private: is_core(dir)
-            || (!manifest_never_private(&original) && allowed_in_private(dir)),
+        in_private: is_core(dir) || (!manifest_never_private(&original) && allowed_in_private(dir)),
     })
 }
 

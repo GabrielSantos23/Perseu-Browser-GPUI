@@ -1,0 +1,46 @@
+---
+// Every version in src/content/changelog, newest first: one row each, the
+// version and its date on the left, what changed on the right. The notes are
+// in English on both sites. `scripts/changelog.py` starts and dates entries.
+import { render } from 'astro:content';
+import Doc from '../layouts/Doc.astro';
+import { htmlLang, t, type Lang } from '../i18n';
+import { releases } from '../lib/releases';
+
+interface Props {
+  lang: Lang;
+}
+
+const { lang } = Astro.props;
+const day = new Intl.DateTimeFormat(htmlLang(lang), { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+const entries = await Promise.all(
+  (await releases()).map(async (release) => ({ ...release.data, Content: (await render(release)).Content })),
+);
+---
+
+<Doc
+  title={t(lang, 'changelog.title')}
+  description={t(lang, 'changelog.description')}
+  lede={t(lang, 'changelog.lede')}
+  lang={lang}
+  wide
+>
+  {
+    entries.map(({ version, title, date, Content }) => (
+      <article class="release" id={version}>
+        <header>
+          <a class="version" href={`#${version}`}>{version}</a>
+          {date ? (
+            <time datetime={date.toISOString().slice(0, 10)}>{day.format(date)}</time>
+          ) : (
+            <span class="badge">{t(lang, 'changelog.unreleased')}</span>
+          )}
+        </header>
+        <div class="notes">
+          <h2>{title}</h2>
+          <Content />
+        </div>
+      </article>
+    ))
+  }
+</Doc>

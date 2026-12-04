@@ -15,16 +15,26 @@
 .dot.next { background: var(--muted); }
 .dot.never { background: none; border: 1px solid var(--faint); }
 
-.release { display: grid; grid-template-columns: 150px 1fr; gap: 24px; padding-top: 28px; border-top: 1px solid var(--line); }
-.release > header { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
-.release h2 { font-size: 22px; font-weight: 650; letter-spacing: -0.01em; }
+/* The changelog: a row per version, the version and its date on the left,
+   the notes on the right at a reading measure. */
+.doc.wide { width: min(var(--column), 100% - 2 * var(--inset)); }
+.doc.wide .lede { max-width: 660px; }
+.release { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 32px; padding: 32px 0 48px; border-top: 1px solid var(--line); }
+.release > header { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.release .version { font-size: 15px; font-weight: 500; font-variant-numeric: tabular-nums; }
 .release time, .release .badge { color: var(--faint); font-size: 13px; }
-.release .badge { padding: 2px 9px; border: 1px solid var(--line); border-radius: 999px; }
-.release p { color: var(--muted); }
-.release h3 { margin: 26px 0 8px; font-size: 13px; font-weight: 600; color: var(--faint); text-transform: uppercase; letter-spacing: 0.06em; }
+.release .badge { margin-top: 4px; padding: 2px 9px; border: 1px solid var(--line); border-radius: 999px; }
+.release .notes { max-width: 660px; }
+.release h2 { font-size: 20px; font-weight: 500; line-height: 1.3; letter-spacing: -0.01em; text-wrap: balance; }
+.release .notes > p { margin-top: 8px; color: var(--muted); font-size: 15px; text-wrap: pretty; }
+.release h3 { margin: 32px 0 8px; font-size: 14px; font-weight: 400; color: var(--muted); }
+.release li { text-wrap: pretty; }
+.release li strong { font-weight: 500; }
+.release a:not(.version) { text-decoration: underline; text-underline-position: from-font; }
 
 @media (max-width: 620px) {
   .doc { padding-top: 48px; }
   .doc h1 { font-size: 38px; }
-  .release { grid-template-columns: 1fr; gap: 12px; }
+  .release { grid-template-columns: 1fr; gap: 12px; padding-bottom: 32px; }
+  .release > header { flex-direction: row; align-items: baseline; gap: 12px; }
 }
