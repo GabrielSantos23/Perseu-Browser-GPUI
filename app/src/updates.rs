@@ -31,7 +31,34 @@ fn parse(version: &str) -> Option<(u64, u64, u64)> {
 }
 
 fn is_newer(tag: &str) -> bool {
-    matches!((parse(tag), parse(VERSION)), (Some(a), Some(b)) if a > b)
+    newer(tag, VERSION)
+}
+
+fn newer(version: &str, than: &str) -> bool {
+    matches!((parse(version), parse(than)), (Some(a), Some(b)) if a > b)
+}
+
+/// The website's notes on this version, when the profile last ran an older
+/// one. Not on a first run, which has its own welcome, nor after a downgrade.
+fn changelog_after(last: Option<&str>) -> Option<String> {
+    last.filter(|last| newer(VERSION, last))
+        .map(|_| format!("{}/changelog#{VERSION}", crate::brand::WEBSITE_URL))
+}
+
+/// After an update installs: opens what changed in a tab, once.
+pub fn show_changes(cx: &mut App) {
+    let last = crate::prefs::last_version();
+    if last.as_deref() == Some(VERSION) {
+        return;
+    }
+    crate::prefs::set_last_version(VERSION);
+    if let Some(url) = changelog_after(last.as_deref()) {
+        log::info!(
+            "updated from {}, showing what changed",
+            last.unwrap_or_default()
+        );
+        crate::browser::open_urls(vec![url], cx);
+    }
 }
 
 /// What a check found.
@@ -208,5 +235,15 @@ mod tests {
         assert!(!is_newer(&format!("v{VERSION}")));
         assert!(is_newer("v999.0.0"));
         assert!(!is_newer("v0.0.1"));
+    }
+
+    #[test]
+    fn the_changelog_opens_only_after_an_update() {
+        let url = changelog_after(Some("0.0.1")).unwrap();
+        assert!(url.ends_with(&format!("/changelog#{VERSION}")), "{url}");
+        assert_eq!(changelog_after(None), None);
+        assert_eq!(changelog_after(Some(VERSION)), None);
+        assert_eq!(changelog_after(Some("999.0.0")), None);
+        assert_eq!(changelog_after(Some("nonsense")), None);
     }
 }
