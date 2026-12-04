@@ -57,7 +57,7 @@ pub use platform::{
 /// [`RuntimeOptions::extensions_enabled`]. Every function here blocks until
 /// Chromium answers, so call them off the main thread, which Chromium runs on.
 pub mod extensions {
-    pub use crate::platform::devtools::{capture_page, load, loaded, unload};
+    pub use crate::platform::devtools::{capture_page, grant_action, load, loaded, unload};
 }
 
 /// A page's DevTools, for reading and driving it from code over the private

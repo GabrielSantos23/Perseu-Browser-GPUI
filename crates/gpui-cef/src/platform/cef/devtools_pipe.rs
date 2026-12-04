@@ -440,6 +440,19 @@ pub fn unload(id: &str) -> Result<(), String> {
     }
 }
 
+/// Hands `extension` what a click on its toolbar button would, on the page
+/// with DevTools target `target`: activeTab, and tabCapture for that tab,
+/// until it navigates. Only a CEF with Orbit's
+/// `chromium-extension-action-grant.patch` does this for Alloy pages; a stock
+/// one refuses them.
+pub fn grant_action(extension: &str, target: &str) -> Result<(), String> {
+    call(
+        "Extensions.triggerAction",
+        json!({ "id": extension, "targetId": target }),
+    )
+    .map(|_| ())
+}
+
 /// A picture of a page as it is now, by its DevTools target, as base64.
 /// `format` is `png` or `jpeg`, and `quality` applies to the latter.
 pub fn capture_page(target: &str, format: &str, quality: Option<u8>) -> Result<String, String> {

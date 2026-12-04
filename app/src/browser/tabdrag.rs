@@ -49,6 +49,10 @@ impl BrowserWindow {
         let sidebar_out = self.show_sidebar || self.peeking;
         let over_sidebar =
             sidebar_out && !leaves_sidebar(at, self.visible_sidebar_width, window.viewport_size());
+        // With the tabs on top, over the strip is where tabs are, as the
+        // sidebar is otherwise.
+        let over_sidebar = over_sidebar
+            || (self.tabs_on_top() && f32::from(at.y) < self.titlebar_height(window));
         self.note_drag_origin(dragged);
         let grab = self.tab_grab().get();
         self.follow_dragged_tab(at - grab, cx);

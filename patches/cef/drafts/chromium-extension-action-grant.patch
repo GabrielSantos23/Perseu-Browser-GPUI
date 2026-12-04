@@ -1,0 +1,59 @@
+diff --git a/chrome/browser/devtools/protocol/extensions_handler.cc b/chrome/browser/devtools/protocol/extensions_handler.cc
+--- a/chrome/browser/devtools/protocol/extensions_handler.cc
++++ b/chrome/browser/devtools/protocol/extensions_handler.cc
+@@ -19,11 +19,13 @@
+ #include "chrome/browser/ui/extensions/extension_action_view_model.h"
+ #include "chrome/browser/ui/extensions/extensions_container.h"
+ #include "chrome/browser/ui/toolbar/toolbar_action_view_model.h"
++#include "components/sessions/content/session_tab_helper.h"
+ #include "content/public/browser/devtools_agent_host.h"
+ #include "content/public/browser/web_contents.h"
+ #include "extensions/browser/api/storage/storage_area_namespace.h"
+ #include "extensions/browser/api/storage/storage_utils.h"
+ #include "extensions/browser/extension_registrar.h"
++#include "extensions/browser/permissions/active_tab_permission_granter.h"
+ #include "extensions/browser/unpacked_installer.h"
+ #include "extensions/common/manifest.h"
+ 
+@@ -175,7 +177,9 @@
+         "cannot retrieve host for the provided id");
+   }
+ 
+-  if (host->GetType() != content::DevToolsAgentHost::kTypeTab) {
++  // Orbit: a page target too, the id its embedder knows its pages by.
++  if (host->GetType() != content::DevToolsAgentHost::kTypeTab &&
++      host->GetType() != content::DevToolsAgentHost::kTypePage) {
+     return protocol::Response::ServerError(
+         "Action can only be triggered on a tab target.");
+   }
+@@ -188,8 +192,28 @@
+   BrowserWindowInterface* browser =
+       extensions::browser_window_util::GetBrowserForTabContents(*web_contents);
+   if (browser == nullptr) {
+-    return protocol::Response::ServerError(
+-        "Tab target is not attached to a browser window.");
++    // Orbit: a page with no browser window (CEF's Alloy style) has no toolbar
++    // to run the action from, and its embedder shows the popup itself. What
++    // the toolbar click would have handed out, activeTab and tabCapture for
++    // this tab until it navigates, is granted here.
++    std::optional<const extensions::Extension*> extension =
++        GetExtension(extension_id, host);
++    if (!extension) {
++      return protocol::Response::ServerError(
++          "No enabled extension with the provided id.");
++    }
++    const SessionID tab_id = sessions::SessionTabHelper::IdForTab(web_contents);
++    if (!tab_id.is_valid()) {
++      return protocol::Response::ServerError("Tab target has no tab id.");
++    }
++    if (!extensions::ActiveTabPermissionGranter::FromWebContents(
++            web_contents)) {
++      extensions::ActiveTabPermissionGranter::CreateForWebContents(
++          web_contents, tab_id.id(), web_contents->GetBrowserContext());
++    }
++    extensions::ActiveTabPermissionGranter::FromWebContents(web_contents)
++        ->GrantIfRequested(*extension);
++    return protocol::DispatchResponse::Success();
+   }
+ 
+   ExtensionsContainer* extension_container =

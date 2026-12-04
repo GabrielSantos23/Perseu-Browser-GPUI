@@ -21,12 +21,64 @@ const fill = (field, value) => {
   if (document.activeElement !== field) field.value = value;
 };
 
+// The site an address is on, as the engine list shows it: "duckduckgo.com".
+const site = (address) => {
+  try {
+    return new URL(address).host.replace(/^www\./, '');
+  } catch {
+    return '';
+  }
+};
+
+// Where an engine's icon is: /favicon.ico on its own site. Brave's search
+// site has none there, so its main site's stands in.
+const ICON_SITES = { brave: 'https://brave.com/' };
+const iconOf = (id, address) => {
+  try {
+    return new URL('/favicon.ico', ICON_SITES[id] ?? address).href;
+  } catch {
+    return '';
+  }
+};
+
+// One row of the engine list: its icon, its name, and its site. The icon
+// comes from the engine's own site, only once the list is open (the chosen
+// one's at once, in the button); its initial shows if it fails.
+const engineOption = (id, name, address, letter = name.slice(0, 1).toUpperCase()) => {
+  const choice = option(id, '');
+  const tile = orbit.node('span', 'tile');
+  tile.dataset.letter = letter;
+  const icon = id === 'add' ? '' : iconOf(id, address);
+  if (icon) {
+    const logo = orbit.node('img');
+    logo.alt = '';
+    logo.loading = 'lazy';
+    logo.referrerPolicy = 'no-referrer';
+    // The button's copy of the chosen row goes with it.
+    logo.onerror = () => {
+      for (const copy of document.querySelectorAll('selectedcontent img')) {
+        if (copy.src === logo.src) copy.remove();
+      }
+      logo.remove();
+    };
+    logo.src = icon;
+    tile.append(logo);
+  }
+  choice.append(tile, name);
+  choice.dataset.site = site(address);
+  return choice;
+};
+
 const showEngines = (settings, engines) => {
   const custom = settings.custom_engine_template;
-  const names = engines.map(({ id, name }) => option(id, name));
-  if (custom) names.push(option('custom', settings.custom_engine_name || 'Custom'));
-  element('engine').replaceChildren(...names);
-  element('engine').value = settings.search_engine;
+  const names = engines.map(({ id, name, home }) => engineOption(id, name, home));
+  if (custom) names.push(engineOption('custom', settings.custom_engine_name || 'Custom', custom));
+  const list = element('engine');
+  // The button that shows the chosen engine stays; the rows are new.
+  const shown = list.querySelector(':scope > button') ?? '';
+  const add = engineOption('add', 'Add search engine…', '', '+');
+  list.replaceChildren(shown, ...names, orbit.node('hr'), add);
+  list.value = settings.search_engine;
   fill(element('custom-name'), settings.custom_engine_name);
   fill(element('custom-template'), custom);
 };
@@ -160,7 +212,7 @@ const showAgents = ({ agents: on }, spaces, tool) => {
   }));
 };
 
-// The About tab. Updates are checked only when asked, by the browser: it
+// The About section. Updates are checked only when asked, by the browser: it
 // says checking, then current, available or error.
 const UPDATE_STATUS = {
   checking: () => 'Checking GitHub for a newer release…',
@@ -216,6 +268,7 @@ orbit.listen(({ settings, choices, defaultBrowser, openAtLogin, savesPasswords, 
   showRoutes(settings, spaces ?? []);
   showChoices(settings, choices);
   showSpelling(settings, choices.spellcheck_languages);
+  showLayout(settings);
   showSites(sites ?? []);
   showAgents(settings, agentSpaces ?? [], tool);
   for (const toggle of document.querySelectorAll('[data-setting]')) {
@@ -232,15 +285,45 @@ orbit.listen(({ settings, choices, defaultBrowser, openAtLogin, savesPasswords, 
   element('usage-row').hidden = !usageCounts;
   // Asked of macOS each time, since System Settings can change it too.
   element('open-at-login').checked = openAtLogin;
+  if (filter.value.trim()) runFilter();
 });
 
+// Where the tabs go, with a picture of the window as each choice lays it
+// out. The address bar has a place of its own to choose only beside a sidebar.
+const layoutChoices = document.querySelectorAll('input[name="tab_layout"]');
+const showLayout = ({ tab_layout: layout, address_in_top_bar: onTop }) => {
+  for (const choice of layoutChoices) choice.checked = choice.value === layout;
+  const preview = element('layout-preview');
+  preview.dataset.layout = layout;
+  preview.dataset.address = onTop || layout !== 'sidebar' ? 'top' : 'side';
+  const addressSwitch = document.querySelector('[data-setting="address_in_top_bar"]');
+  addressSwitch.disabled = layout !== 'sidebar';
+  element('address-row').classList.toggle('off', layout !== 'sidebar');
+  // Something to hide only once the address is on top.
+  const hasTopBar = onTop || layout !== 'sidebar';
+  document.querySelector('[data-setting="auto_hide_top_bar"]').disabled = !hasTopBar;
+  element('auto-hide-row').classList.toggle('off', !hasTopBar);
+};
+for (const choice of layoutChoices) {
+  choice.onchange = () => set('tab_layout', choice.value);
+}
 for (const toggle of document.querySelectorAll('[data-setting]')) {
   toggle.onchange = () => set(toggle.dataset.setting, toggle.checked);
 }
 for (const select of document.querySelectorAll('[data-choice]')) {
   select.onchange = () => set(select.dataset.choice, select.value ? Number(select.value) : null);
 }
-element('engine').onchange = () => set('search_engine', element('engine').value);
+// "Add search engine…" is no engine: it goes to the custom engine's fields.
+element('engine').onchange = () => {
+  const list = element('engine');
+  if (list.value === 'add') {
+    list.value = current.search_engine;
+    // After the closing list has given focus back to itself.
+    setTimeout(() => element('custom-name').focus());
+    return;
+  }
+  set('search_engine', list.value);
+};
 element('custom-save').onclick = () => set('custom_engine', {
   name: element('custom-name').value,
   template: element('custom-template').value,
@@ -312,15 +395,21 @@ orbit.confirmed(element('clear'), 'Really clear?', async () => {
   }
 });
 
-// The tabs across the top: one pane shows at a time, and the address keeps
-// which, so a reload comes back to it. A tab that is hidden, such as Agents
-// while agents are off, can't be the one.
+// The sections down the side: one pane shows at a time, and the address
+// keeps which, so a reload comes back to it. A section that is hidden, such
+// as Agents while agents are off, can't be the one.
 const tabs = [...document.querySelectorAll('.tabs [data-tab]')];
 const shownTabs = () => tabs.filter((tab) => !tab.hidden);
+const filter = element('filter');
 // The tab the address asked for, while it is still hidden: the settings
 // that show it are on their way.
 let wantedTab = location.hash.slice(1);
 const showTab = (name, remember = true) => {
+  // Choosing a section ends a search.
+  if (filter.value) {
+    filter.value = '';
+    runFilter();
+  }
   const tab = shownTabs().find((each) => each.dataset.tab === name) ?? tabs[0];
   for (const each of tabs) {
     const chosen = each === tab;
@@ -345,16 +434,76 @@ function showTabButton(name, shown) {
   }
   wantedTab = null;
 }
+
+// The search at the top of the side: every row that holds the words, or
+// whose section or group is named by them, from all the sections at once.
+function runFilter() {
+  const query = filter.value.trim().toLowerCase();
+  const searching = query !== '';
+  document.body.classList.toggle('searching', searching);
+  let any = false;
+  for (const tab of tabs) {
+    const pane = element(`pane-${tab.dataset.tab}`);
+    const title = pane.querySelector('h1').textContent.toLowerCase();
+    let found = false;
+    for (const card of pane.querySelectorAll('.card')) {
+      const heading = card.previousElementSibling?.matches('h2.group') ? card.previousElementSibling : null;
+      const named = `${title} ${heading?.textContent.toLowerCase() ?? ''}`.includes(query);
+      let above = false;
+      let shown = false;
+      for (const row of card.querySelectorAll('.row')) {
+        const words = row.textContent.trim().toLowerCase();
+        // A row of fields alone goes with the row above it.
+        const match = !searching || named || (words ? words.includes(query) : above);
+        above = match;
+        row.classList.toggle('unmatched', !match);
+        shown ||= match && !row.hidden;
+      }
+      // A card of one action, such as clearing data, shows whole or not at all.
+      if (card.classList.contains('whole') && shown) {
+        for (const row of card.querySelectorAll('.row')) row.classList.remove('unmatched');
+      }
+      card.classList.toggle('unmatched', searching && !shown);
+      heading?.classList.toggle('unmatched', searching && !shown);
+      found ||= shown;
+    }
+    found &&= !tab.hidden;
+    tab.classList.toggle('unmatched', searching && !found);
+    if (searching) pane.hidden = !found;
+    any ||= found;
+  }
+  const none = element('no-match');
+  none.hidden = !searching || any;
+  none.textContent = none.hidden ? '' : `No settings match “${filter.value.trim()}”.`;
+}
+filter.oninput = () => {
+  runFilter();
+  if (!filter.value.trim()) showTab(tabs.find((tab) => tab.getAttribute('aria-selected') === 'true')?.dataset.tab, false);
+};
+// "/" goes to the search from anywhere but a field.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== '/' || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.target.closest('input, select, textarea, [contenteditable]')) return;
+  event.preventDefault();
+  filter.focus();
+});
+
 tabs.forEach((tab) => {
   tab.onclick = () => {
     wantedTab = null;
     showTab(tab.dataset.tab);
   };
   tab.onkeydown = (event) => {
-    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
-    if (!step) return;
-    const shown = shownTabs();
-    const next = shown[(shown.indexOf(tab) + step + shown.length) % shown.length];
+    const shown = shownTabs().filter((each) => !each.classList.contains('unmatched'));
+    const at = shown.indexOf(tab);
+    const next = {
+      ArrowDown: shown[(at + 1) % shown.length],
+      ArrowUp: shown[(at - 1 + shown.length) % shown.length],
+      Home: shown[0],
+      End: shown[shown.length - 1],
+    }[event.key];
+    if (!next) return;
+    event.preventDefault();
     wantedTab = null;
     showTab(next.dataset.tab);
     next.focus();

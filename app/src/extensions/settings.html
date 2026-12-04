@@ -10,7 +10,13 @@
 <script src="settings.js" defer></script>
 </head>
 <body>
-<nav class="tabs" role="tablist" aria-label="Settings">
+<aside class="sidebar">
+<div class="search">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10a7 7 0 1 0 14 0a7 7 0 1 0 -14 0"/><path d="M21 21l-6 -6"/></svg>
+  <input type="search" id="filter" placeholder="Search" aria-label="Search settings" aria-keyshortcuts="/" aria-controls="settings-main">
+  <kbd aria-hidden="true">/</kbd>
+</div>
+<nav class="tabs" role="tablist" aria-label="Settings" aria-orientation="vertical">
   <button role="tab" id="tab-general" data-tab="general" aria-controls="pane-general" aria-selected="true">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.325 4.317c.426 -1.756 2.924 -1.756 3.35 0a1.724 1.724 0 0 0 2.573 1.066c1.543 -.94 3.31 .826 2.37 2.37a1.724 1.724 0 0 0 1.065 2.572c1.756 .426 1.756 2.924 0 3.35a1.724 1.724 0 0 0 -1.066 2.573c.94 1.543 -.826 3.31 -2.37 2.37a1.724 1.724 0 0 0 -2.572 1.065c-.426 1.756 -2.924 1.756 -3.35 0a1.724 1.724 0 0 0 -2.573 -1.066c-1.543 .94 -3.31 -.826 -2.37 -2.37a1.724 1.724 0 0 0 -1.065 -2.572c-1.756 -.426 -1.756 -2.924 0 -3.35a1.724 1.724 0 0 0 1.066 -2.573c-.94 -1.543 .826 -3.31 2.37 -2.37c1 .608 2.296 .07 2.572 -1.065"/><path d="M9 12a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"/></svg>
     <span>General</span>
@@ -27,32 +33,39 @@
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 15l6 -6"/><path d="M11 6l.463 -.536a5 5 0 0 1 7.071 7.072l-.534 .464"/><path d="M13 18l-.397 .534a5.068 5.068 0 0 1 -7.127 0a4.972 4.972 0 0 1 0 -7.071l.524 -.463"/></svg>
     <span>Links</span>
   </button>
-  <button role="tab" id="tab-privacy" data-tab="privacy" aria-controls="pane-privacy" aria-selected="false">
+  <button role="tab" id="tab-downloads" data-tab="downloads" aria-controls="pane-downloads" aria-selected="false">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4v12"/></svg>
+    <span>Downloads</span>
+  </button>
+  <button role="tab" class="gap" id="tab-privacy" data-tab="privacy" aria-controls="pane-privacy" aria-selected="false">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a12 12 0 0 0 8.5 3a12 12 0 0 1 -8.5 15a12 12 0 0 1 -8.5 -15a12 12 0 0 0 8.5 -3"/></svg>
     <span>Privacy</span>
-  </button>
-  <button role="tab" id="tab-agents" data-tab="agents" aria-controls="pane-agents" aria-selected="false" hidden>
-    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h10a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2z"/><path d="M12 4v4"/><path d="M9.5 12.5v1"/><path d="M14.5 12.5v1"/><path d="M10 16h4"/></svg>
-    <span>Agents</span>
   </button>
   <button role="tab" id="tab-data" data-tab="data" aria-controls="pane-data" aria-selected="false">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a8 3 0 1 0 16 0a8 3 0 1 0 -16 0"/><path d="M4 6v6a8 3 0 0 0 16 0v-6"/><path d="M4 12v6a8 3 0 0 0 16 0v-6"/></svg>
     <span>Data</span>
   </button>
+  <button role="tab" class="gap" id="tab-agents" data-tab="agents" aria-controls="pane-agents" aria-selected="false" hidden>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 8h10a2 2 0 0 1 2 2v7a2 2 0 0 1 -2 2h-10a2 2 0 0 1 -2 -2v-7a2 2 0 0 1 2 -2z"/><path d="M12 4v4"/><path d="M9.5 12.5v1"/><path d="M14.5 12.5v1"/><path d="M10 16h4"/></svg>
+    <span>Agents</span>
+  </button>
   <button role="tab" id="tab-experimental" data-tab="experimental" aria-controls="pane-experimental" aria-selected="false">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3h6"/><path d="M10 9h4"/><path d="M10 3v6l-4 11a.7 .7 0 0 0 .5 1h11a.7 .7 0 0 0 .5 -1l-4 -11v-6"/></svg>
     <span>Experimental</span>
   </button>
-  <button role="tab" id="tab-about" data-tab="about" aria-controls="pane-about" aria-selected="false">
+  <button role="tab" class="gap" id="tab-about" data-tab="about" aria-controls="pane-about" aria-selected="false">
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 18 0a9 9 0 0 0 -18 0"/><path d="M12 9h.01"/><path d="M11 12h1v4h1"/></svg>
     <span>About</span>
   </button>
 </nav>
+</aside>
 <div class="panes">
-<main>
+<main id="settings-main">
   <p id="error" class="error" role="alert" hidden></p>
+  <p id="no-match" class="empty" role="status" hidden></p>
 
   <section class="pane" id="pane-general" role="tabpanel" aria-labelledby="tab-general">
+  <h1>General</h1>
   <section class="card">
     <div class="row">
       <div>
@@ -67,20 +80,6 @@
         <p class="note">You can also change this in System Settings, under Login Items.</p>
       </div>
       <label class="switch"><input type="checkbox" id="open-at-login" aria-label="Open {{short_name}} when you log in"><span></span></label>
-    </div>
-    <div class="row">
-      <div>
-        Downloads folder
-        <p class="note"><span id="downloads-dir"></span>. Takes effect after a restart.</p>
-      </div>
-      <button id="downloads-pick">Change</button>
-    </div>
-    <div class="row" id="passwords-row" hidden>
-      <div>
-        Passwords
-        <p class="note">The sign-ins you chose to save, to look at, change, delete or import. Each profile keeps its own: this opens the list of the Space in front.</p>
-      </div>
-      <button id="passwords">Open</button>
     </div>
     <div class="row">
       <div>
@@ -118,12 +117,13 @@
   </section>
 
   <section class="pane" id="pane-search" role="tabpanel" aria-labelledby="tab-search" hidden>
+  <h1>Search</h1>
   <section class="card">
     <div class="row">
       <div><label for="engine">Search engine</label></div>
-      <select id="engine"></select>
+      <select id="engine"><button><selectedcontent></selectedcontent></button></select>
     </div>
-    <div class="row" id="custom-row">
+    <div class="row wrap" id="custom-row">
       <div>
         <label for="custom-template">Custom engine</label>
         <p class="note">Its address, with %s where the search goes.</p>
@@ -146,7 +146,7 @@
         <div id="keywords"></div>
       </div>
     </div>
-    <div class="row">
+    <div class="row wrap">
       <input type="text" id="keyword-word" placeholder="gh" aria-label="Keyword" size="5">
       <input type="text" id="keyword-name" placeholder="GitHub" aria-label="Keyword search name" size="10">
       <input type="text" id="keyword-template" placeholder="https://github.com/search?q=%s" aria-label="Keyword search address" size="24">
@@ -156,7 +156,68 @@
   </section>
 
   <section class="pane" id="pane-tabs" role="tabpanel" aria-labelledby="tab-tabs" hidden>
+  <h1>Tabs</h1>
+  <h2 class="group" id="layout-title">Layout</h2>
+  <section class="card layout-card">
+    <div class="layout-preview" id="layout-preview" data-layout="sidebar" aria-hidden="true">
+      <div class="pv-window">
+        <div class="pv-side"><b class="pv-toggle"></b><i style="--tile: #b5524a"></i><i style="--tile: #4f7fb8"></i><i style="--tile: #8a8f99"></i><i style="--tile: #4f9a63"></i><hr><i style="--tile: #b04a5a"></i><i style="--tile: #d8d8dc"></i><i style="--tile: #5a6fd0"></i><i style="--tile: #7a5cc8"></i><i style="--tile: #e4e4e8"></i></div>
+        <div class="pv-right">
+          <div class="pv-top">
+            <div class="pv-strip">
+              <span class="pv-nav"></span>
+              <b class="pv-tab on"><span></span></b><b class="pv-tab"></b><b class="pv-tab"></b><b class="pv-tab"></b>
+            </div>
+            <svg class="pv-controls" viewBox="0 0 64 10"><path d="M2 5h8"/><rect x="28" y="1" width="8" height="8" rx="1"/><path d="M54 1l8 8M62 1l-8 8"/></svg>
+          </div>
+          <div class="pv-toolbar"><span class="pv-nav"></span><span class="pv-address"></span></div>
+          <div class="pv-page">
+            <div class="pv-slots"><i></i><i class="on"></i><i></i><i></i><i></i><i></i></div>
+            <div class="pv-block"></div>
+            <p><i></i><i></i><i class="short"></i></p>
+            <p><i></i><i class="short"></i></p>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="layout-options" role="radiogroup" aria-labelledby="layout-title">
+      <label class="layout-option">
+        <input type="radio" name="tab_layout" value="compact">
+        <span class="thumb thumb-compact"><i></i></span>
+        <span class="name">Compact</span>
+      </label>
+      <label class="layout-option">
+        <input type="radio" name="tab_layout" value="docked">
+        <span class="thumb thumb-docked"><i></i><i></i></span>
+        <span class="name">Docked</span>
+      </label>
+      <label class="layout-option">
+        <input type="radio" name="tab_layout" value="sidebar">
+        <span class="thumb thumb-sidebar"><i></i><i></i></span>
+        <span class="name">Sidebar</span>
+      </label>
+      <label class="layout-option">
+        <input type="radio" name="tab_layout" value="floating" disabled>
+        <span class="thumb thumb-floating"><i></i></span>
+        <span class="name">Floating <small>Soon</small></span>
+      </label>
+    </div>
+  </section>
   <section class="card">
+    <div class="row" id="address-row">
+      <div>
+        Address bar in top bar
+        <p class="note">Back, forward, reload and the address, on the window's top bar.</p>
+      </div>
+      <label class="switch"><input type="checkbox" data-setting="address_in_top_bar" aria-label="Address bar in top bar"><span></span></label>
+    </div>
+    <div class="row" id="auto-hide-row">
+      <div>
+        Hide the top bar automatically
+        <p class="note">Shows when the pointer reaches the top of the window.</p>
+      </div>
+      <label class="switch"><input type="checkbox" data-setting="auto_hide_top_bar" aria-label="Hide the top bar automatically"><span></span></label>
+    </div>
     <div class="row">
       <div><label for="today-archive">Archive Today tabs after</label></div>
       <select id="today-archive" data-choice="today_archive_hours"></select>
@@ -176,6 +237,7 @@
   </section>
 
   <section class="pane" id="pane-links" role="tabpanel" aria-labelledby="tab-links" hidden>
+  <h1>Links</h1>
   <section class="card">
     <div class="row">
       <div>
@@ -184,7 +246,7 @@
         <div id="routes"></div>
       </div>
     </div>
-    <div class="row">
+    <div class="row wrap">
       <input type="text" id="route-site" placeholder="github.com/acme" aria-label="Site" size="24">
       <select id="route-space" aria-label="Space"></select>
       <button id="route-add">Add</button>
@@ -192,7 +254,21 @@
   </section>
   </section>
 
+  <section class="pane" id="pane-downloads" role="tabpanel" aria-labelledby="tab-downloads" hidden>
+  <h1>Downloads</h1>
+  <section class="card">
+    <div class="row">
+      <div>
+        Downloads folder
+        <p class="note"><span id="downloads-dir"></span>. Takes effect after a restart.</p>
+      </div>
+      <button id="downloads-pick">Change</button>
+    </div>
+  </section>
+  </section>
+
   <section class="pane" id="pane-privacy" role="tabpanel" aria-labelledby="tab-privacy" hidden>
+  <h1>Privacy</h1>
   <section class="card">
     <div class="row"><div><p class="note">The two switches below only reach the Main profile. A Space with its own profile keeps its own cookie rules and sends no Do Not Track.</p></div></div>
     <div class="row">
@@ -223,6 +299,13 @@
       </div>
       <a href="https://chromewebstore.google.com/detail/ddkjiahejlhfcafbddmgiahcphecmpfh">Get uBlock Origin Lite</a>
     </div>
+    <div class="row" id="passwords-row" hidden>
+      <div>
+        Passwords
+        <p class="note">The sign-ins you chose to save, to look at, change, delete or import. Each profile keeps its own: this opens the list of the Space in front.</p>
+      </div>
+      <button id="passwords">Open</button>
+    </div>
   </section>
 
   <section id="sites-section" hidden>
@@ -231,34 +314,10 @@
   </section>
   </section>
 
-  <section class="pane" id="pane-agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
-  <section class="card">
-    <div class="row"><div><p class="note">An agent is an AI tool you run on this PC, such as Claude Code. {{short_name}} has no AI of its own and sends nothing anywhere: what an agent reads goes wherever that agent sends it. An agent opens a window of its own in {{short_name}} and browses in it. You see what it does there, and can take the window over at any time. To stop agents altogether, turn them off under Experimental.</p></div></div>
-    <div class="row" id="agent-setup">
-      <div>
-        <label for="agent-kind">Connect an agent</label>
-        <p class="note" id="agent-how"></p>
-      </div>
-      <select id="agent-kind" aria-label="In which form">
-        <option value="config">MCP config</option>
-        <option value="claude">Claude Code</option>
-        <option value="codex">Codex</option>
-      </select>
-      <button id="agent-copy">Copy</button>
-      <code class="command" id="agent-command"></code>
-    </div>
-  </section>
-
-  <h2 class="group" id="agent-spaces-title">Spaces agents can use</h2>
-  <section class="card">
-    <div class="row"><div><p class="note">An agent starts in a space of its own, signed in nowhere. In a space of yours it is signed in as you are there, on every site. Ask first puts the question in the agent's window each time one wants in.</p></div></div>
-    <div id="agent-spaces"></div>
-  </section>
-  </section>
-
   <section class="pane" id="pane-data" role="tabpanel" aria-labelledby="tab-data" hidden>
+  <h1>Data</h1>
   <h2 class="group">Clear browsing data</h2>
-  <section class="card">
+  <section class="card whole">
     <div class="row">
       <div><label for="clear-range">From</label></div>
       <select id="clear-range">
@@ -292,7 +351,34 @@
   </section>
   </section>
 
+  <section class="pane" id="pane-agents" role="tabpanel" aria-labelledby="tab-agents" hidden>
+  <h1>Agents</h1>
+  <section class="card">
+    <div class="row"><div><p class="note">An agent is an AI tool you run on this PC, such as Claude Code. {{short_name}} has no AI of its own and sends nothing anywhere: what an agent reads goes wherever that agent sends it. An agent opens a window of its own in {{short_name}} and browses in it. You see what it does there, and can take the window over at any time. To stop agents altogether, turn them off under Experimental.</p></div></div>
+    <div class="row" id="agent-setup">
+      <div>
+        <label for="agent-kind">Connect an agent</label>
+        <p class="note" id="agent-how"></p>
+      </div>
+      <select id="agent-kind" aria-label="In which form">
+        <option value="config">MCP config</option>
+        <option value="claude">Claude Code</option>
+        <option value="codex">Codex</option>
+      </select>
+      <button id="agent-copy">Copy</button>
+      <code class="command" id="agent-command"></code>
+    </div>
+  </section>
+
+  <h2 class="group" id="agent-spaces-title">Spaces agents can use</h2>
+  <section class="card">
+    <div class="row"><div><p class="note">An agent starts in a space of its own, signed in nowhere. In a space of yours it is signed in as you are there, on every site. Ask first puts the question in the agent's window each time one wants in.</p></div></div>
+    <div id="agent-spaces"></div>
+  </section>
+  </section>
+
   <section class="pane" id="pane-experimental" role="tabpanel" aria-labelledby="tab-experimental" hidden>
+  <h1>Experimental</h1>
   <section class="card">
     <div class="row"><div><p class="note">These work, but may change or break. Tell us what you find.</p></div></div>
     <div class="row">
@@ -306,6 +392,7 @@
   </section>
 
   <section class="pane" id="pane-about" role="tabpanel" aria-labelledby="tab-about" hidden>
+  <h1>About</h1>
   <section class="card">
     <div class="row">
       <div>
