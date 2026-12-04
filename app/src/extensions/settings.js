@@ -199,7 +199,7 @@ const showUpdate = (update) => {
   element('update-download').hidden = !releaseUrl;
 };
 element('update-check').onclick = () => orbit.send('check-update');
-// The settings window sends a page it is led away to over to the browser.
+// The release page opens in this tab, in place of the settings.
 element('update-download').onclick = () => { location.href = releaseUrl; };
 element('about-copy').onclick = async () => {
   const rows = [...element('build-info').querySelectorAll('.row')].filter((row) => row.querySelector('span'));
@@ -215,6 +215,14 @@ element('about-copy').onclick = async () => {
 };
 element('notices').onclick = () => orbit.send('notices', { which: 'third-party' });
 element('credits').onclick = () => orbit.send('notices', { which: 'chromium' });
+
+// The space's own colors: its ground under the page, and its color on
+// what is chosen and switched on.
+orbit.listen(({ theme }) => {
+  if (!theme) return;
+  document.documentElement.style.setProperty('--page', theme.ground);
+  document.documentElement.style.setProperty('--accent', theme.accent);
+});
 
 orbit.listen(({ tab, update }) => {
   if (tab) showTab(tab);
@@ -384,7 +392,7 @@ const showTab = (name, remember = true) => {
     each.tabIndex = chosen ? 0 : -1;
     element(`pane-${each.dataset.tab}`).hidden = !chosen;
   }
-  document.querySelector('.panes').scrollTop = 0;
+  scrollTo(0, 0);
   if (remember) history.replaceState(null, '', `#${tab.dataset.tab}`);
 };
 // Shows or hides a tab's button. The Agents tab, hidden while it is showing,
