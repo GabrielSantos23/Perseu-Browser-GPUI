@@ -574,6 +574,7 @@ impl BrowserWindow {
                 self.find_restored(shown, self.current, self.tabs().len())
             })
             .or_else(|| self.tabs().iter().find(|tab| !tab.pinned).map(|tab| tab.id));
+        self.note_restored_tabs();
         if cx.global::<Sessions>().asleep {
             self.session.asleep_active = active;
             if let Some(id) = active {
