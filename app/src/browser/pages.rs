@@ -166,11 +166,12 @@ pub(super) fn send_spaces(cx: &App) {
     );
 }
 
-/// The colors of the space in front, for Settings to be laid in.
+/// The colors of the space in front, for Settings to be laid in: the ones
+/// the active window last drew with. Not read from the window, which may be
+/// the one being updated (saving its spaces), and gpui panics on that.
 fn space_theme(cx: &App) -> Value {
-    frontmost_window(cx)
-        .and_then(|window| window.read(cx).ok())
-        .map_or(Value::Null, |this| theme_colors(&this.space().theme))
+    cx.try_global::<SentTheme>()
+        .map_or(Value::Null, |sent| sent.0.clone())
 }
 
 /// A space's colors as Settings takes them: its ground, as the window's
