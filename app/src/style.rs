@@ -5,11 +5,14 @@
 //! at some opacity, so the blurred desktop and the space's color behind the
 //! window tint the whole UI.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::{
+    cell::Cell,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 use gpui::{
-    div, prelude::*, px, rgba, svg, BoxShadow, Div, Hsla, MouseDownEvent, SharedString, Window,
-    WindowAppearance,
+    div, linear_color_stop, linear_gradient, prelude::*, px, rgba, svg, Background, BoxShadow, Div,
+    Hsla, MouseDownEvent, SharedString, Window, WindowAppearance,
 };
 
 /// Every color the UI draws with, as RGBA.
@@ -448,10 +451,37 @@ pub fn glass(element: Div) -> Div {
         ])
 }
 
+thread_local! {
+    /// The space tint, top and bottom, of the window being drawn: menus and
+    /// cards take it on, as the notice cards do.
+    static SURFACE_TINT: Cell<Option<(u32, u32)>> = const { Cell::new(None) };
+}
+
+/// Set by each browser window as it draws, before anything in it asks for
+/// [`surface_bg`].
+pub fn set_surface_tint(tint: Option<(u32, u32)>) {
+    SURFACE_TINT.set(tint);
+}
+
+/// A menu's or a card's ground: the space's tint from top to bottom at
+/// `fallback`'s alpha, or `fallback` (0xRRGGBBAA) with no space to take it
+/// from.
+pub fn surface_bg(fallback: u32) -> Background {
+    let alpha = fallback & 0xff;
+    match SURFACE_TINT.get() {
+        Some((top, bottom)) => linear_gradient(
+            180.,
+            linear_color_stop(rgba(top << 8 | alpha), 0.),
+            linear_color_stop(rgba(bottom << 8 | alpha), 1.),
+        ),
+        None => rgba(fallback).into(),
+    }
+}
+
 /// A floating glass panel over the page: command bar, find bar, toasts.
 pub fn floating_glass() -> Div {
     div()
-        .bg(rgba(colors().glass_over_page))
+        .bg(surface_bg(colors().glass_over_page))
         .border_1()
         .border_color(rgba(colors().stroke))
         .shadow(vec![
@@ -465,7 +495,7 @@ pub fn floating_glass() -> Div {
 /// `menu_item`s, 4px inside it, so their corners follow its own.
 pub fn menu_surface() -> Div {
     div()
-        .bg(rgba(colors().menu))
+        .bg(surface_bg(colors().menu))
         .border_1()
         .border_color(rgba(colors().stroke))
         .shadow(vec![

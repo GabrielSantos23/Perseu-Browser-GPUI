@@ -145,6 +145,7 @@ pub fn format_bytes(bytes: u64) -> String {
 /// A download finished, one way or the other.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
+    Started(String),
     Finished(String),
     Failed(String),
 }
@@ -164,7 +165,8 @@ impl List {
         self.items.insert(0, item);
     }
 
-    /// Brings the list up to date, and says if that finished a download.
+    /// Brings the list up to date, and says if that started or finished a
+    /// download.
     pub fn apply(&mut self, update: DownloadUpdate, now: Instant) -> Option<Notice> {
         let url = if update.url.len() > MAX_URL {
             String::new()
@@ -200,7 +202,8 @@ impl List {
                     finished: None,
                     private: update.private,
                 });
-                (true, &mut self.items[0])
+                let item = &self.items[0];
+                return item.is_active().then(|| Notice::Started(item.name()));
             }
         };
         if !was_active || item.is_active() {
@@ -224,19 +227,15 @@ impl List {
         self.items.iter().find(|item| item.key == key)
     }
 
-    /// What the sidebar shows: what is running, and what just finished.
-    /// A private window sees only private downloads, and the others the rest.
-    pub fn in_sidebar(&self, now: Instant, private: bool) -> impl Iterator<Item = &Item> {
-        self.items.iter().filter(move |item| {
-            item.private == private
-                && (item.is_active()
-                    || item
-                        .finished
-                        .is_some_and(|finished| now.duration_since(finished) < NOTICE_TIME))
-        })
+    /// What a window's downloads menu lists, newest first. A private window
+    /// sees only private downloads, and the others the rest.
+    pub fn for_window(&self, private: bool) -> impl Iterator<Item = &Item> {
+        self.items
+            .iter()
+            .filter(move |item| item.private == private)
     }
 
-    /// Private downloads are gone once their sidebar row is.
+    /// Private downloads are forgotten a little after they finish.
     fn drop_private(&mut self, now: Instant) {
         self.items.retain(|item| {
             !item.private
@@ -480,7 +479,7 @@ mod tests {
         let now = Instant::now();
         assert_eq!(
             list.apply(update(1, 50, DownloadState::InProgress), now),
-            None
+            Some(Notice::Started("a.zip".into()))
         );
         assert_eq!(
             list.apply(update(1, 100, DownloadState::InProgress), now),
@@ -503,7 +502,14 @@ mod tests {
     fn finishing_gives_one_notice() {
         let mut list = List::default();
         let now = Instant::now();
-        list.apply(update(1, 50, DownloadState::InProgress), now);
+        assert_eq!(
+            list.apply(update(1, 50, DownloadState::InProgress), now),
+            Some(Notice::Started("a.zip".into()))
+        );
+        assert_eq!(
+            list.apply(update(1, 60, DownloadState::InProgress), now),
+            None
+        );
         assert_eq!(
             list.apply(update(1, 200, DownloadState::Complete), now),
             Some(Notice::Finished("a.zip".into()))
@@ -532,18 +538,6 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_download_leaves_the_sidebar_after_a_while() {
-        let mut list = List::default();
-        let now = Instant::now();
-        list.apply(update(1, 50, DownloadState::InProgress), now);
-        assert_eq!(list.in_sidebar(now, false).count(), 1);
-        list.apply(update(1, 200, DownloadState::Complete), now);
-        assert_eq!(list.in_sidebar(now, false).count(), 1);
-        assert_eq!(list.in_sidebar(now + NOTICE_TIME, false).count(), 0);
-        assert_eq!(list.items.len(), 1);
-    }
-
-    #[test]
     fn a_private_download_stays_in_private_windows_and_leaves_no_trace() {
         let mut list = List::default();
         let now = Instant::now();
@@ -552,8 +546,8 @@ mod tests {
             ..update(1, 200, state)
         };
         list.apply(private(DownloadState::InProgress), now);
-        assert_eq!(list.in_sidebar(now, false).count(), 0);
-        assert_eq!(list.in_sidebar(now, true).count(), 1);
+        assert_eq!(list.for_window(false).count(), 0);
+        assert_eq!(list.for_window(true).count(), 1);
         list.apply(private(DownloadState::Complete), now);
         assert_eq!(list.to_saved(), json!([]));
         assert_eq!(list.to_page(), json!([]));
