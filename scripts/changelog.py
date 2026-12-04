@@ -63,17 +63,19 @@ A sentence or two on what changed, for someone who uses Perseus.
 - **What went wrong.** That it no longer does.
 
 <!--
-Commits since {since or "the first commit"}, to write the notes from. This comment is not shown.
+Commits since {since or "the first commit"}, to write the notes from. `date` takes this out.
 {listed}
 -->
 """
 
 
 def set_date(text, day):
-    """`text` with its front matter's date set to `day`."""
+    """`text` with its front matter's date set to `day`, and the commit list
+    `new` left in it taken out: the page's source would show it."""
     head, sep, body = text.partition("\n---\n")
     if not sep or not head.startswith("---\n"):
         raise ValueError("no front matter")
+    body = re.sub(r"\n*<!--\nCommits since .*?-->\n", "\n", body, flags=re.S)
     lines = [line for line in head.split("\n") if not line.startswith("date:")]
     return "\n".join([*lines, f"date: {day.isoformat()}"]) + sep + body
 
