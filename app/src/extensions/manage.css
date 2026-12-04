@@ -13,6 +13,12 @@ h2 { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .access { font-size: 12px; margin-top: 6px; }
 .access:empty, .description:empty { display: none; }
+.private { margin-top: 8px; font-size: 12px; }
+.private[hidden], .private p[hidden] { display: none; }
+.private label { display: inline-flex; align-items: center; gap: 6px; min-height: 24px; cursor: pointer; }
+.private input { margin: 0; accent-color: var(--accent); cursor: inherit; }
+.private label:has(input:disabled) { opacity: 0.5; cursor: default; }
+.private p { margin: 2px 0 0; color: var(--dim); }
 .controls { display: flex; align-items: center; gap: 2px; flex: none; }
 #note { color: var(--dim); }
 button:disabled { opacity: 0.5; cursor: default; }

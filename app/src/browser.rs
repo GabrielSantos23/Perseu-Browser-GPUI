@@ -978,6 +978,9 @@ impl BrowserWindow {
         if !this.is_private() && !this.is_agent() {
             this.watch_session(window, cx);
             Self::watch_shared_spaces(window, cx);
+        }
+        // A private window shows only the extensions let in there.
+        if !this.is_agent() {
             Self::attach_extensions(window, cx);
         }
         Self::watch_idle_tabs(cx);
