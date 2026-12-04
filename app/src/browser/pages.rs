@@ -166,9 +166,9 @@ pub(super) fn send_spaces(cx: &App) {
     );
 }
 
-/// The colors of the space in front, for Settings to be laid in.
-/// Taken from what the active window last told, not read from the window:
-/// this runs while a window is being updated, and reading it then panics.
+/// The colors of the space in front, for Settings to be laid in: the ones
+/// the active window last drew with. Not read from the window, which may be
+/// the one being updated (saving its spaces), and gpui panics on that.
 fn space_theme(cx: &App) -> Value {
     cx.try_global::<SentTheme>()
         .map_or(Value::Null, |sent| sent.0.clone())
