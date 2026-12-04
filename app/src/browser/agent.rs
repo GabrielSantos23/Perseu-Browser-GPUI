@@ -524,7 +524,7 @@ impl BrowserWindow {
         // Solid, where glass would let the page's own words through under
         // a question that has to be read.
         let card = crate::style::floating_glass()
-            .bg(rgba(colors().menu))
+            .bg(crate::style::surface_bg(colors().menu))
             .w(px(440.))
             .p_4()
             .rounded(px(14.))

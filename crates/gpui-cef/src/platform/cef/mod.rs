@@ -1338,8 +1338,9 @@ impl Webview {
     /// Lets gpui draw over the page in each of `spots` (window coordinates,
     /// with a corner radius) as well: small things that reach out over the
     /// page, like the bubbles of extensions. Nothing of the page shows in
-    /// them, and clicks around them go to gpui. They give way to
-    /// [`Self::set_overlay`] while that is set. Empty takes them away.
+    /// them, and clicks around them go to gpui. They are cut beside
+    /// [`Self::set_overlay`]'s hole, and must not overlap it. Empty takes
+    /// them away.
     pub fn set_overlay_spots(&self, spots: Vec<(gpui::Bounds<Pixels>, Pixels)>) {
         self.shared.set_overlay_spots(
             spots
