@@ -2694,10 +2694,21 @@ impl PopupWindow {
                             .strip_prefix(POPUP_SIZE_PREFIX)
                             .and_then(|size| serde_json::from_str::<[f32; 2]>(size).ok());
                         if let Some([width, height]) = reported {
-                            window.resize(size(
+                            let wanted = size(
                                 px(width.clamp(POPUP_MIN, POPUP_MAX_WIDTH)),
                                 px(height.clamp(POPUP_MIN, POPUP_MAX_HEIGHT)),
-                            ));
+                            );
+                            window.resize(wanted);
+                            // It grows right from its button: from one near
+                            // the screen's right edge it would run off it.
+                            if let Some(screen) = window.display(cx).map(|d| d.bounds()) {
+                                let origin = window.bounds().origin;
+                                let right = screen.right() - px(8.);
+                                if origin.x + wanted.width > right {
+                                    let x = (right - wanted.width).max(screen.left());
+                                    crate::window_chrome::move_to(window, point(x, origin.y));
+                                }
+                            }
                             this.show(window);
                         }
                     }

@@ -5091,9 +5091,13 @@ impl Render for BrowserWindow {
         if window.focused(cx).is_none() {
             window.focus(&self.root_focus, cx);
         }
-        // The pointer went over the page, or out of the window.
+        // The pointer went over the page, a caption button, or out of the
+        // window. Over a caption button it is still on the bar: going by
+        // where it really is keeps the bar from hiding under it.
         if self.top_bar && !window.is_window_hovered() {
-            self.top_bar_on_mouse_move(f32::INFINITY, window, cx);
+            let pointer = crate::window_chrome::pointer_in(window);
+            let y = pointer.map_or(f32::INFINITY, |at| f32::from(at.y));
+            self.top_bar_on_mouse_move(y, window, cx);
         }
         let top = self.titlebar_height(window);
         let content = self.render_open(window, cx);

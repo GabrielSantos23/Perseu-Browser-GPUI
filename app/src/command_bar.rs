@@ -377,6 +377,10 @@ fn lookup_url(
 fn search_elsewhere(query: &str, keywords: &[crate::url::Keyword]) -> Option<Suggestion> {
     let (name, template, words) = match keyword_search(query, keywords) {
         Some((keyword, words)) => (keyword.name.clone(), keyword.template.as_str(), words),
+        // A bang alone goes to its site, as a chip with nothing after it.
+        None if find_bang(query.trim()).is_some() => {
+            return find_bang(query.trim()).map(|bang| chip_row(bang, ""));
+        }
         None => {
             let (bang, words) = bang_search(query)?;
             (bang.name.to_string(), bang.template, words)
@@ -1508,6 +1512,10 @@ mod tests {
         assert_eq!(url, "https://www.youtube.com/results?search_query=lofi");
         assert!(search_elsewhere("!qqqzz lofi", &keywords).is_none());
         assert!(search_elsewhere("lofi", &keywords).is_none());
+        assert!(matches!(
+            search_elsewhere("!yt", &keywords),
+            Some(Suggestion::Go(home)) if home == "https://youtube.com/"
+        ));
     }
 
     #[test]
