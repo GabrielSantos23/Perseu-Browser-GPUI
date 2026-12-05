@@ -17,8 +17,6 @@ use bundle::Profile;
 pub const EXECUTABLE: &str = "perseus";
 /// The package the executable is built from.
 pub const PACKAGE: &str = "orbit-browser";
-/// What CEF runs its child processes from.
-pub const HELPER: &str = "perseus_helper";
 /// `orbit`, which agents run to reach the browser (`crates/orbit-agent`).
 pub const AGENT_CLI: &str = "orbit";
 pub const APP_NAME: &str = "Perseus";

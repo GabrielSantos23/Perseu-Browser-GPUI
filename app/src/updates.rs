@@ -145,7 +145,7 @@ pub fn apply_on_quit() {
     let quote = |path: &Path| path.display().to_string().replace('\'', "''");
     let script = format!(
         "Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         Get-Process perseus,perseus_helper -ErrorAction SilentlyContinue | \
+         Get-Process perseus -ErrorAction SilentlyContinue | \
          Where-Object {{ $_.Path -like '{target}\\*' }} | Wait-Process -Timeout 30; \
          Start-Sleep -Seconds 1; \
          Copy-Item -Path '{source}\\*' -Destination '{target}' -Recurse -Force",
