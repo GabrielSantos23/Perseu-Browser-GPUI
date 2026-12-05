@@ -13,7 +13,7 @@ use std::{
 
 use anyhow::{bail, Context};
 
-use crate::{notices, AGENT_CLI, APP_NAME, EXECUTABLE, HELPER};
+use crate::{notices, AGENT_CLI, APP_NAME, EXECUTABLE};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Profile {
@@ -90,7 +90,7 @@ pub fn assemble(profile: Profile, target: &Path) -> anyhow::Result<PathBuf> {
     let binaries = profile.binaries(target);
     let out = profile.app_dir(target);
     fs::create_dir_all(&out)?;
-    for name in [EXECUTABLE, HELPER, AGENT_CLI] {
+    for name in [EXECUTABLE, AGENT_CLI] {
         // Cargo names the debug info with underscores where the binary has dashes.
         for file in [
             format!("{name}.exe"),

@@ -465,7 +465,7 @@ def run(args):
         if args.osr:
             env["ORBIT_OSR"] = "1"
         command = [exe, *args.arg, *TABS]
-        helper = "perseus_helper.exe"
+        helper = "perseus.exe"
     else:
         exe = args.exe or (CHROME if args.browser == "chrome" else EDGE)
         command = [

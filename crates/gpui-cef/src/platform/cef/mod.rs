@@ -121,9 +121,9 @@ impl Runtime {
             // The sandbox needs the browser built as a DLL behind CEF's
             // bootstrap.exe; this one is a plain executable.
             no_sandbox: 1,
-            browser_subprocess_path: helper_exe()
-                .map(|path| path.to_string_lossy().as_ref().into())
-                .unwrap_or_default(),
+            // No browser_subprocess_path: child processes are this executable
+            // again, which hands them off before anything else (see the app's
+            // `subprocess`).
             ..Default::default()
         };
         if let Some(log_file) = &self.0.options.log_file {
@@ -353,7 +353,8 @@ pub fn init(options: RuntimeOptions) -> crate::Result<Runtime> {
     });
 
     // Returns -1 in the browser process, which is what this one is. Child
-    // processes run a separate binary (`*_helper`), so they never get here.
+    // processes are handed off at the top of the app's `main`, so they never
+    // get here.
     let code = execute_process(
         Some(args.as_main_args()),
         Some(&mut app),
@@ -1305,6 +1306,9 @@ impl Webview {
     /// Tells CEF whether the page is on screen. A hidden page stops painting
     /// and throttles its timers, which is what keeps background tabs cheap.
     pub fn set_hidden(&self, hidden: bool) {
+        if self.shared.is_windowed() && self.shared.app_hidden() && !hidden {
+            self.shared.veil_reshown();
+        }
         // Hidden to Chromium also while the window is minimized.
         let to_chromium = self.shared.set_app_hidden(hidden);
         if let Some(host) = self.host() {
@@ -1794,15 +1798,6 @@ fn cef_cookie(spec: &crate::CookieSpec) -> cef::Cookie {
 fn libcef_binary(exe: &std::path::Path) -> Option<std::path::PathBuf> {
     let binary = exe.parent()?.join("libcef.dll");
     binary.exists().then_some(binary)
-}
-
-/// The helper CEF starts its child processes from, beside the executable.
-fn helper_exe() -> Option<std::path::PathBuf> {
-    let helper = std::env::current_exe()
-        .ok()?
-        .parent()?
-        .join("perseus_helper.exe");
-    helper.exists().then_some(helper)
 }
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
-//! The binary CEF spawns for its child processes (renderer, GPU, utility, ...),
-//! beside the browser's own: `Settings::browser_subprocess_path` points here.
+//! What CEF's child processes (renderer, GPU, utility, ...) run. They are
+//! this same executable started again with `--type=`, as Chrome's are: one
+//! program, so Task Manager files them all under the browser.
 //!
 //! In a renderer it also runs Orbit's page scripts, in every frame of every web
 //! page before anything of the page's own: what Alloy-style pages lack, such
@@ -7,20 +8,17 @@
 //! page has not looked yet. They run in the page's own world, so the page can
 //! read and overwrite them: what they report is input from the page.
 
-// No console window for every child process.
-#![windows_subsystem = "windows"]
-
 mod renderer {
     use cef::{rc::Rc as _, *};
 
     /// Everything run in a page, in order. Each file is one function
     /// expression's worth of script that keeps its names to itself.
     const PAGE_SCRIPT: &str = concat!(
-        include_str!("../page_scripts/first_paint.js"),
-        include_str!("../page_scripts/notifications.js"),
-        include_str!("../page_scripts/audio.js"),
-        include_str!("../page_scripts/display_capture.js"),
-        include_str!("../page_scripts/web_store.js"),
+        include_str!("page_scripts/first_paint.js"),
+        include_str!("page_scripts/notifications.js"),
+        include_str!("page_scripts/audio.js"),
+        include_str!("page_scripts/display_capture.js"),
+        include_str!("page_scripts/web_store.js"),
     );
 
     /// Whether a frame showing `url` is a web page. Extension pages and
@@ -69,9 +67,17 @@ mod renderer {
     }
 }
 
-fn main() {
+/// Runs this process as one of CEF's children and exits, if it is one. Call
+/// it first thing in `main`: nothing of the browser's may run before.
+pub fn run_if_child() {
     use cef::{api_hash, args::Args, execute_process, sys};
 
+    if !std::env::args_os()
+        .skip(1)
+        .any(|arg| arg.to_string_lossy().starts_with("--type="))
+    {
+        return;
+    }
     let args = Args::new();
     let _ = api_hash(sys::CEF_API_VERSION_LAST, 0);
 
