@@ -832,6 +832,25 @@ impl Shared {
         }
     }
 
+    /// Veils a page shown again until it paints anew: hidden, Chromium let go
+    /// of what it had drawn, and until it draws again Windows shows the page's
+    /// window blank white. Not over a veil already up, as a loading page's.
+    pub(crate) fn veil_reshown(&self) {
+        if self.veil.get().is_some() {
+            return;
+        }
+        let url = self.url();
+        let web = url.starts_with("http://") || url.starts_with("https://");
+        self.veil(match web {
+            true => super::VEIL_FOR_PAINT,
+            false => super::VEIL_NO_SCRIPT,
+        });
+    }
+
+    pub(crate) fn app_hidden(&self) -> bool {
+        self.app_hidden.get()
+    }
+
     /// Brings the veil's lifting forward to `after` from now, if the page
     /// is veiled and that is sooner.
     pub(crate) fn lift_veil(&self, after: std::time::Duration) {

@@ -1306,6 +1306,9 @@ impl Webview {
     /// Tells CEF whether the page is on screen. A hidden page stops painting
     /// and throttles its timers, which is what keeps background tabs cheap.
     pub fn set_hidden(&self, hidden: bool) {
+        if self.shared.is_windowed() && self.shared.app_hidden() && !hidden {
+            self.shared.veil_reshown();
+        }
         // Hidden to Chromium also while the window is minimized.
         let to_chromium = self.shared.set_app_hidden(hidden);
         if let Some(host) = self.host() {
