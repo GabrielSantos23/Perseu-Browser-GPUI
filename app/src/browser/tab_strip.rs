@@ -893,7 +893,6 @@ impl BrowserWindow {
         items
     }
 
-
     fn empty_menu_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let close = |this: &mut Self| this.strip_menu = None;
         let in_sidebar = !self.tabs_on_top();
