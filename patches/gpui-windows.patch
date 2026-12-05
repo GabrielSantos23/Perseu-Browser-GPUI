@@ -32,7 +32,7 @@ index 8590407e61..4c47dc6b8c 100644
  
          Ok(Self {
 diff --git a/crates/gpui_windows/src/events.rs b/crates/gpui_windows/src/events.rs
-index e700cb0fc5..d1f400a683 100644
+index e700cb0fc5..15484d0132 100644
 --- a/crates/gpui_windows/src/events.rs
 +++ b/crates/gpui_windows/src/events.rs
 @@ -150,6 +150,10 @@ impl WindowsWindowInner {
@@ -46,6 +46,23 @@ index e700cb0fc5..d1f400a683 100644
              WM_KEYUP => self.handle_keyup_msg(wparam, lparam),
              WM_GPUI_KEYDOWN => self.handle_keydown_msg(wparam, lparam),
              WM_CHAR => self.handle_char_msg(wparam),
+@@ -397,6 +401,16 @@ impl WindowsWindowInner {
+ 
+     fn handle_mouse_leave_msg(&self) -> Option<isize> {
+         self.state.hovered.set(false);
++        // Hovers end with the pointer gone: onto a child window (a page), a
++        // caption button or out of the window, no last move says so.
++        if let Some(mut func) = self.state.callbacks.input.take() {
++            func(PlatformInput::MouseExited(MouseExitEvent {
++                position: point(px(-1.), px(-1.)),
++                pressed_button: None,
++                modifiers: current_modifiers(),
++            }));
++            self.state.callbacks.input.set(Some(func));
++        }
+         // The next window's `WM_SETCURSOR` picks its own cursor, so we just clear
+         // the flag for tight `is_cursor_visible()` semantics.
+         self.state.cursor_visible.store(true, Ordering::Relaxed);
 diff --git a/crates/gpui_windows/src/platform.rs b/crates/gpui_windows/src/platform.rs
 index d0ae3c764f..c81c1c4a57 100644
 --- a/crates/gpui_windows/src/platform.rs
