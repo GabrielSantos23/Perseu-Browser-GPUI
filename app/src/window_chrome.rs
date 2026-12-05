@@ -78,7 +78,9 @@ pub fn set_ground(_window: &Window, _color: Option<u32>) {}
 /// page's own window or a caption button, gpui hears of no move. `None`
 /// outside the window.
 pub fn pointer_in(window: &Window) -> Option<gpui::Point<gpui::Pixels>> {
-    use windows::Win32::{Foundation::POINT, Graphics::Gdi::ScreenToClient, UI::WindowsAndMessaging::GetCursorPos};
+    use windows::Win32::{
+        Foundation::POINT, Graphics::Gdi::ScreenToClient, UI::WindowsAndMessaging::GetCursorPos,
+    };
     let hwnd = hwnd(window)?;
     let mut at = POINT::default();
     // SAFETY: a live window of ours, and a point to write to.

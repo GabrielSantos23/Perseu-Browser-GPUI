@@ -72,7 +72,10 @@ mod renderer {
 pub fn run_if_child() {
     use cef::{api_hash, args::Args, execute_process, sys};
 
-    if !std::env::args_os().skip(1).any(|arg| arg.to_string_lossy().starts_with("--type=")) {
+    if !std::env::args_os()
+        .skip(1)
+        .any(|arg| arg.to_string_lossy().starts_with("--type="))
+    {
         return;
     }
     let args = Args::new();
