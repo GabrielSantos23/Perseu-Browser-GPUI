@@ -4911,9 +4911,6 @@ impl BrowserWindow {
             .flex_col()
             .rounded(px(radius))
             .overflow_hidden()
-            // Not a card when it is all of the window, as on a first run:
-            // its shadow would fall on the strip above it.
-            .when(!self.onboarding, |page| page.shadow(page_card_shadow()))
             .child(
                 div()
                     .relative()

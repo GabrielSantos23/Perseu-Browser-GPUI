@@ -271,58 +271,14 @@ impl SpaceTheme {
     }
 }
 
-/// The soft light in a space's backdrop, in a window `width` by `height`:
-/// its color and alpha, where its middle is, and how big it is.
-fn backdrop_glow(theme: &SpaceTheme, width: f32, height: f32) -> (u32, u32, f32, f32, f32) {
-    match theme.colors.len() {
-        1 => (
-            theme.shade(0, -0.6),
-            0x66,
-            width * 0.1,
-            height * 0.05,
-            width * 0.35,
-        ),
-        2 => (
-            theme.shade(0, -0.3),
-            0x4d,
-            width * 0.05,
-            height * 0.0,
-            width * 0.3,
-        ),
-        _ => (
-            theme.shade(2, 0.1),
-            0xb3,
-            width * 0.0,
-            height * 0.95,
-            width * 0.4,
-        ),
-    }
-}
-
 /// The window's background for a space, Arc's way: a gradient between the
-/// theme's first two colors, a soft glow (lighter for one color, the third
-/// color for three), and a fine grain over it all. `size` is the window's.
+/// theme's first two colors, and a fine grain over it. `size` is the window's.
+///
+/// No soft glow of light: drawn as a blurred shadow as wide as the window, it
+/// cost the GPU more than anything else here on every frame.
 pub fn space_backdrop(theme: &SpaceTheme, size: gpui::Size<gpui::Pixels>) -> Div {
     let p = colors();
     let (top, bottom) = theme.tint();
-    let (width, height) = (f32::from(size.width), f32::from(size.height));
-    let glow = |rgb: u32, alpha: u32, x: f32, y: f32, radius: f32| {
-        // A blurred shadow of an empty circle is a soft blob of color.
-        div()
-            .absolute()
-            .left(px(x - radius))
-            .top(px(y - radius))
-            .size(px(radius * 2.))
-            .rounded_full()
-            .shadow(vec![BoxShadow::new(
-                px(0.),
-                px(0.),
-                rgba(rgb << 8 | alpha).into(),
-            )
-            .blur_radius(px(radius))])
-    };
-    let (rgb, alpha, x, y, radius) = backdrop_glow(theme, width, height);
-    let glow = glow(rgb, alpha, x, y, radius);
     div()
         .absolute()
         .top_0()
@@ -334,26 +290,21 @@ pub fn space_backdrop(theme: &SpaceTheme, size: gpui::Size<gpui::Pixels>) -> Div
             gpui::linear_color_stop(rgba(top << 8 | p.tint_top_alpha), 0.),
             gpui::linear_color_stop(rgba(bottom << 8 | p.tint_bottom_alpha), 1.),
         ))
-        .when(crate::dev::var("ORBIT_DEV_NO_GLOW").is_err(), |d| {
-            d.child(glow)
-        })
         // Without the grain a little of it stays, too faint to see as grain:
         // a dark gradient has only a handful of shades to cross the window
-        // with, and they show as bands, in arcs where the glow is.
-        .when(crate::dev::var("ORBIT_DEV_NO_GRAIN").is_err(), |d| {
-            d.child(grain(
-                size,
-                if theme.grain {
-                    if is_dark() {
-                        0.045
-                    } else {
-                        0.06
-                    }
+        // with, and they show as bands.
+        .child(grain(
+            size,
+            if theme.grain {
+                if is_dark() {
+                    0.045
                 } else {
-                    DITHER
-                },
-            ))
-        })
+                    0.06
+                }
+            } else {
+                DITHER
+            },
+        ))
 }
 
 /// How strong the grain is when it only breaks up the bands of a gradient.
@@ -531,8 +482,7 @@ pub fn menu_separator() -> Div {
 ///
 /// It is put together again from flat layers, each rounded for itself,
 /// because nothing here can clip the window's backdrop to round corners: the
-/// gradient as it runs across the card, the glow as it falls on it, and the
-/// grain.
+/// gradient as it runs across the card, and the grain.
 pub fn space_card_backdrop(
     theme: &SpaceTheme,
     size: gpui::Size<gpui::Pixels>,
@@ -565,14 +515,6 @@ fn card_backdrop(
     };
     let (top, bottom) = theme.tint();
     let mix = |t: f32| mix_rgb(top, bottom, t);
-    // How much of the glow reaches a point: all of it in the middle, none
-    // twice its size away.
-    let (glow, alpha, x, y, reach) = backdrop_glow(theme, width, height);
-    let lit = |(px, py): (f32, f32)| {
-        let away = ((px - x).powi(2) + (py - y).powi(2)).sqrt();
-        let share = (1. - away / (2. * reach)).clamp(0., 1.);
-        glow << 8 | (alpha as f32 * share) as u32
-    };
     let strength = if theme.grain {
         if is_dark() {
             0.045
@@ -590,18 +532,11 @@ fn card_backdrop(
             .size_full()
             .rounded(px(radius))
     };
-    let color = layer()
-        .overflow_hidden()
-        .bg(gpui::linear_gradient(
-            150.,
-            gpui::linear_color_stop(gpui::rgb(mix(along(near))), 0.),
-            gpui::linear_color_stop(gpui::rgb(mix(along(far))), 1.),
-        ))
-        .child(layer().bg(gpui::linear_gradient(
-            150.,
-            gpui::linear_color_stop(rgba(lit(near)), 0.),
-            gpui::linear_color_stop(rgba(lit(far)), 1.),
-        )));
+    let color = layer().overflow_hidden().bg(gpui::linear_gradient(
+        150.,
+        gpui::linear_color_stop(gpui::rgb(mix(along(near))), 0.),
+        gpui::linear_color_stop(gpui::rgb(mix(along(far))), 1.),
+    ));
     if with_grain {
         color.child(grain(card.size, strength))
     } else {
@@ -619,22 +554,6 @@ pub fn space_card_color(
     radius: f32,
 ) -> Div {
     card_backdrop(theme, size, card, radius, false)
-}
-
-/// The shadow under the page. On a light backdrop it is wide and soft. On
-/// a dark one it is kept close: a wide shadow there fades through only a
-/// few shades of near-black, each a stripe several points across with a
-/// sharp edge, and they show as lines down the sidebar, curling round the
-/// page's corner.
-pub fn page_card_shadow() -> Vec<BoxShadow> {
-    if crate::dev::var("ORBIT_DEV_NO_SHADOW").is_ok() {
-        return vec![];
-    }
-    let (down, blur) = if is_dark() { (3., 10.) } else { (12., 32.) };
-    vec![
-        BoxShadow::new(px(0.), px(down), rgba(colors().shadow).into()).blur_radius(px(blur)),
-        BoxShadow::new(px(0.), px(1.), rgba(0x0000003d).into()).blur_radius(px(3.)),
-    ]
 }
 
 /// The shadow under a card that floats over the page in the space's own
