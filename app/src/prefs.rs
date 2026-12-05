@@ -396,6 +396,18 @@ pub fn set_little_links(little: bool) {
     });
 }
 
+/// The version that last ran with this profile, to tell an update from a
+/// restart.
+pub fn last_version() -> Option<String> {
+    read().get("last_version")?.as_str().map(str::to_owned)
+}
+
+pub fn set_last_version(version: &str) {
+    edit("the version that ran", |prefs| {
+        prefs.insert("last_version".into(), Value::from(version));
+    });
+}
+
 /// A pinned tab, as kept between launches.
 #[derive(Clone)]
 pub struct SavedPin {

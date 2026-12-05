@@ -299,7 +299,13 @@ impl BrowserWindow {
                         if this.page_ui.audio.report(tab_id, report) {
                             cx.notify();
                             // Lingering after it stopped, the player goes once that runs out.
-                            if this.page_ui.audio.tabs.get(&tab_id).is_some_and(TabAudio::lingers) {
+                            if this
+                                .page_ui
+                                .audio
+                                .tabs
+                                .get(&tab_id)
+                                .is_some_and(TabAudio::lingers)
+                            {
                                 cx.spawn(async move |this, cx| {
                                     cx.background_executor().timer(LINGER).await;
                                     this.update(cx, |_, cx| cx.notify()).ok();
