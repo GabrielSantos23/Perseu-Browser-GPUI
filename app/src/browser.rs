@@ -5815,44 +5815,6 @@ fn save_space_icon(path: &std::path::Path) -> Result<String, String> {
     Ok(name)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_space_icon_has_its_filled_art() {
-        use gpui::AssetSource;
-        for symbol in SPACE_SYMBOLS {
-            let path = format!("icons/{}.svg", filled_symbol(symbol));
-            assert!(path.ends_with("-filled.svg"), "{path}");
-            let art = crate::assets::Assets.load(&path).unwrap();
-            assert!(art.is_some_and(|art| art.starts_with(b"<svg")), "{path}");
-        }
-        // One that is not a space's own is left as it is.
-        assert_eq!(filled_symbol("puzzle"), "puzzle");
-    }
-
-    #[test]
-    fn reloads_arrow_goes_out_fast_and_comes_all_the_way_back() {
-        assert!(nudge(0.).abs() < 1e-5 && nudge(1.).abs() < 1e-5);
-        // All the way out a third of the way through, and never past it.
-        assert!((nudge(0.32) - 1.).abs() < 1e-3);
-        let steps: Vec<f32> = (0..=50).map(|step| nudge(step as f32 / 50.)).collect();
-        assert!(steps.iter().all(|turned| (0. ..=1.).contains(turned)));
-        // Further out a tenth of the way in than a tenth from the end.
-        assert!(nudge(0.1) > nudge(0.9));
-    }
-
-    #[test]
-    fn an_uploaded_icon_says_whether_it_keeps_its_colors() {
-        assert_eq!(custom_icon("svg:0a1b.svg"), Some(("0a1b.svg", false)));
-        assert_eq!(custom_icon("svg-color:0a1b.svg"), Some(("0a1b.svg", true)));
-        assert_eq!(custom_icon("svg:../x.svg"), None);
-        assert_eq!(custom_icon("home"), None);
-        assert!(!is_symbol("svg-color:0a1b.svg"));
-    }
-}
-
 /// The mark of an update waiting for Restart: the dot on the space button
 /// and the icon on the space menu's row.
 const UPDATE_AMBER: u32 = 0xf2c94c;
@@ -5962,4 +5924,42 @@ fn render_update_ready() -> Option<AnyElement> {
             )
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_space_icon_has_its_filled_art() {
+        use gpui::AssetSource;
+        for symbol in SPACE_SYMBOLS {
+            let path = format!("icons/{}.svg", filled_symbol(symbol));
+            assert!(path.ends_with("-filled.svg"), "{path}");
+            let art = crate::assets::Assets.load(&path).unwrap();
+            assert!(art.is_some_and(|art| art.starts_with(b"<svg")), "{path}");
+        }
+        // One that is not a space's own is left as it is.
+        assert_eq!(filled_symbol("puzzle"), "puzzle");
+    }
+
+    #[test]
+    fn reloads_arrow_goes_out_fast_and_comes_all_the_way_back() {
+        assert!(nudge(0.).abs() < 1e-5 && nudge(1.).abs() < 1e-5);
+        // All the way out a third of the way through, and never past it.
+        assert!((nudge(0.32) - 1.).abs() < 1e-3);
+        let steps: Vec<f32> = (0..=50).map(|step| nudge(step as f32 / 50.)).collect();
+        assert!(steps.iter().all(|turned| (0. ..=1.).contains(turned)));
+        // Further out a tenth of the way in than a tenth from the end.
+        assert!(nudge(0.1) > nudge(0.9));
+    }
+
+    #[test]
+    fn an_uploaded_icon_says_whether_it_keeps_its_colors() {
+        assert_eq!(custom_icon("svg:0a1b.svg"), Some(("0a1b.svg", false)));
+        assert_eq!(custom_icon("svg-color:0a1b.svg"), Some(("0a1b.svg", true)));
+        assert_eq!(custom_icon("svg:../x.svg"), None);
+        assert_eq!(custom_icon("home"), None);
+        assert!(!is_symbol("svg-color:0a1b.svg"));
+    }
 }
