@@ -815,7 +815,7 @@ pub struct BrowserWindow {
     /// Where the downloads button was last drawn: its menu hangs from it, and
     /// a download that starts flies to it.
     downloads_button: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
-    /// Where the gear was last drawn: its menu hangs from it.
+    /// Where the menu button was last drawn: its menu hangs from it.
     settings_button: std::rc::Rc<std::cell::Cell<Option<gpui::Bounds<Pixels>>>>,
     /// When the icon of a download that just started sets off.
     download_flight: Option<Instant>,
@@ -3554,7 +3554,8 @@ impl BrowserWindow {
             .child(crate::window_chrome::controls(window.is_maximized()))
     }
 
-    /// The gear on the window's title bar, which drops the browser's menu.
+    /// The menu button on the window's title bar, which drops the browser's
+    /// menu.
     fn render_settings_button(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self
             .strip_menu
@@ -3582,7 +3583,8 @@ impl BrowserWindow {
                     let open = this
                         .strip_menu
                         .is_some_and(|(menu, _)| menu == tab_strip::StripMenu::Settings);
-                    this.strip_menu = (!open).then_some((tab_strip::StripMenu::Settings, event.position));
+                    this.strip_menu =
+                        (!open).then_some((tab_strip::StripMenu::Settings, event.position));
                     this.tab_menu = None;
                     cx.notify();
                 }),

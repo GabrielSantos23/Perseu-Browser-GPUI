@@ -9,8 +9,10 @@
 
 mod song_id;
 
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 
 use gpui::{
     div, prelude::*, px, relative, rgba, AnyElement, Context, ElementId, Entity, FontWeight,
