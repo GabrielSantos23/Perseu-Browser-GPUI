@@ -30,8 +30,8 @@ just run                      # builds, assembles target/bundle/Perseus, starts 
 | CEF binaries (~300MB) | downloaded into `$CEF_PATH` (default `~/.local/share/cef`) by `cef-dll-sys` on the first build | automatic |
 
 **Run it from its folder.** CEF wants `libcef.dll`, its `.pak` files,
-`icudtl.dat` and `locales\` beside the executable, and starts its child
-processes from `perseus_helper.exe` beside it too. `cargo run -p xtask`
+`icudtl.dat` and `locales\` beside the executable, and runs its child
+processes as `perseus.exe` again, with `--type=`. `cargo run -p xtask`
 lays that folder out; `cargo run -p orbit-browser` alone cannot start.
 
 The first launch starts the browser a second time and waits for it: that is
@@ -305,7 +305,7 @@ app/                    the browser
   src/browser/          the window's features, as further impl blocks
   src/extensions/       the orbit-core extension and the extension bridge
   src/updates.rs        says updates are off
-  src/bin/helper.rs     CEF's child process
+  src/subprocess.rs     CEF's child processes
 crates/gpui-cef/        the engine layer
   src/page.rs           public types
   src/platform/cef/     the CEF backend

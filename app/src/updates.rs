@@ -247,7 +247,7 @@ pub fn apply_on_quit() {
     let script = format!(
         "Start-Transcript -Path '{log}' -Force; \
          Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         Get-Process perseus,perseus_helper -ErrorAction SilentlyContinue | \
+         Get-Process perseus -ErrorAction SilentlyContinue | \
          Where-Object {{ $_.Path -like '{target}\\*' }} | Wait-Process -Timeout 30; \
          Start-Sleep -Seconds 1; \
          Copy-Item -Path '{source}\\*' -Destination '{target}' -Recurse -Force; \

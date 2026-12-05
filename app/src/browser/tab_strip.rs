@@ -27,7 +27,7 @@ pub(super) enum StripMenu {
     /// What a right-click on the empty part of the strip or the sidebar
     /// offers: new tabs, clearing them, and the layout.
     Empty,
-    /// The gear's: spaces, new tabs and windows, Orbit's own pages, Quit.
+    /// The menu button's: spaces, new tabs and windows, Orbit's own pages, Quit.
     Settings,
 }
 
@@ -681,12 +681,12 @@ impl BrowserWindow {
             }
         }
         // From the strip it drops under it; the empty menu is where the
-        // click was; the gear's hangs from the gear's right edge.
+        // click was; the menu button's hangs from its right edge.
         let (position, anchor) = match menu {
             StripMenu::Empty => (at, gpui::Anchor::TopLeft),
             StripMenu::Settings => match self.settings_button.get() {
-                Some(gear) => (
-                    gear.bottom_right() + point(px(0.), px(4.)),
+                Some(button) => (
+                    button.bottom_right() + point(px(0.), px(4.)),
                     gpui::Anchor::TopRight,
                 ),
                 None => (at, gpui::Anchor::TopRight),
@@ -755,7 +755,7 @@ impl BrowserWindow {
             .collect()
     }
 
-    /// What the gear offers, as the app menu of a browser would.
+    /// What the menu button offers, as the app menu of a browser would.
     fn settings_menu_items(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::actions::*;
         let mut items = vec![div()
@@ -1020,8 +1020,8 @@ impl BrowserWindow {
     fn strip_tab_width(&self, window_width: f32) -> f32 {
         let today = self.tabs().len() - self.pinned_count();
         let icons = self.pinned_count() + self.space().favorites.len();
-        // The space's name, new tab, downloads, Settings and the window's
-        // buttons, and in Compact the address and the buttons beside it.
+        // The space's name, new tab, downloads, the menu button and the
+        // window's buttons, and in Compact the address and the buttons beside it.
         let address = match self.address_in_strip() {
             true => STRIP_ADDRESS_WIDTH + 72.,
             false => 0.,

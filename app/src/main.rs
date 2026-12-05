@@ -41,6 +41,7 @@ mod settings;
 mod site_settings;
 mod spelling;
 mod style;
+mod subprocess;
 mod sync;
 mod system;
 mod telemetry;
@@ -602,6 +603,8 @@ fn quit_unless_downloading(cx: &mut App) {
 }
 
 fn main() {
+    // A renderer, GPU or utility process of CEF's goes no further.
+    subprocess::run_if_child();
     // First of all: the launch that is not the browser yet starts it again
     // with Chromium's DevTools pipe, waits for it, and never gets past this.
     if let Err(error) = gpui_cef::open_devtools_pipe() {

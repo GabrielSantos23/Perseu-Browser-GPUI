@@ -74,6 +74,48 @@ pub fn tell_the_screen_now() {}
 
 pub fn set_ground(_window: &Window, _color: Option<u32>) {}
 
+/// Where the pointer is in the window's client area, wherever it is: over a
+/// page's own window or a caption button, gpui hears of no move. `None`
+/// outside the window.
+pub fn pointer_in(window: &Window) -> Option<gpui::Point<gpui::Pixels>> {
+    use windows::Win32::{
+        Foundation::POINT, Graphics::Gdi::ScreenToClient, UI::WindowsAndMessaging::GetCursorPos,
+    };
+    let hwnd = hwnd(window)?;
+    let mut at = POINT::default();
+    // SAFETY: a live window of ours, and a point to write to.
+    unsafe {
+        GetCursorPos(&mut at).ok()?;
+        ScreenToClient(hwnd, &mut at).ok().ok()?;
+    }
+    let scale = window.scale_factor();
+    let at = gpui::point(px(at.x as f32 / scale), px(at.y as f32 / scale));
+    let size = window.viewport_size();
+    (at.x >= px(0.) && at.y >= px(0.) && at.x < size.width && at.y < size.height).then_some(at)
+}
+
+/// Moves a window's top left corner to `origin`, on the screen, keeping its
+/// size. Async, as everything done from inside gpui's update here.
+pub fn move_to(window: &Window, origin: gpui::Point<gpui::Pixels>) {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    };
+    let Some(hwnd) = hwnd(window) else { return };
+    let scale = window.scale_factor();
+    // SAFETY: a live window of ours.
+    unsafe {
+        let _ = SetWindowPos(
+            hwnd,
+            None,
+            (f32::from(origin.x) * scale).round() as i32,
+            (f32::from(origin.y) * scale).round() as i32,
+            0,
+            0,
+            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
+        );
+    }
+}
+
 fn hwnd(window: &Window) -> Option<HWND> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(HWND(handle.hwnd.get() as *mut _)),
