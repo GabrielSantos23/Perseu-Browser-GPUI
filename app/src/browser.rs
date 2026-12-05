@@ -1321,8 +1321,10 @@ impl BrowserWindow {
     /// Whether Settings has the tabs across the top, with no sidebar: the
     /// spaces, folders, downloads and media drop down from the strip.
     fn tabs_on_top(&self) -> bool {
-        matches!(crate::settings::current().tab_layout.as_str(), "docked" | "compact")
-            && !self.has_no_sidebar()
+        matches!(
+            crate::settings::current().tab_layout.as_str(),
+            "docked" | "compact"
+        ) && !self.has_no_sidebar()
     }
 
     /// Whether the address is in the row of tabs itself, Compact's way.
@@ -1346,7 +1348,11 @@ impl BrowserWindow {
             return point(px(10.), px(TITLEBAR_HEIGHT + 42.));
         }
         // Under the pill in the strip, from its left.
-        if let Some(pill) = self.titlebar_address.get().filter(|_| self.address_in_strip()) {
+        if let Some(pill) = self
+            .titlebar_address
+            .get()
+            .filter(|_| self.address_in_strip())
+        {
             return point(pill.left(), pill.bottom() + px(6.));
         }
         let right = f32::from(window.viewport_size().width) - PAGE_MARGIN;
@@ -2027,7 +2033,10 @@ impl BrowserWindow {
         if closed.is_empty() {
             return;
         }
-        self.forget_snapshots(closed.iter().map(|closed| closed.tab.url.clone()).collect(), cx);
+        self.forget_snapshots(
+            closed.iter().map(|closed| closed.tab.url.clone()).collect(),
+            cx,
+        );
         self.undo_closed.push(closed);
         let over = self.undo_closed.len().saturating_sub(UNDO_CLOSED_KEPT);
         self.undo_closed.drain(..over);
@@ -3709,7 +3718,11 @@ impl BrowserWindow {
                 .items_center()
                 .gap(px(6.))
                 .h(px(height))
-                .mb(px(if self.tabs_on_top() { DOCKED_GAP } else { PAGE_GAP }))
+                .mb(px(if self.tabs_on_top() {
+                    DOCKED_GAP
+                } else {
+                    PAGE_GAP
+                }))
                 .on_mouse_down(MouseButton::Left, window_drag_handle)
                 .when(!self.sidebar_visible() && !self.tabs_on_top(), |bar| {
                     bar.child(self.render_sidebar_toggle(cx))
@@ -4366,6 +4379,7 @@ impl BrowserWindow {
             .child(self.render_space_tabs(cx))
             .children(self.render_sharing(cx))
             .children(self.render_media_controls(cx))
+            .children(render_update_ready())
             .child(self.render_space_switcher(cx))
             .when(!self.tabs_on_top(), |sidebar| {
                 sidebar
@@ -4898,9 +4912,6 @@ impl BrowserWindow {
             .flex_col()
             .rounded(px(radius))
             .overflow_hidden()
-            // Not a card when it is all of the window, as on a first run:
-            // its shadow would fall on the strip above it.
-            .when(!self.onboarding, |page| page.shadow(page_card_shadow()))
             .child(
                 div()
                     .relative()
@@ -5080,9 +5091,7 @@ impl Render for BrowserWindow {
             return div().size_full().into_any_element();
         }
         // Menus and cards drawn from here on take this window's space colors.
-        crate::style::set_surface_tint(
-            (self.current < self.spaces.len()).then(|| self.tint()),
-        );
+        crate::style::set_surface_tint((self.current < self.spaces.len()).then(|| self.tint()));
         // An open Settings page is laid in the colors of the space in front.
         if window.is_window_active() && self.current < self.spaces.len() {
             pages::follow_space_theme(&self.space().theme, cx);
@@ -5806,6 +5815,117 @@ fn save_space_icon(path: &std::path::Path) -> Result<String, String> {
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     crate::prefs::write_atomic(&dir.join(&name), &bytes).map_err(|error| error.to_string())?;
     Ok(name)
+}
+
+/// The mark of an update waiting for Restart: the dot on the space button
+/// and the icon on the space menu's row.
+const UPDATE_AMBER: u32 = 0xf2c94c;
+
+/// With the tabs on top, a dot beside the space's name while an update waits
+/// for Restart: its row is in the space menu.
+fn render_update_dot() -> Option<Div> {
+    crate::updates::ready()?;
+    Some(
+        div()
+            .flex_shrink_0()
+            .size(px(6.))
+            .rounded_full()
+            .bg(rgb(UPDATE_AMBER)),
+    )
+}
+
+/// The space menu's row for an update that has downloaded: Restart
+/// installs it and opens the new version.
+fn render_update_menu_row() -> Option<AnyElement> {
+    let version = crate::updates::ready()?;
+    Some(
+        div()
+            .id("strip-update-restart")
+            .role(Role::MenuItem)
+            .aria_label(SharedString::from(format!(
+                "Restart to update to {version}"
+            )))
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap(px(10.))
+            .h(px(30.))
+            .pl_2()
+            .pr_3()
+            .rounded(px(8.))
+            .text_sm()
+            .bg(rgba(UPDATE_AMBER << 8 | 0x1f))
+            .hover(|style| style.bg(rgba(UPDATE_AMBER << 8 | 0x33)))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, _, cx| crate::updates::restart(cx))
+            .child(icon("circle-arrow-down", rgb(UPDATE_AMBER)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_color(rgba(colors().text))
+                    .child("Restart to update"),
+            )
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .text_xs()
+                    .text_color(rgba(colors().text_dim))
+                    .child(SharedString::from(version)),
+            )
+            .into_any_element(),
+    )
+}
+
+/// Above the space switcher once an update has downloaded: Restart installs
+/// it and opens the new version.
+fn render_update_ready() -> Option<AnyElement> {
+    let version = crate::updates::ready()?;
+    Some(
+        div()
+            .id("update-ready")
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .gap_2()
+            .h(px(34.))
+            .pl_2()
+            .pr_1()
+            .child(icon("download", rgba(colors().text_dim)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_xs()
+                    .text_color(rgba(colors().text))
+                    .child("Update ready"),
+            )
+            .child(
+                div()
+                    .id("update-restart")
+                    .role(Role::Button)
+                    .aria_label(SharedString::from(format!(
+                        "Restart to update to {version}"
+                    )))
+                    .flex_shrink_0()
+                    .px_3()
+                    .py(px(4.))
+                    .rounded_full()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .bg(rgba(colors().accent))
+                    .text_color(rgba(colors().on_accent))
+                    .cursor_pointer()
+                    .hover(|style| style.opacity(0.9))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(|_, _, cx| crate::updates::restart(cx))
+                    .child("Restart"),
+            )
+            .into_any_element(),
+    )
 }
 
 #[cfg(test)]

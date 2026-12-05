@@ -9,13 +9,15 @@ interface Props {
   description: string;
   lede: string;
   lang?: Lang;
+  /** The page's column, as wide as the home page's: for two columns. */
+  wide?: boolean;
 }
 
-const { title, description, lede, lang = 'en' } = Astro.props;
+const { title, description, lede, lang = 'en', wide = false } = Astro.props;
 ---
 
 <Base title={`${title} · Perseus Browser`} description={description} lang={lang}>
-  <main class="doc">
+  <main class:list={["doc", { wide }]}>
     <h1 class="serif">{title}</h1>
     <p class="lede">{lede}</p>
     <slot />

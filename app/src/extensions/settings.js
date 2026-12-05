@@ -212,24 +212,21 @@ const showAgents = ({ agents: on }, spaces, tool) => {
   }));
 };
 
-// The About section. Updates are checked only when asked, by the browser: it
-// says checking, then current, available or error.
+// The About section. Asked to check, the browser downloads a newer release
+// and says checking, then current, ready or error.
 const UPDATE_STATUS = {
-  checking: () => 'Checking GitHub for a newer release…',
+  checking: () => 'Checking for a newer version…',
   current: () => 'You have the newest version.',
-  available: ({ version }) => `Version ${version} is out.`,
+  ready: ({ version }) => `Version ${version} is downloaded. It installs when you restart.`,
   error: ({ error }) => `Update check failed: ${error}. Try again in a moment.`,
 };
-let releaseUrl;
 const showUpdate = (update) => {
   element('update-status').textContent = UPDATE_STATUS[update.state]?.(update) ?? '';
   element('update-check').disabled = update.state === 'checking';
-  releaseUrl = update.state === 'available' ? update.url : undefined;
-  element('update-download').hidden = !releaseUrl;
+  element('update-restart').hidden = update.state !== 'ready';
 };
 element('update-check').onclick = () => orbit.send('check-update');
-// The release page opens in this tab, in place of the settings.
-element('update-download').onclick = () => { location.href = releaseUrl; };
+element('update-restart').onclick = () => orbit.send('restart-update');
 element('about-copy').onclick = async () => {
   const rows = [...element('build-info').querySelectorAll('.row')].filter((row) => row.querySelector('span'));
   const text = rows.map((row) => `${row.firstElementChild.textContent}: ${row.querySelector('span').textContent}`);

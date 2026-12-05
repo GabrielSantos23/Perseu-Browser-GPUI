@@ -44,10 +44,6 @@ pub const OLD_SCHEME: &str = "orbit";
 
 /// Where the source and the website are.
 pub const SOURCE_URL: &str = "https://github.com/GabrielSantos23/Perseu-Browser-GPUI";
-/// What GitHub says the newest release of [`SOURCE_URL`] is, for Settings'
-/// update check.
-pub const LATEST_RELEASE: &str =
-    "https://api.github.com/repos/GabrielSantos23/Perseu-Browser-GPUI/releases/latest";
 pub const WEBSITE_URL: &str = "https://perseus-browser.vercel.app";
 
 /// The license the browser's own code is under.

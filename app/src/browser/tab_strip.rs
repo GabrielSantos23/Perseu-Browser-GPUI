@@ -456,7 +456,10 @@ impl BrowserWindow {
         div()
             .id("strip-space")
             .role(Role::Button)
-            .aria_label(SharedString::from(format!("Spaces, in {name}")))
+            .aria_label(SharedString::from(match crate::updates::ready() {
+                Some(_) => format!("Spaces, in {name}. An update is ready"),
+                None => format!("Spaces, in {name}"),
+            }))
             .flex()
             .flex_shrink_0()
             .items_center()
@@ -481,6 +484,7 @@ impl BrowserWindow {
             )
             .child(div().min_w_0().truncate().child(name))
             .child(icon("chevron-down", rgba(colors().text_dim)))
+            .children(super::render_update_dot())
     }
 
     /// A folder of pins: its name, which opens a menu of its tabs. Tabs
@@ -616,11 +620,14 @@ impl BrowserWindow {
                         .into_any_element(),
                 );
                 // What the sidebar kept under the tabs.
-                let extras: Vec<AnyElement> =
-                    [self.render_sharing(cx), self.render_media_controls(cx)]
-                        .into_iter()
-                        .flatten()
-                        .collect();
+                let extras: Vec<AnyElement> = [
+                    self.render_sharing(cx),
+                    self.render_media_controls(cx),
+                    super::render_update_menu_row(),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
                 if !extras.is_empty() {
                     items.push(menu_separator().into_any_element());
                     items.extend(extras);

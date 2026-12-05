@@ -250,7 +250,10 @@ fn page_entries(target: &ContextTarget) -> Vec<MenuEntry> {
 /// The right-click menu for what was clicked: whatever that was, then what any
 /// page offers.
 pub(super) fn context_menu(target: &ContextTarget) -> Vec<MenuEntry> {
-    with_extensions(browser_entries(target), super::extensions::context_menu_items(target))
+    with_extensions(
+        browser_entries(target),
+        super::extensions::context_menu_items(target),
+    )
 }
 
 /// The same with only the rows of extensions let into private windows.

@@ -118,7 +118,7 @@ h1, h2, h3, p { margin: 0; }
   margin-left: auto;
   font-size: 14px;
 }
-.site-header nav a { color: var(--muted); text-decoration: none; transition: color 0.15s ease; }
+.site-header nav a { padding-block: 4px; color: var(--muted); text-decoration: none; transition: color 0.15s ease; }
 .site-header nav a:hover, .site-header nav a[aria-current] { color: var(--fg); }
 
 .header-actions { display: flex; align-items: center; gap: 10px; }
@@ -240,10 +240,12 @@ footer {
   display: flex;
   justify-content: center;
   gap: 24px;
-  padding: 22px 0 28px;
+  padding: 18px 0 24px;
   font-size: 13px;
 }
 footer, footer a { color: var(--muted); text-decoration: none; }
+/* Hit areas: 24px tall for a mouse, 44px for a finger. */
+footer a { padding-block: 4px; }
 footer a:hover { color: var(--fg); }
 
 @media (max-width: 900px) {
@@ -257,7 +259,8 @@ footer a:hover { color: var(--fg); }
   .site-header .header-actions { margin-left: auto; }
   .site-header .button { margin-left: 0; }
   .closing h2 { font-size: 40px; }
-  footer { flex-wrap: wrap; gap: 10px 20px; }
+  footer { flex-wrap: wrap; gap: 0 20px; padding: 8px 0 12px; }
+  footer a { display: inline-flex; align-items: center; min-height: 44px; padding-block: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
