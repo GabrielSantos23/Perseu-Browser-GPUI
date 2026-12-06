@@ -36,11 +36,13 @@ pub struct Row {
     /// More words under the label (kit/menu `desc`), and a layout's wireframe leading the row (the Layout submenu).
     pub desc: Option<String>,
     pub thumb: Option<&'static str>,
+    /// Its icon in the waiting gold: an update to install (Restart to update).
+    pub waiting: bool,
 }
 
 impl Row {
     pub fn new(label: &str, icon: Option<&'static str>, keys: Option<&str>, act: Act) -> Row {
-        Row { label: label.into(), icon, keys: keys.map(|k| k.to_string()), act, danger: false, checked: false, current: false, disabled: false, note: None, sub: None, desc: None, thumb: None }
+        Row { label: label.into(), icon, keys: keys.map(|k| k.to_string()), act, danger: false, checked: false, current: false, disabled: false, note: None, sub: None, desc: None, thumb: None, waiting: false }
     }
 }
 
@@ -245,7 +247,7 @@ fn draw_menu(app: &mut App, ctx: &egui::Context) {
                             draw::para(ui, &p.with_clip_rect(row_r), Pos2::new(x, row_r.top() + 24.0), d, ty::SMALL - 0.5, fade(if r.disabled { app.c(C::text_faint) } else { app.c(C::text_muted) }, alpha), lw);
                         }
                         if let Some(ic) = r.icon {
-                            icon(ui, ic, Pos2::new(x + 7.0, row_r.center().y), 14.0, fade(glyph, alpha));
+                            icon(ui, ic, Pos2::new(x + 7.0, row_r.center().y), 14.0, fade(if r.waiting { app.c(C::waiting) } else { glyph }, alpha));
                             x += 14.0 + 9.0;
                         }
                         let trail = r.keys.as_ref().map(|k| draw::text_w(ui, k, ty::KEYS, W::Regular) + 12.0).unwrap_or(0.0) + if r.sub.is_some() { 18.0 } else { 0.0 };
@@ -479,7 +481,7 @@ fn draw_tips(app: &mut App, ctx: &egui::Context) {
     }
     let k = OUT.at(((t - delay) * 1000.0 / motion::TOOLTIP_ENTER).min(1.0), 0.12);
     app.a.busy |= k < 1.0;
-    let ctx_ui_w = |s: &str, size: f32| ctx.fonts_mut(|f| f.layout_no_wrap(s.to_string(), draw::font(size, W::Regular), Color32::WHITE).size().x);
+    let ctx_ui_w = |s: &str, size: f32| ctx.fonts_mut(|f| f.layout_no_wrap(crate::l10n::t(s).to_string(), draw::font(size, W::Regular), Color32::WHITE).size().x);
     let tw = ctx_ui_w(&tip.text, ty::SMALL);
     let kw = tip.keys.as_ref().map(|k| ctx_ui_w(k, ty::KEYS) + 8.0).unwrap_or(0.0);
     let w = tw + kw + 16.0;
@@ -529,7 +531,7 @@ impl Dialog {
     pub fn archive(now: f64, tabs: usize) -> Dialog { Dialog::of(DKind::Archive(tabs), now, String::new()) }
     pub fn quit(now: f64, tabs: usize) -> Dialog { Dialog::of(DKind::Quit(tabs), now, String::new()) }
     pub fn permission(now: f64, ticket: u64, host: String, what: String) -> Dialog { Dialog::of(DKind::Permission(ticket, host, what), now, String::new()) }
-    pub fn new_space(now: f64, n: usize) -> Dialog { Dialog::of(DKind::NewSpace, now, format!("Space {n}")) }
+    pub fn new_space(now: f64, n: usize) -> Dialog { Dialog::of(DKind::NewSpace, now, crate::l10n::f("Space {}", &[&n])) }
     pub fn edit_space(now: f64, i: usize, name: &str) -> Dialog { Dialog::of(DKind::EditSpace(i), now, name.to_string()) }
 }
 
@@ -574,20 +576,20 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
     let title = match &kind {
         DKind::Quit(_) => "Quit the browser?".to_string(),
         DKind::NewSpace => "New space".to_string(),
-        DKind::Permission(_, host, _) => format!("{host} wants to"),
+        DKind::Permission(_, host, _) => crate::l10n::f("{} wants to", &[host]),
         DKind::EditSpace(_) => String::new(),
-        DKind::Archive(n) => format!("Archive {n} {}?", if *n == 1 { "tab" } else { "tabs" }),
+        DKind::Archive(n) => if *n == 1 { crate::l10n::f("Archive 1 tab?", &[]) } else { crate::l10n::f("Archive {} tabs?", &[n]) },
     };
     let detail = match &kind {
-        DKind::Quit(n) => format!("Every window and tab will close. {n} tabs are open."),
+        DKind::Quit(n) => crate::l10n::f("Every window and tab will close. {} tabs are open.", &[n]),
         DKind::NewSpace => "Spaces keep their own tabs, pins and look.".into(),
-        DKind::Permission(_, _, what) => format!("{what}. You can change this later in the site's controls."),
+        DKind::Permission(_, _, what) => crate::l10n::f("{}. You can change this later in the site's controls.", &[&crate::l10n::t(what)]),
         DKind::EditSpace(_) => String::new(),
         DKind::Archive(_) => "Every tab below the line closes. They wait in Archived tabs, in the sidebar's menu, to open again.".into(),
     };
     let field_h = if kind == DKind::NewSpace { 34.0 + 12.0 } else { 0.0 };
     let dh = ctx.fonts_mut(|f| {
-        let mut job = egui::text::LayoutJob::single_section(detail.clone(), egui::TextFormat::simple(draw::font(ty::BODY, W::Regular), Color32::WHITE));
+        let mut job = egui::text::LayoutJob::single_section(crate::l10n::t(&detail).to_string(), egui::TextFormat::simple(draw::font(ty::BODY, W::Regular), Color32::WHITE));
         job.wrap.max_width = w - 16.0 - 42.0 - 16.0;
         f.layout_job(job).size().y
     });
@@ -698,7 +700,7 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
 /// How tall `s` wraps at `width`.
 fn wrapped_h(ctx: &egui::Context, s: &str, size: f32, width: f32) -> f32 {
     ctx.fonts_mut(|f| {
-        let mut job = egui::text::LayoutJob::single_section(s.to_string(), egui::TextFormat::simple(draw::font(size, W::Regular), Color32::WHITE));
+        let mut job = egui::text::LayoutJob::single_section(crate::l10n::t(s).to_string(), egui::TextFormat::simple(draw::font(size, W::Regular), Color32::WHITE));
         job.wrap.max_width = width;
         f.layout_job(job).size().y
     })
@@ -761,10 +763,10 @@ fn draw_install(app: &mut App, ctx: &egui::Context) {
     let name = if p.name.is_empty() { "the extension".to_string() } else { p.name.clone() };
     let mb = |n: u64| format!("{:.1} MB", n as f64 / 1e6);
     let (title, detail) = match p.stage {
-        ext::Stage::Downloading => (format!("Adding “{name}”"), "Downloading from the Chrome Web Store.".to_string()),
-        ext::Stage::Asking => (format!("Add “{name}”?"), String::new()),
-        ext::Stage::Installed => (format!("“{name}” is added"), if crate::pipe::ready() { "It's on. Manage it any time from Extensions in the toolbar." } else { "Restart Perseus to turn it on. Manage it any time from Extensions in the toolbar." }.to_string()),
-        ext::Stage::Failed => (format!("Couldn't add “{name}”"), if p.error.is_empty() { "Something went wrong.".to_string() } else { p.error.clone() }),
+        ext::Stage::Downloading => (crate::l10n::f("Adding “{}”", &[&name]), "Downloading from the Chrome Web Store.".to_string()),
+        ext::Stage::Asking => (crate::l10n::f("Add “{}”?", &[&name]), String::new()),
+        ext::Stage::Installed => (crate::l10n::f("“{}” is added", &[&name]), if crate::pipe::ready() { "It's on. Manage it any time from Extensions in the toolbar." } else { "Restart Perseus to turn it on. Manage it any time from Extensions in the toolbar." }.to_string()),
+        ext::Stage::Failed => (crate::l10n::f("Couldn't add “{}”", &[&name]), if p.error.is_empty() { "Something went wrong.".to_string() } else { p.error.clone() }),
     };
     // The question's lines: the lead-in, each ability, then the sites (three and "and N more").
     let mut lines: Vec<(bool, String)> = vec![];
@@ -778,7 +780,7 @@ fn draw_install(app: &mut App, ctx: &egui::Context) {
         let shown = if p.sites.len() <= 4 { p.sites.len() } else { 3 };
         lines.extend(p.sites.iter().take(shown).map(|s| (false, format!("    {s}"))));
         if p.sites.len() > shown {
-            lines.push((false, format!("    and {} more", p.sites.len() - shown)));
+            lines.push((false, crate::l10n::f("    and {} more", &[&(p.sites.len() - shown)])));
         }
     }
     let text_w = W_ - 16.0 - 42.0 - 16.0;
@@ -843,7 +845,7 @@ fn draw_install(app: &mut App, ctx: &egui::Context) {
         let pill = |ui: &egui::Ui, x_right: f32, label: &str, enter: bool| Rect::from_min_size(Pos2::new(x_right - pill_w(ui, label, enter), fy - 16.0), Vec2::new(pill_w(ui, label, enter), 32.0));
         match p.stage {
             ext::Stage::Downloading => {
-                let said = if p.total > 0 { format!("{} of {}", mb(p.received), mb(p.total)) } else if p.received > 0 { mb(p.received) } else { "Starting…".into() };
+                let said = if p.total > 0 { crate::l10n::f("{} of {}", &[&mb(p.received), &mb(p.total)]) } else if p.received > 0 { mb(p.received) } else { "Starting…".into() };
                 text(ui, &pt, Pos2::new(r.left() + 20.0, fy), Align2::LEFT_CENTER, &said, ty::BODY, W::Regular, fade(app.c(C::text_tertiary), alpha), None);
                 if kit_pill(app, ui, pill(ui, right, "Hide", false), "inst_hide", "Hide", false, false, alpha) {
                     act = Some(Act::InstallClose);
@@ -939,7 +941,7 @@ fn space_editor(app: &mut App, ctx: &egui::Context, i: usize, alpha: f32, dy: f3
         }
         let fr = Rect::from_min_max(Pos2::new(tile.right() + 12.0, tile.top() + 6.0), Pos2::new(xr.left() - 8.0, tile.bottom() - 6.0));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(fr));
-        let te = egui::TextEdit::singleline(&mut name).frame(false).font(draw::font(ty::PAGE_TITLE, W::Medium)).text_color(fade(app.c(C::text), alpha)).desired_width(fr.width()).hint_text("Space name");
+        let te = egui::TextEdit::singleline(&mut name).frame(false).font(draw::font(ty::PAGE_TITLE, W::Medium)).text_color(fade(app.c(C::text), alpha)).desired_width(fr.width()).hint_text(crate::l10n::t("Space name"));
         let res = child.add(te);
         if entering {
             res.request_focus();
@@ -973,7 +975,7 @@ fn space_editor(app: &mut App, ctx: &egui::Context, i: usize, alpha: f32, dy: f3
         p.rect_filled(sr, draw::cr(10), fade(app.c(C::dialog_field), alpha));
         icon(ui, "search", Pos2::new(sr.left() + 18.0, sr.center().y), 14.0, fade(app.c(C::text_tertiary), alpha));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(sr.left() + 34.0, sr.top() + 9.0), Pos2::new(sr.right() - 12.0, sr.bottom() - 7.0))));
-        child.add(egui::TextEdit::singleline(&mut search).frame(false).font(draw::font(ty::BODY, W::Regular)).text_color(fade(app.c(C::text), alpha)).hint_text("Search icons").desired_width(sr.width() - 46.0));
+        child.add(egui::TextEdit::singleline(&mut search).frame(false).font(draw::font(ty::BODY, W::Regular)).text_color(fade(app.c(C::text), alpha)).hint_text(crate::l10n::t("Search icons")).desired_width(sr.width() - 46.0));
         y += 36.0 + 12.0;
         let cw = (x1 - x0) / COLS as f32;
         if icons.is_empty() {
@@ -1082,14 +1084,14 @@ fn omni_rows(app: &App, o: &Omni, suggested: &[String]) -> Vec<ORow> {
         return rows;
     }
     if let Some(b) = o.chip {
-        rows.push(if q.is_empty() { orow("globe", b.home_url(), b.name, "Open", go(b.home_url())) } else { orow("search", q, format!("Search {}", b.name), "", go(b.search_url(q))) });
+        rows.push(if q.is_empty() { orow("globe", b.home_url(), b.name, "Open", go(b.home_url())) } else { orow("search", q, crate::l10n::f("Search {}", &[&b.name]), "", go(b.search_url(q))) });
         for s in suggested.iter().filter(|s| s.as_str() != q).take(6) {
             rows.push(orow("search", s.clone(), b.name, "", go(b.search_url(s))));
         }
         return rows;
     }
     if let Some((b, words)) = crate::search::bang_search(q) {
-        rows.push(orow("search", words, format!("Search {}", b.name), "", go(b.search_url(words))));
+        rows.push(orow("search", words, crate::l10n::f("Search {}", &[&b.name]), "", go(b.search_url(words))));
     } else if let Some(b) = crate::search::find_bang(q) {
         rows.push(orow("globe", b.home_url(), b.name, "Open", go(b.home_url())));
     }
@@ -1098,7 +1100,7 @@ fn omni_rows(app: &App, o: &Omni, suggested: &[String]) -> Vec<ORow> {
         rows.push(orow("globe", url.clone(), "", "Open", go(url)));
     }
     if crate::search::bang_search(q).is_none() {
-        rows.push(orow("search", q, format!("Search with {}", engine.1), "", go(crate::search::fill_template(engine.2, q))));
+        rows.push(orow("search", q, crate::l10n::f("Search with {}", &[&engine.1]), "", go(crate::search::fill_template(engine.2, q))));
         for s in suggested.iter().filter(|s| s.as_str() != q).take(5) {
             rows.push(orow("search", s.clone(), "", "", go(crate::search::fill_template(engine.2, s))));
         }
@@ -1236,7 +1238,7 @@ fn draw_omni(app: &mut App, ctx: &egui::Context) {
             tx = pr.right() + 8.0;
         }
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(tx, fr.top() + 16.0), Pos2::new(mr.left() - 6.0, fr.bottom() - 14.0))));
-        let hint = match chip_now { Some(b) => format!("Search {}", b.name), None => "Search, enter an address or type !bang".into() };
+        let hint = match chip_now { Some(b) => crate::l10n::f("Search {}", &[&b.name]), None => crate::l10n::t("Search, enter an address or type !bang").into() };
         let te = egui::TextEdit::singleline(&mut q_edit)
             .id(Id::new("omni_field"))
             .frame(false)
@@ -1356,7 +1358,7 @@ fn draw_toast(app: &mut App, ctx: &egui::Context) {
     app.a.busy = true;
     let k = if t < life { OUT.at((t / 0.3).min(1.0), 0.3) } else { 1.0 - EXIT.at((t - life) / 0.24, 0.24) };
     let scr = screen(app);
-    let w = ctx.fonts_mut(|f| f.layout_no_wrap(msg.clone(), draw::font(ty::BODY, W::Medium), Color32::WHITE).size().x) + 28.0 + 24.0;
+    let w = ctx.fonts_mut(|f| f.layout_no_wrap(crate::l10n::t(&msg).to_string(), draw::font(ty::BODY, W::Medium), Color32::WHITE).size().x) + 28.0 + 24.0;
     let r = Rect::from_center_size(Pos2::new(scr.center().x, scr.bottom() - 40.0 + 10.0 * (1.0 - k)), Vec2::new(w, 40.0));
     app.cover(r, 14.0);
     egui::Area::new(Id::new("toast")).order(Order::Foreground).fixed_pos(r.min).interactable(false).show(ctx, |ui| {
@@ -1452,10 +1454,10 @@ fn draw_pop(app: &mut App, ctx: &egui::Context) {
             icon(ui, "arrow-down-to-line", Pos2::new(rr.left() + 18.0, rr.center().y), 14.0, fade(app.c(C::text_secondary), alpha));
             text(ui, &p, Pos2::new(rr.left() + 36.0, rr.top() + 14.0), Align2::LEFT_CENTER, &d.name, ty::BODY, W::Medium, fade(app.c(C::text), alpha), Some(rr.width() - 80.0));
             let status = match d.state {
-                crate::web::DlState::Done => format!("{} · Done", mb(d.received)),
+                crate::web::DlState::Done => crate::l10n::f("{} · Done", &[&mb(d.received)]),
                 crate::web::DlState::Failed => "Failed".into(),
                 crate::web::DlState::Cancelled => "Cancelled".into(),
-                crate::web::DlState::Going if d.total > 0 => format!("{} of {}", mb(d.received), mb(d.total)),
+                crate::web::DlState::Going if d.total > 0 => crate::l10n::f("{} of {}", &[&mb(d.received), &mb(d.total)]),
                 crate::web::DlState::Going => mb(d.received),
             };
             text(ui, &p, Pos2::new(rr.left() + 36.0, rr.top() + 31.0), Align2::LEFT_CENTER, &status, ty::SMALL, W::Regular, fade(app.c(C::text_tertiary), alpha), Some(rr.width() - 80.0));
@@ -1522,7 +1524,7 @@ fn draw_find(app: &mut App, ctx: &egui::Context) {
         ui.allocate_rect(r, Sense::click());
         icon(ui, "search", Pos2::new(r.left() + 16.0, r.center().y), 13.0, app.c(C::text_tertiary));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(r.left() + 30.0, r.top() + 11.0), Pos2::new(r.right() - 130.0, r.bottom() - 9.0))));
-        let resp = child.add(egui::TextEdit::singleline(&mut q).id(Id::new("find_field")).frame(false).hint_text(egui::RichText::new("Find in page").color(app.c(C::text_muted))).font(draw::font(ty::FIELD, W::Regular)).text_color(app.c(C::text)).desired_width(r.width() - 160.0));
+        let resp = child.add(egui::TextEdit::singleline(&mut q).id(Id::new("find_field")).frame(false).hint_text(egui::RichText::new(crate::l10n::t("Find in page")).color(app.c(C::text_muted))).font(draw::font(ty::FIELD, W::Regular)).text_color(app.c(C::text)).desired_width(r.width() - 160.0));
         resp.request_focus();
         if !q.is_empty() {
             text(ui, &p, Pos2::new(r.right() - 96.0, r.center().y), Align2::RIGHT_CENTER, &format!("{at}/{count}"), ty::SMALL, W::Regular, app.c(C::text_muted), None);
@@ -1555,6 +1557,7 @@ fn draw_find(app: &mut App, ctx: &egui::Context) {
 
 pub fn draw(app: &mut App, ctx: &egui::Context) {
     draw_find(app, ctx);
+    draw_grab(app, ctx);
     draw_pop(app, ctx);
     draw_menu(app, ctx);
     draw_omni(app, ctx);
@@ -1562,6 +1565,144 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
     draw_install(app, ctx);
     draw_toast(app, ctx);
     draw_tips(app, ctx);
+}
+
+// ---------------------------------------------------------------- region screenshot
+
+/// The region screenshot: once the page's picture is in, it stands frozen over the page, dimmed; a drag lights the area
+/// it covers and, let go, copies that area and saves it to Downloads. A click takes the whole page; Esc, a right
+/// click or a press outside the page puts it away.
+fn draw_grab(app: &mut App, ctx: &egui::Context) {
+    let Some(g) = app.grab.as_mut() else { return };
+    if g.tex.is_none() {
+        match image::open(&g.path) {
+            Ok(img) => {
+                let img = img.to_rgba8();
+                let c = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+                g.tex = Some(ctx.load_texture("grab", c, egui::TextureOptions::LINEAR));
+                g.img = Some(img);
+            }
+            Err(_) if app.a.now - g.asked > 10.0 => {
+                app.grab = None;
+                app.toast = Some(("Couldn't take the screenshot".into(), app.a.now));
+                return;
+            }
+            Err(_) => {
+                // The picture is written on another thread: look again next frame.
+                ctx.request_repaint_after(std::time::Duration::from_millis(30));
+                return;
+            }
+        }
+    }
+    let (rect, tex, mut from) = (g.rect, g.tex.as_ref().unwrap().id(), g.from);
+    app.cover(rect, 0.0);
+    let id = Id::new("grab");
+    let mut done: Option<Option<Rect>> = None;
+    let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+    let outside = ctx.input(|i| i.pointer.primary_pressed() && i.pointer.press_origin().is_some_and(|p| !rect.contains(p)));
+    egui::Area::new(id).order(Order::Foreground).fixed_pos(rect.min).interactable(true).show(ctx, |ui| {
+        let res = ui.interact(rect, id.with("area"), Sense::click_and_drag());
+        res.request_focus(); // the keyboard comes to the shell, for Esc
+        ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+        let p = ui.painter();
+        let full = Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0));
+        p.image(tex, rect, full, Color32::WHITE);
+        p.rect_filled(rect, 0.0, Color32::from_black_alpha(120));
+        if res.drag_started() {
+            from = ctx.input(|i| i.pointer.press_origin()).map(|o| rect.clamp(o));
+        }
+        let sel = if res.dragged() || res.drag_stopped() { from.zip(ctx.pointer_latest_pos()).map(|(a, b)| Rect::from_two_pos(a, rect.clamp(b))) } else { None };
+        match sel {
+            Some(s) => {
+                let uv = Rect::from_min_max(((s.min - rect.min) / rect.size()).to_pos2(), ((s.max - rect.min) / rect.size()).to_pos2());
+                p.image(tex, s, uv, Color32::WHITE);
+                p.rect_stroke(s, 0.0, Stroke::new(1.5, Color32::WHITE), StrokeKind::Outside);
+                // Its size in the picture's pixels, under it (over it at the page's foot).
+                let scale = g_scale(app, rect);
+                let label = format!("{} × {}", (s.width() * scale.x).round(), (s.height() * scale.y).round());
+                let lw = draw::text_w(ui, &label, ty::SMALL, W::Medium) + 14.0;
+                let below = s.bottom() + 28.0 < rect.bottom();
+                let lr = Rect::from_min_size(Pos2::new(s.left(), if below { s.bottom() + 6.0 } else { s.top() - 28.0 }), Vec2::new(lw, 22.0));
+                p.rect_filled(lr, draw::cr(radius::SM), Color32::from_black_alpha(200));
+                text(ui, p, lr.center(), Align2::CENTER_CENTER, &label, ty::SMALL, W::Medium, Color32::WHITE, None);
+            }
+            None => {
+                let hint = "Drag to capture an area · Click for the whole page · Esc to cancel";
+                let hw = draw::text_w(ui, hint, ty::BODY, W::Medium) + 28.0;
+                let hr = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 34.0), Vec2::new(hw, 34.0));
+                p.rect_filled(hr, draw::cr(radius::LG), Color32::from_black_alpha(200));
+                text(ui, p, hr.center(), Align2::CENTER_CENTER, hint, ty::BODY, W::Medium, Color32::WHITE, None);
+            }
+        }
+        if res.drag_stopped() {
+            // A drag too small to mean an area: nothing taken, try again.
+            from = None;
+            if let Some(s) = sel.filter(|s| s.width() >= 4.0 && s.height() >= 4.0) {
+                done = Some(Some(s));
+            }
+        } else if res.clicked() {
+            done = Some(Some(rect));
+        }
+        if res.secondary_clicked() || esc || outside {
+            done = Some(None);
+        }
+    });
+    if let Some(g) = app.grab.as_mut() {
+        g.from = from;
+    }
+    match done {
+        Some(Some(s)) => take_grab(app, ctx, s),
+        Some(None) => app.grab = None,
+        None => {}
+    }
+}
+
+/// The picture's pixels per point of the page (its device scale and zoom).
+fn g_scale(app: &App, rect: Rect) -> Vec2 {
+    let Some(img) = app.grab.as_ref().and_then(|g| g.img.as_ref()) else { return Vec2::splat(1.0) };
+    Vec2::new(img.width() as f32 / rect.width(), img.height() as f32 / rect.height())
+}
+
+/// Copies area `s` (window points) of the frozen page and saves it to Downloads.
+fn take_grab(app: &mut App, ctx: &egui::Context, s: Rect) {
+    let Some(g) = app.grab.take() else { return };
+    let Some(img) = g.img else { return };
+    let (x, y, w, h) = grab_pixels(s, g.rect, img.width(), img.height());
+    if w == 0 || h == 0 {
+        return;
+    }
+    let part = image::imageops::crop_imm(&img, x, y, w, h).to_image();
+    ctx.copy_image(egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], part.as_raw()));
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let host = g.host.trim_start_matches("www.").replace(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-', "");
+    let path = crate::web::download_dir().join(format!("Screenshot {host} {secs}.png"));
+    std::thread::spawn(move || {
+        let _ = part.save(&path);
+    });
+    app.toast = Some(("Screenshot copied · saved to Downloads".into(), app.a.now));
+}
+
+/// Area `s` of a page at `page` (points) as pixels of its `iw`×`ih` picture: x, y, width, height, inside the picture.
+fn grab_pixels(s: Rect, page: Rect, iw: u32, ih: u32) -> (u32, u32, u32, u32) {
+    let (sx, sy) = (iw as f32 / page.width(), ih as f32 / page.height());
+    let x0 = (((s.left() - page.left()) * sx).round().max(0.0) as u32).min(iw);
+    let y0 = (((s.top() - page.top()) * sy).round().max(0.0) as u32).min(ih);
+    let x1 = (((s.right() - page.left()) * sx).round().max(0.0) as u32).min(iw);
+    let y1 = (((s.bottom() - page.top()) * sy).round().max(0.0) as u32).min(ih);
+    (x0, y0, x1.saturating_sub(x0), y1.saturating_sub(y0))
+}
+
+#[cfg(test)]
+mod grab_tests {
+    use eframe::egui::{Pos2, Rect};
+    #[test]
+    fn an_area_maps_to_the_pictures_pixels() {
+        let page = Rect::from_min_max(Pos2::new(100.0, 50.0), Pos2::new(500.0, 350.0)); // 400×300 points
+        // A 2× picture: 800×600.
+        assert_eq!(super::grab_pixels(Rect::from_min_max(Pos2::new(110.0, 60.0), Pos2::new(210.0, 110.0)), page, 800, 600), (20, 20, 200, 100));
+        // Running past the page's edge stops at the picture's.
+        assert_eq!(super::grab_pixels(Rect::from_min_max(Pos2::new(450.0, 300.0), Pos2::new(900.0, 900.0)), page, 800, 600), (700, 500, 100, 100));
+    }
 }
 
 impl App {

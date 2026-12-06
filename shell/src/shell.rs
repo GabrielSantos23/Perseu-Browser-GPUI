@@ -298,7 +298,7 @@ pub fn toolbar(app: &App, nested: bool) -> Vec<(&'static str, &'static str, &'st
     // Extensions pinned to the toolbar, each opening its popup.
     let pinned = crate::ext::pinned();
     for e in app.exts.iter().filter(|e| e.enabled && pinned.contains(&e.id)) {
-        v.push((forever(format!("bar_pin:{}", e.id)), "puzzle", forever(e.name.clone())));
+        v.push((forever(format!("bar_pin:{}", e.id)), e.glyph(), forever(e.name.clone())));
     }
     if app.flag("extensions_button") {
         v.push(("bar_ext", "puzzle", "Extensions"));
@@ -313,7 +313,7 @@ pub fn toolbar(app: &App, nested: bool) -> Vec<(&'static str, &'static str, &'st
 }
 
 /// A toolbar key or tip made at run time (a pinned extension's), kept once for the session.
-fn forever(s: String) -> &'static str {
+pub fn forever(s: String) -> &'static str {
     static KEPT: std::sync::Mutex<Vec<&'static str>> = std::sync::Mutex::new(Vec::new());
     let mut kept = KEPT.lock().unwrap();
     if let Some(k) = kept.iter().find(|k| **k == s) {
@@ -394,13 +394,13 @@ fn store_ext(app: &App) -> Option<String> {
 }
 
 /// The toolbar's extensions: each one on, its popup a click away; adding the one whose Store page is open.
-fn extensions_menu(app: &App) -> Vec<MItem> {
+pub fn extensions_menu(app: &App) -> Vec<MItem> {
     let mut v = vec![MItem::Header("Extensions".into())];
     let on: Vec<_> = app.exts.iter().filter(|e| e.enabled).collect();
     if on.is_empty() {
         v.push(MItem::Row(Row { disabled: true, ..Row::new("No extensions yet", Some("puzzle"), None, Act::None) }));
     }
-    v.extend(on.iter().map(|e| MItem::row(&e.name, Some("puzzle"), None, Act::ExtOpen(e.id.clone()))));
+    v.extend(on.iter().map(|e| MItem::row(&e.name, Some(e.glyph()), None, Act::ExtOpen(e.id.clone()))));
     if let Some(id) = store_ext(app) {
         v.push(MItem::row("Add this extension", Some("plus"), None, Act::InstallExt(id)));
     }
@@ -1141,6 +1141,15 @@ fn space_button(app: &mut App, ui: &Ui, r: Rect, key: &str, named: bool) {
         p.rect_filled(r, draw::cr(radius::CONTROL), lerp_color(lerp_color(app.c(C::raised), col, 0.28), lerp_color(app.c(C::raised), col, 0.38), h.max(open as u8 as f32)));
         icon(ui, ic, r.center(), 14.0, lerp_color(app.c(C::text), col, 0.35));
     }
+    // An update waiting (Ask's): a gold dot at the top right, scaling in.
+    if crate::updates::ready().is_some() {
+        if app.a.peek("update_dot").is_none() {
+            app.a.set("update_dot", 0.4);
+        }
+        let k = app.a.to("update_dot", 1.0, motion::MEDIUM, OUT);
+        let c = if named { Pos2::new(r.right() - 1.0 - 3.0, r.top() + 5.0 + 3.0) } else { Pos2::new(r.right() - 3.0 - 3.0, r.top() + 3.0 + 3.0) };
+        p.circle_filled(c, 3.0 * k, app.c(C::waiting));
+    }
     app.tip.offer(key, r, "Spaces and menu", None, res.hovered() && !open);
     if res.clicked() {
         let items = spaces_menu(app);
@@ -1162,7 +1171,7 @@ fn archived_row(app: &App) -> MItem {
     MItem::Row(Row { sub: Some(sub), ..Row::new("Archived tabs", Some("archive"), Some(&app.archived.len().to_string()), Act::None) })
 }
 
-fn spaces_menu(app: &App) -> Vec<MItem> {
+pub fn spaces_menu(app: &App) -> Vec<MItem> {
     let mut v = vec![MItem::Header("Spaces".into())];
     for (i, s) in app.spaces.iter().enumerate() {
         v.push(MItem::Row(Row { current: i == app.space, ..Row::new(&s.name, Some(s.icon), Some(&format!("Alt+{}", i + 1)), Act::SwitchSpace(i)) }));
@@ -1194,8 +1203,12 @@ fn spaces_menu(app: &App) -> Vec<MItem> {
     marks.push(MItem::row("Import from another browser", Some("download"), None, Act::ImportMenu));
     v.push(MItem::Row(Row { sub: Some(marks), ..Row::new("Bookmarks", Some("bookmark"), None, Act::None) }));
     v.push(MItem::row("Settings", Some("settings"), Some("Ctrl+,"), Act::Settings("general")));
+    // Ask's first row under Settings: an update to install, in gold with its version, else a check for one.
+    match crate::updates::ready() {
+        Some(ver) => v.push(MItem::Row(Row { waiting: true, ..Row::new("Restart to update", Some("circle-arrow-down"), Some(&ver), Act::RestartToUpdate) })),
+        None => v.push(MItem::row("Check for updates", Some("circle-arrow-down"), None, Act::CheckUpdates)),
+    }
     v.push(MItem::row("Send feedback", Some("message-square"), None, Act::Toast("Thanks — feedback isn't sent anywhere here".into())));
-    v.push(MItem::row("Check for updates", Some("circle-arrow-down"), None, Act::Toast("You're up to date".into())));
     v.push(MItem::Sep);
     v.push(MItem::Row(Row { danger: true, ..Row::new("Quit", Some("power"), Some("Ctrl+Shift+Q"), Act::AskQuit) }));
     v
@@ -1429,12 +1442,15 @@ fn sidebar(app: &mut App, ui: &mut Ui, full: Rect, room: f32) {
     y += 20.0 + 2.0;
     // The list scrolls between the pins and the foot; a space switch swipes it.
     let foot_h = 32.0;
-    // The media player sits above the foot while a tab plays sound (new here: not in the original).
-    // The tab playing, else one paused part-way.
-    let playing_tab = app.tabs.iter().find(|t| t.audio).or_else(|| app.tabs.iter().find(|t| t.media.is_some())).cloned();
+    // The media player sits above the foot while a tab plays sound (the gpui build's: not in the original).
+    let playing_tab = player_tab(app).and_then(|id| app.tabs.iter().find(|t| t.id == id)).cloned();
     let grow = app.a.to("player_grow", if playing_tab.is_some() { 1.0 } else { 0.0 }, motion::MEDIUM, OUT);
-    let player_h = (PLAYER_H + 6.0) * grow;
-    let list_r = Rect::from_min_max(Pos2::new(inner.left(), y), Pos2::new(inner.right(), inner.bottom() - foot_h - 4.0 - player_h));
+    let card_h = app.a.peek("player_h").unwrap_or(PLAYER_ROW);
+    let player_h = (card_h + 4.0) * grow;
+    // Ask's update pill, above the foot while an update waits.
+    let update = crate::updates::ready();
+    let pill_h = if update.is_some() { 34.0 + 6.0 } else { 0.0 };
+    let list_r = Rect::from_min_max(Pos2::new(inner.left(), y), Pos2::new(inner.right(), inner.bottom() - foot_h - 4.0 - player_h - pill_h));
     let swipe = app.a.to("space_swipe", 0.0, 300.0, OUT);
     let alpha = 1.0 - (swipe.abs() / 28.0).min(1.0) * 0.8;
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(list_r));
@@ -1448,14 +1464,21 @@ fn sidebar(app: &mut App, ui: &mut Ui, full: Rect, room: f32) {
             ui.allocate_space(Vec2::new(list_r.width(), h + 12.0));
         });
     let foot = Rect::from_min_size(Pos2::new(inner.left(), inner.bottom() - foot_h), Vec2::new(inner.width(), foot_h));
-    if let (Some(t), true) = (&playing_tab, grow > 0.01) {
-        let pr = Rect::from_min_size(Pos2::new(inner.left(), foot.top() - 4.0 - PLAYER_H * grow), Vec2::new(inner.width(), PLAYER_H));
-        ui.scope(|ui| {
-            ui.set_clip_rect(ui.clip_rect().intersect(Rect::from_min_max(Pos2::new(panel.left(), foot.top() - 4.0 - player_h), Pos2::new(panel.right(), foot.top() - 4.0))));
-            ui.set_opacity(grow);
-            media_player(app, ui, pr, t);
-        });
+    if let Some(ver) = &update {
+        update_pill(app, ui, Rect::from_min_size(Pos2::new(inner.left(), foot.top() - 6.0 - 34.0), Vec2::new(inner.width(), 34.0)), ver);
     }
+    let foot = foot.translate(Vec2::new(0.0, -pill_h));
+    if let (Some(t), true) = (&playing_tab, grow > 0.01) {
+        let pr = Rect::from_min_size(Pos2::new(inner.left(), foot.top() - 4.0 - card_h * grow), Vec2::new(inner.width(), card_h));
+        let want = ui.scope(|ui| {
+            // Room for the glass's shadow below it.
+            ui.set_clip_rect(ui.clip_rect().intersect(Rect::from_min_max(Pos2::new(panel.left(), foot.top() - 4.0 - player_h), Pos2::new(panel.right(), foot.top() - 1.0))));
+            ui.set_opacity(grow);
+            media_player(app, ui, pr, t)
+        }).inner;
+        app.a.set("player_h", want);
+    }
+    let foot = foot.translate(Vec2::new(0.0, pill_h));
     sidebar_foot(app, ui, foot);
     // The resize gutter on the page side (200 to 400).
     if !floating && room > 1.0 {
@@ -1873,98 +1896,264 @@ fn sidebar_foot(app: &mut App, ui: &mut Ui, r: Rect) {
     }
 }
 
-const PLAYER_H: f32 = 64.0;
-/// The sidebar's media player (new: designed on the sidebar's tokens): the cover in the site's colour, what plays and
-/// where, previous / play-pause / next, and a thin progress line you can click or drag to seek. It drives the page's
-/// own audio or video (`web::Web::media`).
-fn media_player(app: &mut App, ui: &Ui, r: Rect, t: &Tab) {
-    let Some(m) = t.media.clone() else { return };
-    let playing = m.playing;
-    let pos = m.now();
-    let len = m.duration;
-    if playing {
-        app.a.busy = true;
-    }
+/// Naming the song that plays (`song_id`): which tab it was asked for, and how far it got.
+pub struct SongId {
+    pub tab: u32,
+    pub state: SongState,
+}
+
+pub enum SongState {
+    Listening,
+    Found(crate::song_id::Song),
+    /// Why no song came, said for [`SAY_FOR`] seconds.
+    Said(&'static str, std::time::Instant),
+}
+
+const SAY_FOR: f32 = 6.0;
+/// How long the player stays once what it plays stops on its own (gpui's `LINGER`).
+const LINGER: f64 = 5.0;
+const PLAYER_ROW: f32 = 36.0;
+
+/// The tab the player is for (gpui's `player`): the one playing, kept while it plays; else the first that plays; else
+/// the last one, for a while after it stopped, or for good once paused from the player.
+fn player_tab(app: &mut App) -> Option<u32> {
+    let now = app.a.now;
+    let audible = |app: &App, id: u32| app.tabs.iter().any(|t| t.id == id && t.audio);
+    let cur = app.player.filter(|&(id, _)| app.tabs.iter().any(|t| t.id == id));
+    app.player = match cur {
+        Some((id, _)) if audible(app, id) => Some((id, now + LINGER)),
+        _ => match app.tabs.iter().find(|t| t.audio) {
+            Some(t) => Some((t.id, now + LINGER)),
+            None => cur.filter(|&(_, until)| now < until),
+        },
+    };
+    app.player.map(|(id, _)| id)
+}
+
+/// Ask's update pill (`updatePill`): "Update ready" on a chip, and Restart in ink, which quits, installs and starts
+/// the new version.
+fn update_pill(app: &mut App, ui: &Ui, r: Rect, version: &str) {
     let p = ui.painter().clone();
-    let (res, h) = app.hot(ui, r, "player", Sense::click());
-    p.rect_filled(r, draw::cr(radius::XL), lerp_color(app.c(C::panel), app.c(C::raised), h));
-    p.rect_stroke(r, draw::cr(radius::XL), Stroke::new(1.0, app.c(C::line_subtle)), StrokeKind::Inside);
-    // Cover: the site's icon on its colour, or a note; it breathes while playing.
-    let art = Rect::from_min_size(r.min + Vec2::new(8.0, 8.0), Vec2::splat(40.0));
-    let beat = if playing { 0.5 + 0.5 * (app.a.now as f32 * 2.4).sin() } else { 0.0 };
-    p.rect_filled(art, draw::cr(radius::MD), lerp_color(lerp_color(app.c(C::page), t.fav, 0.55), t.fav, 0.15 * beat));
-    match &t.icon {
-        Some(tex) => {
-            p.image(tex.id(), Rect::from_center_size(art.center(), Vec2::splat(20.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
-        }
-        None => icon(ui, if playing { "audio-lines" } else { "music" }, art.center(), 16.0, lerp_color(app.c(C::text), Color32::from_rgb(0x1A, 0x1A, 0x18), 0.6)),
-    }
-    let tx = art.right() + 10.0;
-    let controls_w = 3.0 * 24.0 + 4.0;
-    let tw = r.right() - 8.0 - controls_w - tx - 4.0;
-    let title = if m.title.is_empty() { t.title.clone() } else { m.title.clone() };
-    let site = t.host.trim_start_matches("www.").to_string();
-    let from = if m.artist.is_empty() { site } else { format!("{} · {site}", m.artist) };
-    text(ui, &p, Pos2::new(tx, art.top() + 11.0), Align2::LEFT_CENTER, &title, ty::BODY, W::Medium, app.c(C::text), Some(tw));
-    text(ui, &p, Pos2::new(tx, art.top() + 28.0), Align2::LEFT_CENTER, &from, ty::SMALL, W::Regular, app.c(C::text_tertiary), Some(tw));
-    let mut x = r.right() - 8.0 - controls_w;
-    let cy = art.center().y;
-    for (i, key) in ["pl_prev", "pl_play", "pl_next"].iter().enumerate() {
-        let br = Rect::from_min_size(Pos2::new(x, cy - 12.0), Vec2::splat(24.0));
-        let (bres, bh) = app.hot(ui, br, key, Sense::click());
-        let k = app.a.to(&format!("press:{key}"), if bres.is_pointer_button_down_on() { motion::PRESS_SCALE } else { 1.0 }, 160.0, OUT);
-        if i == 1 {
-            p.circle_filled(br.center(), 12.0 * k, lerp_color(app.c(C::ink), app.c(C::ink_hover), bh));
-            let g = if playing { "pause" } else { "play" };
-            icon(ui, g, br.center() + Vec2::new(if playing { 0.0 } else { 0.5 }, 0.0), 12.0 * k, app.c(C::on_ink));
-        } else {
-            p.circle_filled(br.center(), 12.0 * k, fade(app.c(C::selected), bh));
-            skip_glyph(&p, br.center(), i == 2, lerp_color(app.c(C::text_secondary), app.c(C::text), bh));
-        }
-        let tip = ["Previous", if playing { "Pause" } else { "Play" }, "Next"][i];
-        app.tip.offer(key, br, tip, None, bres.hovered());
-        if bres.clicked() {
-            app.web.media(t.id, ["prev", "toggle", "next"][i], 0.0);
-        }
-        x += 24.0 + 2.0;
-    }
-    // A live stream has no length: no line to seek on.
-    if len > 0.0 {
-        let line = Rect::from_min_max(Pos2::new(r.left() + 10.0, r.bottom() - 10.0), Pos2::new(r.right() - 10.0, r.bottom() - 8.0));
-        let seek = ui.interact(line.expand2(Vec2::new(0.0, 5.0)), Id::new("player_seek"), Sense::click_and_drag());
-        let mut shown = pos;
-        if let Some(pp) = seek.interact_pointer_pos() {
-            shown = ((pp.x - line.left()) / line.width()).clamp(0.0, 1.0) * len;
-            // Sought as the drag ends (or on a click), not on every frame of it.
-            if seek.drag_stopped() || seek.clicked() {
-                app.web.media(t.id, "seek", shown);
-            }
-        }
-        let f = (shown / len).clamp(0.0, 1.0);
-        let hot = seek.hovered() || seek.dragged();
-        let line = line.expand2(Vec2::new(0.0, if hot { 0.5 } else { 0.0 }));
-        p.rect_filled(line, draw::cr(1), app.c(C::line_strong));
-        p.rect_filled(Rect::from_min_max(line.min, Pos2::new(line.left() + line.width() * f, line.bottom())), draw::cr(1), app.c(C::accent));
-        if hot {
-            p.circle_filled(Pos2::new(line.left() + line.width() * f, line.center().y), 4.0, app.c(C::accent));
-            let mmss = |s: f32| format!("{}:{:02}", s as u32 / 60, s as u32 % 60);
-            app.tip.offer("player_seek", line, &format!("{} / {}", mmss(shown), mmss(len)), None, true);
-        }
-    }
-    if res.clicked() {
-        app.push(Act::Activate(t.id));
+    let cy = r.center().y;
+    p.rect_filled(r, draw::cr(17), app.c(C::chip));
+    icon(ui, "arrow-down-to-line", Pos2::new(r.left() + 12.0 + 7.0, cy), 14.0, app.c(C::text_secondary));
+    let restarting = app.a.peek("update_restarting").is_some();
+    let label = "Restart";
+    let bw = draw::text_w(ui, label, ty::BODY, W::Medium) + 20.0;
+    let br = Rect::from_min_size(Pos2::new(r.right() - 6.0 - bw, cy - 12.0), Vec2::new(bw, 24.0));
+    let tx = r.left() + 12.0 + 14.0 + 9.0;
+    text(ui, &p, Pos2::new(tx, cy), Align2::LEFT_CENTER, if restarting { "Restarting…" } else { "Update ready" }, ty::BODY, W::Regular, app.c(C::text_body), Some(br.left() - 8.0 - tx));
+    let (res, h) = app.hot(ui, br, "update_restart", Sense::click());
+    p.rect_filled(br, draw::cr(12), lerp_color(app.c(C::ink), app.c(C::ink_hover), h));
+    text(ui, &p, br.center(), Align2::CENTER_CENTER, label, ty::BODY, W::Medium, app.c(C::on_ink), None);
+    app.tip.offer("update_restart", br, &crate::l10n::f("Restart to update to {}", &[&version]), None, res.hovered());
+    if res.clicked() && !restarting {
+        app.push(Act::RestartToUpdate);
     }
 }
 
-/// Previous / next: a triangle against a bar (the original's Lucide set has no skip glyphs).
-fn skip_glyph(p: &egui::Painter, c: Pos2, next: bool, col: Color32) {
-    let d = if next { 1.0 } else { -1.0 };
-    let mut tri = vec![c + Vec2::new(-3.0 * d, -4.0), c + Vec2::new(-3.0 * d, 4.0), c + Vec2::new(2.5 * d, 0.0)];
-    if !next {
-        tri.reverse();
+/// A point in a song, as players write it: 3:07, or 1:02:09 past an hour.
+fn clock_text(seconds: f32) -> String {
+    let s = seconds.max(0.0) as u64;
+    let (h, m, s) = (s / 3600, s / 60 % 60, s % 60);
+    if h > 0 { format!("{h}:{m:02}:{s:02}") } else { format!("{m}:{s:02}") }
+}
+
+/// The player's height for what it shows: one row at rest; open, the header, the progress line when the media has
+/// a length, and the buttons.
+fn player_height(open: bool, has_length: bool) -> f32 {
+    if !open {
+        return PLAYER_ROW;
     }
-    p.add(Shape::convex_polygon(tri, col, Stroke::NONE));
-    p.rect_filled(Rect::from_center_size(c + Vec2::new(3.5 * d, 0.0), Vec2::new(1.6, 8.0)), 0.0, col);
+    6.0 + 42.0 + 6.0 + if has_length { 16.0 + 6.0 } else { 0.0 } + 28.0 + 4.0
+}
+
+/// Starts listening for tab `id`'s song (gpui's `identify_song`): a few seconds of the computer's sound, asked of
+/// Shazam on a thread of its own.
+fn identify_song(app: &mut App, ui: &Ui, id: u32) {
+    let mut song = app.song.lock().unwrap();
+    if matches!(song.as_ref().map(|s| &s.state), Some(SongState::Listening)) {
+        return;
+    }
+    *song = Some(SongId { tab: id, state: SongState::Listening });
+    drop(song);
+    let (slot, ctx) = (app.song.clone(), ui.ctx().clone());
+    std::thread::spawn(move || {
+        use crate::song_id::Outcome;
+        let outcome = crate::song_id::identify();
+        let mut song = slot.lock().unwrap();
+        // Cleared, or asked for another tab, while it listened.
+        let Some(s) = song.as_mut().filter(|s| s.tab == id) else { return };
+        let say = |text| SongState::Said(text, std::time::Instant::now());
+        s.state = match outcome {
+            Ok(Outcome::Found(found)) => SongState::Found(found),
+            Ok(Outcome::NoMatch) => say("No match. Try a part with singing"),
+            Ok(Outcome::Silence) => say("Nothing to hear. Is it muted?"),
+            Err(error) => {
+                eprintln!("song recognition: {error}");
+                say("Couldn't reach Shazam. Try again")
+            }
+        };
+        drop(song);
+        ctx.request_repaint();
+        ctx.request_repaint_after(std::time::Duration::from_secs_f32(SAY_FOR + 0.1));
+    });
+}
+
+/// The glass the player sits on (gpui's `glass`): a faint wash, a hairline, a brighter top edge and a soft shadow.
+fn glass(app: &App, p: &egui::Painter, r: Rect, rad: u8) {
+    p.add(egui::epaint::Shadow { offset: [0, 2], blur: 6, spread: 0, color: Color32::from_black_alpha(if app.light { 0x14 } else { 0x1f }) }.as_shape(r, draw::cr(rad)));
+    p.rect_filled(r, draw::cr(rad), app.c(C::wash));
+    p.rect_stroke(r, draw::cr(rad), Stroke::new(1.0, fade(app.c(C::text), if app.light { 0.06 } else { 0.09 })), StrokeKind::Inside);
+    let edge = Color32::from_white_alpha(if app.light { 0xb3 } else { 0x21 });
+    p.hline(r.left() + rad as f32..=r.right() - rad as f32, r.top() + 1.5, Stroke::new(1.0, edge));
+}
+
+/// The sidebar's media player, the gpui build's (`render_media_controls`): one row at rest — the tab's icon, what
+/// plays, play / pause, and Show Tab when the tab isn't on show — that opens out under the pointer into the song and
+/// who sings it, Identify Song, where it is, and the tab, previous / play / next and mute buttons. `r`'s bottom is
+/// where it ends; it says how tall it wants to be.
+fn media_player(app: &mut App, ui: &Ui, r: Rect, t: &Tab) -> f32 {
+    let m = t.media.clone();
+    let playing = t.audio;
+    let id = t.id;
+    let on_show = app.active == id;
+    let open = match app.demo.as_deref() {
+        Some(d) if d.ends_with("playeropen") => true,
+        Some(d) if d.ends_with("playerrest") => false,
+        _ => ui.rect_contains_pointer(r),
+    };
+    let has_length = m.as_ref().is_some_and(|m| m.duration > 0.0);
+    // What Shazam said fades after a while; a song for another tab isn't this one's.
+    let state = {
+        let mut song = app.song.lock().unwrap();
+        if matches!(song.as_ref().map(|s| &s.state), Some(SongState::Said(_, at)) if at.elapsed().as_secs_f32() > SAY_FOR) {
+            *song = None;
+        }
+        match song.as_ref().filter(|s| s.tab == id).map(|s| &s.state) {
+            None => None,
+            Some(SongState::Listening) => Some((true, None, None)),
+            Some(SongState::Found(f)) => Some((false, Some(f.clone()), None)),
+            Some(SongState::Said(text, _)) => Some((false, None, Some(*text))),
+        }
+    };
+    let listening = state.as_ref().is_some_and(|s| s.0);
+    let found = state.as_ref().and_then(|s| s.1.clone());
+    if playing || open || listening {
+        app.a.busy = true;
+    }
+    let title = found
+        .as_ref()
+        .map(|f| f.title.clone())
+        .or_else(|| m.as_ref().map(|m| m.title.clone()))
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| t.title.clone());
+    let p = ui.painter().clone();
+    glass(app, &p, r, radius::LG);
+    let dim = app.c(C::text_secondary);
+    let play_tip = if playing { "Pause" } else { "Play" };
+    let play_icon = if playing { "player-pause" } else { "player-play" };
+    let mut toggle = |app: &mut App| {
+        app.web.media(id, "toggle", 0.0);
+        // Paused from here, it stays until it's dismissed by another tab playing.
+        if playing {
+            app.player = Some((id, f64::INFINITY));
+        }
+    };
+
+    if !open {
+        let cy = r.center().y;
+        let mut right = r.right() - 4.0;
+        if !on_show {
+            let br = Rect::from_min_size(Pos2::new(right - 28.0, cy - 14.0), Vec2::splat(28.0));
+            if app.icon_button(ui, br, "pl_show", "arrow-right", 16.0, "Show Tab", None, true) {
+                app.push(Act::Activate(id));
+            }
+            right = br.left() - 8.0;
+        }
+        let br = Rect::from_min_size(Pos2::new(right - 28.0, cy - 14.0), Vec2::splat(28.0));
+        if app.icon_button(ui, br, "pl_play", play_icon, 16.0, play_tip, None, true) {
+            toggle(app);
+        }
+        favicon(app, ui, t, Pos2::new(r.left() + 8.0 + 8.0, cy), 16.0);
+        let tx = r.left() + 8.0 + 16.0 + 8.0;
+        text(ui, &p, Pos2::new(tx, cy), Align2::LEFT_CENTER, &title, ty::BODY, W::Regular, dim, Some(br.left() - 8.0 - tx));
+        return player_height(false, has_length);
+    }
+
+    // The header: the song and who sings it, Identify Song, and Clear Song once one is named.
+    let top = r.top() + 6.0;
+    let mut right = r.right() - 4.0;
+    if found.is_some() {
+        let br = Rect::from_min_size(Pos2::new(right - 28.0, top), Vec2::splat(28.0));
+        if app.icon_button(ui, br, "pl_forget", "x", 16.0, "Clear Song", None, true) {
+            *app.song.lock().unwrap() = None;
+        }
+        right = br.left() - 4.0;
+    }
+    let br = Rect::from_min_size(Pos2::new(right - 28.0, top), Vec2::splat(28.0));
+    if app.icon_button(ui, br, "pl_identify", "music-search", 16.0, "Identify Song", None, !listening) {
+        identify_song(app, ui, id);
+    }
+    let subtitle = match &state {
+        Some((true, _, _)) => "Listening…".to_string(),
+        Some((_, Some(f), _)) => f.artist.clone(),
+        Some((_, _, Some(said))) => said.to_string(),
+        _ => m.as_ref().map(|m| m.artist.clone()).filter(|a| !a.is_empty()).unwrap_or_else(|| t.host.trim_start_matches("www.").to_string()),
+    };
+    let tx = r.left() + 10.0;
+    let tw = br.left() - 4.0 - tx;
+    text(ui, &p, Pos2::new(tx, top + 4.0 + 10.0), Align2::LEFT_CENTER, &title, ty::BODY, W::Medium, app.c(C::text), Some(tw));
+    text(ui, &p, Pos2::new(tx, top + 4.0 + 20.0 + 2.0 + 8.0), Align2::LEFT_CENTER, &subtitle, ty::SMALL, W::Regular, dim, Some(tw));
+    let mut y = top + 42.0 + 6.0;
+
+    // Where it is; a live stream has no end to measure against.
+    if let Some(m) = m.as_ref().filter(|m| m.duration > 0.0) {
+        let cy = y + 8.0;
+        let a = text(ui, &p, Pos2::new(tx, cy), Align2::LEFT_CENTER, &clock_text(m.now()), ty::SMALL, W::Regular, dim, None);
+        let b = text(ui, &p, Pos2::new(r.right() - 8.0, cy), Align2::RIGHT_CENTER, &clock_text(m.duration), ty::SMALL, W::Regular, dim, None);
+        let bar = Rect::from_min_max(Pos2::new(a.right() + 8.0, cy - 1.5), Pos2::new(b.left() - 8.0, cy + 1.5));
+        p.rect_filled(bar, draw::cr(2), fade(app.c(C::text), if app.light { 0.06 } else { 0.09 }));
+        let f = (m.now() / m.duration).clamp(0.0, 1.0);
+        p.rect_filled(Rect::from_min_size(bar.min, Vec2::new(bar.width() * f, bar.height())), draw::cr(2), dim);
+        y += 16.0 + 6.0;
+    }
+
+    // The buttons: the tab (Show Tab when it isn't on show), previous / play / next, mute.
+    let cy = y + 14.0;
+    let tab_r = Rect::from_min_size(Pos2::new(tx, y), Vec2::splat(28.0));
+    if !on_show {
+        let (res, h) = app.hot(ui, tab_r, "pl_tab", Sense::click());
+        fill(&p, tab_r, radius::MD, fade(app.c(C::raised), h));
+        app.tip.offer("pl_tab", tab_r, "Show Tab", None, res.hovered());
+        if res.clicked() {
+            app.push(Act::Activate(id));
+        }
+    }
+    favicon(app, ui, t, tab_r.center(), 16.0);
+    let muted = app.web.is_muted(id);
+    let mr = Rect::from_min_size(Pos2::new(r.right() - 4.0 - 28.0, y), Vec2::splat(28.0));
+    if app.icon_button(ui, mr, "pl_mute", if muted { "volume-3" } else { "volume" }, 16.0, if muted { "Unmute Tab" } else { "Mute Tab" }, None, true) {
+        app.web.set_muted(id, !muted);
+    }
+    let (prev, next) = m.as_ref().map_or((false, false), |m| (m.prev, m.next));
+    let n = 1.0 + prev as u8 as f32 + next as u8 as f32;
+    let mut x = r.center().x - (n * 28.0 + (n - 1.0) * 4.0) / 2.0;
+    let mut button = |app: &mut App, key: &str, icon: &str, tip: &str| {
+        let br = Rect::from_min_size(Pos2::new(x, cy - 14.0), Vec2::splat(28.0));
+        x += 28.0 + 4.0;
+        app.icon_button(ui, br, key, icon, 16.0, tip, None, true)
+    };
+    if prev && button(app, "pl_prev", "player-track-prev", "Previous Track") {
+        app.web.media(id, "prev", 0.0);
+    }
+    if button(app, "pl_play", play_icon, play_tip) {
+        toggle(app);
+    }
+    if next && button(app, "pl_next", "player-track-next", "Next Track") {
+        app.web.media(id, "next", 0.0);
+    }
+    player_height(true, has_length)
 }
 
 /// A section's folding header (bookmarks): its name, a chevron that turns as it folds.

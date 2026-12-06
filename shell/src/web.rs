@@ -41,6 +41,9 @@ pub struct Media {
     /// Seconds in, when the report came (`at`): while playing it moves on from there.
     pub position: f32,
     pub at: std::time::Instant,
+    /// The page set its own previous and next track (for the media keys): the player offers them.
+    pub prev: bool,
+    pub next: bool,
 }
 
 impl Media {
@@ -59,6 +62,8 @@ const MEDIA_PREFIX: &str = "\u{1}perseus-media:";
 /// [`Web::media`]. Its title and artist come from the Media Session when the site sets one.
 const MEDIA_SCRIPT: &str = r#"(() => {
 if (window.__perseusMedia) return; window.__perseusMedia = 1;
+// The page's own previous and next track, as it set them for the media keys (`ACTIONS_HOOK`).
+const actions = window.__perseusActions || {};
 const audible = m => !m.muted && m.volume > 0;
 const pick = () => { const all = [...document.querySelectorAll('video,audio')].filter(audible);
   return all.find(m => !m.paused && !m.ended) || all.find(m => m.currentTime > 0 && !m.ended); };
@@ -66,20 +71,31 @@ let last = '';
 const state = () => { const m = pick(); if (!m) return null;
   const md = navigator.mediaSession && navigator.mediaSession.metadata;
   return { playing: !m.paused && !m.ended, title: (md && md.title) || document.title, artist: (md && md.artist) || '',
-    duration: isFinite(m.duration) ? m.duration : 0, position: m.currentTime || 0 }; };
+    duration: isFinite(m.duration) ? m.duration : 0, position: m.currentTime || 0,
+    prev: !!actions.previoustrack, next: !!actions.nexttrack }; };
 const send = force => { const s = state();
-  const k = s ? JSON.stringify([s.playing, s.title, s.artist, Math.round(s.duration)]) : 'none';
+  const k = s ? JSON.stringify([s.playing, s.title, s.artist, Math.round(s.duration), s.prev, s.next]) : 'none';
   if (force || k !== last) { last = k; console.log('\u0001perseus-media:' + JSON.stringify(s)); } };
 ['play', 'pause', 'seeked', 'ended', 'loadedmetadata', 'emptied', 'volumechange'].forEach(e => document.addEventListener(e, () => send(true), true));
 setInterval(() => send(false), 1000);
 const button = q => document.querySelector(q);
-window.__perseusMediaDo = (c, x) => { const m = pick() || document.querySelector('video,audio'); if (!m) return;
+window.__perseusMediaDo = (c, x) => { const own = actions[{ prev: 'previoustrack', next: 'nexttrack' }[c]];
+  if (own) { try { own({ action: c === 'prev' ? 'previoustrack' : 'nexttrack' }); } catch (e) {} return; }
+  const m = pick() || document.querySelector('video,audio'); if (!m) return;
   if (c === 'toggle') { m.paused ? m.play() : m.pause(); }
   else if (c === 'seek') { m.currentTime = x; }
   else if (c === 'prev') { const b = m.currentTime > 3 ? null : button('.ytp-prev-button,[data-testid=control-button-skip-back],[aria-label^="Previous"]'); b ? b.click() : (m.currentTime = 0); }
   else if (c === 'next') { const b = button('.ytp-next-button,[data-testid=control-button-skip-forward],[aria-label^="Next"]'); if (b) b.click(); else if (isFinite(m.duration)) m.currentTime = m.duration; } };
 send(true);
 })()"#;
+
+/// Put in each web page's frames as their context is made, before the page's own scripts: keeps the handlers it
+/// sets for the media keys, so the player can offer its previous and next track (`MEDIA_SCRIPT`).
+const ACTIONS_HOOK: &str = r#"(() => { try {
+const actions = {}, ms = navigator.mediaSession, set = ms.setActionHandler;
+Object.defineProperty(window, '__perseusActions', { value: actions });
+ms.setActionHandler = function (a, h) { actions[a] = h; return Reflect.apply(set, this, arguments); };
+} catch (e) {} })()"#;
 
 /// How the Web Store page tells us its "Add to Chrome" was pressed.
 const INSTALL_PREFIX: &str = "\u{1}perseus-install:";
@@ -140,6 +156,8 @@ fn parse_media(line: &str) -> Option<Option<Media>> {
         duration: num("duration"),
         position: num("position"),
         at: std::time::Instant::now(),
+        prev: json.get("prev").and_then(|v| v.as_bool()).unwrap_or(false),
+        next: json.get("next").and_then(|v| v.as_bool()).unwrap_or(false),
     }))
 }
 
@@ -371,15 +389,52 @@ wrap_render_process_handler! {
     impl RenderProcessHandler {
         /// The Web Store's stand-in goes in as each of its pages' script context is made, before the store's own code
         /// keeps hold of Chromium's installer (put in at load end it came too late, and the store's button crashed).
+        /// The ad blocker's part in a page goes in there too, before the page's scripts: uBO's scriptlets for the site,
+        /// then the script that hides what's left of the ads.
         fn on_context_created(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, context: Option<&mut V8Context>) {
             let (Some(frame), Some(context)) = (frame, context) else { return };
-            if !userfree(&frame.url()).starts_with("https://chromewebstore.google.com/") {
+            let url = userfree(&frame.url());
+            if url.starts_with("http") {
+                let (mut value, mut exception) = (None, None);
+                context.eval(Some(&ACTIONS_HOOK.into()), Some(&"perseus:media".into()), 1, Some(&mut value), Some(&mut exception));
+            }
+            if let Some((scriptlets, page, exceptions)) = crate::blocker::frame_rules(&url) {
+                let (mut value, mut exception) = (None, None);
+                if !scriptlets.is_empty() {
+                    context.eval(Some(&scriptlets.as_str().into()), Some(&"perseus:scriptlets".into()), 1, Some(&mut value), Some(&mut exception));
+                }
+                let (mut cosmetic, mut exception) = (None, None);
+                context.eval(Some(&crate::blocker::COSMETIC.into()), Some(&"perseus:cosmetic".into()), 1, Some(&mut cosmetic), Some(&mut exception));
+                if let Some(cosmetic) = cosmetic.filter(|f| f.is_function() != 0) {
+                    let names = v8_value_create_function(Some(&"names".into()), Some(&mut GenericNames::new(exceptions)));
+                    let page = v8_value_create_string(Some(&page.as_str().into()));
+                    cosmetic.execute_function_with_context(Some(context), None, Some(&[names, page]));
+                }
+            }
+            if !url.starts_with("https://chromewebstore.google.com/") {
                 return;
             }
             let ids: Vec<String> = crate::ext::installed().into_iter().map(|i| i.id).collect();
             let script = STORE_SCRIPT.replace("__INSTALLED__", &serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()));
             let (mut value, mut exception) = (None, None);
             context.eval(Some(&script.as_str().into()), Some(&"perseus:store".into()), 1, Some(&mut value), Some(&mut exception));
+        }
+    }
+}
+
+// The cosmetic script's `names`: the generic rules' selectors for the class and id names a frame shows.
+wrap_v8_handler! {
+    struct GenericNames {
+        exceptions: std::collections::HashSet<String>,
+    }
+
+    impl V8Handler {
+        fn execute(&self, _name: Option<&CefString>, _object: Option<&mut V8Value>, arguments: Option<&[Option<V8Value>]>, retval: Option<&mut Option<V8Value>>, _exception: Option<&mut CefString>) -> ::std::os::raw::c_int {
+            let names = arguments.and_then(|a| a.first().cloned().flatten()).map(|v| userfree(&v.string_value())).unwrap_or_default();
+            if let Some(r) = retval {
+                *r = v8_value_create_string(Some(&crate::blocker::generic_selectors(&names, &self.exceptions).as_str().into()));
+            }
+            1
         }
     }
 }
@@ -598,7 +653,47 @@ fn client(state: &Shared) -> Client {
         PagePermissions::new(state.clone()),
         PageFind::new(state.clone()),
         PageFocus::new(state.clone()),
+        PageRequests::new(BlockRequests::new()),
     )
+}
+
+wrap_request_handler! {
+    struct PageRequests {
+        block: ResourceRequestHandler,
+    }
+
+    impl RequestHandler {
+        fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _request: Option<&mut Request>, is_navigation: ::std::os::raw::c_int, is_download: ::std::os::raw::c_int, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut ::std::os::raw::c_int>) -> Option<ResourceRequestHandler> {
+            (is_navigation == 0 && is_download == 0).then(|| self.block.clone())
+        }
+    }
+}
+
+wrap_resource_request_handler! {
+    struct BlockRequests {}
+
+    impl ResourceRequestHandler {
+        /// The ad blocker's say on each of a page's requests (on CEF's IO thread).
+        fn on_before_resource_load(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, _callback: Option<&mut Callback>) -> ReturnValue {
+            let Some(request) = request else { return ReturnValue::CONTINUE };
+            let kind = match request.resource_type() {
+                ResourceType::MAIN_FRAME => return ReturnValue::CONTINUE,
+                ResourceType::SUB_FRAME => "sub_frame",
+                ResourceType::STYLESHEET => "stylesheet",
+                ResourceType::SCRIPT => "script",
+                ResourceType::IMAGE | ResourceType::FAVICON => "image",
+                ResourceType::FONT_RESOURCE => "font",
+                ResourceType::OBJECT | ResourceType::PLUGIN_RESOURCE => "object",
+                ResourceType::MEDIA => "media",
+                ResourceType::XHR => "xmlhttprequest",
+                ResourceType::PING => "ping",
+                ResourceType::CSP_REPORT => "csp_report",
+                _ => "other",
+            };
+            let source = frame.map(|f| userfree(&f.url())).filter(|u| !u.is_empty()).unwrap_or_else(|| userfree(&request.referrer_url()));
+            if crate::blocker::should_block(&userfree(&request.url()), &source, kind) { ReturnValue::CANCEL } else { ReturnValue::CONTINUE }
+        }
+    }
 }
 
 fn child_of_parent() -> WindowInfo {
@@ -653,11 +748,16 @@ impl Web {
     fn host(&self, id: u32, f: impl FnOnce(&BrowserHost)) { self.with(id, |b| if let Some(h) = b.host() { f(&h) }) }
 
     /// Takes a picture of tab `id`'s page as it shows (DevTools' screenshot, a JPEG) and keeps it at `path`.
-    pub fn snapshot(&self, id: u32, path: std::path::PathBuf) {
+    pub fn snapshot(&self, id: u32, path: std::path::PathBuf) { self.shoot(id, path, r#"{"format":"jpeg","quality":70}"#) }
+
+    /// The same at full quality, a PNG: the screenshot a person takes.
+    pub fn capture(&self, id: u32, path: std::path::PathBuf) { self.shoot(id, path, r#"{"format":"png"}"#) }
+
+    fn shoot(&self, id: u32, path: std::path::PathBuf, params: &str) {
         let Some(b) = self.pages.get(&id).and_then(|p| self.browser(p)) else { return };
         let mid = NEXT_SNAP.fetch_add(1, Ordering::Relaxed);
         SNAPS.lock().unwrap().push((mid, path));
-        let json = format!(r#"{{"id":{mid},"method":"Page.captureScreenshot","params":{{"format":"jpeg","quality":70}}}}"#);
+        let json = format!(r#"{{"id":{mid},"method":"Page.captureScreenshot","params":{params}}}"#);
         post_task(ThreadId::UI, Some(&mut SendDevTools::new(AnyThread(b), json)));
     }
 
@@ -697,6 +797,15 @@ impl Web {
         self.with(id, |b| if let Some(f) = b.main_frame() { f.load_url(Some(&format!("view-source:{url}").as_str().into())) });
     }
     pub fn devtools(&self, id: u32) { self.host(id, |h| h.show_dev_tools(Some(&WindowInfo::default()), None, None, None)) }
+
+    /// Mutes tab `id`'s sound, or lets it be heard again.
+    pub fn set_muted(&self, id: u32, muted: bool) { self.host(id, |h| h.set_audio_muted(muted as i32)) }
+
+    pub fn is_muted(&self, id: u32) -> bool {
+        let mut m = false;
+        self.host(id, |h| m = h.is_audio_muted() != 0);
+        m
+    }
 
     /// Tells tab `id`'s media to `toggle`, go to `prev` or `next`, or `seek` to `at` seconds (`MEDIA_SCRIPT`).
     pub fn media(&self, id: u32, command: &str, at: f32) {
@@ -1356,9 +1465,11 @@ wrap_client! {
         permission: PermissionHandler,
         find: FindHandler,
         focus: FocusHandler,
+        requests: RequestHandler,
     }
 
     impl Client {
+        fn request_handler(&self) -> Option<RequestHandler> { Some(self.requests.clone()) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(self.display.clone()) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(self.load.clone()) }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(self.life_span.clone()) }

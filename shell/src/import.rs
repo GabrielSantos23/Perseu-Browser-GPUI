@@ -1,6 +1,7 @@
-//! Bringing history and bookmarks over from another browser on this PC: Chrome, Edge, Brave, Vivaldi and Opera (one
-//! Chromium profile layout) and Firefox. A smaller take on the gpui build's `browser_import`, which also reads Arc and
-//! Safari, open tabs, extensions and every profile.
+//! Bringing history and bookmarks over from another browser on this PC: Chromium's family (Chrome, Edge, Brave, Arc,
+//! Helium, Comet, Vivaldi, Opera…, one profile layout) and Firefox's (Firefox, Zen,
+//! LibreWolf…). A smaller take on the gpui build's `browser_import`, which also reads Safari, open tabs, extensions
+//! and every profile.
 use crate::store::{Bookmark, Visit};
 use std::path::{Path, PathBuf};
 
@@ -26,20 +27,55 @@ fn env_dir(var: &str) -> PathBuf { std::env::var_os(var).map(PathBuf::from).unwr
 /// The browsers with a profile here.
 pub fn sources() -> Vec<Source> {
     let (local, roaming) = (env_dir("LOCALAPPDATA"), env_dir("APPDATA"));
+    // Arc keeps its profile inside its Store package, whose folder name ends in a publisher hash.
+    let arc = std::fs::read_dir(local.join("Packages")).ok()
+        .and_then(|d| d.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("TheBrowserCompany.Arc_"))))
+        .map(|p| p.join(r"LocalCache\Local\Arc\User Data\Default")).unwrap_or_default();
     // shortcut: only each browser's first profile ("Default"); others need a profile picker.
     let chromium = [
         ("chrome", "Chrome", local.join(r"Google\Chrome\User Data\Default")),
         ("edge", "Edge", local.join(r"Microsoft\Edge\User Data\Default")),
         ("brave", "Brave", local.join(r"BraveSoftware\Brave-Browser\User Data\Default")),
+        ("arc", "Arc", arc),
+        ("helium", "Helium", local.join(r"imput\Helium\User Data\Default")),
+        ("comet", "Comet", local.join(r"Perplexity\Comet\User Data\Default")),
         ("vivaldi", "Vivaldi", local.join(r"Vivaldi\User Data\Default")),
         ("opera", "Opera", roaming.join(r"Opera Software\Opera Stable\Default")),
+        ("opera_gx", "Opera GX", roaming.join(r"Opera Software\Opera GX Stable\Default")),
+        ("chromium", "Chromium", local.join(r"Chromium\User Data\Default")),
+        ("thorium", "Thorium", local.join(r"Thorium\User Data\Default")),
     ];
     let mut found: Vec<Source> = chromium.into_iter().filter(|(_, _, d)| d.join("History").is_file() || d.join("Bookmarks").is_file())
         .map(|(id, name, dir)| Source { id, name, dir, firefox: false }).collect();
-    if let Some(dir) = firefox_profile(&roaming.join(r"Mozilla\Firefox\Profiles")) {
-        found.push(Source { id: "firefox", name: "Firefox", dir, firefox: true });
+    let firefoxes = [
+        ("firefox", "Firefox", roaming.join(r"Mozilla\Firefox\Profiles")),
+        ("zen", "Zen", roaming.join(r"zen\Profiles")),
+        ("librewolf", "LibreWolf", roaming.join(r"librewolf\Profiles")),
+        ("floorp", "Floorp", roaming.join(r"Floorp\Profiles")),
+        ("waterfox", "Waterfox", roaming.join(r"Waterfox\Profiles")),
+    ];
+    for (id, name, profiles) in firefoxes {
+        if let Some(dir) = firefox_profile(&profiles) {
+            found.push(Source { id, name, dir, firefox: true });
+        }
     }
     found
+}
+
+/// Where a browser's program usually is, for the icon of one Ask has no picture of.
+pub fn exe(id: &str) -> Option<PathBuf> {
+    let (local, files) = (env_dir("LOCALAPPDATA"), env_dir("ProgramFiles"));
+    let tries = match id {
+        "opera" => vec![local.join(r"Programs\Opera\opera.exe")],
+        "opera_gx" => vec![local.join(r"Programs\Opera GX\opera.exe")],
+        "chromium" => vec![local.join(r"Chromium\Application\chrome.exe")],
+        "thorium" => vec![local.join(r"Thorium\Application\thorium.exe")],
+        "librewolf" => vec![files.join(r"LibreWolf\librewolf.exe")],
+        "floorp" => vec![files.join(r"Ablaze Floorp\floorp.exe"), files.join(r"Floorp\floorp.exe")],
+        "waterfox" => vec![files.join(r"Waterfox\waterfox.exe")],
+        _ => vec![],
+    };
+    tries.into_iter().find(|p| p.is_file())
 }
 
 /// Firefox's profile in use: the one whose places.sqlite changed last.
@@ -129,6 +165,15 @@ fn read_firefox(dir: &Path) -> Result<Found, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `cargo test lists_the_browsers_here -- --ignored --nocapture`: what this PC has to import.
+    #[test]
+    #[ignore]
+    fn lists_the_browsers_here() {
+        for s in sources() {
+            println!("{} {}", s.id, s.dir.display());
+        }
+    }
 
     #[test]
     fn chromium_bookmarks_come_out_of_their_folders() {

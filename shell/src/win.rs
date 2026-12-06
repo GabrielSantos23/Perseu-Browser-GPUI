@@ -39,6 +39,9 @@ pub fn setup(hwnd: Option<isize>) {
     let _ = (hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
 }
 
+/// A move or size `os_drag` began, until its loop ends.
+static MOVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The resize edge in physical pixels, 0 while the window covers its monitor (set each frame by the shell).
 static BORDER_PX: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(6);
 
@@ -60,7 +63,11 @@ unsafe extern "system" fn edges(
     _id: usize,
     _data: usize,
 ) -> windows::Win32::Foundation::LRESULT {
-    use windows::Win32::{Foundation::{LRESULT, RECT}, UI::{Shell::DefSubclassProc, WindowsAndMessaging::{GetWindowRect, WM_NCHITTEST}}};
+    use windows::Win32::{Foundation::{LPARAM, LRESULT, RECT, WPARAM}, UI::{Shell::DefSubclassProc, WindowsAndMessaging::{GetWindowRect, PostMessageW, WM_EXITSIZEMOVE, WM_LBUTTONUP, WM_NCHITTEST}}};
+    if msg == WM_EXITSIZEMOVE && MOVING.swap(false, std::sync::atomic::Ordering::Relaxed) {
+        // The loop ate the button's release: without it the shell would think the button still held.
+        let _ = unsafe { PostMessageW(Some(hwnd), WM_LBUTTONUP, WPARAM(0), LPARAM(0)) };
+    }
     let b = BORDER_PX.load(std::sync::atomic::Ordering::Relaxed);
     if msg == WM_NCHITTEST && b > 0 {
         let (x, y) = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
@@ -127,7 +134,7 @@ pub fn os_drag(hwnd: Option<isize>, ht: u32) {
             Foundation::{HWND, LPARAM, POINT, WPARAM},
             UI::{
                 Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, VK_LBUTTON},
-                WindowsAndMessaging::{GetCursorPos, PostMessageW, WM_LBUTTONUP, WM_NCLBUTTONDOWN},
+                WindowsAndMessaging::{GetCursorPos, PostMessageW, WM_NCLBUTTONDOWN},
             },
         };
         unsafe {
@@ -139,9 +146,10 @@ pub fn os_drag(hwnd: Option<isize>, ht: u32) {
             let _ = ReleaseCapture();
             let hwnd = Some(HWND(h as _));
             let at = (((p.y as u16 as u32) << 16) | p.x as u16 as u32) as isize;
+            // The move loop swallows the button's release: `edges` hands it back as the loop ends. Posted any sooner, the
+            // loop took it as the release and stopped at once (dragging a maximized window out did nothing).
+            MOVING.store(true, std::sync::atomic::Ordering::Relaxed);
             let _ = PostMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(ht as usize), LPARAM(at));
-            // The move loop swallows the release: hand it back, or the shell thinks the button is still down.
-            let _ = PostMessageW(hwnd, WM_LBUTTONUP, WPARAM(0), LPARAM(0));
         }
     }
     let _ = (hwnd, ht);
@@ -149,6 +157,37 @@ pub fn os_drag(hwnd: Option<isize>, ht: u32) {
 
 /// The edge that resizes the window (sub_18039fb80, WM_NCHITTEST): max(4, dpi·6/96) physical pixels, in points.
 pub fn resize_border(pixels_per_point: f32) -> f32 { (6.0 * pixels_per_point).floor().max(4.0) / pixels_per_point }
+
+/// A program's own icon, `size` pixels square, as straight RGBA: the mark of a browser Ask has no picture of.
+pub fn exe_icon(path: &std::path::Path, size: u32) -> Option<eframe::egui::ColorImage> {
+    use std::os::windows::ffi::OsStrExt as _;
+    use windows::core::PCWSTR;
+    use windows::Win32::Graphics::Gdi::{CreateCompatibleDC, DeleteDC, DeleteObject, GetDIBits, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS};
+    use windows::Win32::UI::Shell::SHDefExtractIconW;
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetIconInfo, HICON, ICONINFO};
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    let mut icon = HICON::default();
+    unsafe {
+        SHDefExtractIconW(PCWSTR(wide.as_ptr()), 0, 0, Some(&mut icon), None, size).ok().ok()?;
+        let mut info = ICONINFO::default();
+        let got = GetIconInfo(icon, &mut info);
+        let _ = DestroyIcon(icon);
+        got.ok()?;
+        let dc = CreateCompatibleDC(None);
+        let mut bmi = BITMAPINFO::default();
+        bmi.bmiHeader = BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: size as i32, biHeight: -(size as i32), biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() };
+        let mut bgra = vec![0u8; (size * size * 4) as usize];
+        let lines = GetDIBits(dc, info.hbmColor, 0, size, Some(bgra.as_mut_ptr().cast()), &mut bmi, DIB_RGB_COLORS);
+        let _ = DeleteDC(dc);
+        let _ = DeleteObject(info.hbmColor.into());
+        let _ = DeleteObject(info.hbmMask.into());
+        if lines == 0 || bgra.chunks(4).all(|p| p[3] == 0) {
+            return None;
+        }
+        let rgba: Vec<u8> = bgra.chunks(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+        Some(eframe::egui::ColorImage::from_rgba_premultiplied([size as usize, size as usize], &rgba))
+    }
+}
 
 #[cfg(test)]
 mod tests {
@@ -168,5 +207,12 @@ mod tests {
         assert_eq!(super::resize_border(1.0), 6.0);
         assert_eq!(super::resize_border(2.0), 6.0);
         assert!((super::resize_border(0.5) - 8.0).abs() < 1e-6); // 3 px is under the 4 px floor
+    }
+
+    #[test]
+    fn a_program_has_an_icon() {
+        let img = super::exe_icon(std::path::Path::new(r"C:\Windows\explorer.exe"), 64).expect("explorer's icon");
+        assert_eq!(img.size, [64, 64]);
+        assert!(img.pixels.iter().any(|c| c.a() > 200));
     }
 }

@@ -31,6 +31,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("confirm_quit", "1"),
     ("warn_quit", "0"),
     ("language", "en"),
+    ("onboarded", "0"),
     ("tab_size", "normal"),
     ("scroll_tabs", "1"),
     ("sticky_tab", "1"),
@@ -149,8 +150,8 @@ fn sections(app: &App, id: &str) -> Vec<Section> {
                 ],
                 disabled: if app.flag("confirm_quit") { vec!["warn_quit"] } else { vec![] },
             },
-            sec(Some("Language"), vec![SRow::Select("language", "Language", Some("Websites keep their own language."), &[("en", "English"), ("pt", "Português"), ("es", "Español"), ("fr", "Français")])]),
-            sec(Some("Import"), vec![SRow::Button("Import from another browser", Some("History and bookmarks from Chrome, Edge, Brave, Vivaldi, Opera or Firefox."), "Import…", Act::ImportMenu)]),
+            sec(Some("Language"), vec![SRow::Select("language", "Language", Some("Websites keep their own language."), &[("en", "English"), ("pt", "Português")])]),
+            sec(Some("Import"), vec![SRow::Button("Import from another browser", Some("History and bookmarks from Chrome, Edge, Brave, Arc, Helium, Opera, Firefox, Zen and more."), "Import…", Act::ImportMenu)]),
         ],
         "appearance" => {
             let mut first = vec![SRow::Layout];
@@ -314,7 +315,7 @@ fn nav(app: &mut App, ui: &mut Ui, r: Rect, wheel: f32) {
     icon(ui, "search", Pos2::new(sr.left() + 10.0 + 7.0, sr.center().y), 14.0, app.c(C::text_muted));
     let mut q = app.set_search.clone();
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(sr.left() + 32.0, sr.top() + 8.0), Pos2::new(sr.right() - 10.0, sr.bottom() - 6.0))));
-    child.add(egui::TextEdit::singleline(&mut q).frame(false).hint_text(egui::RichText::new("Search settings").color(app.c(C::text_muted))).font(draw::font(ty::BODY, W::Regular)).text_color(app.c(C::text)).desired_width(NAV_W - 44.0));
+    child.add(egui::TextEdit::singleline(&mut q).frame(false).hint_text(egui::RichText::new(crate::l10n::t("Search settings")).color(app.c(C::text_muted))).font(draw::font(ty::BODY, W::Regular)).text_color(app.c(C::text)).desired_width(NAV_W - 44.0));
     app.set_search = q;
     y += 32.0 + 16.0;
     // The rows scroll under the title and the search when they don't fit.
@@ -487,7 +488,7 @@ fn row_h(app: &App, ui: &Ui, r: &SRow, w: f32) -> f32 {
     let _ = app;
     let dh = desc_of(r)
         .map(|d| {
-            let mut job = egui::text::LayoutJob::single_section(d, egui::TextFormat::simple(draw::font(ty::NOTE, W::Regular), Color32::WHITE));
+            let mut job = egui::text::LayoutJob::single_section(crate::l10n::t(&d).to_string(), egui::TextFormat::simple(draw::font(ty::NOTE, W::Regular), Color32::WHITE));
             job.wrap.max_width = label_w(w);
             ui.fonts_mut(|f| f.layout_job(job)).size().y + 2.0
         })
@@ -523,8 +524,10 @@ fn row(app: &mut App, ui: &mut Ui, rr: Rect, r: &SRow, off: bool, route: &str) {
         let pins = app.tabs.iter().filter(|t| t.space == i && t.pinned).count();
         let sub = match (n, pins) {
             (0, 0) => "No tabs".to_string(),
-            (n, 0) => format!("{n} tab{}", if n == 1 { "" } else { "s" }),
-            (n, p) => format!("{n} tab{} · {p} pinned", if n == 1 { "" } else { "s" }),
+            (1, 0) => crate::l10n::f("1 tab", &[]),
+            (n, 0) => crate::l10n::f("{} tabs", &[&n]),
+            (1, p) => crate::l10n::f("1 tab · {} pinned", &[&p]),
+            (n, p) => crate::l10n::f("{} tabs · {} pinned", &[&n, &p]),
         };
         text(ui, &p, Pos2::new(tile.right() + 12.0, rr.center().y + 9.0), Align2::LEFT_CENTER, &sub, ty::NOTE, W::Regular, app.c(C::text_tertiary), None);
         if app.icon_button(ui, mb, &format!("sp_more{i}"), "ellipsis", 15.0, "", None, true) {
@@ -544,10 +547,10 @@ fn row(app: &mut App, ui: &mut Ui, rr: Rect, r: &SRow, off: bool, route: &str) {
         let Some(e) = app.exts.get(*i).cloned() else { return };
         let tile = Rect::from_min_size(Pos2::new(rr.left() + 16.0, rr.center().y - 14.0), Vec2::splat(28.0));
         p.rect_filled(tile, draw::cr(8), app.c(C::set_control));
-        icon(ui, "puzzle", tile.center(), 15.0, app.c(if e.enabled { C::text_secondary } else { C::text_faint }));
+        icon(ui, e.glyph(), tile.center(), if e.icon.is_some() { 18.0 } else { 15.0 }, app.c(if e.enabled { C::text_secondary } else { C::text_faint }));
         let ink = if e.enabled { app.c(C::text) } else { app.c(C::text_tertiary) };
         text(ui, &p, Pos2::new(tile.right() + 12.0, rr.center().y - 8.0), Align2::LEFT_CENTER, &e.name, ty::FIELD, W::Regular, ink, Some(label_w(rr.width())));
-        let sub = format!("{}{}", if e.version.is_empty() { String::new() } else { format!("Version {} · ", e.version) }, if e.enabled { "On" } else { "Off" });
+        let sub = format!("{}{}", if e.version.is_empty() { String::new() } else { crate::l10n::f("Version {} · ", &[&e.version]) }, crate::l10n::t(if e.enabled { "On" } else { "Off" }));
         text(ui, &p, Pos2::new(tile.right() + 12.0, rr.center().y + 9.0), Align2::LEFT_CENTER, &sub, ty::NOTE, W::Regular, app.c(C::text_tertiary), None);
         let rw = draw::text_w(ui, "Remove", ty::BODY, W::Medium) + 24.0;
         let remove = Rect::from_min_size(Pos2::new(rr.right() - 16.0 - rw, rr.center().y - 14.0), Vec2::new(rw, 28.0));
@@ -676,7 +679,7 @@ pub fn switch(app: &mut App, ui: &Ui, r: Rect, key: &'static str, off: bool) {
 }
 
 /// C.Segmented: 28 high, p 2, the control wash, r 9; one pill (r 7) slides between the options.
-fn segmented(app: &mut App, ui: &Ui, right_center: Pos2, key: &'static str, opts: &[(&str, &str)], off: bool) {
+pub fn segmented(app: &mut App, ui: &Ui, right_center: Pos2, key: &'static str, opts: &[(&str, &str)], off: bool) {
     let p = ui.painter().clone();
     let widths: Vec<f32> = opts.iter().map(|o| draw::text_w(ui, o.1, ty::BODY, W::Regular) + 24.0).collect();
     let total: f32 = widths.iter().sum::<f32>() + 4.0;
@@ -709,7 +712,7 @@ fn segmented(app: &mut App, ui: &Ui, right_center: Pos2, key: &'static str, opts
     }
 }
 
-fn tint_swatches(app: &mut App, ui: &Ui, right_center: Pos2) {
+pub fn tint_swatches(app: &mut App, ui: &Ui, right_center: Pos2) {
     let p = ui.painter().clone();
     let n = TINTS.len() as f32;
     let (d, gap) = (20.0, 8.0);

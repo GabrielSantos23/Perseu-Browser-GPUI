@@ -54,9 +54,16 @@ jobs:
         run: |
           latest=${{ steps.cef.outputs.latest }}
           sed -i "s/^cef = { version = \"[^\"]*\"/cef = { version = \"$latest\"/" Cargo.toml
+          # The egui shell is a crate of its own, outside the workspace: it moves with it.
+          if [ -f shell/Cargo.toml ]; then
+            sed -i "s/^cef = { version = \"[^\"]*\"/cef = { version = \"$latest\"/" shell/Cargo.toml
+          fi
           old=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           new=$(echo "$old" | awk -F. '{print $1"."$2"."$3+1}')
           sed -i "0,/^version = \"$old\"/s//version = \"$new\"/" Cargo.toml
+          if [ -f shell/Cargo.toml ]; then
+            sed -i "0,/^version = \"[^\"]*\"/s//version = \"$new\"/" shell/Cargo.toml
+          fi
           echo "NEW=$new" >> "$GITHUB_ENV"
 
       - if: steps.cef.outputs.latest
@@ -65,6 +72,10 @@ jobs:
         run: bash scripts/vendor-gpui.sh
       - if: steps.cef.outputs.latest
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            shell
 
       - name: Build and test
         if: steps.cef.outputs.latest
@@ -73,6 +84,9 @@ jobs:
           cargo update --workspace
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
+          if [ -f shell/Cargo.toml ]; then
+            (cd shell && cargo update -p cef && cargo test)
+          fi
 
       - name: Tag and release
         if: steps.cef.outputs.latest

@@ -2,18 +2,24 @@
 //! Perseus with the egui shell: its sidebar, tab strip, bars, layouts, menus, dialogs and settings, with web pages
 //! drawn by CEF (`web`). Values come from MECHANICS.md.
 mod anim;
+mod blocker;
 mod draw;
 mod ext;
 mod pipe;
 mod swoop;
 mod icons_data;
 mod import;
+mod l10n;
+mod onboarding;
 mod overlay;
 mod page;
 mod settings;
+mod sky;
 mod shell;
 mod theme;
+mod updates;
 mod site;
+mod song_id;
 mod tray;
 mod search;
 mod store;
@@ -70,6 +76,19 @@ pub struct Tab {
     /// Brought back from the last run and waking: its picture shows until the page is in (`Veil`).
     pub veil_pending: bool,
     pub veil: Option<Veil>,
+}
+
+/// A region screenshot: the page as it was when asked, frozen over it while an area of it is dragged out.
+pub struct Grab {
+    pub path: std::path::PathBuf,
+    pub asked: f64,
+    /// The page's place in the window, in points.
+    pub rect: Rect,
+    pub host: String,
+    pub img: Option<image::RgbaImage>,
+    pub tex: Option<egui::TextureHandle>,
+    /// Where the drag began.
+    pub from: Option<Pos2>,
 }
 
 /// A reopened tab's picture while its page loads behind it (features/page_wake.luau): blurred and greyed, then, as the
@@ -177,6 +196,8 @@ impl Space {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
+    /// A screenshot of an area of the page the person drags out.
+    Screenshot,
     None,
     Activate(u32),
     Close(u32),
@@ -207,6 +228,9 @@ pub enum Act {
     /// Takes a bookmark off by its address (the bookmarks bar's Delete).
     Unbookmark(String),
     Toast(String),
+    /// Check for updates (the space menu); Restart to update, once one is staged (`updates`).
+    CheckUpdates,
+    RestartToUpdate,
     Omnibox,
     Navigate(String),
     /// A web page in a new tab beside the active one (a link meant for a new window).
@@ -292,6 +316,8 @@ pub struct App {
     pub omni: Option<overlay::Omni>,
     pub tip: overlay::TipState,
     pub toast: Option<(String, f64)>,
+    /// A region screenshot under way (`overlay::draw_grab`).
+    pub grab: Option<Grab>,
     pub pop: Option<overlay::Pop>,
     pub spin: u32,
     pub route: &'static str,
@@ -303,12 +329,18 @@ pub struct App {
     shot: Option<Shot>,
     pub strip_scroll: f32,
     pub light: bool,
+    /// The tab the sidebar's player is for, and until when it stays without sound (`shell::player_tab`).
+    pub player: Option<(u32, f64)>,
+    /// Naming the song that plays, written by its thread (`shell::media_player`).
+    pub song: std::sync::Arc<std::sync::Mutex<Option<shell::SongId>>>,
     pub demo: Option<String>,
     /// Tabs closed this session, newest last (Reopen closed tabs, Ctrl+Shift+T).
     pub closed: Vec<Tab>,
     pub system_light: bool,
     pub tray_custom: bool,
-    hwnd: Option<isize>,
+    pub hwnd: Option<isize>,
+    /// The first run, while it shows (onboarding.rs): the whole window, before the browser.
+    pub onboarding: Option<onboarding::Onboarding>,
     covers: Option<bool>,
     pub web: web::Web,
     /// Where web pages go this frame (two in split view): tab, rect, corner radius, whether its top is round
@@ -384,6 +416,7 @@ impl App {
             omni: None,
             tip: Default::default(),
             toast: None,
+            grab: None,
             pop: None,
             spin: 0,
             route: "appearance",
@@ -395,11 +428,14 @@ impl App {
             shot: None,
             strip_scroll: 0.0,
             light: false,
+            player: None,
+            song: Default::default(),
             demo: None,
             closed: vec![],
             system_light: false,
             tray_custom: false,
             hwnd: win::hwnd(cc),
+            onboarding: None,
             covers: None,
             web: web::Web::new(&cc.egui_ctx, win::hwnd(cc)),
             page_rects: vec![],
@@ -424,11 +460,21 @@ impl App {
             perms: vec![],
             saved_at: 0.0,
         };
-        for (k, v) in store::load_settings() {
+        let loaded = store::load_settings();
+        // Windows' own language until one is picked.
+        app.set.insert("language", l10n::system().into());
+        // Someone who has used the browser before has had their first run.
+        if !loaded.is_empty() {
+            app.set.insert("onboarded", "1".into());
+        }
+        for (k, v) in loaded {
             if let Some((key, _)) = settings::DEFAULTS.iter().find(|(d, _)| *d == k) {
                 app.set.insert(key, v);
             }
         }
+        l10n::set(app.opt("language"));
+        blocker::set_on(app.flag("block_trackers"));
+        blocker::start();
         let saved = store::load_spaces();
         if !saved.is_empty() {
             app.spaces = saved.into_iter().map(Space::from_saved).collect();
@@ -489,6 +535,20 @@ impl App {
             veil_pending: false,
             veil: None,
         }
+    }
+
+    /// What an import found, kept: new pages in history and bookmarks not already saved; how many of each.
+    pub fn take_import(&mut self, found: import::Found) -> (usize, usize) {
+        let pages = self.history.import(found.visits);
+        self.history.save();
+        let had = self.bookmarks.len();
+        for b in found.bookmarks {
+            if !self.bookmarks.iter().any(|x| x.url == b.url) {
+                self.bookmarks.push(b);
+            }
+        }
+        store::save_bookmarks(&self.bookmarks);
+        (pages, self.bookmarks.len() - had)
     }
 
     pub fn opt(&self, k: &str) -> &str { self.set.get(k).map(|s| s.as_str()).unwrap_or("") }
@@ -568,19 +628,35 @@ impl App {
     fn run_demo(&mut self, ctx: &egui::Context) {
         let Some(d) = self.demo.clone() else { return };
         let frame = ctx.cumulative_frame_nr();
-        if frame != 5 {
+        // The screenshot wants the page in first.
+        if d == "grab" {
+            if self.a.now < 6.0 || self.grab.is_some() || self.a.peek("demo_grab").is_some() {
+                return;
+            }
+            self.a.set("demo_grab", 1.0);
+        } else if frame != 5 {
             return;
         }
         let at = Rect::from_min_size(Pos2::new(140.0, 200.0), Vec2::ZERO);
         match d.as_str() {
             "settings" => self.apply(ctx, Act::Settings("appearance")),
             "general" => self.apply(ctx, Act::Settings("general")),
+            "extensions" => self.apply(ctx, Act::Settings("extensions")),
+            "extmenu" => {
+                let items = shell::extensions_menu(self);
+                overlay::open_menu(self, "demo", Rect::from_min_size(Pos2::new(1200.0, 40.0), Vec2::new(26.0, 26.0)), true, items, 260.0, false);
+            }
+            "grab" => self.apply(ctx, Act::Screenshot),
             "newtab" => self.apply(ctx, Act::NewTab),
             "quit" => self.dialog = Some(overlay::Dialog::quit(self.a.now, self.tabs.len())),
             "space" => self.dialog = Some(overlay::Dialog::new_space(self.a.now, 4)),
             "omni" => {
                 self.omni_anchor(Rect::from_min_size(Pos2::new(10.0, 42.0), Vec2::new(236.0, 32.0)));
                 self.omni = Some(overlay::Omni::new(self.a.now));
+            }
+            "updatemenu" => {
+                let items = shell::spaces_menu(self);
+                overlay::open_menu(self, "spaces", Rect::from_min_size(Pos2::new(12.0, 8.0), Vec2::new(90.0, 26.0)), true, items, theme::size::MENU_W, true);
             }
             "sidemenu" => {
                 let items = shell::section_menu(self);
@@ -753,6 +829,12 @@ impl App {
                 if k == "theme" || k == "tint" || k == "seed" || k == "text_size" {
                     self.set_theme();
                 }
+                if k == "language" {
+                    l10n::set(self.opt("language"));
+                }
+                if k == "block_trackers" {
+                    blocker::set_on(self.flag(k));
+                }
                 if k == "reduce_motion" {
                     self.a.scale = if self.flag("reduce_motion") { 0.5 } else { 1.0 };
                 }
@@ -783,6 +865,15 @@ impl App {
                 }
             }
             Act::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+            Act::CheckUpdates => {
+                self.toast = Some((l10n::t("Checking for updates…").to_string(), self.a.now));
+                updates::check_now(ctx.clone());
+            }
+            Act::RestartToUpdate => {
+                updates::relaunch();
+                self.a.set("update_restarting", 1.0);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
             Act::SwitchSpace(i) => {
                 if i != self.space && i < self.spaces.len() {
                     let dir = if i > self.space { 1.0 } else { -1.0 };
@@ -822,6 +913,14 @@ impl App {
                 self.toast = Some(("Bookmark deleted".into(), self.a.now));
             }
             Act::Toast(s) => self.toast = Some((s, self.a.now)),
+            Act::Screenshot => {
+                let Some(t) = self.active_tab().filter(|t| t.kind == Kind::Web && !t.asleep) else { return };
+                let Some(rect) = self.web.page_rect(t.id, ctx.pixels_per_point()) else { return };
+                let path = store::profile().join("grab.png");
+                let _ = std::fs::remove_file(&path);
+                self.web.capture(t.id, path.clone());
+                self.grab = Some(Grab { path, asked: self.a.now, rect, host: t.host.clone(), img: None, tex: None, from: None });
+            }
             Act::Omnibox => return self.apply(ctx, Act::CommandMenu(false)),
             Act::NewFolder => {
                 let t = self.make_tab("New tab", "", Kind::NewTab);
@@ -848,7 +947,7 @@ impl App {
                 store::save_archived(&self.archived);
                 let ids: Vec<u32> = loose.iter().map(|t| t.id).collect();
                 self.close_tabs(&ids);
-                self.toast = Some((format!("Archived {} tabs", ids.len()), self.a.now));
+                self.toast = Some((crate::l10n::f("Archived {} tabs", &[&ids.len()]), self.a.now));
             }
             Act::Unarchive(url) => {
                 self.archived.retain(|b| b.url != url);
@@ -870,7 +969,7 @@ impl App {
                 let ids: Vec<u32> = self.listed().iter().filter(|t| t.group.is_none()).map(|t| t.id).collect();
                 let n = ids.len();
                 self.close_tabs(&ids);
-                self.toast = Some((format!("Cleared {n} tabs — Ctrl+Shift+T reopens them"), self.a.now));
+                self.toast = Some((crate::l10n::f("Cleared {} tabs — Ctrl+Shift+T reopens them", &[&n]), self.a.now));
             }
             Act::ReopenClosed => {
                 if let Some(mut t) = self.closed.pop() {
@@ -940,7 +1039,7 @@ impl App {
             Act::Zoom(step) => {
                 self.web.zoom(self.active, step);
                 if self.web.has(self.active) {
-                    self.toast = Some((format!("Zoom {}%", self.web.zoom_percent(self.active)), self.a.now));
+                    self.toast = Some((crate::l10n::f("Zoom {}%", &[&self.web.zoom_percent(self.active)]), self.a.now));
                 }
             }
             Act::DevTools => self.web.devtools(self.active),
@@ -980,7 +1079,7 @@ impl App {
                     return;
                 }
                 let mut items = vec![overlay::MItem::Header("Import history and bookmarks".into())];
-                items.extend(found.iter().map(|s| overlay::MItem::row(&format!("From {}", s.name), Some("download"), None, Act::Import(s.id))));
+                items.extend(found.iter().map(|s| overlay::MItem::row(&crate::l10n::f("From {}", &[&s.name]), Some("download"), None, Act::Import(s.id))));
                 let at = ctx.pointer_latest_pos().unwrap_or(Pos2::new(400.0, 300.0));
                 overlay::open_menu(self, "import", Rect::from_min_size(at, Vec2::ZERO), true, items, 260.0, false);
             }
@@ -988,18 +1087,10 @@ impl App {
                 let Some(source) = import::sources().into_iter().find(|s| s.id == id) else { return };
                 let msg = match import::read(&source) {
                     Ok(found) => {
-                        let pages = self.history.import(found.visits);
-                        self.history.save();
-                        let had = self.bookmarks.len();
-                        for b in found.bookmarks {
-                            if !self.bookmarks.iter().any(|x| x.url == b.url) {
-                                self.bookmarks.push(b);
-                            }
-                        }
-                        store::save_bookmarks(&self.bookmarks);
-                        format!("From {}: {pages} new pages in history, {} bookmarks", source.name, self.bookmarks.len() - had)
+                        let (pages, marks) = self.take_import(found);
+                        crate::l10n::f("From {}: {} new pages in history, {} bookmarks", &[&source.name, &pages, &marks])
                     }
-                    Err(e) => format!("Couldn't import from {}: {e}", source.name),
+                    Err(e) => crate::l10n::f("Couldn't import from {}: {}", &[&source.name, &e]),
                 };
                 self.toast = Some((msg, self.a.now));
             }
@@ -1010,7 +1101,7 @@ impl App {
                 }
                 // Installing over a running extension swaps its files out from under Chromium (a crash): it's added.
                 if let Some(e) = self.exts.iter().find(|e| e.id == id) {
-                    self.toast = Some((format!("{} is already added", e.name), self.a.now));
+                    self.toast = Some((crate::l10n::f("{} is already added", &[&e.name]), self.a.now));
                     return;
                 }
                 if self.install.as_ref().is_some_and(|i| i.closing.is_none()) {
@@ -1100,7 +1191,7 @@ impl App {
                         self.ext_popup = Some(self.ext_anchor);
                     }
                     (None, Some(o)) => return self.apply(ctx, Act::OpenTab(e.page(o))),
-                    (None, None) => self.toast = Some((format!("{} works on its own: it has no popup", e.name), self.a.now)),
+                    (None, None) => self.toast = Some((crate::l10n::f("{} works on its own: it has no popup", &[&e.name]), self.a.now)),
                 }
             }
             Act::MoveTab(from, to) => {
@@ -1142,7 +1233,7 @@ impl App {
                     }
                 }
                 self.save_spaces();
-                self.toast = Some((format!("Deleted {name} — its tabs moved to {}", self.spaces[to].name), self.a.now));
+                self.toast = Some((crate::l10n::f("Deleted {} — its tabs moved to {}", &[&name, &self.spaces[to].name]), self.a.now));
             }
             Act::Restart => {
                 RESTART.store(true, Ordering::Relaxed);
@@ -1275,7 +1366,7 @@ impl App {
                     self.perms.push((ticket, origin, what));
                     Act::None
                 }
-                web::Event::DownloadStarted(name) => Act::Toast(format!("Downloading {name}")),
+                web::Event::DownloadStarted(name) => Act::Toast(crate::l10n::f("Downloading {}", &[&name])),
                 web::Event::Key { vk, ctrl, shift } => self.key_act(vk as u8, ctrl, shift),
                 web::Event::StoreInstall(id) => Act::InstallExt(id),
                 web::Event::StoreUninstall(id) => Act::ExtRemove(id),
@@ -1314,12 +1405,12 @@ impl App {
         }
         for done in std::mem::take(&mut *self.ext_jobs.lock().unwrap()) {
             self.toast = Some((match done {
-                Ok(name) if pipe::ready() => format!("Added {name}"),
+                Ok(name) if pipe::ready() => crate::l10n::f("Added {}", &[&name]),
                 Ok(name) => {
                     self.ext_restart = true;
-                    format!("Added {name} — restart to turn it on")
+                    crate::l10n::f("Added {} — restart to turn it on", &[&name])
                 }
-                Err(e) => format!("Couldn't add the extension: {e}"),
+                Err(e) => crate::l10n::f("Couldn't add the extension: {}", &[&e]),
             }, self.a.now));
             self.exts = ext::installed();
         }
@@ -1493,11 +1584,24 @@ impl eframe::App for App {
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_session();
         self.history.save();
+        // As in Ask, a staged update installs as the browser quits.
+        updates::apply_on_quit();
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.a.now = ctx.input(|i| i.time);
         self.a.busy = false;
+        if let Some(said) = updates::take_said() {
+            self.a.set("update_told", 1.0);
+            self.toast = Some((said, self.a.now));
+        }
+        // An update found in the background is told once, as Ask's toast does.
+        if self.a.peek("update_told").is_none() {
+            if let Some(v) = updates::ready().filter(|_| self.demo.is_none()) {
+                self.a.set("update_told", 1.0);
+                self.toast = Some((l10n::f("Perseus {} is ready. It installs when you quit", &[&v]), self.a.now));
+            }
+        }
         // The palette eases over 240 ms (smoothstep), as tokens.luau `ease` does.
         let pt = ((self.a.now - self.pal_t0) as f32 * 1000.0 / motion::THEME).clamp(0.0, 1.0);
         self.pal = if pt >= 1.0 { self.pal_to.clone() } else { Palette::lerp(&self.pal_from, &self.pal_to, Ease::Smooth.at(pt, 0.24)) };
@@ -1529,7 +1633,8 @@ impl eframe::App for App {
             self.covers = Some(covers);
             win::corners(self.hwnd, covers);
         }
-        win::set_resizable(ctx.pixels_per_point(), covers);
+        // Setup's window is one page, laid out for its size.
+        win::set_resizable(ctx.pixels_per_point(), covers || self.onboarding.is_some());
         self.sync_pages(ctx);
         // A press in a page closes what floats over it, as a press in the shell does; in the extension's popup
         // itself, only the rest.
@@ -1546,14 +1651,17 @@ impl eframe::App for App {
         if self.ext_popup.is_some() && press.is_some_and(|at| !self.ext_anchor.contains(at)) {
             self.close_ext_popup();
         }
-        self.keys(ctx);
-        self.tip.begin(self.a.now);
-
-        egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
-            shell::draw(self, ui);
-        });
-        overlay::draw(self, ctx);
-        self.run_demo(ctx);
+        if self.onboarding.is_some() {
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| onboarding::draw(self, ui));
+        } else {
+            self.keys(ctx);
+            self.tip.begin(self.a.now);
+            egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| {
+                shell::draw(self, ui);
+            });
+            overlay::draw(self, ctx);
+            self.run_demo(ctx);
+        }
 
         for act in std::mem::take(&mut self.acts) {
             self.apply(ctx, act);
@@ -1624,9 +1732,11 @@ fn main() -> eframe::Result {
     }
     let args: Vec<String> = std::env::args().collect();
     let shot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).cloned();
+    let demo = args.iter().position(|a| a == "--demo").and_then(|i| args.get(i + 1)).cloned();
+    let first_run = shot.is_none() && onboarding::due(demo.as_deref());
     let mut vp = egui::ViewportBuilder::default()
         .with_title(if store::private() { "Perseus — Private" } else { "Perseus" })
-        .with_inner_size(Vec2::new(1440.0, 900.0))
+        .with_inner_size(if first_run { onboarding::WINDOW } else { Vec2::new(1440.0, 900.0) })
         .with_min_inner_size(Vec2::new(720.0, 480.0))
         .with_decorations(false)
         .with_transparent(false)
@@ -1647,7 +1757,7 @@ fn main() -> eframe::Result {
             if let Some(p) = shot {
                 app.shot = Some(Shot { path: p, frames: 0, asked: false });
             }
-            // Test hooks: `--set key=value` starts with a setting, `--demo <what>` opens a screen.
+            // Test hooks: `--set key=value` starts with a setting, `--demo <what>` opens a screen, `--open <url>` a tab.
             let args: Vec<String> = std::env::args().collect();
             for w in args.windows(2) {
                 if w[0] == "--set" {
@@ -1660,6 +1770,21 @@ fn main() -> eframe::Result {
                 if w[0] == "--demo" {
                     app.demo = Some(w[1].clone());
                 }
+                if w[0] == "--open" {
+                    app.push(Act::OpenTab(w[1].clone()));
+                }
+            }
+            l10n::set(app.opt("language"));
+            // `--demo update…`: an update that looks staged, for screenshots; demos never look one up.
+            match app.demo.as_deref() {
+                Some(d) if d.starts_with("update") => updates::pretend("0.1.16"),
+                Some(_) => {}
+                None => updates::start(cc.egui_ctx.clone()),
+            }
+            blocker::set_on(app.flag("block_trackers"));
+            if first_run {
+                let step = app.demo.as_deref().and_then(|d| d.strip_prefix("onboarding:"));
+                app.onboarding = Some(onboarding::Onboarding::new(&cc.egui_ctx, step));
             }
             app.set_theme_now();
             app.a.scale = if app.flag("reduce_motion") { 0.5 } else { 1.0 };

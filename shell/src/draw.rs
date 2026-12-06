@@ -48,7 +48,7 @@ pub fn install_fonts(ctx: &egui::Context) {
 
 /// Lays out one line, cut with "…" past `max_w`.
 pub fn galley(ui: &Ui, s: &str, size: f32, w: W, color: Color32, max_w: Option<f32>) -> std::sync::Arc<egui::Galley> {
-    let mut job = LayoutJob::single_section(s.to_string(), TextFormat::simple(font(size, w), color));
+    let mut job = LayoutJob::single_section(crate::l10n::t(s).to_string(), TextFormat::simple(font(size, w), color));
     if let Some(m) = max_w {
         job.wrap = egui::text::TextWrapping::truncate_at_width(m.max(1.0));
     }
@@ -66,7 +66,7 @@ pub fn text_w(ui: &Ui, s: &str, size: f32, w: W) -> f32 { galley(ui, s, size, w,
 
 /// Wrapped paragraph; returns its height.
 pub fn para(ui: &Ui, p: &Painter, pos: Pos2, s: &str, size: f32, color: Color32, width: f32) -> f32 {
-    let mut job = LayoutJob::single_section(s.to_string(), TextFormat::simple(font(size, W::Regular), color));
+    let mut job = LayoutJob::single_section(crate::l10n::t(s).to_string(), TextFormat::simple(font(size, W::Regular), color));
     job.wrap.max_width = width;
     let g = ui.fonts_mut(|f| f.layout_job(job));
     let h = g.size().y;
@@ -93,6 +93,11 @@ pub fn icon(ui: &Ui, name: &str, center: Pos2, size: f32, color: Color32) {
 }
 
 pub fn icon_rot(ui: &Ui, name: &str, center: Pos2, size: f32, color: Color32, angle: f32) {
+    // An image of its own (an extension's icon): drawn as it is, not inked.
+    if name.starts_with("file://") {
+        egui::Image::from_uri(name.to_string()).fit_to_exact_size(Vec2::splat(size)).paint_at(ui, Rect::from_center_size(center, Vec2::splat(size)));
+        return;
+    }
     let Some(src) = svg(name) else { return };
     let uri = format!("bytes://icon/{name}.svg");
     let rect = Rect::from_center_size(center, Vec2::splat(size));

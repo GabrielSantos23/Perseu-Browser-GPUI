@@ -14,7 +14,7 @@ path = "src/main.rs"
 
 [dependencies]
 eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
-egui_extras = { version = "0.33", features = ["svg"] }
+egui_extras = { version = "0.33", features = ["svg", "file", "image"] }
 raw-window-handle = "0.6"
 serde_json = "1"
 # Search suggestions, as the gpui build fetches them.
@@ -26,16 +26,27 @@ ring = "0.17"
 base64 = "0.22"
 # Reading other browsers' history to import it. Windows has no SQLite of its own, so it is built in.
 rusqlite = { version = "0.32", features = ["bundled"] }
+# The ad blocker, as Ask's: Brave's matcher, threaded (no `single-thread`), and the shipped lists' gzip.
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
+flate2 = "1"
+# Naming the song that plays (song_id): SongRec's signature, asked of Shazam.
+chfft = "0.3"
+crc32fast = "1"
+windows-core = "0.62"
 # Windows only, as Perseus is: pages are CEF child windows of the egui window.
 # The CEF the gpui build uses; no `sandbox`, as there.
 cef = { version = "158", default-features = false }
 windows = { version = "0.62", features = [
   "Win32_Foundation",
+  "Win32_Globalization",
   "Win32_Graphics_Gdi",
+  "Win32_Media_Audio",
   "Win32_Security",
   "Win32_System_Environment",
   "Win32_System_Pipes",
   "Win32_System_Com",
+  "Win32_System_Com_StructuredStorage",
+  "Win32_System_Variant",
   "Win32_System_Threading",
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",

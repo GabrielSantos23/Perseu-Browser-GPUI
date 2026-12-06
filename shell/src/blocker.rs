@@ -1,0 +1,186 @@
+//! The ad blocker, as Ask's (engine/request_block.rs): adblock-rust matching each page's requests against EasyList,
+//! EasyPrivacy and uBlock Origin's lists, and hiding what's left in the page (cosmetic filters and uBO's scriptlets).
+//! A page's own navigation is never stopped.
+//!
+//! EasyList and EasyPrivacy ship in assets/adblock (CC BY-SA 3.0, easylist.to). uBlock's lists and its scriptlet
+//! resources (GPL-3.0) aren't shipped: they're downloaded into the profile, as Ask does, from the same addresses, and
+//! every list is fetched again when its copy is four days old.
+//!
+//! The browser process builds the engine and leaves a serialized copy (engine.dat) beside the lists; each renderer
+//! reads that copy to answer its frames' cosmetic rules, as the engine lives in the browser process.
+use adblock::lists::{FilterSet, ParseOptions};
+use adblock::request::Request;
+use adblock::resources::Resource;
+use adblock::Engine;
+use std::collections::HashSet;
+use std::io::Read as _;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock, RwLock};
+use std::time::{Duration, SystemTime};
+
+static ENGINE: RwLock<Option<Arc<Engine>>> = RwLock::new(None);
+static ON: AtomicBool = AtomicBool::new(true);
+
+/// The lists, by file name, and where each is kept current (Ask's filter list updater).
+const LISTS: [(&str, &str); 6] = [
+    ("easylist.txt", "https://easylist.to/easylist/easylist.txt"),
+    ("easyprivacy.txt", "https://easylist.to/easylist/easyprivacy.txt"),
+    ("ublock-filters.txt", "https://ublockorigin.github.io/uAssets/filters/filters.txt"),
+    ("ublock-privacy.txt", "https://ublockorigin.github.io/uAssets/filters/privacy.txt"),
+    ("ublock-quick-fixes.txt", "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt"),
+    ("ublock-unbreak.txt", "https://ublockorigin.github.io/uAssets/filters/unbreak.txt"),
+];
+/// uBO's scriptlets and redirect resources, at the commit Ask pins.
+const RESOURCES: &str = "https://raw.githubusercontent.com/wintergraham/ask-adblock-resources/d1c47e4fba38ae1211c05b45d2b0c42a35982554/resources.json";
+const STALE: Duration = Duration::from_secs(4 * 24 * 3600);
+/// The copies shipped, until the profile has its own.
+const SHIPPED: [(&str, &[u8]); 2] = [("easylist.txt", include_bytes!("../assets/adblock/easylist.txt.gz")), ("easyprivacy.txt", include_bytes!("../assets/adblock/easyprivacy.txt.gz"))];
+/// The script that hides what's left of the ads in a page: a function of `names` and `page` (see cosmetic.js).
+pub const COSMETIC: &str = include_str!("cosmetic.js");
+
+fn dir() -> PathBuf { crate::store::profile().join("adblock") }
+
+/// Builds the engine off the UI thread from what's on disk (a second or so; until then nothing is blocked), then
+/// fetches the lists that are missing or old and builds it again with them.
+pub fn start() {
+    std::thread::spawn(|| {
+        let _ = std::fs::create_dir_all(dir());
+        install(build());
+        if refresh() {
+            install(build());
+        }
+    });
+}
+
+fn install(engine: Engine) {
+    let _ = std::fs::write(dir().join("engine.dat"), engine.serialize());
+    *ENGINE.write().unwrap() = Some(Arc::new(engine));
+}
+
+/// Fetches the lists whose copies are missing or four days old; whether any came.
+fn refresh() -> bool {
+    let fresh = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| SystemTime::now().duration_since(t).unwrap_or_default() < STALE);
+    let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build();
+    let mut got = false;
+    for (name, url) in LISTS.iter().copied().chain([("resources.json", RESOURCES)]) {
+        let path = dir().join(name);
+        if fresh(&path) {
+            continue;
+        }
+        let body = agent.get(url).call().ok().and_then(|r| r.into_string().ok());
+        // A list is text with rules in it; anything else (a captive portal's page) is left out.
+        if let Some(text) = body.filter(|t| t.len() > 1000 && !t.trim_start().starts_with('<')) {
+            got |= std::fs::write(&path, text).is_ok();
+        }
+    }
+    got
+}
+
+fn build() -> Engine {
+    let mut set = FilterSet::new(false);
+    for (name, _) in LISTS {
+        let text = std::fs::read_to_string(dir().join(name)).ok().or_else(|| {
+            let (_, gz) = SHIPPED.iter().find(|(n, _)| *n == name)?;
+            let mut text = String::new();
+            flate2::read::GzDecoder::new(*gz).read_to_string(&mut text).ok()?;
+            Some(text)
+        });
+        if let Some(text) = text {
+            set.add_filter_list(text, ParseOptions::default());
+        }
+    }
+    let mut engine = Engine::new_with_filter_set(set);
+    engine.use_resources(resources());
+    engine
+}
+
+fn resources() -> Vec<Resource> { std::fs::read_to_string(dir().join("resources.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() }
+
+/// Settings › Block trackers and ads. Renderers learn it from a file beside the lists, read as each frame starts.
+pub fn set_on(on: bool) {
+    ON.store(on, Ordering::Relaxed);
+    let off = dir().join("off");
+    if on {
+        let _ = std::fs::remove_file(off);
+    } else {
+        let _ = std::fs::create_dir_all(dir());
+        let _ = std::fs::write(off, "");
+    }
+}
+
+fn web(url: &str) -> bool { url.starts_with("http://") || url.starts_with("https://") }
+
+/// Whether a request from `source` (the frame's page) for `url`, of a kind adblock-rust names ("script", "image"…),
+/// is an ad or a tracker to stop.
+pub fn should_block(url: &str, source: &str, kind: &str) -> bool {
+    if !ON.load(Ordering::Relaxed) || !web(url) {
+        return false;
+    }
+    let Some(engine) = ENGINE.read().unwrap().clone() else { return false };
+    let Ok(req) = Request::new(url, source, kind, "GET") else { return false };
+    engine.check_network_request(&req).should_block()
+}
+
+// ---------------------------------------------------------------- in a renderer
+
+/// This renderer's engine, read once from the browser's copy; none until the browser has written one.
+fn renderer_engine() -> Option<&'static Engine> {
+    static LOADED: OnceLock<Option<Engine>> = OnceLock::new();
+    LOADED
+        .get_or_init(|| {
+            let data = std::fs::read(dir().join("engine.dat")).ok()?;
+            let mut engine = Engine::default();
+            engine.deserialize(&data).ok()?;
+            engine.use_resources(resources());
+            Some(engine)
+        })
+        .as_ref()
+}
+
+/// What a frame at `url` runs as it starts: uBO's scriptlets for the site, and the site's rules for the cosmetic script
+/// as JSON; with the exceptions the generic rules' answers leave out. None when the blocker is off.
+pub fn frame_rules(url: &str) -> Option<(String, String, HashSet<String>)> {
+    if !web(url) || dir().join("off").exists() {
+        return None;
+    }
+    let r = renderer_engine()?.url_cosmetic_resources(url);
+    let page = serde_json::json!({ "hide": r.hide_selectors, "procedural": r.procedural_actions, "generic": !r.generichide }).to_string();
+    Some((r.injected_script, page, r.exceptions))
+}
+
+/// The generic rules' selectors for the class and id names a frame reported (`{"c": [...], "i": [...]}`), as JSON.
+pub fn generic_selectors(names: &str, exceptions: &HashSet<String>) -> String {
+    let v: serde_json::Value = serde_json::from_str(names).unwrap_or_default();
+    let list = |k: &str| -> Vec<String> { v.get(k).and_then(|a| a.as_array()).into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect() };
+    let found = renderer_engine().map(|e| e.hidden_class_id_selectors(list("c"), list("i"), exceptions)).unwrap_or_default();
+    serde_json::to_string(&found).unwrap_or_else(|_| "[]".into())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn ads_are_stopped_and_pages_are_not() {
+        *super::ENGINE.write().unwrap() = Some(std::sync::Arc::new(super::build()));
+        let ad = "https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js";
+        assert!(super::should_block(ad, "https://example.com/", "script"));
+        assert!(super::should_block("https://www.google-analytics.com/analytics.js", "https://example.com/", "script"));
+        assert!(!super::should_block("https://example.com/app.js", "https://example.com/", "script"));
+        super::ON.store(false, std::sync::atomic::Ordering::Relaxed);
+        assert!(!super::should_block(ad, "https://example.com/", "script"));
+        super::ON.store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    #[test]
+    fn a_serialized_engine_answers_cosmetic_rules() {
+        let mut set = adblock::lists::FilterSet::new(false);
+        set.add_filter_list("##.ad-banner\nexample.com##.promo\nexample.com##.x:has-text(Sponsored)".into(), Default::default());
+        let data = adblock::Engine::new_with_filter_set(set).serialize();
+        let mut engine = adblock::Engine::default();
+        engine.deserialize(&data).unwrap();
+        let r = engine.url_cosmetic_resources("https://example.com/");
+        assert!(r.hide_selectors.contains(".promo"));
+        assert_eq!(r.procedural_actions.len(), 1);
+        assert_eq!(engine.hidden_class_id_selectors(["ad-banner"], Vec::<String>::new(), &r.exceptions), [".ad-banner"]);
+    }
+}

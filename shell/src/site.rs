@@ -113,9 +113,9 @@ fn site_info(app: &mut App, ui: &Ui, r: Rect) -> bool {
         let rr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(w, hh));
         if row(app, ui, rr, key, ic, ink, title, sub.as_deref(), Some(trail), false) {
             let act = match key {
-                "si_conn" => Act::Toast(format!("Information you send to {short} is encrypted on its way")),
+                "si_conn" => Act::Toast(crate::l10n::f("Information you send to {} is encrypted on its way", &[&short])),
                 "si_track" => Act::Set("block_trackers", if app.flag("block_trackers") { "0" } else { "1" }.into()),
-                "si_cookies" => Act::Toast(format!("Cookies for {short} cleared")),
+                "si_cookies" => Act::Toast(crate::l10n::f("Cookies for {} cleared", &[&short])),
                 "si_boost" => Act::Toast("Boost isn't part of this rebuild".into()),
                 _ => Act::Settings("privacy"),
             };
@@ -143,7 +143,7 @@ fn site_menu(app: &mut App, ui: &Ui, r: Rect) -> bool {
     let acts: [(&str, &str, Act); 4] = [
         ("link", "Copy link", Act::Copy(url.clone())),
         ("share", "Share", Act::Toast("Sharing isn't in this rebuild yet".into())),
-        ("camera", "Screenshot", Act::Toast("Screenshots aren't in this rebuild yet".into())),
+        ("camera", "Screenshot", Act::Screenshot),
         ("book-open", "Reader view", Act::Toast("Reader view needs the web engine".into())),
     ];
     for (i, (ic, tip, act)) in acts.into_iter().enumerate() {
@@ -155,22 +155,28 @@ fn site_menu(app: &mut App, ui: &Ui, r: Rect) -> bool {
         icon(ui, ic, br.center(), 16.0, lerp_color(app.c(C::text_secondary), app.c(C::text), h));
         app.tip.offer(&key, br, tip, None, res.hovered());
         if res.clicked() {
+            // The screenshot wants the page clear of this panel.
+            close |= act == Act::Screenshot;
             app.push(act);
         }
     }
     y += 40.0 + 10.0;
     // Extensions.
     y += head(app, ui, Rect::from_min_size(Pos2::new(x0, y), Vec2::new(w, 26.0)), "Extensions", "Manage", "sm_manage", &mut close, Act::Settings("extensions"));
-    // The first three that are on, as letter tiles; a click opens the extension's popup under its tile.
+    // The first three that are on, each its icon (a letter without one); a click opens its popup under its tile.
     let exts: Vec<_> = app.exts.iter().filter(|e| e.enabled).take(3).cloned().collect();
     for (i, e) in exts.iter().enumerate() {
         let er = Rect::from_min_size(Pos2::new(x0 + i as f32 * 50.0, y), Vec2::new(44.0, 34.0));
         let key = format!("sm_ext{i}");
         let (res, h) = app.hot(ui, er, &key, Sense::click());
         p.rect_filled(er, draw::cr(radius::MD), lerp_color(app.c(C::raised), app.c(C::selected), h));
-        p.rect_filled(Rect::from_center_size(er.center(), Vec2::splat(18.0)), draw::cr(4), app.c(C::text_secondary));
-        let letter: String = e.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-        text(ui, &p, er.center(), Align2::CENTER_CENTER, &letter, ty::SMALL, W::Medium, hex("1A1A18"), None);
+        if e.icon.is_some() {
+            icon(ui, e.glyph(), er.center(), 18.0, app.c(C::text));
+        } else {
+            p.rect_filled(Rect::from_center_size(er.center(), Vec2::splat(18.0)), draw::cr(4), app.c(C::text_secondary));
+            let letter: String = e.name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+            text(ui, &p, er.center(), Align2::CENTER_CENTER, &letter, ty::SMALL, W::Medium, hex("1A1A18"), None);
+        }
         app.tip.offer(&key, er, &e.name, None, res.hovered());
         if res.clicked() {
             app.ext_anchor = er;
@@ -216,7 +222,7 @@ fn site_menu(app: &mut App, ui: &Ui, r: Rect) -> bool {
     icon(ui, "lock", Pos2::new(pr.left() + 16.0, pr.center().y), 13.0, app.c(C::text_secondary));
     text(ui, &p, Pos2::new(pr.left() + 28.0, pr.center().y), Align2::LEFT_CENTER, label, ty::BODY, W::Medium, app.c(C::text), None);
     if pres.clicked() {
-        app.push(Act::Toast(if secure { format!("Connection to {site} is secure") } else { "This page is part of the browser".into() }));
+        app.push(Act::Toast(if secure { crate::l10n::f("Connection to {} is secure", &[&site]) } else { "This page is part of the browser".into() }));
     }
     let mr = Rect::from_min_size(Pos2::new(r.right() - 10.0 - 28.0, fy), Vec2::splat(28.0));
     if app.icon_button(ui, mr, "sm_more", "ellipsis", 15.0, "More", None, true) {

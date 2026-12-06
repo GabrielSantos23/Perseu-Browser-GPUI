@@ -1,7 +1,9 @@
 name: Release
 
 # Builds the browser and publishes it as a GitHub release, which the app's
-# updater (app/src/updates.rs) installs from. Runs for a pushed `v*` tag, or
+# updaters (app/src/updates.rs, shell/src/updates.rs) install from. The egui
+# shell (perseus-shell.exe) ships in the same folder, beside perseus.exe: it
+# runs on the bundle's CEF. Runs for a pushed `v*` tag, or
 # by hand / from cef-watch.yml with a tag that already exists.
 on:
   push:
@@ -34,6 +36,10 @@ jobs:
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           test "v$version" = "$TAG" || { echo "tag $TAG but Cargo.toml says $version"; exit 1; }
+          # The shell checks for updates against the same tags: a version behind them would install every release
+          # over and over.
+          shell=$(sed -n 's/^version = "\(.*\)"/\1/p' shell/Cargo.toml | head -1)
+          test "$shell" = "$version" || { echo "Cargo.toml says $version but shell/Cargo.toml says $shell"; exit 1; }
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - run: choco install ninja -y
@@ -71,9 +77,19 @@ jobs:
           restore-keys: cef-${{ runner.os }}-
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            shell
 
       - name: Build
         run: cargo run -p xtask -- release
+
+      # The shell's updater installs only a zip that holds perseus-shell.exe.
+      - name: Build the shell
+        run: |
+          (cd shell && cargo build --release --locked)
+          cp shell/target/release/perseus-shell.exe target/release-bundle/Perseus/
 
       - name: Zip
         shell: pwsh

@@ -32,10 +32,19 @@ pub struct Info {
     pub popup: Option<String>,
     pub options: Option<String>,
     pub enabled: bool,
+    /// Its icon, as a file in the extension.
+    pub icon: Option<PathBuf>,
 }
 
 impl Info {
     pub fn page(&self, path: &str) -> String { format!("chrome-extension://{}/{}", self.id, path.trim_start_matches('/')) }
+    /// What draws it where a glyph's name goes: its icon's `file://` address, or the puzzle piece.
+    pub fn glyph(&self) -> &'static str {
+        match &self.icon {
+            Some(p) => crate::shell::forever(format!("file://{}", p.display())),
+            None => "puzzle",
+        }
+    }
 }
 
 /// A path inside an extension that stays inside it.
@@ -98,9 +107,25 @@ pub fn info(dir: &Path) -> Result<Info, String> {
         popup: page(action.and_then(|a| a.get("default_popup"))),
         options: page(m.get("options_page")).or_else(|| page(m.get("options_ui").and_then(|o| o.get("page")))),
         enabled: !disabled().contains(&folder),
+        icon: icon(dir, &m, action),
         dir: dir.to_path_buf(),
         id,
     })
+}
+
+/// The manifest's icon nearest 32 px and at least that, else its largest: from `icons`, else the toolbar button's.
+fn icon(dir: &Path, m: &Map<String, Value>, action: Option<&Value>) -> Option<PathBuf> {
+    let pick = |v: &Value| -> Option<String> {
+        if let Some(s) = v.as_str() {
+            return Some(s.to_string());
+        }
+        let mut sizes: Vec<(u32, &str)> = v.as_object()?.iter().filter_map(|(k, p)| Some((k.parse().ok()?, p.as_str()?))).collect();
+        sizes.sort();
+        sizes.iter().find(|(s, _)| *s >= 32).or(sizes.last()).map(|(_, p)| p.to_string())
+    };
+    let path = m.get("icons").and_then(pick).or_else(|| action.and_then(|a| a.get("default_icon")).and_then(pick))?;
+    let file = dir.join(clean_path(path.trim_start_matches('/'))?);
+    file.is_file().then_some(file)
 }
 
 /// What is installed, by name.

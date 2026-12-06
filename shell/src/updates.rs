@@ -1,0 +1,230 @@
+//! Updates from the GitHub releases (the gpui build's `updates.rs`, as Ask does them). A minute after starting, and
+//! every six hours after, the latest release is looked up; if it is newer, its zip is downloaded and unpacked in the
+//! temp folder, and the sidebar says so: a pill above its foot, a dot on Spaces and menu. It installs when the
+//! browser quits; Restart quits now and starts the new version.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use eframe::egui;
+
+/// Where releases are published (`.github/workflows/release.yml`).
+const REPO: &str = "GabrielSantos23/Perseu-Browser-GPUI";
+/// The release asset to install: `Perseus-<version>-windows-x64.zip`.
+const ASSET_SUFFIX: &str = "-windows-x64.zip";
+/// What the zip must hold to be this browser: a release of the gpui build alone is never installed over it.
+const EXE: &str = "perseus-shell.exe";
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
+
+/// An update unpacked and waiting for the browser to quit: its version and folder.
+static STAGED: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
+/// Held while a check runs, so the background one and one asked for never download into the same folder at once.
+static CHECKING: Mutex<()> = Mutex::new(());
+/// Restart was asked: start the new version once it's installed.
+static RELAUNCH: AtomicBool = AtomicBool::new(false);
+/// What a check asked for from the menu found, for the window to say (`take_said`).
+static SAID: Mutex<Option<String>> = Mutex::new(None);
+/// `--demo update`: an update that looks staged, for screenshots; nothing installs.
+static PRETEND: Mutex<Option<String>> = Mutex::new(None);
+
+/// `1.2.3` (or `v1.2.3`) as numbers, to compare.
+fn parse(version: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = version.trim_start_matches('v').split('.');
+    let mut next = || parts.next()?.parse().ok();
+    Some((next()?, next()?, next()?))
+}
+
+fn newer(version: &str, than: &str) -> bool { matches!((parse(version), parse(than)), (Some(a), Some(b)) if a > b) }
+
+pub enum Found {
+    UpToDate,
+    Staged(String),
+}
+
+/// The release's version and Windows zip, when it is newer than this build. The zip must come from this
+/// repository's own releases.
+fn newer_zip(release: &serde_json::Value) -> Result<Option<(String, String)>, String> {
+    let tag = release["tag_name"].as_str().unwrap_or_default();
+    if !newer(tag, VERSION) {
+        return Ok(None);
+    }
+    let ours = format!("https://github.com/{REPO}/releases/download/");
+    let url = release["assets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(ASSET_SUFFIX)))
+        .and_then(|a| a["browser_download_url"].as_str())
+        .filter(|url| url.starts_with(&ours))
+        .ok_or("the release has no Windows zip")?;
+    Ok(Some((tag.trim_start_matches('v').to_string(), url.to_string())))
+}
+
+/// Looks up the latest release and, if it is newer, downloads and unpacks it. Blocking: off the UI thread.
+pub fn check() -> Result<Found, String> {
+    let _checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(v) = ready() {
+        return Ok(Found::Staged(v));
+    }
+    let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).timeout_read(Duration::from_secs(60)).build();
+    let text = agent
+        .get(&format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .set("User-Agent", "Perseus-updater")
+        .set("Accept", "application/vnd.github+json")
+        .call()
+        .map_err(|e| e.to_string())?
+        .into_string()
+        .map_err(|e| e.to_string())?;
+    let release: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let Some((version, asset)) = newer_zip(&release)? else { return Ok(Found::UpToDate) };
+    let dir = std::env::temp_dir().join("perseus-shell-update").join(&version);
+    let unpacked = dir.join("files");
+    // Downloaded by an earlier run that quit before it installed.
+    if dir.join("ready").is_file() {
+        return Ok(stage(version, &unpacked));
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&unpacked).map_err(|e| e.to_string())?;
+    let zip = dir.join("update.zip");
+    let mut body = agent.get(&asset).set("User-Agent", "Perseus-updater").call().map_err(|e| e.to_string())?.into_reader();
+    let mut file = std::fs::File::create(&zip).map_err(|e| e.to_string())?;
+    std::io::copy(&mut body, &mut file).map_err(|e| e.to_string())?;
+    drop(file);
+    unzip(&zip, &unpacked)?;
+    if !root_of(&unpacked).join(EXE).is_file() {
+        return Err(format!("the update has no {EXE}"));
+    }
+    // Written last, so a download cut off halfway is never reused.
+    std::fs::write(dir.join("ready"), "").map_err(|e| e.to_string())?;
+    Ok(stage(version, &unpacked))
+}
+
+/// The zip holds a `Perseus` folder; what is in it is the install.
+fn root_of(unpacked: &Path) -> PathBuf {
+    let root = unpacked.join("Perseus");
+    if root.is_dir() { root } else { unpacked.to_path_buf() }
+}
+
+fn stage(version: String, unpacked: &Path) -> Found {
+    *STAGED.lock().unwrap_or_else(|e| e.into_inner()) = Some((version.clone(), root_of(unpacked)));
+    Found::Staged(version)
+}
+
+/// The version of the update waiting to install, if there is one.
+pub fn ready() -> Option<String> {
+    let staged = STAGED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(v, _)| v.clone());
+    staged.or_else(|| PRETEND.lock().unwrap_or_else(|e| e.into_inner()).clone())
+}
+
+pub fn pretend(version: &str) { *PRETEND.lock().unwrap_or_else(|e| e.into_inner()) = Some(version.to_string()); }
+
+fn unzip(zip: &Path, into: &Path) -> Result<(), String> {
+    let tar = std::env::var_os("SystemRoot").map(|r| PathBuf::from(r).join("System32").join("tar.exe")).unwrap_or_else(|| "tar.exe".into());
+    let status = std::process::Command::new(tar).arg("-xf").arg(zip).arg("-C").arg(into).status().map_err(|e| e.to_string())?;
+    status.success().then_some(()).ok_or_else(|| "could not unpack the update".into())
+}
+
+/// Checks a minute after starting, then every [`EVERY`], until an update is staged; then the window shows it.
+pub fn start(ctx: egui::Context) {
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(60));
+        loop {
+            match check() {
+                Ok(Found::Staged(_)) => return ctx.request_repaint(),
+                Ok(Found::UpToDate) => {}
+                Err(e) => eprintln!("could not check for updates: {e}"),
+            }
+            std::thread::sleep(EVERY);
+        }
+    });
+}
+
+/// Check for updates, from the menu: the answer comes as a toast.
+pub fn check_now(ctx: egui::Context) {
+    std::thread::spawn(move || {
+        let said = match check() {
+            Ok(Found::UpToDate) => crate::l10n::f("You're up to date: Perseus {} is the latest", &[&VERSION]),
+            Ok(Found::Staged(v)) => crate::l10n::f("Perseus {} is ready. It installs when you quit", &[&v]),
+            Err(e) => {
+                eprintln!("could not check for updates: {e}");
+                crate::l10n::t("Couldn't check for updates").to_string()
+            }
+        };
+        *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(said);
+        ctx.request_repaint();
+    });
+}
+
+pub fn take_said() -> Option<String> { SAID.lock().unwrap_or_else(|e| e.into_inner()).take() }
+
+/// Restart to update: the window closes, the update installs and the new version starts.
+pub fn relaunch() { RELAUNCH.store(true, Ordering::Relaxed); }
+
+pub fn relaunching() -> bool { RELAUNCH.load(Ordering::Relaxed) && STAGED.lock().unwrap_or_else(|e| e.into_inner()).is_some() }
+
+/// As the browser quits: hands the staged update to a script that waits for this process and CEF's helpers to exit,
+/// copies it over the install folder and, after Restart, starts the new version.
+pub fn apply_on_quit() {
+    let Some((_, source)) = STAGED.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
+    let Some(target) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return };
+    let q = |p: &Path| p.display().to_string().replace('\'', "''");
+    let log = std::env::temp_dir().join("perseus-shell-update").join("update.log");
+    let start = if RELAUNCH.load(Ordering::Relaxed) { format!("; Start-Process '{}\\{EXE}'", q(&target)) } else { String::new() };
+    let script = format!(
+        "Start-Transcript -Path '{log}' -Force; Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
+         Get-Process perseus-shell -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{target}\\*' }} | Wait-Process -Timeout 30; \
+         Start-Sleep -Seconds 1; Copy-Item -Path '{source}\\*' -Destination '{target}' -Recurse -Force{start}",
+        pid = std::process::id(),
+        source = q(&source),
+        target = q(&target),
+        log = q(&log),
+    );
+    use std::os::windows::process::CommandExt;
+    let spawn = |flags: u32| {
+        std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .creation_flags(flags)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+    };
+    // CREATE_NO_WINDOW (not DETACHED_PROCESS: without a console powershell.exe exits at once), and out of any job a
+    // launcher put the browser in (CREATE_BREAKAWAY_FROM_JOB), which a job that allows none refuses.
+    let hidden = 0x0800_0000;
+    if let Err(e) = spawn(hidden | 0x0100_0000).or_else(|_| spawn(hidden)) {
+        eprintln!("could not install the update: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions_compare_as_numbers() {
+        assert_eq!(parse("v0.10.2"), Some((0, 10, 2)));
+        assert!(parse("v1.2").is_none());
+        assert!(!newer(&format!("v{VERSION}"), VERSION));
+        assert!(newer("v999.0.0", VERSION));
+        assert!(!newer("v0.0.1", VERSION));
+    }
+
+    #[test]
+    fn only_a_newer_zip_from_our_releases_is_downloaded() {
+        let release = |tag: &str, name: &str, url: &str| {
+            serde_json::json!({ "tag_name": tag, "assets": [
+                { "name": "Perseus-9.0.0-windows-x64-setup.exe", "browser_download_url": "x" },
+                { "name": name, "browser_download_url": url },
+            ] })
+        };
+        let zip = format!("https://github.com/{REPO}/releases/download/v9.0.0/Perseus-9.0.0-windows-x64.zip");
+        assert_eq!(newer_zip(&release("v9.0.0", "Perseus-9.0.0-windows-x64.zip", &zip)), Ok(Some(("9.0.0".into(), zip.clone()))));
+        assert_eq!(newer_zip(&release(&format!("v{VERSION}"), "Perseus-windows-x64.zip", &zip)), Ok(None));
+        assert!(newer_zip(&release("v9.0.0", "Perseus-9.0.0-linux.tar.gz", &zip)).is_err());
+        assert!(newer_zip(&release("v9.0.0", "Perseus-9.0.0-windows-x64.zip", "https://example.com/Perseus-9.0.0-windows-x64.zip")).is_err());
+    }
+}

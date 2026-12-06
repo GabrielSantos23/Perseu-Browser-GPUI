@@ -1,0 +1,110 @@
+name: Ad blocker watch
+
+# Once a week, the ad blocker's own CEF watch. The lists themselves need no
+# release: the browser fetches EasyList, EasyPrivacy and uBlock Origin's lists
+# again whenever its copies are four days old. What ships in the program is
+# kept current here:
+#   - the EasyList and EasyPrivacy copies used until the first download
+#     (shell/assets/adblock), refreshed;
+#   - the uBlock scriptlet resources, pinned to a commit of
+#     wintergraham/ask-adblock-resources in shell/src/blocker.rs: moved to
+#     that repository's newest commit, if its resources.json still reads;
+#   - the matching engine, the `adblock` crate: moved to its newest release.
+# When anything changed, the shell has to build and pass its tests (they block
+# real ad requests with the refreshed lists) before it's committed. A failing
+# build stops here, for a person to look at.
+on:
+  schedule:
+    - cron: "0 7 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  watch:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    env:
+      CEF_PATH: ${{ github.workspace }}/.cef
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Refresh the shipped lists
+        run: |
+          for name in easylist easyprivacy; do
+            curl -sfL -A "perseus-adblock-watch" "https://easylist.to/easylist/$name.txt" -o "$name.txt"
+            # A list starts with its header; anything else (an error page) is left out.
+            head -1 "$name.txt" | grep -q '^\[Adblock Plus' || { echo "$name.txt is not a filter list"; exit 1; }
+            [ "$(wc -c < "$name.txt")" -gt 100000 ] || { echo "$name.txt is too short"; exit 1; }
+            # -n: no name or time in the gzip header, so the same list gives the same file.
+            gzip -9nc "$name.txt" > "shell/assets/adblock/$name.txt.gz"
+            rm "$name.txt"
+          done
+
+      - name: Look for newer scriptlet resources
+        id: resources
+        run: |
+          current=$(grep -o 'ask-adblock-resources/[0-9a-f]\{40\}' shell/src/blocker.rs | cut -d/ -f2)
+          latest=$(gh api repos/wintergraham/ask-adblock-resources/commits/HEAD -q .sha)
+          echo "current $current, latest $latest"
+          if [ "$current" = "$latest" ]; then exit 0; fi
+          # The engine reads a list of {name, kind, content}: a file that isn't one would leave pages without
+          # their scriptlets, so it isn't taken.
+          curl -sfL "https://raw.githubusercontent.com/wintergraham/ask-adblock-resources/$latest/resources.json" | python -c "
+          import json, sys
+          r = json.load(sys.stdin)
+          assert isinstance(r, list) and len(r) > 100, 'too few resources'
+          assert all({'name', 'kind', 'content'} <= set(x) for x in r), 'a resource without name, kind or content'
+          print(len(r), 'resources')"
+          sed -i "s/ask-adblock-resources\/$current/ask-adblock-resources\/$latest/" shell/src/blocker.rs
+          echo "moved=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Look for a newer engine
+        id: engine
+        run: |
+          current=$(grep -A1 '^name = "adblock"$' shell/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          latest=$(curl -sf -H "User-Agent: perseus-adblock-watch" https://crates.io/api/v1/crates/adblock | python -c "import json,sys; print(json.load(sys.stdin)['crate']['max_stable_version'])")
+          echo "current $current, latest $latest"
+          if [ "$current" = "$latest" ]; then exit 0; fi
+          sed -i "s/^adblock = { version = \"[^\"]*\"/adblock = { version = \"$latest\"/" shell/Cargo.toml
+          echo "moved=$latest" >> "$GITHUB_OUTPUT"
+
+      - name: Anything changed?
+        id: changed
+        run: |
+          if git diff --quiet; then echo "nothing new"; else git diff --stat; echo "yes=1" >> "$GITHUB_OUTPUT"; fi
+
+      - if: steps.changed.outputs.yes
+        run: choco install ninja -y
+      - if: steps.changed.outputs.yes
+        uses: actions/cache@v4
+        with:
+          path: .cef
+          key: cef-shell-${{ runner.os }}-${{ hashFiles('shell/Cargo.lock') }}
+          restore-keys: cef-shell-${{ runner.os }}-
+      - if: steps.changed.outputs.yes
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shell
+
+      - name: Build and test
+        if: steps.changed.outputs.yes
+        working-directory: shell
+        run: |
+          if [ -n "${{ steps.engine.outputs.moved }}" ]; then cargo update -p adblock; fi
+          cargo test
+
+      - name: Commit
+        if: steps.changed.outputs.yes
+        run: |
+          what="Ad blocker: refreshed lists"
+          if [ -n "${{ steps.resources.outputs.moved }}" ]; then what="$what, scriptlets at ${{ steps.resources.outputs.moved }}"; fi
+          if [ -n "${{ steps.engine.outputs.moved }}" ]; then what="$what, adblock ${{ steps.engine.outputs.moved }}"; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "$what"
+          git push origin HEAD
