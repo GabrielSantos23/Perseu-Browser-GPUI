@@ -265,11 +265,29 @@ static PRESS: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 /// A press in any page, seen by a mouse hook on CEF's UI thread: the pages are windows of their own, so a click in one
 /// never reaches egui, and the menus and popovers floating over the page wouldn't know to close.
 unsafe extern "system" fn page_mouse(code: i32, w: windows::Win32::Foundation::WPARAM, l: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, MOUSEHOOKSTRUCT, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCLBUTTONDOWN, WM_RBUTTONDOWN};
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, GetClientRect, MOUSEHOOKSTRUCT, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_RBUTTONDOWN};
     if code >= 0 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_NCLBUTTONDOWN) {
         let info = unsafe { &*(l.0 as *const MOUSEHOOKSTRUCT) };
         *PRESS.lock().unwrap() = Some((info.pt.x, info.pt.y));
         wake();
+    }
+    // The pointer coming to (or leaving) the window's sides over a page: the shell, which hears nothing while it is
+    // over a page, draws a frame to see whether the hidden sidebar should come out.
+    if code >= 0 && w.0 as u32 == WM_MOUSEMOVE {
+        static NEAR: AtomicBool = AtomicBool::new(false);
+        let info = unsafe { &*(l.0 as *const MOUSEHOOKSTRUCT) };
+        let parent = HWND(PARENT.load(Ordering::Relaxed) as _);
+        let mut pt = info.pt;
+        let mut rc = windows::Win32::Foundation::RECT::default();
+        unsafe {
+            let _ = windows::Win32::Graphics::Gdi::ScreenToClient(parent, &mut pt);
+            let _ = GetClientRect(parent, &mut rc);
+        }
+        let near = pt.x < 48 || pt.x > rc.right - 48;
+        if near || NEAR.load(Ordering::Relaxed) {
+            NEAR.store(near, Ordering::Relaxed);
+            wake();
+        }
     }
     unsafe { CallNextHookEx(None, code, w, l) }
 }
@@ -365,10 +383,13 @@ pub fn boot() -> Option<()> {
         ..Default::default()
     };
     HIDE_LOCATION.store(private && hide_location_saved(), Ordering::Relaxed);
-    let extensions = if private { vec![] } else { crate::ext::enabled_dirs().iter().map(|d| d.to_string_lossy().into_owned()).collect() };
+    // A private window loads them only when Settings › Extensions allows it.
+    let extensions = if private && !private_extensions_saved() { vec![] } else { crate::ext::enabled_dirs().iter().map(|d| d.to_string_lossy().into_owned()).collect() };
     let mut app = ShellApp::new(extensions);
     (initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) == 1).then_some(())
 }
+
+fn private_extensions_saved() -> bool { crate::store::load_settings().iter().any(|(k, v)| k == "private_extensions" && v == "1") }
 
 fn hide_location_saved() -> bool { crate::store::load_settings().iter().any(|(k, v)| k == "hide_location" && v == "1") }
 
@@ -1277,7 +1298,7 @@ fn is_shell_shortcut(vk: i32, ctrl: bool, shift: bool) -> bool {
     let vk = vk as u8;
     match (ctrl, shift) {
         // T, W, L, K, R, S, F, J, Tab, comma, = + - 0 (main row and keypad)
-        (true, _) => matches!(vk, b'T' | b'W' | b'L' | b'K' | b'R' | b'S' | b'F' | b'J' | b'D' | 0x09 | 0xBC | 0xBB | 0xBD | b'0' | 0x6B | 0x6D | 0x60) || shift && matches!(vk, b'I' | b'N' | b'C'),
+        (true, _) => matches!(vk, b'T' | b'W' | b'L' | b'K' | b'R' | b'S' | b'F' | b'J' | b'D' | b'H' | b'Y' | 0x09 | 0xBC | 0xBB | 0xBD | b'0' | 0x6B | 0x6D | 0x60) || shift && matches!(vk, b'I' | b'N' | b'C'),
         // F5, F12, Escape (find bar), Alt is the page's
         (false, _) => matches!(vk, 0x74 | 0x7B),
     }

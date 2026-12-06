@@ -28,6 +28,8 @@ pub struct Info {
     pub dir: PathBuf,
     pub name: String,
     pub version: String,
+    /// What it says it does (the manifest's description).
+    pub description: String,
     /// The toolbar button's popup and the options page, as paths inside the extension.
     pub popup: Option<String>,
     pub options: Option<String>,
@@ -104,6 +106,7 @@ pub fn info(dir: &Path) -> Result<Info, String> {
     Ok(Info {
         name: localized(dir, &m, m.get("name").and_then(Value::as_str).unwrap_or(&folder)),
         version: m.get("version").and_then(Value::as_str).unwrap_or("").to_string(),
+        description: localized(dir, &m, m.get("description").and_then(Value::as_str).unwrap_or("")),
         popup: page(action.and_then(|a| a.get("default_popup"))),
         options: page(m.get("options_page")).or_else(|| page(m.get("options_ui").and_then(|o| o.get("page")))),
         enabled: !disabled().contains(&folder),

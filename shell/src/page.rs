@@ -11,6 +11,8 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect, r: u8, round_top: bool) {
     child.set_clip_rect(rect.shrink2(Vec2::new(0.0, 1.0)).intersect(ui.clip_rect()));
     match kind {
         Kind::Settings => settings::draw(app, &mut child, rect),
+        Kind::History => crate::pages::history(app, &mut child, rect),
+        Kind::Extensions => crate::pages::extensions(app, &mut child, rect),
         Kind::NewTab => new_tab(app, &mut child, rect),
         Kind::Web => web(app, &mut child, rect, r, round_top),
     }
@@ -23,11 +25,32 @@ fn new_tab(app: &mut App, ui: &mut Ui, rect: Rect) {
         return private_new_tab(app, ui, rect);
     }
     let p = ui.painter().clone();
-    // The orb: dots on a grid inside a disc, dense and bright at its top, sparse below (kit/orb's dither, estimated).
+    // Arriving, once per tab (newtab/init.luau `enter`): the wind swoops across behind it all over 2 s, and the orb comes
+    // out of a 12-point blur over 900 ms, 120 ms in, nothing moving; the field is whole from the first frame. Both move
+    // on with each frame shown, at most 1/20 s a frame, so a slow first frame doesn't use them up unseen.
+    let dt = ui.input(|i| i.unstable_dt).min(1.0 / 20.0);
+    let reduced = app.flag("reduce_motion");
+    let skey = format!("nt_swoop:{}", app.active);
+    let st = if reduced { crate::swoop::SECONDS } else { (app.a.peek(&skey).unwrap_or(0.0) + dt).min(crate::swoop::SECONDS) };
+    app.a.set(&skey, st);
+    if st < crate::swoop::SECONDS {
+        let (bg, text_c) = (app.c(C::page), app.c(C::text));
+        crate::swoop::paint(&p, rect, st / crate::swoop::SECONDS, lerp_color(bg, text_c, 0.04), lerp_color(bg, text_c, 0.1));
+    }
+    let okey = format!("nt_orb_in:{}", app.active);
+    let ot = if reduced { 0.9 } else { (app.a.peek(&okey).unwrap_or(-0.12) + dt).min(0.9) };
+    app.a.set(&okey, ot);
+    let orb_k = crate::anim::OUT.at((ot / 0.9).max(0.0), 0.9);
+    // The blur, as dots grown soft and faint that sharpen into place.
+    let soft = 1.0 - orb_k;
+    // Where the orb was, Perseus's helmeted head (the app's mark) in the orb's dither: dots on a staggered grid, as many
+    // as the figure fills each cell, brighter toward the light. The light circles slowly, so the shading turns over it.
     let c = Pos2::new(rect.center().x, rect.top() + rect.height() * 0.36);
-    let rad: f32 = 62.0;
+    let rad: f32 = 70.0;
     let t = app.a.now as f32;
-    let step: f32 = 4.0;
+    let step: f32 = 3.0;
+    let mask = mark_mask();
+    let (lx, ly) = ((t * 0.35).cos(), (t * 0.35).sin());
     let mut yy = -rad;
     while yy <= rad {
         let mut xx = -rad;
@@ -35,15 +58,17 @@ fn new_tab(app: &mut App, ui: &mut Ui, rect: Rect) {
         let off = if row % 2 == 0 { 0.0 } else { step / 2.0 };
         while xx <= rad {
             let (px, py) = (xx + off, yy);
-            let d = (px * px + py * py).sqrt();
-            if d <= rad {
-                let lit = (0.5 - py / rad * 0.5).clamp(0.0, 1.0); // 1 at the top, 0 at the bottom
-                let shade = (1.0 - (d / rad).powf(3.0)).max(0.0);
-                let keep = lit * 0.8 + 0.2;
+            let (u, v) = (px / rad * 0.5 + 0.5, py / rad * 0.5 + 0.5);
+            let m = if (0.0..=1.0).contains(&u) && (0.0..=1.0).contains(&v) { mask[(v * (MASK - 1) as f32).round() as usize * MASK + (u * (MASK - 1) as f32).round() as usize] } else { 0.0 };
+            if m > 0.08 {
+                let top = (0.5 - py / rad * 0.5).clamp(0.0, 1.0);
+                let side = (0.5 + 0.5 * (px * lx + py * ly) / rad).clamp(0.0, 1.0);
+                let lit = 0.55 * top + 0.45 * side;
+                let keep = m * (0.6 + 0.4 * lit);
                 let hash = (((px * 12.9898 + py * 78.233).sin() * 43758.547).fract()).abs();
                 if hash < keep {
-                    let a = (0.25 + 0.75 * lit) * (0.35 + 0.65 * shade) * (0.9 + 0.1 * (t * 1.3 + px * 0.05).sin());
-                    p.circle_filled(c + Vec2::new(px, py), 0.9 + 0.35 * lit, fade(app.c(C::text), a));
+                    let a = (0.45 + 0.55 * lit) * (0.9 + 0.1 * (t * 1.3 + px * 0.05).sin());
+                    p.circle_filled(c + Vec2::new(px, py), (0.7 + 0.35 * lit) * (1.0 + 1.6 * soft), fade(app.c(C::text), a * orb_k / (1.0 + 2.0 * soft)));
                 }
             }
             xx += step;
@@ -53,25 +78,18 @@ fn new_tab(app: &mut App, ui: &mut Ui, rect: Rect) {
     app.a.busy = true;
     // The field.
     let w = (rect.width() - 80.0).min(634.0);
-    let field = Rect::from_center_size(Pos2::new(rect.center().x, c.y + rad + 94.0), Vec2::new(w, 46.0));
-    let (res, h) = app.hot(ui, field, "nt_field", Sense::click());
-    draw::shadow(&p, field, draw::cr(23), &[(10.0, 30.0, Color32::from_black_alpha(0x59))], 1.0);
-    p.rect_filled(field, draw::cr(23), lerp_color(app.c(C::panel), app.c(C::raised), h * 0.6));
-    p.rect_stroke(field, draw::cr(23), eframe::egui::Stroke::new(1.0, app.c(C::line)), eframe::egui::StrokeKind::Inside);
-    text(ui, &p, Pos2::new(field.left() + 16.0, field.center().y), Align2::LEFT_CENTER, "Search or type a URL", ty::FIELD, W::Regular, app.c(C::text_muted), None);
-    let ask_w = draw::text_w(ui, "Ask", ty::LABEL, W::Medium) + 30.0;
-    let search_w = draw::text_w(ui, "Search", ty::LABEL, W::Medium) + 32.0;
-    let ar = Rect::from_min_size(Pos2::new(field.right() - 8.0 - ask_w, field.center().y - 13.0), Vec2::new(ask_w, 26.0));
-    let sr = Rect::from_min_size(Pos2::new(ar.left() - 4.0 - search_w, ar.top()), Vec2::new(search_w, 26.0));
-    p.rect_filled(sr, draw::cr(13), app.c(C::raised));
-    icon(ui, "search", Pos2::new(sr.left() + 13.0, sr.center().y), 12.0, app.c(C::text));
-    text(ui, &p, Pos2::new(sr.left() + 22.0, sr.center().y), Align2::LEFT_CENTER, "Search", ty::LABEL, W::Medium, app.c(C::text), None);
-    icon(ui, "sparkles", Pos2::new(ar.left() + 12.0, ar.center().y), 12.0, app.c(C::text_secondary));
-    text(ui, &p, Pos2::new(ar.left() + 21.0, ar.center().y), Align2::LEFT_CENTER, "Ask", ty::LABEL, W::Medium, app.c(C::text_secondary), None);
-    icon(ui, "mic", Pos2::new(sr.left() - 18.0, field.center().y), 14.0, app.c(C::text_tertiary));
-    if res.clicked() {
-        app.omni_anchor(field);
-        app.push(Act::Omnibox);
+    let field = Rect::from_center_size(Pos2::new(rect.center().x, c.y + rad + 86.0), Vec2::new(w, 46.0));
+    crate::overlay::new_tab_field(app, ui, field);
+    // Report bug, at the page's bottom left (feedback's button, newtab/quiet's look): Send feedback, as a bug.
+    let label = crate::l10n::t("Report bug").to_string();
+    let bw = draw::text_w(ui, &label, ty::LABEL, W::Medium) + 36.0;
+    let br = Rect::from_min_size(Pos2::new(rect.left() + 14.0, rect.bottom() - 14.0 - 28.0), Vec2::new(bw, 28.0));
+    let (bres, bh) = app.hot(ui, br, "nt_report_bug", Sense::click());
+    p.rect_filled(br, draw::cr(8), fade(app.c(C::raised), 0.55 + 0.45 * bh));
+    icon(ui, "bug", Pos2::new(br.left() + 16.0, br.center().y), 13.0, app.c(C::text_secondary));
+    text(ui, &p, Pos2::new(br.left() + 28.0, br.center().y), Align2::LEFT_CENTER, &label, ty::LABEL, W::Medium, lerp_color(app.c(C::text_secondary), app.c(C::text), bh), None);
+    if bres.clicked() {
+        app.push(Act::Feedback);
     }
     // With no bar over it, the toolbar's tools sit at the page's top right.
     let mut x = rect.right() - 14.0 - 26.0;
@@ -90,11 +108,43 @@ fn new_tab(app: &mut App, ui: &mut Ui, rect: Rect) {
     }
 }
 
+/// The mark's grid: how much of each cell of the logo the white figure covers (its pixels box-averaged).
+const MASK: usize = 64;
+
+fn mark_mask() -> &'static [f32] {
+    static M: std::sync::OnceLock<Vec<f32>> = std::sync::OnceLock::new();
+    M.get_or_init(|| {
+        let mut m = vec![0.0; MASK * MASK];
+        let Ok(img) = image::load_from_memory(include_bytes!("../assets/perseus.png")).map(|i| i.to_rgba8()) else { return m };
+        let (bx, by) = (img.width() as usize / MASK, img.height() as usize / MASK);
+        for gy in 0..MASK {
+            for gx in 0..MASK {
+                let mut s = 0.0;
+                for y in 0..by {
+                    for x in 0..bx {
+                        let px = img.get_pixel((gx * bx + x) as u32, (gy * by + y) as u32);
+                        s += (px[0] as f32 + px[1] as f32 + px[2] as f32) / 765.0 * px[3] as f32 / 255.0;
+                    }
+                }
+                m[gy * MASK + gx] = s / (bx * by).max(1) as f32;
+            }
+        }
+        m
+    })
+}
+
+#[test]
+fn the_mark_is_the_logos_figure() {
+    let m = mark_mask();
+    let covered = m.iter().filter(|v| **v > 0.5).count();
+    assert!(covered > MASK * MASK / 8 && covered < MASK * MASK * 7 / 8, "{covered}");
+}
+
 /// What a private window does, as its new tab says it (features/private `FEATURES`, the ones this browser keeps).
 fn private_features(app: &App) -> Vec<(&'static str, &'static str, &'static str)> {
     let mut v = vec![
         ("history", "Forgets everything", "No history, cookies, logins or cache"),
-        ("puzzle", "No extensions", "None of them run in this window"),
+        if app.flag("private_extensions") { ("puzzle", "Extensions run", "As Settings › Extensions allows") } else { ("puzzle", "No extensions", "None of them run in this window") },
         ("video", "Camera and microphone ask", "Every time, site by site"),
     ];
     if !app.flag("allow_screenshots") {

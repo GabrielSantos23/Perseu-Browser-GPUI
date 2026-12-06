@@ -5,6 +5,7 @@ mod anim;
 mod blocker;
 mod downloads;
 mod draw;
+mod feedback;
 mod ext;
 mod pipe;
 mod relayout;
@@ -15,6 +16,7 @@ mod l10n;
 mod onboarding;
 mod overlay;
 mod page;
+mod pages;
 mod settings;
 mod sky;
 mod shell;
@@ -46,6 +48,19 @@ pub enum Kind {
     Web,
     NewTab,
     Settings,
+    /// The browser's own pages (pages.rs).
+    History,
+    Extensions,
+}
+
+/// What a browser page's tab shows where an address goes; none for a web page or a new tab.
+pub fn page_name(k: Kind) -> Option<&'static str> {
+    match k {
+        Kind::Settings => Some("settings"),
+        Kind::History => Some("history"),
+        Kind::Extensions => Some("extensions"),
+        Kind::Web | Kind::NewTab => None,
+    }
 }
 
 #[derive(Clone)]
@@ -242,6 +257,8 @@ pub enum Act {
     /// Check for updates (the space menu); Restart to update, once one is staged (`updates`).
     CheckUpdates,
     RestartToUpdate,
+    /// Send feedback's dialog.
+    Feedback,
     Omnibox,
     Navigate(String),
     /// A web page in a new tab beside the active one (a link meant for a new window).
@@ -291,6 +308,12 @@ pub enum Act {
     ExtToggle(String),
     ExtRemove(String),
     ExtOpen(String),
+    /// Pins it to the toolbar, or unpins it.
+    ExtPin(String),
+    /// Opens one of the browser's pages (History, Extensions) in a tab of its own, or goes to the one open.
+    Page(Kind),
+    /// History: one page forgotten.
+    ForgetVisit(String),
     Restart,
     /// Settings › Spaces: the edit dialog for a space, and deleting one (its tabs go to the first space left).
     EditSpace(usize),
@@ -325,6 +348,13 @@ pub struct App {
     pub menu: Option<overlay::Menu>,
     pub dialog: Option<overlay::Dialog>,
     pub omni: Option<overlay::Omni>,
+    /// The new tab's own field.
+    pub nt: overlay::NtField,
+    /// What History's and Extensions' search boxes hold.
+    pub hist_q: String,
+    pub ext_q: String,
+    /// Site icons by host, from the profile's copies, for History's rows.
+    pub icon_cache: std::collections::HashMap<String, Option<egui::TextureHandle>>,
     pub tip: overlay::TipState,
     pub toast: Option<(String, f64)>,
     /// A region screenshot under way (`overlay::draw_grab`).
@@ -362,6 +392,8 @@ pub struct App {
     covers: Option<bool>,
     /// The active page holds the screen (its fullscreen), and whether the window was fullscreen before.
     page_full: Option<bool>,
+    /// The window as it is now (maximized, fullscreen, where it sits), written as the browser quits for the next run.
+    win_state: store::WindowState,
     pub web: web::Web,
     /// Where web pages go this frame (two in split view): tab, rect, corner radius, whether its top is round
     /// (`page::web`).
@@ -438,6 +470,10 @@ impl App {
             menu: None,
             dialog: None,
             omni: None,
+            nt: Default::default(),
+            hist_q: String::new(),
+            ext_q: String::new(),
+            icon_cache: Default::default(),
             tip: Default::default(),
             toast: None,
             grab: None,
@@ -467,6 +503,7 @@ impl App {
             onboarding: None,
             covers: None,
             page_full: None,
+            win_state: store::load_window(),
             web: web::Web::new(&cc.egui_ctx, win::hwnd(cc)),
             page_rects: vec![],
             overs: vec![],
@@ -484,7 +521,8 @@ impl App {
                 f
             },
             archived: store::load_archived(),
-            chats: store::load_chats(),
+            // A private window keeps none, and shows none of the main window's.
+            chats: if store::private() { vec![] } else { store::load_chats() },
             exts: ext::installed(),
             ext_anchor: Rect::NOTHING,
             ext_popup: None,
@@ -529,6 +567,7 @@ impl App {
             t.space = s.space.min(app.spaces.len() - 1);
             t.born = -10.0;
             t.asleep = !s.active;
+            t.icon = cached_icon(&cc.egui_ctx, &t.host, t.id);
             if s.active {
                 app.active = t.id;
                 app.web.open(t.id, &s.url);
@@ -746,7 +785,8 @@ impl App {
         match d.as_str() {
             "settings" => self.apply(ctx, Act::Settings("appearance")),
             "general" => self.apply(ctx, Act::Settings("general")),
-            "extensions" => self.apply(ctx, Act::Settings("extensions")),
+            "extensions" => self.apply(ctx, Act::Page(Kind::Extensions)),
+            "history" => self.apply(ctx, Act::Page(Kind::History)),
             "extmenu" => {
                 let items = shell::extensions_menu(self);
                 overlay::open_menu(self, "demo", Rect::from_min_size(Pos2::new(1200.0, 40.0), Vec2::new(26.0, 26.0)), true, items, 260.0, false);
@@ -907,6 +947,24 @@ impl App {
                 self.set.insert("show_sidebar", v.into());
                 self.peeking = false;
             }
+            Act::Page(kind) => {
+                if let Some(t) = self.tabs.iter().find(|t| t.kind == kind && t.space == self.space) {
+                    self.active = t.id;
+                } else {
+                    let name = page_name(kind).unwrap_or_default();
+                    let title = if kind == Kind::History { "History" } else { "Extensions" };
+                    let mut t = self.make_tab(l10n::t(title), name, kind);
+                    t.fav = self.c(C::text_secondary);
+                    let id = t.id;
+                    self.tabs.push(t);
+                    self.active = id;
+                }
+                if kind == Kind::Extensions {
+                    self.exts = ext::installed();
+                }
+            }
+            Act::ExtPin(id) => ext::set_pinned(&id, !ext::pinned().contains(&id)),
+            Act::ForgetVisit(url) => self.history.forget(&url),
             Act::Settings(route) => {
                 self.route = route;
                 self.a.set("set_off", 0.0);
@@ -978,6 +1036,7 @@ impl App {
                 self.toast = Some((l10n::t("Checking for updates…").to_string(), self.a.now));
                 updates::check_now(ctx.clone());
             }
+            Act::Feedback => self.dialog = Some(overlay::Dialog::feedback(self.a.now)),
             Act::RestartToUpdate => {
                 updates::relaunch();
                 self.a.set("update_restarting", 1.0);
@@ -1211,7 +1270,7 @@ impl App {
                 self.active = id;
             }
             Act::Go(url) => {
-                if self.active_tab().map(|t| t.kind) == Some(Kind::Settings) {
+                if self.active_tab().is_some_and(|t| page_name(t.kind).is_some()) {
                     return self.apply(ctx, Act::OpenTab(url));
                 }
                 let id = self.active;
@@ -1476,8 +1535,12 @@ impl App {
             }
             let moved = t.url != url;
             if moved {
+                let host = std::mem::take(&mut t.host);
                 set_address(t, &url);
-                t.icon = None; // the old site's icon goes with it
+                // Another site: its icon as it was last seen, until its page sends one.
+                if t.host != host {
+                    t.icon = cached_icon(ctx, &t.host, t.id);
+                }
             }
             let titled = !title.is_empty() && t.title != title;
             if titled {
@@ -1499,6 +1562,7 @@ impl App {
             if icon_gen != t.icon_gen {
                 t.icon_gen = icon_gen;
                 if let Some(icon) = self.web.read(t.id, |s| s.icon.clone()).flatten() {
+                    store::save_icon(&t.host, icon.size, &icon.rgba);
                     let img = egui::ColorImage::from_rgba_unmultiplied(icon.size, &icon.rgba);
                     t.icon = Some(ctx.load_texture(format!("icon{}", t.id), img, egui::TextureOptions::LINEAR));
                 }
@@ -1620,6 +1684,7 @@ impl App {
             (b'T', true) if shift => Act::ReopenClosed,
             (b'N', true) if shift => Act::PrivateWindow,
             (b'D', true) => Act::Bookmark,
+            (b'H' | b'Y', true) => Act::Page(Kind::History),
             // Ctrl+Shift+S (or C, Ask's) copies the page's address.
             (b'S' | b'C', true) if shift => match self.active_tab().filter(|t| t.kind == Kind::Web && !t.url.is_empty()) {
                 Some(t) => Act::Copy(t.url.clone()),
@@ -1739,6 +1804,9 @@ impl App {
         if pressed(Key::N, Modifiers::COMMAND | Modifiers::SHIFT) {
             self.push(Act::PrivateWindow);
         }
+        if pressed(Key::H, Modifiers::COMMAND) || pressed(Key::Y, Modifiers::COMMAND) {
+            self.push(Act::Page(Kind::History));
+        }
         if pressed(Key::D, Modifiers::COMMAND) {
             self.push(Act::Bookmark);
         }
@@ -1800,6 +1868,9 @@ impl eframe::App for App {
     /// The window closes: this run's tabs and history are kept for the next.
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
         self.save_session();
+        if self.shot.is_none() && self.demo.is_none() {
+            store::save_window(&self.win_state);
+        }
         self.history.save();
         // As in Ask, a staged update installs as the browser quits.
         updates::apply_on_quit();
@@ -1838,6 +1909,20 @@ impl eframe::App for App {
             s.visuals.extreme_bg_color = Color32::TRANSPARENT;
         });
         self.maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(self.maximized));
+        // Kept for the next run; while minimized it says nothing about how the window was. A page's fullscreen keeps
+        // what the window was before it.
+        if self.onboarding.is_none() {
+            ctx.input(|i| {
+                let v = i.viewport();
+                if v.minimized != Some(true) {
+                    let fullscreen = self.page_full.unwrap_or(v.fullscreen.unwrap_or(false));
+                    (self.win_state.maximized, self.win_state.fullscreen) = (self.maximized, fullscreen);
+                    if let (false, false, Some(r)) = (self.maximized, v.fullscreen.unwrap_or(false), v.outer_rect) {
+                        self.win_state.rect = Some([r.left(), r.top(), r.width(), r.height()]);
+                    }
+                }
+            });
+        }
         let sys = ctx.input(|i| i.raw.system_theme) == Some(egui::Theme::Light);
         if sys != self.system_light {
             self.system_light = sys;
@@ -1939,6 +2024,12 @@ impl App {
     }
 }
 
+/// The icon `host` last sent, from the profile's copy.
+fn cached_icon(ctx: &egui::Context, host: &str, id: u32) -> Option<egui::TextureHandle> {
+    let (size, rgba) = store::load_icon(host)?;
+    Some(ctx.load_texture(format!("icon{id}"), egui::ColorImage::from_rgba_unmultiplied(size, &rgba), egui::TextureOptions::LINEAR))
+}
+
 /// A web tab's address changed: its host, and the colour its letter tile takes from it.
 fn set_address(t: &mut Tab, url: &str) {
     const TILES: [&str; 6] = ["E9A696", "A8BFC4", "E5CB89", "A7B0EF", "BDC9AB", "C9A6D3"];
@@ -1966,6 +2057,8 @@ fn main() -> eframe::Result {
     let shot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).cloned();
     let demo = args.iter().position(|a| a == "--demo").and_then(|i| args.get(i + 1)).cloned();
     let first_run = shot.is_none() && onboarding::due(demo.as_deref());
+    // As the window was left: where it sat and its size, maximized or fullscreen.
+    let was = if first_run || shot.is_some() || demo.is_some() { store::WindowState::default() } else { store::load_window() };
     let mut vp = egui::ViewportBuilder::default()
         .with_title(if store::private() { "Perseus — Private" } else { "Perseus" })
         .with_icon(std::sync::Arc::new(eframe::icon_data::from_png_bytes(include_bytes!("../assets/perseus.png")).unwrap_or_default()))
@@ -1974,6 +2067,15 @@ fn main() -> eframe::Result {
         .with_decorations(false)
         .with_transparent(false)
         .with_resizable(true);
+    if let Some([x, y, w, h]) = was.rect {
+        vp = vp.with_position(Pos2::new(x, y)).with_inner_size(Vec2::new(w, h));
+    }
+    if was.maximized {
+        vp = vp.with_maximized(true);
+    }
+    if was.fullscreen {
+        vp = vp.with_fullscreen(true);
+    }
     if shot.is_some() {
         vp = vp.with_active(false).with_position(Pos2::new(40.0, 40.0));
         #[cfg(windows)]
@@ -2016,6 +2118,12 @@ fn main() -> eframe::Result {
                 None => updates::start(cc.egui_ctx.clone()),
             }
             blocker::set_on(app.flag("block_trackers"));
+            // After an update, what changed opens in a tab (as the gpui build did).
+            if app.demo.is_none() && app.shot.is_none() && !store::private() {
+                if let Some(url) = updates::show_changes(first_run) {
+                    app.push(Act::OpenTab(url));
+                }
+            }
             if first_run {
                 let step = app.demo.as_deref().and_then(|d| d.strip_prefix("onboarding:"));
                 app.onboarding = Some(onboarding::Onboarding::new(&cc.egui_ctx, step));

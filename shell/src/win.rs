@@ -45,6 +45,36 @@ static MOVING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 /// The resize edge in physical pixels, 0 while the window covers its monitor (set each frame by the shell).
 static BORDER_PX: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(6);
 
+/// The pointer in the window's client pixels, when it is over the window (a page in it included) and nothing covers it
+/// there: the shell hears nothing of a pointer over a page.
+pub fn cursor(hwnd: Option<isize>) -> Option<(f32, f32)> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::{
+            Foundation::{HWND, POINT, RECT},
+            Graphics::Gdi::ScreenToClient,
+            UI::WindowsAndMessaging::{GetAncestor, GetClientRect, GetCursorPos, WindowFromPoint, GA_ROOT},
+        };
+        let h = HWND(hwnd? as _);
+        unsafe {
+            let mut p = POINT::default();
+            GetCursorPos(&mut p).ok()?;
+            if GetAncestor(WindowFromPoint(p), GA_ROOT) != h {
+                return None;
+            }
+            let _ = ScreenToClient(h, &mut p);
+            let mut rc = RECT::default();
+            GetClientRect(h, &mut rc).ok()?;
+            return (p.x >= 0 && p.y >= 0 && p.x < rc.right && p.y < rc.bottom).then_some((p.x as f32, p.y as f32));
+        }
+    }
+    #[allow(unreachable_code)]
+    None
+}
+
+/// The resize edge now, in points: 0 while the window covers its monitor.
+pub fn border(pixels_per_point: f32) -> f32 { BORDER_PX.load(std::sync::atomic::Ordering::Relaxed) as f32 / pixels_per_point }
+
 /// Each frame: the edge for this scale, or none while maximized or fullscreen.
 pub fn set_resizable(pixels_per_point: f32, covers_monitor: bool) {
     let px = if covers_monitor { 0 } else { (resize_border(pixels_per_point) * pixels_per_point).round() as i32 };

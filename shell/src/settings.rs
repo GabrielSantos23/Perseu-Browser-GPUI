@@ -41,6 +41,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("https_only", "1"),
     ("save_passwords", "1"),
     ("dev_frames", "0"),
+    ("private_extensions", "0"),
     ("show_chats", "1"),
     ("seed", ""),
     ("text_size", "2"),
@@ -114,8 +115,6 @@ enum SRow {
     Seeds,
     Layout,
     Space(usize),
-    /// An installed extension, by its place in `App::exts`.
-    Ext(usize),
 }
 
 struct Section {
@@ -215,12 +214,12 @@ fn sections(app: &App, id: &str) -> Vec<Section> {
             SRow::Select("sleep_after", "Sleep tabs after", None, &[("15", "15 minutes"), ("60", "1 hour"), ("240", "4 hours"), ("never", "Never")]),
             SRow::Switch("dev_frames", "Show frame counter", None),
         ])],
+        // The list and its controls are on the Extensions page; here, what applies everywhere.
         "extensions" => {
-            let mut list: Vec<SRow> = (0..app.exts.len()).map(SRow::Ext).collect();
-            if list.is_empty() {
-                list.push(SRow::Info("No extensions yet".into(), Some("Open an extension's page in the Chrome Web Store, then press + in the toolbar.".into()), String::new()));
-            }
-            let mut v = vec![sec(None, list)];
+            let mut v = vec![sec(None, vec![
+                SRow::Button("Manage extensions", Some("Turn them on and off, pin them to the toolbar, add and remove them."), "Open", Act::Page(crate::Kind::Extensions)),
+                SRow::Switch("private_extensions", "Allow in private windows", Some("New private windows load your extensions. What they keep there is gone when the window closes.")),
+            ])];
             if app.ext_restart {
                 v.push(sec(None, vec![SRow::Button("Restart to apply changes", Some("Extensions are loaded as the browser starts."), "Restart", Act::Restart)]));
             }
@@ -242,11 +241,17 @@ fn sections(app: &App, id: &str) -> Vec<Section> {
             sec(None, vec![
                 SRow::Switch("hide_location", "Hide My Location", Some("Private windows never share your location, and report UTC time and US English. Your IP address stays visible.")),
                 SRow::Switch("allow_screenshots", "Allow screenshots", Some("Off: private windows are hidden from screenshots, recordings and screen sharing.")),
+                SRow::Switch("private_extensions", "Allow extensions", Some("New private windows load your extensions.")),
             ]),
             sec(Some("Shortcuts"), vec![SRow::Keys("New private window", "Ctrl+Shift+N")]),
         ],
         "passwords" => vec![sec(None, vec![SRow::Switch("save_passwords", "Offer to save passwords", None)])],
-        "about" => vec![sec(None, vec![SRow::Info("Version".into(), Some("A rebuild of the browser's interface".into()), env!("CARGO_PKG_VERSION").into()), SRow::Button("Open source", Some("The libraries this rebuild uses."), "View", Act::Toast("Geist (OFL) and Lucide icons (ISC)".into()))])],
+        // Drawn by `about`; these are what Search finds there.
+        "about" => vec![sec(None, vec![
+            SRow::Info("Version".into(), None, crate::updates::VERSION.into()),
+            SRow::Button("Check for updates", Some("Checks every 6 hours. Updates install when you quit."), "Check now", Act::CheckUpdates),
+            SRow::Button("Send feedback", None, "Send…", Act::Feedback),
+        ])],
         "account" => vec![sec(None, vec![SRow::Info("Signed out".into(), Some("Sign in to sync spaces and settings.".into()), String::new()), SRow::Button("Sign in", None, "Sign in", Act::Toast("Accounts aren't part of this rebuild".into()))])],
         _ => vec![sec(None, vec![SRow::Info(page_title(id).into(), Some("This page's assistant settings aren't part of this rebuild.".into()), String::new())])],
     }
@@ -260,7 +265,6 @@ fn row_title(r: &SRow) -> String {
         SRow::Seeds => "Accent colour".into(),
         SRow::Layout => "Layout".into(),
         SRow::Space(_) => "Space".into(),
-        SRow::Ext(_) => "Extension".into(),
     }
 }
 
@@ -292,6 +296,168 @@ pub fn draw(app: &mut App, ui: &mut Ui, rect: Rect) {
     let h = if app.set_search.trim().is_empty() { page(app, &mut child, Pos2::new(x, top), content_w, route) } else { results(app, &mut child, Pos2::new(x, top), content_w) };
     app.a.set("set_h", h);
     scroll_thumb(app, &child, area, off, h + 2.0 * TOP);
+}
+
+// ---------------------------------------------------------------- About (settings/screens/about.luau)
+
+const REPO_URL: &str = "https://github.com/GabrielSantos23/Perseu-Browser-GPUI";
+
+fn channel() -> &'static str { if cfg!(debug_assertions) { "Development" } else { "Stable" } }
+
+/// { name copied (English, for a bug report), value }: what Versions lists.
+fn versions() -> Vec<(&'static str, String)> {
+    let home = std::env::var("USERPROFILE").unwrap_or_default();
+    let profile = crate::store::profile().display().to_string();
+    let profile = match profile.strip_prefix(&home) {
+        Some(rest) if !home.is_empty() => format!("~{rest}"),
+        _ => profile,
+    };
+    vec![
+        ("Commit", crate::feedback::commit().to_string()),
+        ("Build", crate::feedback::build()),
+        ("Chromium", crate::feedback::chromium()),
+        ("OS", crate::feedback::os()),
+        ("Profile", profile),
+    ]
+}
+
+/// A label-only button that washes on hover (C.Action tone "ghost").
+fn ghost(app: &mut App, ui: &Ui, r: Rect, key: &str, label: &str) -> bool {
+    let (res, h) = app.hot(ui, r, key, Sense::click());
+    let p = ui.painter();
+    p.rect_filled(r, draw::cr(radius::MD), fade(app.c(C::set_control_hover), h));
+    text(ui, p, r.center(), Align2::CENTER_CENTER, label, ty::BODY, W::Medium, app.c(C::text_secondary), None);
+    res.clicked()
+}
+
+/// The ink button (C.Action tone "primary").
+fn primary(app: &mut App, ui: &Ui, r: Rect, key: &str, label: &str) -> bool {
+    let (res, h) = app.hot(ui, r, key, Sense::click());
+    let p = ui.painter();
+    p.rect_filled(r, draw::cr(radius::MD), lerp_color(app.c(C::ink), app.c(C::ink_hover), h));
+    text(ui, p, r.center(), Align2::CENTER_CENTER, label, ty::BODY, W::Medium, app.c(C::on_ink), None);
+    res.clicked()
+}
+
+fn label_button_w(ui: &Ui, label: &str) -> f32 { draw::text_w(ui, label, ty::BODY, W::Medium) + 24.0 }
+
+/// The page: the mark, the name and the version; the update row; Versions with Copy; More.
+fn about(app: &mut App, ui: &mut Ui, at: Pos2, w: f32) -> f32 {
+    let p = ui.painter().clone();
+    let mut y = at.y;
+    // Head: the mark (44) and, beside it, the title and the version.
+    let mark = Rect::from_min_size(Pos2::new(at.x, y), Vec2::splat(44.0));
+    egui::Image::new(egui::include_image!("../assets/perseus.png")).paint_at(ui, mark);
+    let tx = mark.right() + 14.0;
+    text(ui, &p, Pos2::new(tx, y - 3.0), Align2::LEFT_TOP, "About Perseus", ty::PAGE_TITLE, W::Medium, app.c(C::text), None);
+    let summary = crate::l10n::f("Version {} · {}", &[&crate::updates::VERSION, &crate::l10n::t(channel())]);
+    text(ui, &p, Pos2::new(tx, y + 38.0), Align2::LEFT_CENTER, &summary, ty::FIELD, W::Regular, app.c(C::text_tertiary), None);
+    y += 44.0 + 32.0;
+
+    // The update row: the state, what it means, Release notes and Check now (or Restart, with one ready).
+    let ready = crate::updates::ready();
+    let checking = crate::updates::checking();
+    if checking {
+        app.a.busy = true; // it says when it's done
+    }
+    let (title, desc) = match (&ready, checking, crate::updates::failed()) {
+        (Some(v), ..) => (crate::l10n::f("Perseus {} is ready", &[v]), crate::l10n::t("It installs when you quit, or now with Restart.").to_string()),
+        (None, true, _) => (crate::l10n::t("Checking for updates…").to_string(), crate::l10n::t("Checks every 6 hours. Updates install when you quit.").to_string()),
+        (None, false, true) => (crate::l10n::t("Couldn't check for updates").to_string(), crate::l10n::t("Check your connection, then try again.").to_string()),
+        (None, false, false) => (crate::l10n::t("Perseus is up to date").to_string(), crate::l10n::t("Checks every 6 hours. Updates install when you quit.").to_string()),
+    };
+    let row_h = 62.0;
+    let g = Rect::from_min_size(Pos2::new(at.x, y), Vec2::new(w, row_h));
+    p.rect_filled(g, draw::cr(12), app.c(C::group));
+    let mut lx = g.left() + 16.0;
+    if ready.is_some() {
+        let tile = Rect::from_min_size(Pos2::new(lx, g.center().y - 14.0), Vec2::splat(28.0));
+        p.rect_filled(tile, draw::cr(8), fade(app.c(C::waiting), 0.16));
+        icon(ui, "circle-arrow-down", tile.center(), 14.0, app.c(C::waiting));
+        lx = tile.right() + 12.0;
+    }
+    let right_label = if ready.is_some() { "Restart" } else { "Check now" };
+    let bw = label_button_w(ui, right_label);
+    let b2 = Rect::from_min_size(Pos2::new(g.right() - 16.0 - bw, g.center().y - 14.0), Vec2::new(bw, 28.0));
+    let nw = label_button_w(ui, "Release notes");
+    let b1 = Rect::from_min_size(Pos2::new(b2.left() - 8.0 - nw, b2.top()), Vec2::new(nw, 28.0));
+    let lw = b1.left() - 12.0 - lx;
+    text(ui, &p, Pos2::new(lx, g.top() + 13.0), Align2::LEFT_TOP, &title, ty::FIELD, W::Regular, app.c(C::text), Some(lw));
+    draw::para(ui, &p, Pos2::new(lx, g.top() + 32.0), &desc, ty::NOTE, app.c(C::text_tertiary), lw);
+    if ghost(app, ui, b1, "about_release_notes", "Release notes") {
+        app.push(Act::OpenTab(crate::updates::changelog_url(crate::updates::VERSION)));
+    }
+    if ready.is_some() {
+        if primary(app, ui, b2, "about_restart", "Restart") {
+            app.push(Act::RestartToUpdate);
+        }
+    } else if checking {
+        p.rect_filled(b2, draw::cr(radius::MD), fade(app.c(C::set_control), 0.5));
+        text(ui, &p, b2.center(), Align2::CENTER_CENTER, "Check now", ty::BODY, W::Medium, app.c(C::text_muted), None);
+    } else if button(app, ui, b2, "about_check", "Check now") {
+        app.push(Act::CheckUpdates);
+    }
+    y += row_h + 32.0;
+
+    // Versions, with Copy (Copied for a moment) at the section's end.
+    text(ui, &p, Pos2::new(at.x + 2.0, y), Align2::LEFT_TOP, "Versions", ty::BODY, W::Medium, app.c(C::text_secondary), None);
+    let copied = app.a.peek("about_copied").is_some_and(|t| app.a.now as f32 - t < 1.4);
+    if copied {
+        app.a.busy = true;
+    }
+    let cl = if copied { "Copied" } else { "Copy" };
+    let cw = draw::text_w(ui, cl, ty::BODY, W::Medium) + 12.0;
+    let cr_ = Rect::from_min_size(Pos2::new(at.x + w - cw, y - 4.0), Vec2::new(cw, 24.0));
+    let (cres, ch) = app.hot(ui, cr_, "about_copy", Sense::click());
+    text(ui, &p, cr_.center(), Align2::CENTER_CENTER, cl, ty::BODY, W::Medium, lerp_color(app.c(C::text_secondary), app.c(C::text), ch), None);
+    let list = versions();
+    if cres.clicked() {
+        let mut lines = vec![format!("Perseus: {} · {}", crate::updates::VERSION, channel())];
+        lines.extend(list.iter().map(|(k, v)| format!("{k}: {v}")));
+        ui.ctx().copy_text(lines.join("\n"));
+        app.a.set("about_copied", app.a.now as f32);
+    }
+    y += 16.0 + 10.0;
+    let col = list.iter().map(|(k, _)| draw::text_w(ui, &crate::l10n::t(k), ty::BODY, W::Regular)).fold(80.0f32, f32::max);
+    let vg = Rect::from_min_size(Pos2::new(at.x, y), Vec2::new(w, 14.0 * 2.0 + list.len() as f32 * 16.0 + (list.len() - 1) as f32 * 9.0));
+    p.rect_filled(vg, draw::cr(12), app.c(C::group));
+    for (i, (k, v)) in list.iter().enumerate() {
+        let ry = vg.top() + 14.0 + i as f32 * 25.0 + 8.0;
+        text(ui, &p, Pos2::new(vg.left() + 16.0, ry), Align2::LEFT_CENTER, k, ty::BODY, W::Regular, app.c(C::text_tertiary), None);
+        text(ui, &p, Pos2::new(vg.left() + 16.0 + col + 12.0, ry), Align2::LEFT_CENTER, v, ty::BODY, W::Regular, app.c(C::text_body), Some(w - col - 44.0));
+    }
+    y = vg.bottom() + 32.0;
+
+    // More: Send feedback, and the source.
+    text(ui, &p, Pos2::new(at.x + 2.0, y), Align2::LEFT_TOP, "More", ty::BODY, W::Medium, app.c(C::text_secondary), None);
+    y += 16.0 + 10.0;
+    let rows: [(&str, Option<&str>, &str, Act); 2] = [
+        ("Send feedback", None, "chevron-right", Act::Feedback),
+        ("Open source", Some("Perseus is GPL-3.0, on GitHub. Fonts: Geist (OFL); icons: Lucide (ISC)."), "arrow-up-right", Act::OpenTab(REPO_URL.into())),
+    ];
+    let heights: Vec<f32> = rows.iter().map(|r| if r.1.is_some() { 62.0 } else { 48.0 }).collect();
+    let mg = Rect::from_min_size(Pos2::new(at.x, y), Vec2::new(w, heights.iter().sum()));
+    p.rect_filled(mg, draw::cr(12), app.c(C::group));
+    let mut ry = y;
+    for (i, ((title, desc, ic, act), h)) in rows.into_iter().zip(heights).enumerate() {
+        let rr = Rect::from_min_size(Pos2::new(at.x, ry), Vec2::new(w, h));
+        if i > 0 {
+            p.rect_filled(Rect::from_min_size(rr.min, Vec2::new(w, 1.0)), 0.0, app.c(C::line));
+        }
+        let (res, hv) = app.hot(ui, rr, &format!("about_more{i}"), Sense::click());
+        p.rect_filled(rr.shrink(1.0), draw::cr(10), fade(app.c(C::group_hover), hv * 0.6));
+        let ty0 = if desc.is_some() { rr.top() + 13.0 } else { rr.center().y - 8.5 };
+        text(ui, &p, Pos2::new(rr.left() + 16.0, ty0), Align2::LEFT_TOP, title, ty::FIELD, W::Regular, app.c(C::text), None);
+        if let Some(d) = desc {
+            draw::para(ui, &p, Pos2::new(rr.left() + 16.0, ty0 + 19.0), d, ty::NOTE, app.c(C::text_tertiary), label_w(w));
+        }
+        icon(ui, ic, Pos2::new(rr.right() - 16.0 - 7.0, rr.center().y), 14.0, app.c(C::text_tertiary));
+        if res.clicked() {
+            app.push(act);
+        }
+        ry += h;
+    }
+    ry - at.y
 }
 
 /// A thin thumb at a scrolled column's right edge, only while it overflows.
@@ -402,6 +568,9 @@ fn nav(app: &mut App, ui: &mut Ui, r: Rect, wheel: f32) {
 }
 
 fn page(app: &mut App, ui: &mut Ui, at: Pos2, w: f32, route: &'static str) -> f32 {
+    if route == "about" {
+        return about(app, ui, at, w);
+    }
     let p = ui.painter().clone();
     let mut y = at.y;
     if let Some(r) = ROUTES.iter().find(|r| r.id == route).and_then(|r| r.tab_of) {
@@ -482,7 +651,7 @@ fn label_w(w: f32) -> f32 { (w - 32.0 - 12.0 - 240.0).max(180.0) }
 fn row_h(app: &App, ui: &Ui, r: &SRow, w: f32) -> f32 {
     match r {
         SRow::Layout => return 200.0 + 12.0 + layout_tile_h(w) + 12.0,
-        SRow::Space(_) | SRow::Ext(_) => return 52.0,
+        SRow::Space(_) => return 52.0,
         _ => {}
     }
     let _ = app;
@@ -540,45 +709,6 @@ fn row(app: &mut App, ui: &mut Ui, rr: Rect, r: &SRow, off: bool, route: &str) {
         }
         if res.clicked() && i != app.space {
             app.push(Act::SwitchSpace(i));
-        }
-        return;
-    }
-    if let SRow::Ext(i) = r {
-        let Some(e) = app.exts.get(*i).cloned() else { return };
-        let tile = Rect::from_min_size(Pos2::new(rr.left() + 16.0, rr.center().y - 14.0), Vec2::splat(28.0));
-        p.rect_filled(tile, draw::cr(8), app.c(C::set_control));
-        icon(ui, e.glyph(), tile.center(), if e.icon.is_some() { 18.0 } else { 15.0 }, app.c(if e.enabled { C::text_secondary } else { C::text_faint }));
-        let ink = if e.enabled { app.c(C::text) } else { app.c(C::text_tertiary) };
-        text(ui, &p, Pos2::new(tile.right() + 12.0, rr.center().y - 8.0), Align2::LEFT_CENTER, &e.name, ty::FIELD, W::Regular, ink, Some(label_w(rr.width())));
-        let sub = format!("{}{}", if e.version.is_empty() { String::new() } else { crate::l10n::f("Version {} · ", &[&e.version]) }, crate::l10n::t(if e.enabled { "On" } else { "Off" }));
-        text(ui, &p, Pos2::new(tile.right() + 12.0, rr.center().y + 9.0), Align2::LEFT_CENTER, &sub, ty::NOTE, W::Regular, app.c(C::text_tertiary), None);
-        let rw = draw::text_w(ui, "Remove", ty::BODY, W::Medium) + 24.0;
-        let remove = Rect::from_min_size(Pos2::new(rr.right() - 16.0 - rw, rr.center().y - 14.0), Vec2::new(rw, 28.0));
-        if button(app, ui, remove, &format!("ext_rm{}", e.id), "Remove") {
-            app.push(Act::ExtRemove(e.id.clone()));
-        }
-        let label = if e.enabled { "Turn off" } else { "Turn on" };
-        let tw = draw::text_w(ui, label, ty::BODY, W::Medium) + 24.0;
-        let toggle = Rect::from_min_size(Pos2::new(remove.left() - 8.0 - tw, remove.top()), Vec2::new(tw, 28.0));
-        if button(app, ui, toggle, &format!("ext_on{}", e.id), label) {
-            app.push(Act::ExtToggle(e.id.clone()));
-        }
-        let mut left = toggle.left();
-        if let Some(o) = &e.options {
-            let ow = draw::text_w(ui, "Options", ty::BODY, W::Medium) + 24.0;
-            let opts = Rect::from_min_size(Pos2::new(toggle.left() - 8.0 - ow, remove.top()), Vec2::new(ow, 28.0));
-            left = opts.left();
-            if e.enabled && button(app, ui, opts, &format!("ext_op{}", e.id), "Options") {
-                app.push(Act::OpenTab(e.page(o)));
-            }
-        }
-        // Pinned to the toolbar (from the install card): unpinned here.
-        let pinned = crate::ext::pinned().contains(&e.id);
-        let pl = if pinned { "Unpin" } else { "Pin" };
-        let pw = draw::text_w(ui, pl, ty::BODY, W::Medium) + 24.0;
-        let pr = Rect::from_min_size(Pos2::new(left - 8.0 - pw, remove.top()), Vec2::new(pw, 28.0));
-        if e.enabled && button(app, ui, pr, &format!("ext_pin{}", e.id), pl) {
-            crate::ext::set_pinned(&e.id, !pinned);
         }
         return;
     }

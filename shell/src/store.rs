@@ -130,6 +130,13 @@ impl History {
         found.into_iter().take(n).cloned().collect()
     }
 
+    /// Forgets one page.
+    pub fn forget(&mut self, url: &str) {
+        self.visits.retain(|v| v.url != url);
+        self.dirty = true;
+        self.save();
+    }
+
     /// Another browser's history, merged: counts add up, the latest visit wins. Returns how many pages were new.
     pub fn import(&mut self, visits: Vec<Visit>) -> usize {
         let mut new = 0;
@@ -293,4 +300,62 @@ mod tests {
         assert_eq!(new, 1);
         assert_eq!(h.visits.iter().find(|v| v.url == "https://example.com").map(|v| (v.visits, v.title.as_str())), Some((5, "Example Domain")));
     }
+}
+
+/// A site's icon, kept per host as a PNG (`icons\<host>.png`) so tabs that come back asleep show it before their page
+/// sends it again.
+fn icon_path(host: &str) -> Option<PathBuf> {
+    let name: String = host.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).collect();
+    (!name.is_empty() && !private()).then(|| profile().join("icons").join(format!("{name}.png")))
+}
+
+pub fn save_icon(host: &str, size: [usize; 2], rgba: &[u8]) {
+    let Some(path) = icon_path(host) else { return };
+    let _ = std::fs::create_dir_all(profile().join("icons"));
+    let _ = image::save_buffer(path, rgba, size[0] as u32, size[1] as u32, image::ColorType::Rgba8);
+}
+
+pub fn load_icon(host: &str) -> Option<([usize; 2], Vec<u8>)> {
+    let img = image::open(icon_path(host)?).ok()?.to_rgba8();
+    Some(([img.width() as usize, img.height() as usize], img.into_raw()))
+}
+
+/// The window as it was left: maximized, fullscreen, and where it was (left, top, width, height in points) when neither.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct WindowState {
+    pub maximized: bool,
+    pub fullscreen: bool,
+    pub rect: Option<[f32; 4]>,
+}
+
+pub fn load_window() -> WindowState { parse_window(&read("window.txt")) }
+
+fn parse_window(s: &str) -> WindowState {
+    let mut f = s.split('\t');
+    let maximized = f.next() == Some("1");
+    let fullscreen = f.next() == Some("1");
+    let n: Vec<f32> = f.filter_map(|v| v.trim().parse().ok()).collect();
+    let rect = (n.len() == 4 && n[2] >= 200.0 && n[3] >= 200.0).then(|| [n[0], n[1], n[2], n[3]]);
+    WindowState { maximized, fullscreen, rect }
+}
+
+pub fn save_window(w: &WindowState) { write_any("window.txt", &window_line(w)); }
+
+fn window_line(w: &WindowState) -> String {
+    let r = w.rect.map(|r| format!("\t{}\t{}\t{}\t{}", r[0], r[1], r[2], r[3])).unwrap_or_default();
+    format!("{}\t{}{r}", w.maximized as u8, w.fullscreen as u8)
+}
+
+/// The version that last ran on this profile, to show what changed after an update.
+pub fn last_version() -> Option<String> { Some(read("version.txt").trim().to_string()).filter(|v| !v.is_empty()) }
+
+pub fn set_last_version(v: &str) { write_any("version.txt", v); }
+
+#[test]
+fn window_state_round_trips() {
+    let w = WindowState { maximized: true, fullscreen: false, rect: Some([10.0, -20.0, 1280.0, 800.0]) };
+    assert_eq!(parse_window(&window_line(&w)), w);
+    let bare = WindowState { fullscreen: true, ..Default::default() };
+    assert_eq!(parse_window(&window_line(&bare)), bare);
+    assert_eq!(parse_window(""), WindowState::default());
 }

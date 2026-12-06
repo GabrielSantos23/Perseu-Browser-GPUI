@@ -419,7 +419,7 @@ fn old_app_menu(app: &App) -> Vec<MItem> {
         MItem::Row(Row { sub: Some(layout_items(app)), ..Row::new("Layout", Some("panels-top-left"), None, Act::None) }),
         MItem::Row(Row { disabled: app.horizontal(), ..Row::new(side, Some("panel-left"), Some("Ctrl+S"), Act::ToggleSidebar) }),
         MItem::Sep,
-        MItem::row("History", Some("history"), Some("Ctrl+H"), Act::Toast("History isn't part of this rebuild".into())),
+        MItem::row("History", Some("history"), Some("Ctrl+H"), Act::Page(Kind::History)),
         MItem::row("Bookmarks", Some("bookmark"), None, Act::Toast("Bookmarks aren't part of this rebuild".into())),
         MItem::row("Downloads", Some("arrow-down-to-line"), Some("Ctrl+J"), Act::Toast("Downloads aren't part of this rebuild".into())),
         MItem::Sep,
@@ -453,14 +453,24 @@ fn store_ext(app: &App) -> Option<String> {
     (!app.exts.iter().any(|e| e.id == id)).then_some(id)
 }
 
-/// The toolbar's extensions: each one on, its popup a click away; adding the one whose Store page is open.
+/// The toolbar's extensions (navbar/extensions.luau): the pinned ones, then the rest that are on, each opening its popup;
+/// adding the one whose Store page is open; the Store, and the Extensions page.
 pub fn extensions_menu(app: &App) -> Vec<MItem> {
     let mut v = vec![MItem::Header("Extensions".into())];
     let on: Vec<_> = app.exts.iter().filter(|e| e.enabled).collect();
     if on.is_empty() {
         v.push(MItem::Row(Row { disabled: true, ..Row::new("No extensions yet", Some("puzzle"), None, Act::None) }));
     }
-    v.extend(on.iter().map(|e| MItem::row(&e.name, Some(e.glyph()), None, Act::ExtOpen(e.id.clone()))));
+    let pins = crate::ext::pinned();
+    let (pinned, rest): (Vec<&crate::ext::Info>, Vec<&crate::ext::Info>) = on.into_iter().partition(|e| pins.contains(&e.id));
+    if !pinned.is_empty() {
+        v.push(MItem::Header("Pinned".into()));
+        v.extend(pinned.iter().map(|e| MItem::row(&e.name, Some(e.glyph()), None, Act::ExtOpen(e.id.clone()))));
+        if !rest.is_empty() {
+            v.push(MItem::Sep);
+        }
+    }
+    v.extend(rest.iter().map(|e| MItem::row(&e.name, Some(e.glyph()), None, Act::ExtOpen(e.id.clone()))));
     if let Some(id) = store_ext(app) {
         v.push(MItem::row("Add this extension", Some("plus"), None, Act::InstallExt(id)));
     }
@@ -468,8 +478,8 @@ pub fn extensions_menu(app: &App) -> Vec<MItem> {
         v.push(MItem::row("Restart to apply changes", Some("rotate-cw"), None, Act::Restart));
     }
     v.push(MItem::Sep);
-    v.push(MItem::row("Chrome Web Store", Some("globe"), None, Act::OpenTab(crate::ext::STORE_HOME.into())));
-    v.push(MItem::row("Manage extensions", Some("puzzle"), None, Act::Settings("extensions")));
+    v.push(MItem::row("Manage extensions", Some("sliders-horizontal"), None, Act::Page(Kind::Extensions)));
+    v.push(MItem::row("Chrome Web Store", Some("arrow-up-right"), None, Act::OpenTab(crate::ext::STORE_HOME.into())));
     v
 }
 
@@ -517,7 +527,7 @@ fn address_field(app: &mut App, ui: &Ui, r: Rect, key: &str, rest: Color32, hove
         Some(t) if !empty => {
             // Hovering cross-fades the address into the title's place (URL_MS 220).
             let m = if app.flag("show_full_url") { 1.0 } else { app.a.to(&format!("{key}:url"), if res.hovered() { 1.0 } else { 0.0 }, 220.0, OUT) };
-            let host = if t.kind == Kind::Settings { "settings".to_string() } else { t.url.clone() };
+            let host = crate::page_name(t.kind).map(str::to_string).unwrap_or_else(|| t.url.clone());
             if m < 1.0 {
                 text(ui, &clip, Pos2::new(x, cy - 3.0 * m), Align2::LEFT_CENTER, &t.title, ty::LABEL, W::Regular, fade(app.c(C::text), 1.0 - m), Some(max_w));
             }
@@ -702,6 +712,8 @@ pub fn favicon(app: &App, ui: &Ui, t: &Tab, c: Pos2, s: f32) {
     match t.kind {
         Kind::NewTab => icon(ui, "search", c, s - 1.0, app.c(C::text_tertiary)),
         Kind::Settings => icon(ui, "settings", c, s, app.c(C::text_secondary)),
+        Kind::History => icon(ui, "history", c, s, app.c(C::text_secondary)),
+        Kind::Extensions => icon(ui, "puzzle", c, s, app.c(C::text_secondary)),
         Kind::Web if t.icon.is_some() => {
             let tex = t.icon.as_ref().unwrap();
             let tint = if t.asleep { Color32::from_white_alpha(140) } else { Color32::WHITE };
@@ -1111,7 +1123,7 @@ fn compact_address(app: &mut App, ui: &mut Ui, r: Rect, card: Rect) {
     let max = r.right() - 4.0 - 2.0 * 26.0 - x;
     match &t {
         Some(t) if !empty => {
-            let host = if t.kind == Kind::Settings { "settings" } else { t.host.as_str() };
+            let host = crate::page_name(t.kind).unwrap_or(t.host.as_str());
             let hr = text(ui, &p, Pos2::new(x, cy), Align2::LEFT_CENTER, host, ty::LABEL, W::Medium, app.c(C::text), Some(max));
             let rest = t.url.split_once("://").map(|(_, r)| r).unwrap_or(&t.url);
             let path = rest.find('/').map(|i| rest[i..].trim_end_matches('/').replace('/', "  /  ")).unwrap_or_default();
@@ -1260,9 +1272,9 @@ pub fn spaces_menu(app: &App) -> Vec<MItem> {
     v.push(MItem::row("New window", Some("app-window"), Some("Ctrl+N"), Act::Toast("One window in this rebuild".into())));
     v.push(MItem::row("New private window", Some("venetian-mask"), Some("Ctrl+Shift+N"), Act::PrivateWindow));
     v.push(MItem::Sep);
-    v.push(MItem::row("History", Some("history"), Some("Ctrl+Y"), Act::Toast("History isn't part of this rebuild".into())));
+    v.push(MItem::row("History", Some("history"), Some("Ctrl+H"), Act::Page(Kind::History)));
     v.push(archived_row(app));
-    v.push(MItem::row("Extensions", Some("puzzle"), None, Act::Settings("extensions")));
+    v.push(MItem::row("Extensions", Some("puzzle"), None, Act::Page(Kind::Extensions)));
     v.push(MItem::row("Downloads", Some("arrow-down-to-line"), Some("Ctrl+Shift+Y"), Act::Toast("Downloads open from the toolbar".into())));
     let mut marks = vec![MItem::row("Bookmark this tab", Some("star"), Some("Ctrl+D"), Act::Bookmark)];
     if !app.bookmarks.is_empty() {
@@ -1280,7 +1292,7 @@ pub fn spaces_menu(app: &App) -> Vec<MItem> {
         Some(ver) => v.push(MItem::Row(Row { waiting: true, ..Row::new("Restart to update", Some("circle-arrow-down"), Some(&ver), Act::RestartToUpdate) })),
         None => v.push(MItem::row("Check for updates", Some("circle-arrow-down"), None, Act::CheckUpdates)),
     }
-    v.push(MItem::row("Send feedback", Some("message-square"), None, Act::Toast("Thanks — feedback isn't sent anywhere here".into())));
+    v.push(MItem::row("Send feedback", Some("message-square"), None, Act::Feedback));
     v.push(MItem::Sep);
     v.push(MItem::Row(Row { danger: true, ..Row::new("Quit", Some("power"), Some("Ctrl+Shift+Q"), Act::AskQuit) }));
     v
@@ -1298,8 +1310,15 @@ fn sidebar(app: &mut App, ui: &mut Ui, full: Rect, room: f32) {
     let pointer = ui.ctx().pointer_hover_pos();
     let now = app.a.now;
     if collapsed {
-        let at_edge = pointer
-            .map(|p| (if right { full.right() - p.x } else { p.x - full.left() }) < PEEK_EDGE && p.y > full.top() + 40.0)
+        // Inside the band Windows resizes the window from, which never reaches the shell, and wider while the window
+        // doesn't fill the screen, where the pointer can't be pushed against its edge.
+        let band = crate::win::border(ui.ctx().pixels_per_point());
+        let edge = if band > 0.0 { band + PEEK_EDGE + 8.0 } else { PEEK_EDGE };
+        // Over a page the shell hears nothing of the pointer: Windows says where it is.
+        let ppp = ui.ctx().pixels_per_point();
+        let at = pointer.or_else(|| crate::win::cursor(app.hwnd).map(|(x, y)| Pos2::new(x, y) / ppp));
+        let at_edge = at
+            .map(|p| (if right { full.right() - p.x } else { p.x - full.left() }) < edge && p.y > full.top() + 40.0)
             .unwrap_or(false);
         if at_edge && !app.peeking {
             let since = *app.peek_edge.get_or_insert(now);
@@ -1354,9 +1373,7 @@ fn sidebar(app: &mut App, ui: &mut Ui, full: Rect, room: f32) {
     let (pl, pr) = if floating { (10.0, 10.0) } else if right { (10.0 - size::GUTTER, 10.0) } else { (10.0, 10.0 - size::GUTTER) };
     let inner = Rect::from_min_max(Pos2::new(panel.left() + pl, panel.top()), Pos2::new(panel.right() - pr, panel.bottom() - 10.0));
     let bg = ui.interact(panel, Id::new("sidebar_bg"), Sense::click_and_drag());
-    if !floating {
-        drag_window(app, ui, &bg);
-    }
+    drag_window(app, ui, &bg);
     if bg.secondary_clicked() {
         let at = Rect::from_min_size(ui.ctx().pointer_latest_pos().unwrap_or(panel.center()), Vec2::ZERO);
         let items = section_menu(app);
@@ -1429,7 +1446,7 @@ fn sidebar(app: &mut App, ui: &mut Ui, full: Rect, room: f32) {
         }
         y += SECTION_GAP;
     }
-    if app.flag("show_chats") {
+    if app.flag("show_chats") && !crate::store::private() {
     let ch = Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), 24.0));
     let (cres, chh) = app.hot(ui, ch.with_max_x(ch.right() - 28.0), "sb_chats", Sense::click());
     let open = app.flag("chats_open");
@@ -1719,7 +1736,7 @@ fn sidebar_address(app: &mut App, ui: &Ui, r: Rect) {
     let x = r.left() + 11.0;
     let empty = t.as_ref().map(|t| t.kind == Kind::NewTab).unwrap_or(true);
     let label = match &t {
-        Some(t) if t.kind == Kind::Settings => "Settings".to_string(),
+        Some(t) if crate::page_name(t.kind).is_some() => t.title.clone(),
         Some(t) if !empty => t.host.clone(),
         _ => "Search or type a URL".into(),
     };

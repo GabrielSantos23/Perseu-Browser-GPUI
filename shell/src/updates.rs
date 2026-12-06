@@ -67,6 +67,7 @@ fn newer_zip(release: &serde_json::Value) -> Result<Option<(String, String)>, St
 /// Looks up the latest release and, if it is newer, downloads and unpacks it. Blocking: off the UI thread.
 pub fn check() -> Result<Found, String> {
     let _checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
+    FAILED.store(false, Ordering::Relaxed);
     if let Some(v) = ready() {
         return Ok(Found::Staged(v));
     }
@@ -136,7 +137,10 @@ pub fn start(ctx: egui::Context) {
             match check() {
                 Ok(Found::Staged(_)) => return ctx.request_repaint(),
                 Ok(Found::UpToDate) => {}
-                Err(e) => eprintln!("could not check for updates: {e}"),
+                Err(e) => {
+                    FAILED.store(true, Ordering::Relaxed);
+                    eprintln!("could not check for updates: {e}");
+                }
             }
             std::thread::sleep(EVERY);
         }
@@ -150,6 +154,7 @@ pub fn check_now(ctx: egui::Context) {
             Ok(Found::UpToDate) => crate::l10n::f("You're up to date: Perseus {} is the latest", &[&VERSION]),
             Ok(Found::Staged(v)) => crate::l10n::f("Perseus {} is ready. It installs when you quit", &[&v]),
             Err(e) => {
+                FAILED.store(true, Ordering::Relaxed);
                 eprintln!("could not check for updates: {e}");
                 crate::l10n::t("Couldn't check for updates").to_string()
             }
@@ -158,6 +163,32 @@ pub fn check_now(ctx: egui::Context) {
         ctx.request_repaint();
     });
 }
+
+/// The website's notes on a version.
+pub fn changelog_url(version: &str) -> String { format!("https://perseus-browser.vercel.app/changelog#{version}") }
+
+/// The notes on this version, when the profile last ran an older one; not after a downgrade. Profiles from before
+/// 0.1.19 kept no version, and were updated too.
+fn changelog_after(last: Option<&str>) -> Option<String> { newer(VERSION, last.unwrap_or("0.1.18")).then(|| changelog_url(VERSION)) }
+
+/// As the browser starts: what changed, to open in a tab, once after an update. A first run (`fresh`) just notes the
+/// version: it has its own welcome.
+pub fn show_changes(fresh: bool) -> Option<String> {
+    let last = crate::store::last_version();
+    if last.as_deref() == Some(VERSION) {
+        return None;
+    }
+    crate::store::set_last_version(VERSION);
+    if fresh { None } else { changelog_after(last.as_deref()) }
+}
+
+/// Whether a check is under way, for About's row.
+pub fn checking() -> bool { CHECKING.try_lock().is_err() }
+
+/// What the last check found went wrong, if it did, for About's row.
+static FAILED: AtomicBool = AtomicBool::new(false);
+
+pub fn failed() -> bool { FAILED.load(Ordering::Relaxed) }
 
 pub fn take_said() -> Option<String> { SAID.lock().unwrap_or_else(|e| e.into_inner()).take() }
 
@@ -212,6 +243,14 @@ mod tests {
         assert!(!newer(&format!("v{VERSION}"), VERSION));
         assert!(newer("v999.0.0", VERSION));
         assert!(!newer("v0.0.1", VERSION));
+    }
+
+    #[test]
+    fn the_changelog_opens_only_after_an_update() {
+        assert!(changelog_after(Some("0.0.1")).unwrap().ends_with(&format!("/changelog#{VERSION}")));
+        assert_eq!(changelog_after(Some(VERSION)), None);
+        assert_eq!(changelog_after(Some("999.0.0")), None);
+        assert_eq!(changelog_after(Some("nonsense")), None);
     }
 
     #[test]

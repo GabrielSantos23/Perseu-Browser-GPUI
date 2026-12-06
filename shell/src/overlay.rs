@@ -518,6 +518,8 @@ pub enum DKind {
     NewFolder(Option<String>),
     /// A bookmarks bar folder's new name, by its old one.
     RenameFolder(String),
+    /// Send feedback: its kind is in `search`, the message in `field`.
+    Feedback,
 }
 
 pub struct Dialog {
@@ -539,6 +541,7 @@ impl Dialog {
     pub fn edit_space(now: f64, i: usize, name: &str) -> Dialog { Dialog::of(DKind::EditSpace(i), now, name.to_string()) }
     pub fn new_folder(now: f64, url: Option<String>) -> Dialog { Dialog::of(DKind::NewFolder(url), now, crate::l10n::t("New folder").to_string()) }
     pub fn rename_folder(now: f64, name: &str) -> Dialog { Dialog::of(DKind::RenameFolder(name.to_string()), now, name.to_string()) }
+    pub fn feedback(now: f64) -> Dialog { Dialog { search: "bug".into(), ..Dialog::of(DKind::Feedback, now, String::new()) } }
 }
 
 // kit/dialog.luau: rise 10, grow from 96 %, critically damped over 300 ms; leave sinking 8 over 240 ms.
@@ -578,6 +581,9 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
     if let DKind::EditSpace(i) = kind {
         return space_editor(app, ctx, i, alpha, dy, k, enter < 1.0 && closing.is_none());
     }
+    if let DKind::Feedback = kind {
+        return feedback_dialog(app, ctx, alpha, dy, k, enter < 1.0 && closing.is_none(), closing.is_some());
+    }
     let w = 360.0;
     let title = match &kind {
         DKind::Quit(_) => "Quit the browser?".to_string(),
@@ -585,7 +591,7 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
         DKind::NewFolder(_) => "New folder".to_string(),
         DKind::RenameFolder(_) => "Rename folder".to_string(),
         DKind::Permission(_, host, _) => crate::l10n::f("{} wants to", &[host]),
-        DKind::EditSpace(_) => String::new(),
+        DKind::EditSpace(_) | DKind::Feedback => String::new(),
         DKind::Archive(n) => if *n == 1 { crate::l10n::f("Archive 1 tab?", &[]) } else { crate::l10n::f("Archive {} tabs?", &[n]) },
     };
     let detail = match &kind {
@@ -594,7 +600,7 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
         DKind::NewFolder(_) => "It goes on the bookmarks bar; its bookmarks open from it.".into(),
         DKind::RenameFolder(_) => "Its bookmarks stay in it.".into(),
         DKind::Permission(_, _, what) => crate::l10n::f("{}. You can change this later in the site's controls.", &[&crate::l10n::t(what)]),
-        DKind::EditSpace(_) => String::new(),
+        DKind::EditSpace(_) | DKind::Feedback => String::new(),
         DKind::Archive(_) => "Every tab below the line closes. They wait in Archived tabs, in the sidebar's menu, to open again.".into(),
     };
     let named = matches!(kind, DKind::NewSpace | DKind::NewFolder(_) | DKind::RenameFolder(_));
@@ -698,7 +704,7 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
                     app.push(Act::NewTab);
                 }
                 DKind::Permission(ticket, ..) => crate::web::answer_permission(ticket, true),
-                DKind::EditSpace(_) => {}
+                DKind::EditSpace(_) | DKind::Feedback => {}
                 DKind::Archive(_) => app.push(Act::ArchiveTabs),
                 DKind::NewFolder(url) => {
                     if !field.trim().is_empty() {
@@ -715,6 +721,109 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
         }
         Some(_) => app.push(Act::CloseDialog),
         None => {}
+    }
+}
+
+/// Send feedback (features/feedback): the title and its ×, the kind (Bug, Idea, Other), what happened, a bug's note on
+/// what it carries, and the foot: Ctrl+↵ sends, and Send. Sending opens the issue on GitHub in a new tab.
+fn feedback_dialog(app: &mut App, ctx: &egui::Context, alpha: f32, dy: f32, k: f32, focus: bool, closing: bool) {
+    const FW: f32 = 560.0;
+    let kind = app.dialog.as_ref().map(|d| d.search.clone()).unwrap_or_default();
+    let mut message = app.dialog.as_ref().map(|d| d.field.clone()).unwrap_or_default();
+    let scr = screen(app);
+    let bug = kind == "bug";
+    let note = "Bug reports also include this device's details (processor, memory, Windows) and the browser's version. It opens as an issue on GitHub, ready to send.";
+    let note_short = "It opens as an issue on GitHub, ready to send.";
+    let note = if bug { note } else { note_short };
+    let note_h = wrapped_h(ctx, note, ty::LABEL, FW - 40.0);
+    let box_h = 220.0;
+    let h = 20.0 + 24.0 + 16.0 + 30.0 + 12.0 + box_h + 12.0 + note_h + 16.0 + 32.0 + 20.0;
+    let base = Rect::from_center_size(scr.center() - Vec2::new(0.0, 20.0), Vec2::new(FW, h));
+    let r = Rect::from_min_max(Pos2::new(base.center().x - FW * k / 2.0, base.bottom() - h * k), Pos2::new(base.center().x + FW * k / 2.0, base.bottom())).translate(Vec2::new(0.0, dy));
+    let mut send = false;
+    let mut close = false;
+    let mut pick: Option<&'static str> = None;
+    egui::Area::new(Id::new("feedback_card")).order(Order::Foreground).fixed_pos(r.min).show(ctx, |ui| {
+        let p = ui.painter().clone();
+        draw::shadow(&p, r, draw::cr(18), &draw::sh_toast(app.light), alpha);
+        p.rect_filled(r, draw::cr(18), fade(app.c(C::toast_card), alpha));
+        ui.allocate_rect(r, Sense::click());
+        let x0 = r.left() + 20.0;
+        let iw = r.width() - 40.0;
+        // Title and ×.
+        let ty0 = r.top() + 20.0;
+        text(ui, &p, Pos2::new(x0, ty0 + 12.0), Align2::LEFT_CENTER, "Send feedback", ty::FIELD, W::Semi, fade(app.c(C::text), alpha), None);
+        let xr = Rect::from_center_size(Pos2::new(r.right() - 20.0 - 12.0, ty0 + 12.0), Vec2::splat(24.0));
+        if app.icon_button(ui, xr, "feedback_close", "x", 13.0, "Close", None, true) {
+            close = true;
+        }
+        // The kind: three segments on the wash.
+        let seg = Rect::from_min_size(Pos2::new(x0, ty0 + 24.0 + 16.0), Vec2::new(iw, 30.0));
+        p.rect_filled(seg, draw::cr(9), fade(app.c(C::dialog_field), alpha));
+        let sw = (seg.width() - 4.0 - 4.0) / 3.0;
+        for (i, (id, label, ic)) in crate::feedback::KINDS.iter().enumerate() {
+            let sr = Rect::from_min_size(Pos2::new(seg.left() + 2.0 + i as f32 * (sw + 2.0), seg.top() + 2.0), Vec2::new(sw, 26.0));
+            let on = kind == *id;
+            let (res, hv) = app.hot(ui, sr, &format!("feedback_kind_{id}"), Sense::click());
+            let fill = if on { app.c(C::dialog_wash_hover) } else { fade(app.c(C::dialog_wash), hv) };
+            p.rect_filled(sr, draw::cr(7), fade(fill, alpha));
+            let ink = if on { app.c(C::text) } else { app.c(C::text_secondary) };
+            let tw = draw::text_w(ui, label, ty::BODY, W::Medium);
+            let cx = sr.center().x - (tw + 18.0) / 2.0;
+            icon(ui, ic, Pos2::new(cx + 6.0, sr.center().y), 13.0, fade(ink, alpha));
+            text(ui, &p, Pos2::new(cx + 18.0, sr.center().y), Align2::LEFT_CENTER, label, ty::BODY, W::Medium, fade(ink, alpha), None);
+            if res.clicked() {
+                pick = Some(id);
+            }
+        }
+        // What happened.
+        let br = Rect::from_min_size(Pos2::new(x0, seg.bottom() + 12.0), Vec2::new(iw, box_h));
+        p.rect_filled(br, draw::cr(10), fade(app.c(C::dialog_field), alpha));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(br.shrink2(Vec2::new(12.0, 10.0))));
+        let hint = egui::RichText::new(crate::l10n::t(crate::feedback::placeholder(&kind))).color(app.c(C::text_muted));
+        let te = egui::TextEdit::multiline(&mut message).frame(false).hint_text(hint).font(draw::font(ty::FIELD, W::Regular)).text_color(app.c(C::text)).desired_width(br.width() - 24.0).desired_rows(9);
+        let resp = egui::ScrollArea::vertical().max_height(box_h - 20.0).show(&mut child, |ui| ui.add(te)).inner;
+        if focus {
+            resp.request_focus();
+        }
+        // What it carries, and where it goes.
+        let ny = br.bottom() + 12.0;
+        draw::para(ui, &p, Pos2::new(x0 + 2.0, ny), note, ty::LABEL, fade(app.c(C::text_tertiary), alpha), iw - 4.0);
+        // Foot: the hint, and Send.
+        let fy = ny + note_h + 16.0 + 16.0;
+        let kr = Rect::from_min_size(Pos2::new(x0, fy - 10.0), Vec2::new(draw::text_w(ui, "Ctrl ↵", ty::KEYS, W::Regular) + 12.0, 20.0));
+        p.rect_stroke(kr, draw::cr(5), Stroke::new(1.0, fade(app.c(C::line_strong), alpha)), StrokeKind::Inside);
+        text(ui, &p, kr.center(), Align2::CENTER_CENTER, "Ctrl ↵", ty::KEYS, W::Regular, fade(app.c(C::text_secondary), alpha), None);
+        text(ui, &p, Pos2::new(kr.right() + 8.0, fy), Align2::LEFT_CENTER, "send", ty::LABEL, W::Regular, fade(app.c(C::text_tertiary), alpha), None);
+        let ready = !message.trim().is_empty();
+        let sw = pill_w(ui, "Send", false);
+        let sr = Rect::from_min_size(Pos2::new(r.right() - 20.0 - sw, fy - 16.0), Vec2::new(sw, 32.0));
+        if kit_pill(app, ui, sr, "feedback_send", "Send", true, false, alpha * if ready { 1.0 } else { 0.45 }) && ready {
+            send = true;
+        }
+        if ready && resp.has_focus() && ui.input(|i| i.modifiers.command && i.key_pressed(egui::Key::Enter)) {
+            send = true;
+        }
+    });
+    if closing {
+        return;
+    }
+    if let Some(d) = &mut app.dialog {
+        d.field = message.clone();
+        if let Some(kd) = pick {
+            d.search = kd.into();
+        }
+    }
+    if send {
+        let details = if kind == "bug" { crate::feedback::details() } else { String::new() };
+        app.push(Act::OpenTab(crate::feedback::issue_url(&kind, &message, &details)));
+        app.push(Act::Toast("Thanks — send it from the GitHub page that opened".into()));
+        if let Some(d) = &mut app.dialog {
+            d.field.clear();
+        }
+        app.push(Act::CloseDialog);
+    } else if close {
+        app.push(Act::CloseDialog);
     }
 }
 
@@ -1363,6 +1472,179 @@ fn draw_omni(app: &mut App, ctx: &egui::Context) {
         if close && o.closing.is_none() {
             o.closing = Some(now);
         }
+    }
+}
+
+// ---------------------------------------------------------------- the new tab's field (newtab: the bar, its list)
+
+/// What is typed in the new tab's own field, the row Enter takes, and the tab it last took the keyboard on.
+#[derive(Default)]
+pub struct NtField {
+    pub query: String,
+    hl: usize,
+    focused_tab: u32,
+}
+
+/// The new tab's field, typed into in place (newtab/init.luau): the keyboard is in it as the tab opens; what is typed
+/// lists the search, the engine's suggestions, open tabs and history under it, as the command menu does, in a panel
+/// that drops in under the bar. Enter (or a click) opens the row in this tab.
+pub fn new_tab_field(app: &mut App, ui: &mut egui::Ui, field: Rect) {
+    let p = ui.painter().clone();
+    let id = Id::new("nt_input");
+    let focused = ui.memory(|m| m.has_focus(id));
+    let (_, h) = app.hot(ui, field, "nt_field", Sense::hover());
+    draw::shadow(&p, field, draw::cr(23), &[(10.0, 30.0, Color32::from_black_alpha(0x59))], 1.0);
+    p.rect_filled(field, draw::cr(23), lerp_color(app.c(C::panel), app.c(C::raised), if focused { 0.35 } else { h * 0.6 }));
+    p.rect_stroke(field, draw::cr(23), Stroke::new(1.0, app.c(if focused { C::line_strong } else { C::line })), StrokeKind::Inside);
+    let cy = field.center().y;
+    let typing = !app.nt.query.trim().is_empty();
+    // The end of the bar: Search and Ask with the mic while it's empty; typing, the mic and a round Search that goes.
+    let mut go_click = false;
+    let end = if typing {
+        let gr = Rect::from_center_size(Pos2::new(field.right() - 8.0 - 15.0, cy), Vec2::splat(30.0));
+        let (gres, gh) = app.hot(ui, gr, "nt_go", Sense::click());
+        p.circle_filled(gr.center(), 15.0, lerp_color(app.c(C::ink), app.c(C::ink_hover), gh));
+        icon(ui, "search", gr.center(), 14.0, app.c(C::on_ink));
+        go_click = gres.clicked();
+        let mic = Pos2::new(gr.left() - 20.0, cy);
+        icon(ui, "mic", mic, 14.0, app.c(C::text_tertiary));
+        mic.x - 14.0
+    } else {
+        let ask_w = draw::text_w(ui, "Ask", ty::LABEL, W::Medium) + 30.0;
+        let search_w = draw::text_w(ui, "Search", ty::LABEL, W::Medium) + 32.0;
+        let ar = Rect::from_min_size(Pos2::new(field.right() - 8.0 - ask_w, cy - 13.0), Vec2::new(ask_w, 26.0));
+        let sr = Rect::from_min_size(Pos2::new(ar.left() - 4.0 - search_w, ar.top()), Vec2::new(search_w, 26.0));
+        p.rect_filled(sr, draw::cr(13), app.c(C::raised));
+        icon(ui, "search", Pos2::new(sr.left() + 13.0, cy), 12.0, app.c(C::text));
+        text(ui, &p, Pos2::new(sr.left() + 22.0, cy), Align2::LEFT_CENTER, "Search", ty::LABEL, W::Medium, app.c(C::text), None);
+        icon(ui, "sparkles", Pos2::new(ar.left() + 12.0, cy), 12.0, app.c(C::text_secondary));
+        text(ui, &p, Pos2::new(ar.left() + 21.0, cy), Align2::LEFT_CENTER, "Ask", ty::LABEL, W::Medium, app.c(C::text_secondary), None);
+        icon(ui, "mic", Pos2::new(sr.left() - 18.0, cy), 14.0, app.c(C::text_tertiary));
+        sr.left() - 32.0
+    };
+    // The keys it takes before the field sees them: the list's arrows, Enter and Esc.
+    let (up, down, enter, esc) = if focused {
+        ui.input_mut(|i| (i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp), i.consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown), i.key_pressed(egui::Key::Enter), i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+    } else {
+        (false, false, false, false)
+    };
+    let mut q = app.nt.query.clone();
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(field.left() + 16.0, field.top() + 13.0), Pos2::new(end, field.bottom() - 11.0))));
+    let te = egui::TextEdit::singleline(&mut q)
+        .id(id)
+        .frame(false)
+        .hint_text(egui::RichText::new(crate::l10n::t("Search or type a URL")).color(app.c(C::text_muted)))
+        .font(draw::font(ty::FIELD, W::Regular))
+        .text_color(app.c(C::text))
+        .desired_width(end - field.left() - 16.0);
+    let resp = child.add(te);
+    // The keyboard comes here as the tab opens (and as a window opens on it), unless something else is up.
+    if app.nt.focused_tab != app.active && app.omni.is_none() && app.dialog.is_none() && app.menu.is_none() && app.onboarding.is_none() {
+        app.nt.focused_tab = app.active;
+        resp.request_focus();
+    }
+    if q != app.nt.query {
+        app.nt.hl = 0;
+    }
+    app.nt.query = q;
+    if esc {
+        if app.nt.query.is_empty() {
+            resp.surrender_focus();
+        }
+        app.nt.query.clear();
+    }
+    // The rows, as the command menu has them.
+    let qt = app.nt.query.trim().to_string();
+    let asks = app.flag("suggestions") && !qt.is_empty() && !crate::search::is_address(&qt) && crate::search::bang_search(&qt).is_none() && crate::search::find_bang(&qt).is_none();
+    let url = asks.then(|| crate::search::fill_template(crate::search::engine(app.opt("search_engine")).3, &qt));
+    let key = format!("|{qt}");
+    let ctx = ui.ctx().clone();
+    let ctx2 = ctx.clone();
+    app.suggest.ask(&key, url, move || ctx2.request_repaint());
+    let suggested = app.suggest.for_query(&key);
+    let probe = Omni { query: qt.clone(), ..Omni::command(0.0, false, String::new()) };
+    let rows = if focused && !qt.is_empty() { omni_rows(app, &probe, &suggested) } else { vec![] };
+    let n = rows.len();
+    if n > 0 {
+        if down {
+            app.nt.hl = (app.nt.hl + 1) % n;
+        }
+        if up {
+            app.nt.hl = (app.nt.hl + n - 1) % n;
+        }
+    }
+    let hl = app.nt.hl.min(n.saturating_sub(1));
+    let mut take: Option<Act> = None;
+    if (enter && focused || go_click) && !qt.is_empty() {
+        take = Some(rows.get(hl).map(|r| r.act.clone()).unwrap_or_else(|| Act::Navigate(qt.clone())));
+    }
+    // The list drops in under the bar: it fades in and settles 6 down over 200 ms, and goes the same way.
+    let shown = app.a.to("nt_list_in", if n > 0 { 1.0 } else { 0.0 }, 200.0, OUT);
+    if n > 0 {
+        app.a.set("nt_list_n", n as f32);
+    }
+    if shown > 0.01 && n > 0 {
+        let row_h = 35.0;
+        let seps = rows.iter().filter(|r| r.sep).count() as f32;
+        let lh = 6.0 + n as f32 * row_h + seps * 9.0 + 6.0;
+        let lr = Rect::from_min_size(Pos2::new(field.left(), field.bottom() + 8.0 - 6.0 * (1.0 - shown)), Vec2::new(field.width(), lh));
+        egui::Area::new(Id::new("nt_list")).order(Order::Foreground).fixed_pos(lr.min).show(&ctx, |ui| {
+            let p = ui.painter().clone();
+            draw::shadow(&p, lr, draw::cr(18), &draw::sh_overlay(), shown);
+            p.rect_filled(lr, draw::cr(18), fade(app.c(C::panel), shown));
+            p.rect_stroke(lr, draw::cr(18), Stroke::new(1.0, fade(app.c(C::line), shown)), StrokeKind::Inside);
+            let mut y = lr.top() + 6.0;
+            let mut hl_y = y;
+            for (i, row) in rows.iter().enumerate() {
+                if row.sep {
+                    y += 9.0;
+                }
+                if i == hl {
+                    hl_y = y;
+                }
+                y += row_h;
+            }
+            let hy = app.a.to("nt_hl", hl_y, HL_SLIDE, OUT);
+            p.rect_filled(Rect::from_min_size(Pos2::new(lr.left() + 6.0, hy), Vec2::new(lr.width() - 12.0, row_h)), draw::cr(radius::MD), fade(app.c(C::selected), shown));
+            let mut y = lr.top() + 6.0;
+            for (i, row) in rows.iter().enumerate() {
+                if row.sep {
+                    p.rect_filled(Rect::from_min_size(Pos2::new(lr.left() + 1.0, y + 4.0), Vec2::new(lr.width() - 2.0, 1.0)), 0.0, fade(app.c(C::line), shown));
+                    y += 9.0;
+                }
+                let rr = Rect::from_min_size(Pos2::new(lr.left() + 6.0, y), Vec2::new(lr.width() - 12.0, row_h));
+                let res = ui.interact(rr, Id::new(("nt_row", i)), Sense::click());
+                if res.hovered() && ui.input(|i| i.pointer.delta() != Vec2::ZERO) {
+                    app.nt.hl = i;
+                }
+                let cy = rr.center().y;
+                match row.tab.and_then(|id| app.tab(id).cloned()) {
+                    Some(t) => crate::shell::favicon(app, ui, &t, Pos2::new(rr.left() + 16.0, cy), 14.0),
+                    None => icon(ui, row.icon, Pos2::new(rr.left() + 16.0, cy), 14.0, fade(app.c(C::text_tertiary), shown)),
+                }
+                let lab = text(ui, &p, Pos2::new(rr.left() + 36.0, cy), Align2::LEFT_CENTER, &row.label, ty::FIELD, W::Medium, fade(app.c(C::text), shown), Some(rr.width() * 0.62));
+                // A search's grey second label: "— Search", as the original lists them.
+                let second = if row.second.is_empty() && row.icon == "search" && row.tab.is_none() { format!("— {}", crate::l10n::t("Search")) } else { row.second.clone() };
+                if !second.is_empty() {
+                    text(ui, &p, Pos2::new(lab.right() + 8.0, cy), Align2::LEFT_CENTER, &second, ty::FIELD, W::Regular, fade(app.c(C::text_muted), shown), Some((rr.right() - 140.0 - lab.right()).max(10.0)));
+                }
+                if i == hl {
+                    let kr = Rect::from_min_size(Pos2::new(rr.right() - 10.0 - 22.0, cy - 10.0), Vec2::new(22.0, 20.0));
+                    p.rect_filled(kr, draw::cr(radius::SM), fade(app.c(C::raised), shown));
+                    text(ui, &p, kr.center(), Align2::CENTER_CENTER, "↵", ty::KEYS, W::Regular, fade(app.c(C::text_secondary), shown), None);
+                } else if !row.meta.is_empty() {
+                    text(ui, &p, Pos2::new(rr.right() - 10.0, cy), Align2::RIGHT_CENTER, &row.meta, ty::SMALL, W::Regular, fade(app.c(C::text_muted), shown), None);
+                }
+                if res.clicked() {
+                    take = Some(row.act.clone());
+                }
+                y += row_h;
+            }
+        });
+    }
+    if let Some(a) = take {
+        app.nt.query.clear();
+        app.acts_push(a);
     }
 }
 
