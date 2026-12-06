@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF, RGN_OR};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
 };
 
 const EVENTFLAG_SHIFT_DOWN: u32 = 1 << 1;
@@ -181,6 +181,8 @@ pub struct PageState {
     pub fitted: Option<(f32, f32)>,
     /// What it plays, if anything.
     pub media: Option<Media>,
+    /// The page asked for the whole screen (a video's fullscreen button).
+    pub fullscreen: bool,
     browser: Option<AnyThread<Browser>>,
     /// Keeps the page's DevTools observer (its snapshots' replies) for as long as the page lives.
     devtools: Option<AnyThread<Registration>>,
@@ -192,6 +194,8 @@ pub type Shared = Arc<Mutex<PageState>>;
 pub enum Event {
     /// A link meant for a new tab (from the context menu, or a window that couldn't be a popup).
     OpenTab(String),
+    /// A link opened behind the current tab (a middle click or Ctrl+click on it).
+    OpenTabBehind(String),
     /// A window the page opened with an opener (a sign-in, say): CEF made its browser; it wants a tab.
     Popup(Shared),
     /// A shell shortcut pressed while the page had the keyboard: virtual key, Ctrl, Shift.
@@ -383,10 +387,22 @@ fn remove_when_gone(dir: &std::path::Path) {
         .spawn();
 }
 
+/// The renderer's popup browsers (`Web::open_fitted`).
+static POPUPS: Mutex<std::collections::BTreeSet<i32>> = Mutex::new(std::collections::BTreeSet::new());
+const POPUP_SCRIPT: &str = "(()=>{const t=globalThis.chrome&&chrome.tabs;if(t)t.getCurrent=function(cb){if(cb){cb(undefined);return}return Promise.resolve(undefined)};})()";
+
 wrap_render_process_handler! {
     struct StoreRenderer;
 
     impl RenderProcessHandler {
+        fn on_browser_created(&self, browser: Option<&mut Browser>, extra_info: Option<&mut DictionaryValue>) {
+            if let (Some(b), Some(d)) = (browser, extra_info) {
+                if d.bool(Some(&"popup".into())) != 0 {
+                    POPUPS.lock().unwrap().insert(b.identifier());
+                }
+            }
+        }
+
         /// The Web Store's stand-in goes in as each of its pages' script context is made, before the store's own code
         /// keeps hold of Chromium's installer (put in at load end it came too late, and the store's button crashed).
         /// The ad blocker's part in a page goes in there too, before the page's scripts: uBO's scriptlets for the site,
@@ -394,6 +410,11 @@ wrap_render_process_handler! {
         fn on_context_created(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, context: Option<&mut V8Context>) {
             let (Some(frame), Some(context)) = (frame, context) else { return };
             let url = userfree(&frame.url());
+            if url.starts_with("chrome-extension://") && _browser.is_some_and(|b| POPUPS.lock().unwrap().contains(&b.identifier())) {
+                // Chrome's popup isn't in a tab: extensions (Bitwarden) size themselves only when `tabs.getCurrent` says so.
+                let (mut value, mut exception) = (None, None);
+                context.eval(Some(&POPUP_SCRIPT.into()), Some(&"perseus:popup".into()), 1, Some(&mut value), Some(&mut exception));
+            }
             if url.starts_with("http") {
                 let (mut value, mut exception) = (None, None);
                 context.eval(Some(&ACTIONS_HOOK.into()), Some(&"perseus:media".into()), 1, Some(&mut value), Some(&mut exception));
@@ -460,6 +481,9 @@ wrap_app! {
                 return;
             }
             crate::pipe::add_switches(line);
+            // shortcut: CEF 158's GPU process dies at start with DirectComposition (seen on AMD), 6 times, and Chromium
+            // then renders everything on the CPU; without it pages are still GPU-drawn. Drop once the crash is found.
+            line.append_switch(Some(&"disable-direct-composition".into()));
             let name: CefString = "disable-features".into();
             let mut off = CefString::from(&line.switch_value(Some(&name))).to_string();
             // Google's one-tap sign-in (FedCM) crashed the browser on a click: Chrome's dialog for it hangs off a
@@ -559,7 +583,34 @@ pub struct Download {
     pub received: u64,
     pub total: u64,
     pub state: DlState,
+    /// Where it came from.
+    pub url: String,
+    /// When it started, and when it ended (0 while it runs), in seconds since 1970.
+    pub start: f64,
+    pub end: f64,
+    /// Bytes a second, as CEF last measured.
+    pub speed: u64,
+    pub paused: bool,
 }
+
+pub fn unix_now() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64()) }
+
+/// Pause, resume or cancel one under way.
+pub fn download_op(id: u32, op: &str) {
+    if let Some((_, cb)) = DL_CALLBACKS.lock().unwrap().iter().find(|(i, _)| *i == id) {
+        match op {
+            "pause" => cb.0.pause(),
+            "resume" => cb.0.resume(),
+            _ => cb.0.cancel(),
+        }
+    }
+}
+
+/// Takes one off the list (the file stays).
+pub fn remove_download(id: u32) { DOWNLOADS.lock().unwrap().retain(|d| d.id != id) }
+
+/// Takes every one that isn't running off the list.
+pub fn clear_downloads() { DOWNLOADS.lock().unwrap().retain(|d| d.state == DlState::Going) }
 
 static DOWNLOADS: Mutex<Vec<Download>> = Mutex::new(Vec::new());
 static DL_CALLBACKS: Mutex<Vec<(u32, AnyThread<DownloadItemCallback>)>> = Mutex::new(Vec::new());
@@ -663,6 +714,22 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
+        /// A middle click or Ctrl+click on a link: a new tab, behind this one or (with Shift) in front, as Chrome does.
+        fn on_open_urlfrom_tab(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, target_url: Option<&CefString>, target_disposition: WindowOpenDisposition, _user_gesture: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
+            let url = string(target_url);
+            if url.is_empty() {
+                return 0;
+            }
+            if target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB {
+                push(Event::OpenTabBehind(url));
+            } else if target_disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB || target_disposition == WindowOpenDisposition::NEW_WINDOW {
+                push(Event::OpenTab(url));
+            } else {
+                return 0;
+            }
+            1
+        }
+
         fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _request: Option<&mut Request>, is_navigation: ::std::os::raw::c_int, is_download: ::std::os::raw::c_int, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut ::std::os::raw::c_int>) -> Option<ResourceRequestHandler> {
             (is_navigation == 0 && is_download == 0).then(|| self.block.clone())
         }
@@ -696,9 +763,17 @@ wrap_resource_request_handler! {
     }
 }
 
+/// Where the last page was shown (left, top, width, height in pixels): new pages start there, at that size.
+static PAGE_BOUNDS: Mutex<(i32, i32, i32, i32)> = Mutex::new((0, 0, 0, 0));
+
+/// A new page's window: hidden until `Web::layout` places it, at the size pages have, so it loads at its own size;
+/// made at 0×0 and sized after, a site (X) laid itself out twice and the window seemed to resize as it opened.
 fn child_of_parent() -> WindowInfo {
-    WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
-        .set_as_child(cef::sys::HWND(PARENT.load(Ordering::Relaxed) as _), &cef::Rect { x: 0, y: 0, width: 0, height: 0 })
+    let (x, y, width, height) = *PAGE_BOUNDS.lock().unwrap();
+    let mut info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
+        .set_as_child(cef::sys::HWND(PARENT.load(Ordering::Relaxed) as _), &cef::Rect { x, y, width, height });
+    info.style &= !0x1000_0000; // WS_VISIBLE
+    info
 }
 
 pub struct Web {
@@ -730,7 +805,12 @@ impl Web {
         }
         let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), loading: true, fit, ..Default::default() }));
         let settings = BrowserSettings { background_color: 0xFF_FF_FF_FF, ..Default::default() };
-        browser_host_create_browser(Some(&child_of_parent()), Some(&mut client(&state)), Some(&url.into()), Some(&settings), None, None);
+        // A popup is told so in its renderer (`POPUPS`), where it is shown as Chrome shows one.
+        let mut extra = fit.then(dictionary_value_create).flatten();
+        if let Some(d) = &extra {
+            d.set_bool(Some(&"popup".into()), 1);
+        }
+        browser_host_create_browser(Some(&child_of_parent()), Some(&mut client(&state)), Some(&url.into()), Some(&settings), extra.as_mut(), None);
         self.pages.insert(id, Page { state, placed: None });
     }
 
@@ -924,9 +1004,13 @@ impl Web {
                         let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags | SWP_SHOWWINDOW);
                     }
                     None => {
-                        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, flags | SWP_HIDEWINDOW);
+                        // Hidden at its size: shrunk to nothing, a page laid itself out again on its return (X did).
+                        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, flags | SWP_NOMOVE | SWP_NOSIZE | SWP_HIDEWINDOW);
                     }
                 }
+            }
+            if let (Some(p), false) = (&want, *id == crate::EXT_POPUP) {
+                *PAGE_BOUNDS.lock().unwrap() = (p.rect.left, p.rect.top, p.rect.right - p.rect.left, p.rect.bottom - p.rect.top);
             }
             page.placed = want;
         }
@@ -991,6 +1075,12 @@ wrap_display_handler! {
             self.state.lock().unwrap().media = media;
             wake();
             1
+        }
+
+        /// A video (or any element) went fullscreen, or left it (Esc, its button): the shell gives it the screen.
+        fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: ::std::os::raw::c_int) {
+            self.state.lock().unwrap().fullscreen = fullscreen != 0;
+            wake();
         }
 
         /// A popup sized to its content asks for a size (device-independent pixels).
@@ -1187,7 +1277,7 @@ fn is_shell_shortcut(vk: i32, ctrl: bool, shift: bool) -> bool {
     let vk = vk as u8;
     match (ctrl, shift) {
         // T, W, L, K, R, S, F, J, Tab, comma, = + - 0 (main row and keypad)
-        (true, _) => matches!(vk, b'T' | b'W' | b'L' | b'K' | b'R' | b'S' | b'F' | b'J' | b'D' | 0x09 | 0xBC | 0xBB | 0xBD | b'0' | 0x6B | 0x6D | 0x60) || shift && matches!(vk, b'I' | b'N'),
+        (true, _) => matches!(vk, b'T' | b'W' | b'L' | b'K' | b'R' | b'S' | b'F' | b'J' | b'D' | 0x09 | 0xBC | 0xBB | 0xBD | b'0' | 0x6B | 0x6D | 0x60) || shift && matches!(vk, b'I' | b'N' | b'C'),
         // F5, F12, Escape (find bar), Alt is the page's
         (false, _) => matches!(vk, 0x74 | 0x7B),
     }
@@ -1201,13 +1291,19 @@ wrap_keyboard_handler! {
     impl KeyboardHandler {
         fn on_pre_key_event(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             event: Option<&KeyEvent>,
             _os_event: Option<&mut cef::sys::MSG>,
             _is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
-            let _ = &self.state;
             let Some(e) = event else { return 0 };
+            // Esc leaves a page's fullscreen, as in Chrome (Alloy leaves that to its embedder).
+            if e.type_ == KeyEventType::RAWKEYDOWN && e.windows_key_code == 0x1B && self.state.lock().unwrap().fullscreen {
+                if let Some(h) = browser.and_then(|b| b.host()) {
+                    h.exit_fullscreen(1);
+                    return 1;
+                }
+            }
             let (ctrl, shift) = (e.modifiers & EVENTFLAG_CONTROL_DOWN != 0, e.modifiers & EVENTFLAG_SHIFT_DOWN != 0);
             if e.type_ != KeyEventType::RAWKEYDOWN || !is_shell_shortcut(e.windows_key_code, ctrl, shift) {
                 return 0;
@@ -1295,7 +1391,8 @@ wrap_download_handler! {
             let _ = std::fs::create_dir_all(&dir);
             let path = unique_path(&dir, &string(suggested_name));
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            DOWNLOADS.lock().unwrap().push(Download { id: item.id(), name: name.clone(), path: path.to_string_lossy().into(), received: 0, total: 0, state: DlState::Going });
+            let url = userfree(&item.url());
+            DOWNLOADS.lock().unwrap().push(Download { id: item.id(), name: name.clone(), path: path.to_string_lossy().into(), received: 0, total: 0, state: DlState::Going, url, start: unix_now(), end: 0.0, speed: 0, paused: false });
             callback.cont(Some(&path.to_string_lossy().as_ref().into()), 0);
             push(Event::DownloadStarted(name));
             1
@@ -1318,6 +1415,11 @@ wrap_download_handler! {
                 let path = userfree(&item.full_path());
                 if !path.is_empty() {
                     d.path = path;
+                }
+                d.speed = item.current_speed().max(0) as u64;
+                d.paused = item.is_paused() != 0;
+                if state != DlState::Going && d.end == 0.0 {
+                    d.end = unix_now();
                 }
                 d.state = state;
             }

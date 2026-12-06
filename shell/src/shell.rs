@@ -135,7 +135,7 @@ fn on_new_tab(app: &App) -> bool { app.active_tab().is_some_and(|t| t.kind == Ki
 /// The room the bookmarks bar takes as it folds in and out: Settings › Appearance › Bookmarks bar shows it always,
 /// only over a new tab, or never; with no bookmarks it stays away.
 fn bookmarks_bar_h(app: &mut App) -> f32 {
-    let shown = !app.bookmarks.is_empty() && match app.opt("bookmarks_bar") {
+    let shown = !(app.bookmarks.is_empty() && app.folders.is_empty()) && match app.opt("bookmarks_bar") {
         "always" => true,
         "newtab" => on_new_tab(app),
         _ => false,
@@ -144,6 +144,8 @@ fn bookmarks_bar_h(app: &mut App) -> f32 {
 }
 
 /// Always / New tab / Never, in the bar's own menus and the window's.
+fn add_folder_row() -> MItem { MItem::row("Add folder…", Some("folder-plus"), None, Act::Folder { op: "ask", name: String::new(), url: None }) }
+
 fn bookmarks_bar_menu(app: &App) -> MItem {
     let modes = [("always", "Always", Some("Ctrl+Shift+B")), ("newtab", "Only on new tab", None), ("never", "Never", None)];
     let sub = modes.iter().map(|(id, label, keys)| MItem::Row(Row { checked: app.opt("bookmarks_bar") == *id, ..Row::new(label, None, *keys, Act::Set("bookmarks_bar", id.to_string())) })).collect();
@@ -151,8 +153,15 @@ fn bookmarks_bar_menu(app: &App) -> MItem {
 }
 
 /// A bookmark's right-click menu.
-fn bookmark_menu(url: &str, title: &str) -> Vec<MItem> {
+fn bookmark_menu(app: &App, url: &str, title: &str) -> Vec<MItem> {
+    let here = app.bookmarks.iter().find(|b| b.url == url).map(|b| b.folder.clone()).unwrap_or_default();
+    let mut to: Vec<MItem> = vec![MItem::Row(Row { checked: here.is_empty(), ..Row::new("Bookmarks bar", Some("bookmark"), None, Act::Folder { op: "move", name: String::new(), url: Some(url.into()) }) })];
+    to.extend(app.folders.iter().map(|f| MItem::Row(Row { checked: *f == here, ..Row::new(f, Some("folder"), None, Act::Folder { op: "move", name: f.clone(), url: Some(url.into()) }) })));
+    to.push(MItem::Sep);
+    to.push(MItem::row("New folder…", Some("folder-plus"), None, Act::Folder { op: "ask", name: String::new(), url: Some(url.into()) }));
     vec![
+        MItem::Row(Row { sub: Some(to), ..Row::new("Move to folder", Some("folder"), None, Act::None) }),
+        MItem::Sep,
         MItem::row("Open", Some("arrow-up-right"), None, Act::Go(url.into())),
         MItem::row("Open in new tab", Some("external-link"), Some("Ctrl+Click"), Act::OpenTab(url.into())),
         MItem::row("Copy link", Some("link"), None, Act::CopyText(url.into())),
@@ -166,7 +175,8 @@ fn bookmark_menu(url: &str, title: &str) -> Vec<MItem> {
 /// The bookmarks in saved order, each its site's icon and title (a click opens it here, Ctrl or a middle click in a new
 /// tab), and at the right … with whatever doesn't fit and the bar's own menu. `in_card`: under the docked or nested
 /// bar, on the bar's ground with a rule under it; else in the window's chrome. `right_room`: kept clear at the right.
-/// shortcut: no folders, "Other bookmarks" or drag to reorder: bookmarks here are one flat list.
+/// Folders come first, each a button whose menu lists its bookmarks.
+/// shortcut: no "Other bookmarks", nested folders or drag to reorder.
 fn bookmarks_bar(app: &mut App, ui: &mut Ui, r: Rect, in_card: bool, right_room: f32) {
     if r.height() < 1.0 {
         return;
@@ -179,7 +189,7 @@ fn bookmarks_bar(app: &mut App, ui: &mut Ui, r: Rect, in_card: bool, right_room:
     let bg = ui.interact(r, Id::new("bm_bar"), Sense::click());
     if bg.secondary_clicked() {
         let at = Rect::from_min_size(ui.ctx().pointer_latest_pos().unwrap_or(r.center()), Vec2::ZERO);
-        let items = vec![bookmarks_bar_menu(app)];
+        let items = vec![add_folder_row(), MItem::Sep, bookmarks_bar_menu(app)];
         overlay::open_menu(app, "bm_bar_menu", at, true, items, size::MENU_W, false);
     }
     // It slides in from under its top edge as it unfolds.
@@ -188,8 +198,34 @@ fn bookmarks_bar(app: &mut App, ui: &mut Ui, r: Rect, in_card: bool, right_room:
     let more = Rect::from_center_size(Pos2::new(r.right() - 6.0 - right_room - b / 2.0, cy), Vec2::splat(b));
     let room_right = more.left() - 8.0;
     let mut x = r.left() + 6.0;
-    let marks = app.bookmarks.clone();
+    let marks: Vec<_> = app.bookmarks.iter().filter(|b| b.folder.is_empty()).cloned().collect();
     let mut over: Vec<&crate::store::Bookmark> = vec![];
+    let mut over_folders: Vec<String> = vec![];
+    for (fi, f) in app.folders.clone().iter().enumerate() {
+        let tw = draw::text_w(ui, f, ty::BODY, W::Regular).min(180.0);
+        let w = 7.0 + 14.0 + 6.0 + tw + 8.0;
+        if !over_folders.is_empty() || x + w > room_right {
+            over_folders.push(f.clone());
+            continue;
+        }
+        let br = Rect::from_min_size(Pos2::new(x, cy - b / 2.0), Vec2::new(w, b));
+        let key = format!("bm_f{fi}");
+        let (res, h) = app.hot(ui, br, &key, Sense::click());
+        let lit = if overlay::menu_open_for(app, &key) || overlay::menu_open_for(app, &format!("{key}m")) { 1.0 } else { h };
+        p.rect_filled(br, draw::cr(radius::SM), fade(app.c(C::selected), lit));
+        icon(ui, "folder", Pos2::new(br.left() + 14.0, cy), 13.0, app.c(C::text_tertiary));
+        text(ui, &p, Pos2::new(br.left() + 27.0, cy), Align2::LEFT_CENTER, f, ty::BODY, W::Regular, lerp_color(app.c(C::text_secondary), app.c(C::text), lit), Some(tw));
+        if res.clicked() {
+            let items = folder_items(app, f);
+            overlay::open_menu(app, &key, Rect::from_min_max(br.left_bottom(), br.left_bottom()), true, items, 260.0, false);
+        }
+        if res.secondary_clicked() {
+            let at = Rect::from_min_size(ui.ctx().pointer_latest_pos().unwrap_or(br.center()), Vec2::ZERO);
+            let items = folder_menu(f);
+            overlay::open_menu(app, &format!("{key}m"), at, true, items, 220.0, false);
+        }
+        x += w + 2.0;
+    }
     for (i, m) in marks.iter().enumerate() {
         let tw = if m.title.is_empty() { 0.0 } else { draw::text_w(ui, &m.title, ty::BODY, W::Regular).min(180.0) };
         // A bookmark saved without a name: its icon alone, square.
@@ -222,7 +258,8 @@ fn bookmarks_bar(app: &mut App, ui: &mut Ui, r: Rect, in_card: bool, right_room:
         }
         if res.secondary_clicked() {
             let at = Rect::from_min_size(ui.ctx().pointer_latest_pos().unwrap_or(br.center()), Vec2::ZERO);
-            overlay::open_menu(app, &menu_key, at, true, bookmark_menu(&m.url, &m.title), 220.0, false);
+            let items = bookmark_menu(app, &m.url, &m.title);
+            overlay::open_menu(app, &menu_key, at, true, items, 220.0, false);
         }
         x += w + 2.0;
     }
@@ -230,15 +267,33 @@ fn bookmarks_bar(app: &mut App, ui: &mut Ui, r: Rect, in_card: bool, right_room:
     let lit = if overlay::menu_open_for(app, "bm_more") { 1.0 } else { mh };
     p.rect_filled(more, draw::cr(radius::SM), fade(app.c(C::selected), lit));
     icon(ui, "ellipsis", more.center(), 13.0, app.c(C::text_tertiary));
-    app.tip.offer("bm_more", more, if over.is_empty() { "Bookmarks bar" } else { "More bookmarks" }, None, mres.hovered());
+    app.tip.offer("bm_more", more, if over.is_empty() && over_folders.is_empty() { "Bookmarks bar" } else { "More bookmarks" }, None, mres.hovered());
     if mres.clicked() {
-        let mut items: Vec<MItem> = over.iter().map(|m| MItem::row(if m.title.is_empty() { &m.url } else { &m.title }, Some("star"), None, Act::Go(m.url.clone()))).collect();
+        let mut items: Vec<MItem> = over_folders.iter().map(|f| MItem::Row(Row { sub: Some(folder_items(app, f)), ..Row::new(f, Some("folder"), None, Act::None) })).collect();
+        items.extend(over.iter().map(|m| MItem::row(if m.title.is_empty() { &m.url } else { &m.title }, Some("star"), None, Act::Go(m.url.clone()))));
         if !items.is_empty() {
             items.push(MItem::Sep);
         }
+        items.push(add_folder_row());
         items.push(bookmarks_bar_menu(app));
         overlay::open_menu(app, "bm_more", more, true, items, 240.0, true);
     }
+}
+
+/// A folder's bookmarks, as its button's menu lists them.
+fn folder_items(app: &App, folder: &str) -> Vec<MItem> {
+    let items: Vec<MItem> = app.bookmarks.iter().filter(|b| b.folder == folder)
+        .map(|b| MItem::row(if b.title.is_empty() { &b.url } else { &b.title }, Some("star"), None, Act::Go(b.url.clone()))).collect();
+    if items.is_empty() { vec![MItem::Header("This folder is empty".into())] } else { items }
+}
+
+/// A folder's right-click menu.
+fn folder_menu(folder: &str) -> Vec<MItem> {
+    vec![
+        MItem::row("Rename…", Some("pencil"), None, Act::Folder { op: "ask_rename", name: folder.into(), url: None }),
+        MItem::Sep,
+        MItem::Row(Row { danger: true, ..Row::new("Delete folder", Some("trash-2"), None, Act::Folder { op: "delete", name: folder.into(), url: None }) }),
+    ]
 }
 
 // ---------------------------------------------------------------- the docked / nested bar
@@ -309,7 +364,7 @@ pub fn toolbar(app: &App, nested: bool) -> Vec<(&'static str, &'static str, &'st
         v.push(("bar_ext", "puzzle", "Extensions"));
     }
     if app.flag("downloads_button") && !nested {
-        v.push(("bar_dl", "arrow-down-to-line", "Downloads"));
+        v.push(("bar_dl", "dl", "Downloads"));
     }
     if app.flag("assistant_button") && !nested {
         v.push(("bar_ai", "sparkles", "Assistant"));
@@ -623,7 +678,7 @@ fn address_menu(app: &App) -> Vec<MItem> {
     let title = t.as_ref().map(|t| t.title.clone()).unwrap_or_default();
     vec![
         MItem::row("Edit address", Some("text-cursor-input"), Some("Ctrl+L"), Act::Omnibox),
-        MItem::Row(Row { disabled: !web, ..Row::new("Copy link", Some("link"), Some("Ctrl+Shift+C"), Act::Copy(url.clone())) }),
+        MItem::Row(Row { disabled: !web, ..Row::new("Copy link", Some("link"), Some("Ctrl+Shift+S"), Act::Copy(url.clone())) }),
         MItem::Row(Row { disabled: !web, ..Row::new("Copy clean link", Some("link"), None, Act::Copy(url.clone())) }),
         MItem::Row(Row { disabled: !web, ..Row::new("Copy as Markdown", Some("link"), None, Act::Copy(format!("[{title}]({url})"))) }),
         MItem::Sep,
@@ -759,6 +814,12 @@ fn strip(app: &mut App, ui: &mut Ui, r: Rect, card: Rect, docked: bool) {
         let pr = Rect::from_min_size(Pos2::new(x, top), Vec2::new(w, ph));
         strip_tab(app, ui, t, pr, true, docked, card);
         x += w + 2.0;
+    }
+    if pins.is_empty() && app.dragging.is_some() {
+        let ph = if docked { 30.0 } else { 28.0 };
+        let top = if docked { r.bottom() - 3.0 - ph } else { cy - ph / 2.0 };
+        pin_drop(app, ui, Rect::from_min_size(Pos2::new(x, top), Vec2::new(34.0, ph)), false);
+        x += 34.0 + 2.0;
     }
     if !pins.is_empty() {
         x += 4.0;
@@ -978,8 +1039,8 @@ pub fn tab_menu(app: &App, t: &Tab) -> Vec<MItem> {
         MItem::row("Put tab to sleep", Some("moon"), None, Act::Sleep(t.id)),
         MItem::row("Sleep other tabs", Some("moon"), None, Act::SleepOthers(t.id)),
         MItem::Sep,
-        MItem::row("Copy link", Some("link"), None, Act::Toast("Link copied".into())),
-        MItem::row("Copy as Markdown", Some("link"), None, Act::Toast("Copied as Markdown".into())),
+        MItem::row("Copy link", Some("link"), Some("Ctrl+Shift+S"), Act::Copy(t.url.clone())),
+        MItem::row("Copy as Markdown", Some("link"), None, Act::Copy(format!("[{}]({})", if t.title.is_empty() { &t.url } else { &t.title }, t.url))),
         MItem::Sep,
         MItem::row("Developer tools", Some("code"), Some("Ctrl+Shift+I"), Act::DevTools),
         MItem::Sep,
@@ -1125,7 +1186,7 @@ fn floating_bar(app: &mut App, ui: &mut Ui, r: Rect, alpha: f32) {
     let mut tx = ar.right() + 6.0;
     p.rect_filled(Rect::from_center_size(Pos2::new(tx, cy), Vec2::new(1.0, 16.0)), 0.0, fade(app.c(C::bar_divider), alpha));
     tx += 7.0;
-    for (key, ic, tip) in [("fb_ext", "puzzle", "Extensions"), ("fb_dl", "arrow-down-to-line", "Downloads"), ("fb_ai", "sparkles", "Assistant")] {
+    for (key, ic, tip) in [("fb_ext", "puzzle", "Extensions"), ("fb_dl", "dl", "Downloads"), ("fb_ai", "sparkles", "Assistant")] {
         let br = Rect::from_center_size(Pos2::new(tx + 13.0, cy), Vec2::splat(26.0));
         if round_button(app, ui, br, key, ic, tip, true) {
             tool_click(app, key, br);
@@ -1329,6 +1390,10 @@ fn sidebar(app: &mut App, ui: &mut Ui, full: Rect, room: f32) {
             y += PIN_H + PIN_GAP;
         }
         y -= PIN_GAP;
+    } else if app.dragging.is_some() {
+        y += SECTION_GAP;
+        pin_drop(app, ui, Rect::from_min_size(Pos2::new(inner.left(), y), Vec2::new(inner.width(), PIN_H)), true);
+        y += PIN_H;
     }
     y += SECTION_GAP;
     relayout::mark(app, ui, Part::Side { y, pin: None });
@@ -1385,7 +1450,7 @@ fn sidebar(app: &mut App, ui: &mut Ui, full: Rect, room: f32) {
         let mut chats: Vec<crate::store::Bookmark> = app.chats.iter().rev().take(12).cloned().collect();
         for t in &app.tabs {
             if let Some(u) = t.chat.as_ref().filter(|u| !chats.iter().any(|c| &c.url == *u)) {
-                chats.push(crate::store::Bookmark { url: u.clone(), title: t.title.clone() });
+                chats.push(crate::store::Bookmark { url: u.clone(), title: t.title.clone(), ..Default::default() });
             }
         }
         if !open {
@@ -1688,10 +1753,29 @@ fn sidebar_address(app: &mut App, ui: &Ui, r: Rect) {
     }
 }
 
+/// Where a dragged tab goes to be pinned while there are no pins to drop it on: an outlined slot, lit under the pointer.
+fn pin_drop(app: &mut App, ui: &Ui, r: Rect, words: bool) {
+    let Some(held) = app.dragging else { return };
+    let over = ui.ctx().pointer_latest_pos().is_some_and(|p| r.contains(p));
+    let p = ui.painter();
+    p.rect_filled(r, draw::cr(9), fade(app.c(C::raised), if over { 1.0 } else { 0.4 }));
+    p.rect_stroke(r, draw::cr(9), Stroke::new(1.0, if over { app.c(C::line_focus) } else { app.c(C::line) }), StrokeKind::Inside);
+    let ink = if over { app.c(C::text) } else { app.c(C::text_muted) };
+    if words {
+        icon(ui, "pin", Pos2::new(r.center().x - 50.0, r.center().y), 13.0, ink);
+        text(ui, p, Pos2::new(r.center().x - 38.0, r.center().y), Align2::LEFT_CENTER, "Drop here to pin", ty::SMALL, W::Regular, ink, Some(r.width() - 40.0));
+    } else {
+        icon(ui, "pin", r.center(), 13.0, ink);
+    }
+    if over && ui.input(|i| i.pointer.primary_released()) {
+        app.push(Act::Pin(held, true));
+    }
+}
+
 fn pin_tile(app: &mut App, ui: &Ui, t: &Tab, r: Rect) {
     relayout::mark(app, ui, Part::Side { y: r.top(), pin: Some(r.left()) });
     let key = format!("pin{}", t.id);
-    let (res, h) = app.hot(ui, r, &key, Sense::click());
+    let (res, h) = app.hot(ui, r, &key, Sense::click_and_drag());
     let on = t.id == app.active;
     if app.a.now - t.born < 0.02 {
         app.a.kick(&format!("pinborn{}", t.id), 0.0, 1.0, motion::MEDIUM, OUT);
@@ -1856,7 +1940,7 @@ fn sidebar_foot(app: &mut App, ui: &mut Ui, r: Rect) {
     let cy = r.center().y;
     let b = size::ICON_BUTTON;
     let dl = Rect::from_min_size(Pos2::new(r.left(), cy - b / 2.0), Vec2::splat(b));
-    if app.icon_button(ui, dl, "sb_dl", "arrow-down-to-line", 15.0, "Downloads", Some("Ctrl+J"), true) {
+    if app.icon_button(ui, dl, "sb_dl", "dl", 15.0, "Downloads", Some("Ctrl+J"), true) {
         tool_click(app, "sb_dl", dl);
     }
     let add = Rect::from_min_size(Pos2::new(r.right() - b, cy - b / 2.0), Vec2::splat(b));

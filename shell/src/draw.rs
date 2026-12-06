@@ -98,6 +98,9 @@ pub fn icon_rot(ui: &Ui, name: &str, center: Pos2, size: f32, color: Color32, an
         egui::Image::from_uri(name.to_string()).fit_to_exact_size(Vec2::splat(size)).paint_at(ui, Rect::from_center_size(center, Vec2::splat(size)));
         return;
     }
+    if name == "dl" {
+        return crate::downloads::glyph(ui, center, size, color);
+    }
     let Some(src) = svg(name) else { return };
     let uri = format!("bytes://icon/{name}.svg");
     let rect = Rect::from_center_size(center, Vec2::splat(size));

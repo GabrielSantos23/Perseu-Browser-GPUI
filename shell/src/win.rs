@@ -216,3 +216,17 @@ mod tests {
         assert!(img.pixels.iter().any(|c| c.a() > 200));
     }
 }
+
+/// Moves a file to the Recycle Bin, quietly; false where it didn't go.
+pub fn recycle(path: &str) -> bool {
+    use windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
+    // Double-nul ended, as the call wants a list.
+    let from: Vec<u16> = path.encode_utf16().chain([0, 0]).collect();
+    let mut op = SHFILEOPSTRUCTW {
+        wFunc: FO_DELETE,
+        pFrom: windows_core::PCWSTR(from.as_ptr()),
+        fFlags: (FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_NOERRORUI | FOF_SILENT).0 as u16,
+        ..Default::default()
+    };
+    unsafe { SHFileOperationW(&mut op) == 0 && !op.fAnyOperationsAborted.as_bool() }
+}

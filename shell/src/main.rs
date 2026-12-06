@@ -3,6 +3,7 @@
 //! drawn by CEF (`web`). Values come from MECHANICS.md.
 mod anim;
 mod blocker;
+mod downloads;
 mod draw;
 mod ext;
 mod pipe;
@@ -229,7 +230,15 @@ pub enum Act {
     Bookmark,
     /// Takes a bookmark off by its address (the bookmarks bar's Delete).
     Unbookmark(String),
+    /// A link opened in a new tab behind the current one.
+    OpenTabBehind(String),
+    /// The bookmarks bar's folders: `new` (name, the bookmark to put in it), `rename` (old name, Some(new)), `delete`
+    /// (its bookmarks go back on the bar), `move` (folder to move bookmark `url` into; "" for the bar itself),
+    /// `ask` (the new-folder dialog, for bookmark `url`), `ask_rename`.
+    Folder { op: &'static str, name: String, url: Option<String> },
     Toast(String),
+    /// A download's own: open, show, remove, delete, pause, resume, cancel, retry; `clear` (id 0) clears the list.
+    DlOp(u32, &'static str),
     /// Check for updates (the space menu); Restart to update, once one is staged (`updates`).
     CheckUpdates,
     RestartToUpdate,
@@ -346,10 +355,13 @@ pub struct App {
     /// A theme change waiting for the window's picture: where it sweeps from, whether it fades, when it asked.
     swipe_want: Option<(Option<Rect>, bool, f64)>,
     swipe: Option<swipe::Swipe>,
+    pub dl: downloads::State,
     pub hwnd: Option<isize>,
     /// The first run, while it shows (onboarding.rs): the whole window, before the browser.
     pub onboarding: Option<onboarding::Onboarding>,
     covers: Option<bool>,
+    /// The active page holds the screen (its fullscreen), and whether the window was fullscreen before.
+    page_full: Option<bool>,
     pub web: web::Web,
     /// Where web pages go this frame (two in split view): tab, rect, corner radius, whether its top is round
     /// (`page::web`).
@@ -358,9 +370,13 @@ pub struct App {
     pub overs: Vec<(Rect, f32)>,
     /// The tab being dragged to a new place.
     pub dragging: Option<u32>,
+    /// Tabs opened behind the current one since it became current (they line up after it, in order).
+    behind: (u32, Vec<u32>),
     /// Split view: the two tabs, left then right, and the left one's share of the width.
     pub split: Option<(u32, u32, f32)>,
     pub bookmarks: Vec<store::Bookmark>,
+    /// The bookmarks bar's folders, in order (`store::load_folders`, and any a bookmark names).
+    pub folders: Vec<String>,
     pub archived: Vec<store::Bookmark>,
     pub chats: Vec<store::Bookmark>,
     pub exts: Vec<ext::Info>,
@@ -446,15 +462,27 @@ impl App {
             swipe_gpu: None,
             swipe_want: None,
             swipe: None,
+            dl: Default::default(),
             hwnd: win::hwnd(cc),
             onboarding: None,
             covers: None,
+            page_full: None,
             web: web::Web::new(&cc.egui_ctx, win::hwnd(cc)),
             page_rects: vec![],
             overs: vec![],
             dragging: None,
+            behind: (0, vec![]),
             split: None,
             bookmarks: store::load_bookmarks(),
+            folders: {
+                let mut f = store::load_folders();
+                for b in store::load_bookmarks() {
+                    if !b.folder.is_empty() && !f.contains(&b.folder) {
+                        f.push(b.folder);
+                    }
+                }
+                f
+            },
             archived: store::load_archived(),
             chats: store::load_chats(),
             exts: ext::installed(),
@@ -677,6 +705,24 @@ impl App {
                 return;
             }
             self.a.set("demo_grab", 1.0);
+        } else if let Some(url) = d.strip_prefix("download:") {
+            // A download 3 s in, as if clicked mid-page, then the dropdown open 6.5 s in.
+            let n = self.a.peek("demo_step").unwrap_or(0.0);
+            let due = [3.0, 6.5];
+            if n as usize >= due.len() || self.a.now < due[n as usize] {
+                self.a.busy = true;
+                return;
+            }
+            self.a.set("demo_step", n + 1.0);
+            if n == 0.0 {
+                if let Some(&(_, page, ..)) = self.page_rects.iter().find(|r| r.0 == self.active) {
+                    self.dl.press = Some((page.center() + Vec2::new(120.0, 60.0), self.a.now));
+                }
+                self.push(Act::Download(self.active, url.to_string()));
+            } else {
+                overlay::toggle_pop(self, "downloads", Rect::from_min_size(Pos2::new(14.0, 860.0), Vec2::splat(28.0)));
+            }
+            return;
         } else if d == "swipe" || d == "relayout" {
             // A theme and a layout change, 3 s in and again 7 s in, for frame-by-frame checks.
             let n = self.a.peek("demo_step").unwrap_or(0.0);
@@ -962,7 +1008,7 @@ impl App {
                 self.bookmarks.retain(|b| b.url != t.url);
                 let saved = self.bookmarks.len() == had;
                 if saved {
-                    self.bookmarks.push(store::Bookmark { url: t.url.clone(), title: t.title.clone() });
+                    self.bookmarks.push(store::Bookmark { url: t.url.clone(), title: t.title.clone(), ..Default::default() });
                 }
                 store::save_bookmarks(&self.bookmarks);
                 // With the bookmarks bar hidden the save shows nowhere else: say how to show it.
@@ -970,12 +1016,78 @@ impl App {
                 let msg = if hint { "Saved to bookmarks · Ctrl+Shift+B shows the bookmarks bar" } else if saved { "Saved to bookmarks" } else { "Removed from bookmarks" };
                 self.toast = Some((msg.into(), self.a.now));
             }
+            Act::Folder { op, name, url } => {
+                match op {
+                    "ask" => self.dialog = Some(overlay::Dialog::new_folder(self.a.now, url)),
+                    "ask_rename" => self.dialog = Some(overlay::Dialog::rename_folder(self.a.now, &name)),
+                    "new" => {
+                        let mut n = name.clone();
+                        let mut i = 2;
+                        while self.folders.contains(&n) {
+                            n = format!("{name} {i}");
+                            i += 1;
+                        }
+                        self.folders.push(n.clone());
+                        if let Some(b) = url.and_then(|u| self.bookmarks.iter_mut().find(|b| b.url == u)) {
+                            b.folder = n;
+                        }
+                    }
+                    "rename" => {
+                        let Some(new) = url.filter(|n| !self.folders.contains(n)) else { return };
+                        for f in self.folders.iter_mut().filter(|f| **f == name) {
+                            *f = new.clone();
+                        }
+                        for b in self.bookmarks.iter_mut().filter(|b| b.folder == name) {
+                            b.folder = new.clone();
+                        }
+                    }
+                    "delete" => {
+                        self.folders.retain(|f| *f != name);
+                        for b in self.bookmarks.iter_mut().filter(|b| b.folder == name) {
+                            b.folder.clear();
+                        }
+                    }
+                    "move" => {
+                        if let Some(b) = url.and_then(|u| self.bookmarks.iter_mut().find(|b| b.url == u)) {
+                            b.folder = name;
+                        }
+                    }
+                    _ => {}
+                }
+                store::save_folders(&self.folders);
+                store::save_bookmarks(&self.bookmarks);
+            }
             Act::Unbookmark(url) => {
                 self.bookmarks.retain(|b| b.url != url);
                 store::save_bookmarks(&self.bookmarks);
                 self.toast = Some(("Bookmark deleted".into(), self.a.now));
             }
             Act::Toast(s) => self.toast = Some((s, self.a.now)),
+            Act::DlOp(id, op) => {
+                let d = web::downloads().into_iter().find(|d| d.id == id);
+                match (op, d) {
+                    ("clear", _) => web::clear_downloads(),
+                    ("open", Some(d)) => {
+                        let _ = std::process::Command::new("explorer").arg(&d.path).spawn();
+                    }
+                    ("show", Some(d)) => {
+                        let _ = std::process::Command::new("explorer").arg(format!("/select,{}", d.path)).spawn();
+                    }
+                    ("remove", Some(d)) => web::remove_download(d.id),
+                    ("delete", Some(d)) => {
+                        // To the Recycle Bin, so a slip can be undone.
+                        if win::recycle(&d.path) {
+                            web::remove_download(d.id);
+                        }
+                    }
+                    ("retry", Some(d)) => {
+                        web::remove_download(d.id);
+                        self.web.download(self.active, &d.url);
+                    }
+                    (op, Some(d)) => web::download_op(d.id, op),
+                    _ => {}
+                }
+            }
             Act::Screenshot => {
                 let Some(t) = self.active_tab().filter(|t| t.kind == Kind::Web && !t.asleep) else { return };
                 let Some(rect) = self.web.page_rect(t.id, ctx.pixels_per_point()) else { return };
@@ -1005,7 +1117,7 @@ impl App {
                 let loose: Vec<Tab> = self.listed().into_iter().filter(|t| t.group.is_none()).collect();
                 for t in loose.iter().filter(|t| t.kind == Kind::Web && !t.url.is_empty()) {
                     self.archived.retain(|b| b.url != t.url);
-                    self.archived.push(store::Bookmark { url: t.url.clone(), title: t.title.clone() });
+                    self.archived.push(store::Bookmark { url: t.url.clone(), title: t.title.clone(), ..Default::default() });
                 }
                 store::save_archived(&self.archived);
                 let ids: Vec<u32> = loose.iter().map(|t| t.id).collect();
@@ -1072,6 +1184,22 @@ impl App {
                     }
                     _ => self.apply(ctx, Act::OpenTab(url)),
                 }
+            }
+            Act::OpenTabBehind(url) => {
+                let mut t = self.make_tab("", "", Kind::Web);
+                set_address(&mut t, &url);
+                let id = t.id;
+                if self.behind.0 != self.active {
+                    self.behind = (self.active, vec![]);
+                }
+                // After the tabs already opened behind this one, as Chrome lines them up.
+                let mut at = self.tabs.iter().position(|x| x.id == self.active).map(|i| i + 1).unwrap_or(self.tabs.len());
+                while at < self.tabs.len() && self.behind.1.contains(&self.tabs[at].id) {
+                    at += 1;
+                }
+                self.tabs.insert(at, t);
+                self.behind.1.push(id);
+                self.web.open(id, &url);
             }
             Act::OpenTab(url) => {
                 let mut t = self.make_tab("", "", Kind::Web);
@@ -1363,7 +1491,7 @@ impl App {
                     let had = self.chats.iter().position(|b| b.url == t.url);
                     if had.is_none_or(|i| self.chats[i].title != title) {
                         self.chats.retain(|b| b.url != t.url);
-                        self.chats.push(store::Bookmark { url: t.url.clone(), title });
+                        self.chats.push(store::Bookmark { url: t.url.clone(), title, ..Default::default() });
                         store::save_chats(&self.chats);
                     }
                 }
@@ -1414,6 +1542,7 @@ impl App {
         for e in self.web.events() {
             let act = match e {
                 web::Event::OpenTab(url) => Act::OpenTab(url),
+                web::Event::OpenTabBehind(url) => Act::OpenTabBehind(url),
                 web::Event::Popup(state) => {
                     let url = state.lock().unwrap().url.clone();
                     let mut t = self.make_tab("", "", Kind::Web);
@@ -1429,7 +1558,8 @@ impl App {
                     self.perms.push((ticket, origin, what));
                     Act::None
                 }
-                web::Event::DownloadStarted(name) => Act::Toast(crate::l10n::f("Downloading {}", &[&name])),
+                // Told by its flight to the downloads button, or a toast where none flies (downloads::tick).
+                web::Event::DownloadStarted(_) => Act::None,
                 web::Event::Key { vk, ctrl, shift } => self.key_act(vk as u8, ctrl, shift),
                 web::Event::StoreInstall(id) => Act::InstallExt(id),
                 web::Event::StoreUninstall(id) => Act::ExtRemove(id),
@@ -1490,6 +1620,11 @@ impl App {
             (b'T', true) if shift => Act::ReopenClosed,
             (b'N', true) if shift => Act::PrivateWindow,
             (b'D', true) => Act::Bookmark,
+            // Ctrl+Shift+S (or C, Ask's) copies the page's address.
+            (b'S' | b'C', true) if shift => match self.active_tab().filter(|t| t.kind == Kind::Web && !t.url.is_empty()) {
+                Some(t) => Act::Copy(t.url.clone()),
+                None => Act::None,
+            },
             (b'T', true) => self.new_tab_act(),
             (b'W', true) => Act::Close(self.active),
             (b'L' | b'K', true) => Act::CommandMenu(false),
@@ -1556,6 +1691,20 @@ impl App {
         let mut shown: Vec<_> = std::mem::take(&mut self.page_rects).into_iter().filter(|(id, ..)| self.tab(*id).is_some_and(|t| t.kind == Kind::Web && !t.asleep && t.veil.is_none())).collect();
         // An extension's popup hangs under its button, right edges lined up, as big as its page asks (a small start
         // until it says).
+        // A page in fullscreen takes the window, over the shell, and the window takes the screen.
+        let full = self.web.read(self.active, |s| s.fullscreen).unwrap_or(false);
+        if full != self.page_full.is_some() {
+            if full {
+                self.page_full = Some(ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)));
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+            } else if let Some(was) = self.page_full.take() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(was));
+            }
+        }
+        if full {
+            self.web.layout(ctx, &[(self.active, ctx.content_rect(), 0.0, true)], &[]);
+            return;
+        }
         if let Some(anchor) = self.ext_popup {
             let (w, h) = self.web.read(EXT_POPUP, |s| s.fitted).flatten().unwrap_or((320.0, 120.0));
             let screen = ctx.content_rect();
@@ -1571,6 +1720,11 @@ impl App {
         let pressed = |k: Key, m: Modifiers| ctx.input_mut(|i| i.consume_key(m, k));
         if self.omni.is_some() {
             return;
+        }
+        // Before Ctrl+S, which a held Shift would match too.
+        if pressed(Key::S, Modifiers::COMMAND | Modifiers::SHIFT) || pressed(Key::C, Modifiers::COMMAND | Modifiers::SHIFT) {
+            let act = self.key_act(b'S', true, true);
+            self.push(act);
         }
         if pressed(Key::S, Modifiers::COMMAND) {
             self.push(Act::ToggleSidebar);
@@ -1704,6 +1858,7 @@ impl eframe::App for App {
         // itself, only the rest.
         if let Some((x, y)) = web::take_page_press() {
             let at = Pos2::new(x as f32, y as f32) / ctx.pixels_per_point();
+            self.dl.press = Some((at, self.a.now));
             overlay::dismiss(self);
             if self.ext_popup.is_some() && !self.ext_rect.contains(at) {
                 self.close_ext_popup();
@@ -1715,6 +1870,7 @@ impl eframe::App for App {
         if self.ext_popup.is_some() && press.is_some_and(|at| !self.ext_anchor.contains(at)) {
             self.close_ext_popup();
         }
+        downloads::tick(self, ctx);
         if self.onboarding.is_some() {
             egui::CentralPanel::default().frame(egui::Frame::NONE).show(ctx, |ui| onboarding::draw(self, ui));
         } else {
@@ -1725,11 +1881,16 @@ impl eframe::App for App {
             });
             overlay::draw(self, ctx);
             self.run_demo(ctx);
+            // A tab that changes places mid-drag (a pin dropped into the list) is a new widget: its drag never ends.
+            if !ctx.input(|i| i.pointer.primary_down()) {
+                self.dragging = None;
+            }
         }
 
         for act in std::mem::take(&mut self.acts) {
             self.apply(ctx, act);
         }
+        downloads::draw_flights(self, ctx);
         if let Some(s) = &self.swipe {
             if s.draw(ctx, self.swipe_gpu.as_ref(), self.a.now) {
                 self.a.busy = true;

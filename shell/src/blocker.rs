@@ -77,7 +77,10 @@ fn refresh() -> bool {
     got
 }
 
-fn build() -> Engine {
+fn build() -> Engine { build_lists(true) }
+
+/// `trust`: whether uBO's lists may run trusted scriptlets.
+fn build_lists(trust: bool) -> Engine {
     let mut set = FilterSet::new(false);
     for (name, _) in LISTS {
         let text = std::fs::read_to_string(dir().join(name)).ok().or_else(|| {
@@ -87,7 +90,10 @@ fn build() -> Engine {
             Some(text)
         });
         if let Some(text) = text {
-            set.add_filter_list(text, ParseOptions::default());
+            // uBO's own lists may run its trusted scriptlets (YouTube's answer to its ad-blocker wall is among them),
+            // as uBO and Brave let them; EasyList's may not.
+            let trusted = trust && name.starts_with("ublock-");
+            set.add_filter_list(text, ParseOptions { permissions: adblock::resources::PermissionMask::from_bits(trusted as u8), ..Default::default() });
         }
     }
     let mut engine = Engine::new_with_filter_set(set);
@@ -182,5 +188,14 @@ mod tests {
         assert!(r.hide_selectors.contains(".promo"));
         assert_eq!(r.procedural_actions.len(), 1);
         assert_eq!(engine.hidden_class_id_selectors(["ad-banner"], Vec::<String>::new(), &r.exceptions), [".ad-banner"]);
+    }
+
+    #[test]
+    fn youtube_gets_ubos_trusted_scriptlets() {
+        if super::resources().is_empty() {
+            return; // no downloaded resources in this profile
+        }
+        let script = |trust| super::build_lists(trust).url_cosmetic_resources("https://www.youtube.com/watch?v=x").injected_script.len();
+        assert!(script(true) > script(false), "no trusted scriptlet for YouTube");
     }
 }

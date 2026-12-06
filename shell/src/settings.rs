@@ -206,7 +206,7 @@ fn sections(app: &App, id: &str) -> Vec<Section> {
         ],
         "spaces" => vec![sec(None, (0..app.spaces.len()).map(SRow::Space).chain([SRow::Button("New space", Some("Spaces keep their own tabs, pins and look."), "New space", Act::NewSpace)]).collect())],
         "shortcuts" => vec![
-            sec(Some("Tabs"), vec![SRow::Keys("New tab", "Ctrl+T"), SRow::Keys("Close tab", "Ctrl+W"), SRow::Keys("Reopen closed tab", "Ctrl+Shift+T"), SRow::Keys("Next tab", "Ctrl+Tab"), SRow::Keys("Reload", "Ctrl+R"), SRow::Keys("Bookmark this tab", "Ctrl+D"), SRow::Keys("Show bookmarks bar", "Ctrl+Shift+B")]),
+            sec(Some("Tabs"), vec![SRow::Keys("New tab", "Ctrl+T"), SRow::Keys("Close tab", "Ctrl+W"), SRow::Keys("Reopen closed tab", "Ctrl+Shift+T"), SRow::Keys("Next tab", "Ctrl+Tab"), SRow::Keys("Reload", "Ctrl+R"), SRow::Keys("Bookmark this tab", "Ctrl+D"), SRow::Keys("Copy page link", "Ctrl+Shift+S"), SRow::Keys("Show bookmarks bar", "Ctrl+Shift+B")]),
             sec(Some("Page"), vec![SRow::Keys("Find in page", "Ctrl+F"), SRow::Keys("Zoom in", "Ctrl+Plus"), SRow::Keys("Zoom out", "Ctrl+Minus"), SRow::Keys("Actual size", "Ctrl+0"), SRow::Keys("Developer tools", "F12")]),
             sec(Some("Window"), vec![SRow::Keys("Toggle sidebar", "Ctrl+S"), SRow::Keys("Open the address", "Ctrl+L"), SRow::Keys("Settings", "Ctrl+,"), SRow::Keys("New private window", "Ctrl+Shift+N")]),
         ],

@@ -514,6 +514,10 @@ pub enum DKind {
     EditSpace(usize),
     /// The sidebar's Archive, with how many tabs it puts away.
     Archive(usize),
+    /// A new folder on the bookmarks bar, with the bookmark (its address) to put in it, if any.
+    NewFolder(Option<String>),
+    /// A bookmarks bar folder's new name, by its old one.
+    RenameFolder(String),
 }
 
 pub struct Dialog {
@@ -533,6 +537,8 @@ impl Dialog {
     pub fn permission(now: f64, ticket: u64, host: String, what: String) -> Dialog { Dialog::of(DKind::Permission(ticket, host, what), now, String::new()) }
     pub fn new_space(now: f64, n: usize) -> Dialog { Dialog::of(DKind::NewSpace, now, crate::l10n::f("Space {}", &[&n])) }
     pub fn edit_space(now: f64, i: usize, name: &str) -> Dialog { Dialog::of(DKind::EditSpace(i), now, name.to_string()) }
+    pub fn new_folder(now: f64, url: Option<String>) -> Dialog { Dialog::of(DKind::NewFolder(url), now, crate::l10n::t("New folder").to_string()) }
+    pub fn rename_folder(now: f64, name: &str) -> Dialog { Dialog::of(DKind::RenameFolder(name.to_string()), now, name.to_string()) }
 }
 
 // kit/dialog.luau: rise 10, grow from 96 %, critically damped over 300 ms; leave sinking 8 over 240 ms.
@@ -576,6 +582,8 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
     let title = match &kind {
         DKind::Quit(_) => "Quit the browser?".to_string(),
         DKind::NewSpace => "New space".to_string(),
+        DKind::NewFolder(_) => "New folder".to_string(),
+        DKind::RenameFolder(_) => "Rename folder".to_string(),
         DKind::Permission(_, host, _) => crate::l10n::f("{} wants to", &[host]),
         DKind::EditSpace(_) => String::new(),
         DKind::Archive(n) => if *n == 1 { crate::l10n::f("Archive 1 tab?", &[]) } else { crate::l10n::f("Archive {} tabs?", &[n]) },
@@ -583,11 +591,14 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
     let detail = match &kind {
         DKind::Quit(n) => crate::l10n::f("Every window and tab will close. {} tabs are open.", &[n]),
         DKind::NewSpace => "Spaces keep their own tabs, pins and look.".into(),
+        DKind::NewFolder(_) => "It goes on the bookmarks bar; its bookmarks open from it.".into(),
+        DKind::RenameFolder(_) => "Its bookmarks stay in it.".into(),
         DKind::Permission(_, _, what) => crate::l10n::f("{}. You can change this later in the site's controls.", &[&crate::l10n::t(what)]),
         DKind::EditSpace(_) => String::new(),
         DKind::Archive(_) => "Every tab below the line closes. They wait in Archived tabs, in the sidebar's menu, to open again.".into(),
     };
-    let field_h = if kind == DKind::NewSpace { 34.0 + 12.0 } else { 0.0 };
+    let named = matches!(kind, DKind::NewSpace | DKind::NewFolder(_) | DKind::RenameFolder(_));
+    let field_h = if named { 34.0 + 12.0 } else { 0.0 };
     let dh = ctx.fonts_mut(|f| {
         let mut job = egui::text::LayoutJob::single_section(crate::l10n::t(&detail).to_string(), egui::TextFormat::simple(draw::font(ty::BODY, W::Regular), Color32::WHITE));
         job.wrap.max_width = w - 16.0 - 42.0 - 16.0;
@@ -609,12 +620,12 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
         // Head: the lead (32, r 8, the wash), the title and its detail.
         let lead = Rect::from_min_size(r.min + Vec2::new(16.0, 16.0), Vec2::splat(32.0));
         p.rect_filled(lead, draw::cr(8), fade(app.c(C::dialog_wash), alpha));
-        icon(ui, match kind { DKind::NewSpace => "layout-grid", DKind::Permission(..) => "shield", DKind::Archive(_) => "archive", _ => "globe" }, lead.center(), 16.0, fade(app.c(C::text_secondary), alpha));
+        icon(ui, match kind { DKind::NewSpace => "layout-grid", DKind::NewFolder(_) | DKind::RenameFolder(_) => "folder", DKind::Permission(..) => "shield", DKind::Archive(_) => "archive", _ => "globe" }, lead.center(), 16.0, fade(app.c(C::text_secondary), alpha));
         let tx = lead.right() + 10.0;
         text(ui, &p, Pos2::new(tx, lead.top() + 1.0), Align2::LEFT_TOP, &title, ty::FIELD, W::Medium, fade(app.c(C::text), alpha), Some(r.right() - 16.0 - tx));
         draw::para(ui, &p, Pos2::new(tx, lead.top() + 21.0), &detail, ty::BODY, fade(app.c(C::text_secondary), alpha), r.right() - 16.0 - tx);
         let mut y = r.top() + 16.0 + head_h + 12.0;
-        if kind == DKind::NewSpace {
+        if named {
             let fr = Rect::from_min_size(Pos2::new(r.left() + 12.0, y), Vec2::new(w * k - 24.0, 34.0));
             p.rect_filled(fr, draw::cr(12), fade(app.c(C::dialog_field), alpha));
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(fr.shrink2(Vec2::new(12.0, 8.0))));
@@ -640,7 +651,7 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
                 dont_ask = !dont_ask;
             }
         }
-        let primary = match kind { DKind::NewSpace => "Create", DKind::Permission(..) => "Allow", DKind::Archive(_) => "Archive", _ => "Quit" };
+        let primary = match kind { DKind::NewSpace | DKind::NewFolder(_) => "Create", DKind::RenameFolder(_) => "Rename", DKind::Permission(..) => "Allow", DKind::Archive(_) => "Archive", _ => "Quit" };
         let cancel = if matches!(kind, DKind::Permission(..)) { "Block" } else { "Cancel" };
         let pw = draw::text_w(ui, primary, ty::BODY, W::Medium) + 28.0 + 16.0;
         let cw = draw::text_w(ui, cancel, ty::BODY, W::Medium) + 28.0;
@@ -689,6 +700,16 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
                 DKind::Permission(ticket, ..) => crate::web::answer_permission(ticket, true),
                 DKind::EditSpace(_) => {}
                 DKind::Archive(_) => app.push(Act::ArchiveTabs),
+                DKind::NewFolder(url) => {
+                    if !field.trim().is_empty() {
+                        app.push(Act::Folder { op: "new", name: field.trim().to_string(), url });
+                    }
+                }
+                DKind::RenameFolder(old) => {
+                    if !field.trim().is_empty() {
+                        app.push(Act::Folder { op: "rename", name: old, url: Some(field.trim().to_string()) });
+                    }
+                }
             }
             app.push(Act::CloseDialog);
         }
@@ -1074,7 +1095,7 @@ fn omni_rows(app: &App, o: &Omni, suggested: &[String]) -> Vec<ORow> {
     if o.chip.is_none() && (q.is_empty() || q == o.page_url) {
         if !o.page_url.is_empty() {
             rows.push(orow("sparkles", "Ask about this page", "", "", Act::Toast("The assistant isn't part of this build yet".into())));
-            rows.push(ORow { keys: Some("Ctrl+Shift+C"), ..orow("link", "Copy link", "", "", Act::Copy(o.page_url.clone())) });
+            rows.push(ORow { keys: Some("Ctrl+Shift+S"), ..orow("link", "Copy link", "", "", Act::Copy(o.page_url.clone())) });
         }
         let mut first = true;
         for t in app.tabs.iter().filter(|t| t.id != app.active && t.kind != Kind::NewTab).take(6) {
@@ -1416,7 +1437,7 @@ fn draw_pop(app: &mut App, ctx: &egui::Context) {
     let above = anchor.top() > scr.height() * 0.6;
     // The room on the side it opens toward (the sidebar's foot button opens it upward).
     let room = if above { anchor.top() - 8.0 - GUTTER } else { scr.height() - anchor.bottom() - 6.0 - GUTTER };
-    let (w, h) = (380.0, 460.0f32.min(room).max(200.0));
+    let (w, h) = (crate::downloads::PANEL_W, crate::downloads::height(app, room).max(200.0));
     let x = if anchor.center().x > scr.center().x { anchor.right() - w } else { anchor.left() };
     let y = if above { anchor.top() - 8.0 - h } else { anchor.bottom() + 6.0 };
     let r = place(scr, x, y, w, h, anchor.top() - 8.0);
@@ -1426,75 +1447,9 @@ fn draw_pop(app: &mut App, ctx: &egui::Context) {
     egui::Area::new(Id::new("pop")).order(Order::Foreground).fixed_pos(r.min).show(ctx, |ui| {
         let p = ui.painter().clone();
         draw::shadow(&p, shown, draw::cr(18), &draw::sh_overlay(), alpha);
-        p.rect_filled(shown, draw::cr(18), fade(app.c(C::elevated), alpha));
+        p.rect_filled(shown, draw::cr(18), fade(crate::downloads::ground(app), alpha));
         ui.allocate_rect(r, Sense::click());
-        // Head: the title and the folder button (36 high, pl 10 inside the 6 body padding).
-        let head = Rect::from_min_size(shown.min + Vec2::new(6.0, 6.0), Vec2::new(shown.width() - 12.0, 36.0));
-        text(ui, &p, Pos2::new(head.left() + 10.0, head.center().y), Align2::LEFT_CENTER, "Downloads", ty::BODY, W::Medium, fade(app.c(C::text), alpha), None);
-        let fb = Rect::from_center_size(Pos2::new(head.right() - 14.0, head.center().y), Vec2::splat(26.0));
-        let (fres, fh) = app.hot(ui, fb, "dl_folder", Sense::click());
-        p.rect_filled(fb, draw::cr(13), fade(app.c(C::raised), fh * alpha));
-        icon(ui, "folder", fb.center(), 14.0, fade(lerp_color(app.c(C::text_secondary), app.c(C::text), fh), alpha));
-        app.tip.offer("dl_folder", fb, "Show in folder", None, fres.hovered());
-        let list = crate::web::downloads();
-        if list.is_empty() {
-            // Empty: a soft disc with the glyph, and the words under it.
-            let c = Pos2::new(shown.center().x, shown.top() + 6.0 + 36.0 + 58.0);
-            p.circle_filled(c, 18.0, fade(app.c(C::raised), alpha));
-            icon(ui, "arrow-down-to-line", c, 14.0, fade(app.c(C::text_tertiary), alpha));
-            text(ui, &p, Pos2::new(c.x, c.y + 40.0), Align2::CENTER_CENTER, "No downloads", ty::BODY, W::Regular, fade(app.c(C::text_tertiary), alpha), None);
-        }
-        // This run's downloads, newest first: a click opens a finished one, the x stops one under way.
-        let mb = |b: u64| format!("{:.1} MB", b as f64 / 1_048_576.0);
-        let mut y = head.bottom() + 4.0;
-        for d in list.iter().take(((shown.height() - 36.0 * 2.0 - 20.0) / 44.0).max(0.0) as usize) {
-            let rr = Rect::from_min_size(Pos2::new(shown.left() + 6.0, y), Vec2::new(shown.width() - 12.0, 44.0));
-            let (res, rh) = app.hot(ui, rr, &format!("dl{}", d.id), Sense::click());
-            p.rect_filled(rr, draw::cr(12), fade(app.c(C::raised), rh * alpha));
-            icon(ui, "arrow-down-to-line", Pos2::new(rr.left() + 18.0, rr.center().y), 14.0, fade(app.c(C::text_secondary), alpha));
-            text(ui, &p, Pos2::new(rr.left() + 36.0, rr.top() + 14.0), Align2::LEFT_CENTER, &d.name, ty::BODY, W::Medium, fade(app.c(C::text), alpha), Some(rr.width() - 80.0));
-            let status = match d.state {
-                crate::web::DlState::Done => crate::l10n::f("{} · Done", &[&mb(d.received)]),
-                crate::web::DlState::Failed => "Failed".into(),
-                crate::web::DlState::Cancelled => "Cancelled".into(),
-                crate::web::DlState::Going if d.total > 0 => crate::l10n::f("{} of {}", &[&mb(d.received), &mb(d.total)]),
-                crate::web::DlState::Going => mb(d.received),
-            };
-            text(ui, &p, Pos2::new(rr.left() + 36.0, rr.top() + 31.0), Align2::LEFT_CENTER, &status, ty::SMALL, W::Regular, fade(app.c(C::text_tertiary), alpha), Some(rr.width() - 80.0));
-            if d.state == crate::web::DlState::Going {
-                if d.total > 0 {
-                    let bar = Rect::from_min_size(Pos2::new(rr.left() + 36.0, rr.bottom() - 4.0), Vec2::new((rr.width() - 80.0) * d.received as f32 / d.total as f32, 2.0));
-                    p.rect_filled(bar, draw::cr(1), fade(app.c(C::accent), alpha));
-                }
-                let xr = Rect::from_center_size(Pos2::new(rr.right() - 18.0, rr.center().y), Vec2::splat(24.0));
-                let (xres, xh) = app.hot(ui, xr, &format!("dlx{}", d.id), Sense::click());
-                p.rect_filled(xr, draw::cr(12), fade(app.c(C::selected), xh * alpha));
-                icon(ui, "x", xr.center(), 12.0, fade(app.c(C::text_secondary), alpha));
-                if xres.clicked() {
-                    crate::web::cancel_download(d.id);
-                }
-            } else if res.clicked() && d.state == crate::web::DlState::Done {
-                let _ = std::process::Command::new("explorer").arg(&d.path).spawn();
-                close = true;
-            }
-            y += 46.0;
-        }
-        // Foot: All downloads and its keys.
-        let foot = Rect::from_min_size(Pos2::new(shown.left() + 6.0, shown.bottom() - 6.0 - 36.0), Vec2::new(shown.width() - 12.0, 36.0));
-        let (ares, ah) = app.hot(ui, foot, "dl_all", Sense::click());
-        p.rect_filled(foot, draw::cr(12), fade(app.c(C::raised), ah * alpha));
-        text(ui, &p, Pos2::new(foot.left() + 10.0, foot.center().y), Align2::LEFT_CENTER, "Open downloads folder", ty::BODY, W::Regular, fade(app.c(C::text_secondary), alpha), None);
-        let kw = draw::text_w(ui, "Ctrl+Alt+L", ty::KEYS, W::Regular) + 12.0;
-        let kr = Rect::from_min_size(Pos2::new(foot.right() - 8.0 - kw, foot.center().y - 9.0), Vec2::new(kw, 18.0));
-        p.rect_stroke(kr, draw::cr(radius::XS), Stroke::new(1.0, fade(app.c(C::line_strong), alpha)), StrokeKind::Inside);
-        text(ui, &p, kr.center(), Align2::CENTER_CENTER, "Ctrl+Alt+L", ty::KEYS, W::Regular, fade(app.c(C::text_muted), alpha), None);
-        if ares.clicked() {
-            app.acts_push(Act::OpenDownloads);
-            close = true;
-        }
-        if fres.clicked() {
-            app.acts_push(Act::OpenDownloads);
-        }
+        close = crate::downloads::panel(app, ui, shown, alpha);
     });
     let pressed_out = ctx.input(|i| i.pointer.any_pressed()) && ctx.pointer_hover_pos().map(|p| !r.contains(p) && !anchor.contains(p)).unwrap_or(false);
     if let Some(p) = &mut app.pop {

@@ -204,26 +204,32 @@ pub fn save_spaces(spaces: &[(String, String, usize)]) {
     write("spaces.txt", &body.join("\n"));
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Bookmark {
     pub url: String,
     pub title: String,
+    /// The bookmarks bar's folder it's in; empty: on the bar itself.
+    pub folder: String,
 }
 
 fn load_marks(name: &str) -> Vec<Bookmark> {
     read(name).lines().filter_map(|l| {
-        let (url, title) = l.split_once('\t')?;
-        Some(Bookmark { url: url.into(), title: title.into() })
+        let (url, rest) = l.split_once('\t')?;
+        let (title, folder) = rest.split_once('\t').unwrap_or((rest, ""));
+        Some(Bookmark { url: url.into(), title: title.into(), folder: folder.into() })
     }).collect()
 }
 
 fn save_marks(name: &str, marks: &[Bookmark]) {
-    let body: Vec<String> = marks.iter().map(|b| format!("{}\t{}", clean(&b.url), clean(&b.title))).collect();
+    let body: Vec<String> = marks.iter().map(|b| if b.folder.is_empty() { format!("{}\t{}", clean(&b.url), clean(&b.title)) } else { format!("{}\t{}\t{}", clean(&b.url), clean(&b.title), clean(&b.folder)) }).collect();
     write(name, &body.join("\n"));
 }
 
 pub fn load_bookmarks() -> Vec<Bookmark> { load_marks("bookmarks.txt") }
 pub fn save_bookmarks(marks: &[Bookmark]) { save_marks("bookmarks.txt", marks) }
+/// The bookmarks bar's folders in their order, empty ones too.
+pub fn load_folders() -> Vec<String> { read("bookmark_folders.txt").lines().filter(|l| !l.trim().is_empty()).map(str::to_string).collect() }
+pub fn save_folders(names: &[String]) { write("bookmark_folders.txt", &names.iter().map(|n| clean(n)).collect::<Vec<_>>().join("\n")) }
 /// Tabs put away by the sidebar's Archive, oldest first.
 pub fn load_archived() -> Vec<Bookmark> { load_marks("archived.txt") }
 pub fn save_archived(marks: &[Bookmark]) { save_marks("archived.txt", marks) }
