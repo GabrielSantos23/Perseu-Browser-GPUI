@@ -5,6 +5,7 @@ mod anim;
 mod blocker;
 mod downloads;
 mod draw;
+mod default_browser;
 mod feedback;
 mod ext;
 mod pipe;
@@ -252,6 +253,8 @@ pub enum Act {
     /// `ask` (the new-folder dialog, for bookmark `url`), `ask_rename`.
     Folder { op: &'static str, name: String, url: Option<String> },
     Toast(String),
+    /// Registers Perseus as a browser and opens Windows' Default apps at it.
+    MakeDefault,
     /// A download's own: open, show, remove, delete, pause, resume, cancel, retry; `clear` (id 0) clears the list.
     DlOp(u32, &'static str),
     /// Check for updates (the space menu); Restart to update, once one is staged (`updates`).
@@ -1122,6 +1125,9 @@ impl App {
                 self.toast = Some(("Bookmark deleted".into(), self.a.now));
             }
             Act::Toast(s) => self.toast = Some((s, self.a.now)),
+            Act::MakeDefault => {
+                std::thread::spawn(default_browser::make_default);
+            }
             Act::DlOp(id, op) => {
                 let d = web::downloads().into_iter().find(|d| d.id == id);
                 match (op, d) {
@@ -1627,9 +1633,13 @@ impl App {
                 web::Event::Key { vk, ctrl, shift } => self.key_act(vk as u8, ctrl, shift),
                 web::Event::StoreInstall(id) => Act::InstallExt(id),
                 web::Event::StoreUninstall(id) => Act::ExtRemove(id),
-                web::Event::Relaunched => {
+                // Another launch: a link from another app when Perseus is the default browser, or Perseus opened again.
+                web::Event::Relaunched(links) => {
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    for link in links {
+                        self.push(Act::OpenTab(link));
+                    }
                     Act::None
                 }
                 web::Event::ContextMenu(state, m) => {
@@ -2108,6 +2118,13 @@ fn main() -> eframe::Result {
                 }
                 if w[0] == "--open" {
                     app.push(Act::OpenTab(w[1].clone()));
+                }
+            }
+            // A link from another app that started Perseus (the default browser's `"perseus-shell.exe" "%1"`).
+            let opened = args.windows(2).filter(|w| w[0] == "--open").count();
+            if opened == 0 {
+                for link in default_browser::links(args.iter().skip(1).cloned()) {
+                    app.push(Act::OpenTab(link));
                 }
             }
             l10n::set(app.opt("language"));

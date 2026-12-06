@@ -211,7 +211,7 @@ pub enum Event {
     /// The Web Store's "Remove from Chrome", for this extension id.
     StoreUninstall(String),
     /// The browser was started again while running (Chromium handed us the launch).
-    Relaunched,
+    Relaunched(Vec<String>),
     /// A right click in a page, for the shell's page menu.
     ContextMenu(Shared, PageMenu),
 }
@@ -528,8 +528,12 @@ wrap_browser_process_handler! {
     impl BrowserProcessHandler {
         /// The browser started again while running (another launch, or a restart that came too soon): Chromium hands
         /// us its command line and, left to its default, opens a Chrome window of its own. The window comes forward.
-        fn on_already_running_app_relaunch(&self, _command_line: Option<&mut CommandLine>, _current_directory: Option<&CefString>) -> ::std::os::raw::c_int {
-            push(Event::Relaunched);
+        fn on_already_running_app_relaunch(&self, command_line: Option<&mut CommandLine>, _current_directory: Option<&CefString>) -> ::std::os::raw::c_int {
+            let mut list = CefStringList::default();
+            if let Some(c) = command_line {
+                c.arguments(Some(&mut list));
+            }
+            push(Event::Relaunched(crate::default_browser::links(strings(&list))));
             1
         }
 

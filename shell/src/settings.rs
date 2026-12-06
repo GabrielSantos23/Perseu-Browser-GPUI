@@ -138,7 +138,11 @@ fn sections(app: &App, id: &str) -> Vec<Section> {
                 SRow::Switch("suggestions", "Search suggestions", Some("From your search engine. Addresses and bangs are never sent.")),
                 SRow::Seg("ctrl_t", "Ctrl+T opens", Some("The command menu searches, opens addresses and switches tabs; what you pick opens in a new tab.".into()), &[("tab", "A new tab"), ("command", "Command menu")]),
             ]),
-            sec(Some("Default browser"), vec![SRow::Button("Default browser", Some("Links you open in other apps open in another browser."), "Make default", Act::Toast("Windows opens its Default apps settings for this".into()))]),
+            sec(Some("Default browser"), vec![if crate::default_browser::is_default() {
+                SRow::Info("Default browser".into(), Some("Links you open in other apps open in Perseus.".into()), String::new())
+            } else {
+                SRow::Button("Default browser", Some("Links you open in other apps open in another browser. Windows asks you to choose Perseus."), "Make default", Act::MakeDefault)
+            }]),
             sec(Some("Links from other apps"), vec![SRow::Select("links_open", "Open in", Some("A peek opens over the tab you're on."), &[("tab", "New tab"), ("space", "Current space"), ("peek", "Peek")])]),
             sec(Some("Downloads"), vec![SRow::Button("Save downloads to", Some("Downloads folder"), "Open", Act::OpenDownloads)]),
             Section {
