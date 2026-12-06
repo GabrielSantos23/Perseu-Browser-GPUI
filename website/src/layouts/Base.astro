@@ -17,7 +17,7 @@ const alternate = new URL(localePath(otherLang(lang), Astro.url.pathname), Astro
 ---
 
 <!doctype html>
-<html lang={htmlLang(lang)}>
+<html lang={htmlLang(lang)} data-lang={lang}>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -40,6 +40,50 @@ const alternate = new URL(localePath(otherLang(lang), Astro.url.pathname), Astro
     <meta property="og:image:alt" content="Perseus: the fast, quiet browser." />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content={new URL('/og.png', Astro.site)} />
+    <script is:inline>
+      // Which language the site speaks to this visitor, settled before the
+      // page is drawn so the wrong one is never seen first. A language picked
+      // with the header's switch is remembered and wins; otherwise the
+      // system's own is followed, and Portuguese (of wherever) is the site's
+      // Portuguese. Only a page in English is left on its own: the Portuguese
+      // pages are gone to on purpose, or arrived at from here already.
+      (function () {
+        var page = document.documentElement.getAttribute("data-lang");
+        var KEY = "perseus.lang";
+        var want;
+        try {
+          want = localStorage.getItem(KEY);
+        } catch (e) {}
+        document.addEventListener("click", function (event) {
+          var link = event.target.closest && event.target.closest("a[data-lang]");
+          if (!link) return;
+          try {
+            localStorage.setItem(KEY, link.getAttribute("data-lang"));
+          } catch (e) {}
+        });
+        if (want !== "en" && want !== "pt-br") {
+          var heard = navigator.languages && navigator.languages.length ? navigator.languages : [navigator.language];
+          want = "en";
+          for (var i = 0; i < heard.length; i++) {
+            if (/^pt\b/i.test(heard[i])) {
+              want = "pt-br";
+              break;
+            }
+          }
+          if (page !== "en") return;
+        }
+        if (want === page) return;
+        var path = location.pathname.replace(/\/+$/, "") || "/";
+        // An English page under the Portuguese prefix is the one served for
+        // an address the site has nothing at: sent on from here, it would
+        // only be sent back, and back again. It stays.
+        if (page === "en" && path.indexOf("/pt-br") === 0) return;
+        var next;
+        if (want === "pt-br") next = path === "/" ? "/pt-br/" : "/pt-br" + path;
+        else next = path.slice(6) || "/";
+        location.replace(next + location.search + location.hash);
+      })();
+    </script>
   </head>
   <body class={sky ? 'has-sky' : undefined}>
     <div class="wrap">

@@ -482,14 +482,17 @@
 .pg p { margin-bottom: 14px; color: rgba(255, 255, 255, 0.62); }
 .pg a { color: inherit; cursor: pointer; }
 
-/* Welcome, over the onboarding's sky: the same four layers, still, with a
-   shade on the left so the words stay readable. */
+/* Welcome, over the onboarding's sky, with a shade on the left so the words
+   stay readable. The browser draws that sky from four layers of characters
+   (app/src/extensions/sky-*.svg), which is a second of the page's time each
+   time they are drawn: here it is the same four, stacked once into a picture
+   at their own size, and still. */
 .pg-welcome {
   position: relative;
   overflow: hidden auto;
   background-color: #09090b;
   background-image: linear-gradient(90deg, rgba(9, 9, 11, 0.82), rgba(9, 9, 11, 0.3) 65%, rgba(9, 9, 11, 0.5)),
-    url("/sky-3.svg"), url("/sky-2.svg"), url("/sky-1.svg"), url("/sky-0.svg");
+    url("/sky/onboarding-1600.webp");
   background-size: cover;
   background-position: 50% 50%;
   background-repeat: no-repeat;

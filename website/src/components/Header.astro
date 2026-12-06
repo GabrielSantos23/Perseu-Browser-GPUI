@@ -22,7 +22,7 @@ const alternate = localePath(otherLang(lang), Astro.url.pathname);
     {GITHUB && <a href={GITHUB}>GitHub</a>}
   </nav>
   <div class="header-actions">
-    <a class="lang" href={alternate} hreflang={otherLang(lang)} aria-label={t(lang, switchAria(lang))}>
+    <a class="lang" href={alternate} hreflang={otherLang(lang)} data-lang={otherLang(lang)} aria-label={t(lang, switchAria(lang))}>
       {t(lang, switchLabel(lang))}
     </a>
     <a class="button small" href={localePath(lang, '/#download')}>{t(lang, 'common.download')}</a>

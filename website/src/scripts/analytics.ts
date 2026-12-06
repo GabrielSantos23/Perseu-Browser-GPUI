@@ -45,7 +45,9 @@ if (counted) {
   // where on the page it was.
   document.addEventListener('click', (event) => {
     const link = (event.target as Element | null)?.closest?.('a');
-    if (!link || !DOWNLOAD_URL || link.href !== DOWNLOAD_URL) return;
+    // By its mark, wherever its address leads: the releases page or the
+    // installer itself.
+    if (!link || !DOWNLOAD_URL || !(link.hasAttribute('data-download') || link.href === DOWNLOAD_URL)) return;
     const place = link.closest('header') ? 'header' : link.closest('.closing') ? 'closing' : 'page';
     loaded().then((posthog) => posthog.capture('download_clicked', { place }, { transport: 'sendBeacon' }));
   });
