@@ -74,6 +74,8 @@ pub struct Tab {
     pub group: Option<u32>,
     pub asleep: bool,
     pub audio: bool,
+    /// Muted from its menu (CEF's own mute; it goes when the page is closed, as a sleeping tab's is).
+    pub muted: bool,
     pub kind: Kind,
     pub space: usize,
     pub born: f64,
@@ -224,6 +226,8 @@ pub enum Act {
     Duplicate(u32),
     Pin(u32, bool),
     Sleep(u32),
+    /// Mutes a tab, or unmutes it.
+    Mute(u32),
     SleepOthers(u32),
     CloseOthers(u32),
     CloseBelow(u32),
@@ -602,6 +606,7 @@ impl App {
             group: None,
             asleep: false,
             audio: false,
+            muted: false,
             kind,
             space: self.space,
             born: self.a.now,
@@ -905,9 +910,16 @@ impl App {
                     t.born = self.a.now;
                 }
             }
+            Act::Mute(id) => {
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
+                    t.muted = !t.muted;
+                    self.web.set_muted(id, t.muted);
+                }
+            }
             Act::Sleep(id) => {
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
                     t.asleep = true;
+                    t.muted = false;
                     self.web.close(id);
                 }
             }
@@ -1569,6 +1581,7 @@ impl App {
                 t.icon_gen = icon_gen;
                 if let Some(icon) = self.web.read(t.id, |s| s.icon.clone()).flatten() {
                     store::save_icon(&t.host, icon.size, &icon.rgba);
+                    self.icon_cache.remove(&t.host);
                     let img = egui::ColorImage::from_rgba_unmultiplied(icon.size, &icon.rgba);
                     t.icon = Some(ctx.load_texture(format!("icon{}", t.id), img, egui::TextureOptions::LINEAR));
                 }

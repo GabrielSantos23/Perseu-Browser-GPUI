@@ -616,5 +616,7 @@
  "Explore the store": "Explorar a loja",
  "Chrome Web Store": "Chrome Web Store",
  "Links you open in other apps open in Perseus.": "Os links que você abre em outros apps abrem no Perseus.",
- "Links you open in other apps open in another browser. Windows asks you to choose Perseus.": "Os links que você abre em outros apps abrem em outro navegador. O Windows pede que você escolha o Perseus."
+ "Links you open in other apps open in another browser. Windows asks you to choose Perseus.": "Os links que você abre em outros apps abrem em outro navegador. O Windows pede que você escolha o Perseus.",
+ "Mute tab": "Silenciar aba",
+ "Unmute tab": "Ativar som da aba"
 }

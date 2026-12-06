@@ -571,7 +571,8 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
     let scr = screen(app);
     // The scrim: only an ask about the app itself takes the whole window; it fades with the card.
     // A click on the scrim, outside the card, closes the dialog as Esc does.
-    let outside = egui::Area::new(Id::new("dialog_scrim")).order(Order::Foreground).fixed_pos(Pos2::ZERO).show(ctx, |ui| {
+    // A layer under the cards: in the same one, a click on it once brought it over them (dimmed, and every click closing).
+    let outside = egui::Area::new(Id::new("dialog_scrim")).order(Order::Middle).fixed_pos(Pos2::ZERO).show(ctx, |ui| {
         ui.painter().rect_filled(scr, 0.0, fade(app.c(C::scrim), alpha));
         ui.allocate_rect(scr, Sense::click()).clicked()
     }).inner;

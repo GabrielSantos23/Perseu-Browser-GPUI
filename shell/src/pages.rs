@@ -99,7 +99,7 @@ fn day_label(day: i64, today: i64) -> String {
 }
 
 /// A host's icon as the profile keeps it, loaded once.
-fn site_icon(app: &mut App, ctx: &egui::Context, host: &str) -> Option<egui::TextureHandle> {
+pub fn site_icon(app: &mut App, ctx: &egui::Context, host: &str) -> Option<egui::TextureHandle> {
     if let Some(t) = app.icon_cache.get(host) {
         return t.clone();
     }

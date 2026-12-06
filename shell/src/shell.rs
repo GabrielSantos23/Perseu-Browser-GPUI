@@ -242,8 +242,14 @@ fn bookmarks_bar(app: &mut App, ui: &mut Ui, r: Rect, in_card: bool, right_room:
         p.rect_filled(br, draw::cr(radius::SM), fade(app.c(C::selected), lit));
         let ic = Pos2::new(br.left() + if m.title.is_empty() { 6.0 } else { 7.0 } + 7.0, cy);
         match app.tabs.iter().find(|t| t.kind == Kind::Web && crate::web::host(&t.url) == crate::web::host(&m.url)).cloned() {
-            Some(t) => favicon(app, ui, &t, ic, 14.0),
-            None => icon(ui, "globe", ic, 13.0, app.c(C::text_tertiary)),
+            Some(t) if t.icon.is_some() => favicon(app, ui, &t, ic, 14.0),
+            // No tab of it open (or none that has its icon yet): the icon the site last sent, kept in the profile.
+            _ => match crate::pages::site_icon(app, ui.ctx(), &crate::web::host(&m.url)) {
+                Some(tex) => {
+                    p.image(tex.id(), Rect::from_center_size(ic, Vec2::splat(14.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                }
+                None => icon(ui, "globe", ic, 13.0, app.c(C::text_tertiary)),
+            },
         }
         if !m.title.is_empty() {
             text(ui, &p, Pos2::new(br.left() + 27.0, cy), Align2::LEFT_CENTER, &m.title, ty::BODY, W::Regular, lerp_color(app.c(C::text_secondary), app.c(C::text), lit), Some(tw));
@@ -989,8 +995,8 @@ fn tab_inner(app: &mut App, ui: &Ui, t: &Tab, r: Rect, on: bool, h: f32, pin: bo
         if cres.clicked() {
             app.push(Act::Close(t.id));
         }
-    } else if t.audio {
-        icon(ui, "volume-2", Pos2::new(r.right() - 9.0 - 6.0, cy), 12.0, app.c(C::audio));
+    } else if t.muted || t.audio {
+        icon(ui, if t.muted { "volume-3" } else { "volume-2" }, Pos2::new(r.right() - 9.0 - 6.0, cy), 12.0, if t.muted { app.c(C::text_tertiary) } else { app.c(C::audio) });
     }
 }
 
@@ -1038,6 +1044,7 @@ pub fn tab_menu(app: &App, t: &Tab) -> Vec<MItem> {
         MItem::Sep,
         MItem::row("Duplicate", Some("copy"), None, Act::Duplicate(t.id)),
         MItem::row("Reload", Some("rotate-cw"), if t.id == app.active { Some("Ctrl+R") } else { None }, Act::Reload),
+        if t.muted { MItem::row("Unmute tab", Some("volume-2"), None, Act::Mute(t.id)) } else { MItem::Row(Row { disabled: t.kind != Kind::Web || t.asleep, ..Row::new("Mute tab", Some("volume-3"), None, Act::Mute(t.id)) }) },
         if t.pinned { MItem::row("Unpin tab", Some("pin"), None, Act::Pin(t.id, false)) } else { MItem::row("Pin as tile", Some("pin"), None, Act::Pin(t.id, true)) },
         MItem::row("Add to new group", Some("folder"), None, Act::NewGroup(t.id)),
         MItem::Row(Row { sub: Some(spaces), ..Row::new("Move to space", Some("layout-grid"), None, Act::None) }),
@@ -1805,6 +1812,18 @@ fn pin_tile(app: &mut App, ui: &Ui, t: &Tab, r: Rect) {
         p.rect_stroke(r2, draw::cr(9), Stroke::new(1.0, app.c(C::line_focus)), StrokeKind::Inside);
     }
     favicon(app, ui, t, r2.center(), 17.0);
+    // Sound from it, or muted: a speaker in a little round badge at the tile's top right; a click on it mutes.
+    if t.audio || t.muted {
+        let b = Rect::from_center_size(Pos2::new(r2.right() - 9.0, r2.top() + 9.0), Vec2::splat(16.0));
+        let (bres, bh) = app.hot(ui, b, &format!("{key}:snd"), Sense::click());
+        let p = ui.painter();
+        p.circle_filled(b.center(), 8.0, lerp_color(app.c(C::raised), app.c(C::panel), bh));
+        icon(ui, if t.muted { "volume-3" } else { "volume-2" }, b.center(), 10.0, if t.muted { app.c(C::text_tertiary) } else { app.c(C::audio) });
+        app.tip.offer(&format!("{key}:snd"), b, if t.muted { "Unmute tab" } else { "Mute tab" }, None, bres.hovered());
+        if bres.clicked() {
+            app.push(Act::Mute(t.id));
+        }
+    }
     tab_behaviour(app, ui, t, &res, r);
 }
 
@@ -1930,14 +1949,14 @@ fn tab_row(app: &mut App, ui: &Ui, t: &Tab, r: Rect, alpha: f32) {
     let cy = r.center().y;
     favicon(app, ui, t, Pos2::new(r.left() + 7.0 + 9.0, cy), 14.0);
     let busy = on || h > 0.01;
-    let trail = if busy { 22.0 } else if t.asleep || t.audio { 16.0 } else { 0.0 };
+    let trail = if busy { 22.0 } else if t.asleep || t.audio || t.muted { 16.0 } else { 0.0 };
     let color = if on { app.c(C::text) } else if t.asleep { app.c(C::text_asleep) } else { app.c(C::text_tab) };
     let tx = r.left() + 7.0 + 18.0 + 8.0;
     text(ui, &p, Pos2::new(tx, cy), Align2::LEFT_CENTER, &t.title, ty::BODY, if on { W::Medium } else { W::Regular }, fade(color, alpha), Some(r.right() - 7.0 - trail - tx));
     if !busy && t.asleep {
         icon(ui, "moon", Pos2::new(r.right() - 7.0 - 6.0, cy), 12.0, app.c(C::text_asleep));
-    } else if !busy && t.audio {
-        icon(ui, "volume-2", Pos2::new(r.right() - 7.0 - 6.0, cy), 12.0, app.c(C::audio));
+    } else if !busy && (t.muted || t.audio) {
+        icon(ui, if t.muted { "volume-3" } else { "volume-2" }, Pos2::new(r.right() - 7.0 - 6.0, cy), 12.0, if t.muted { app.c(C::text_tertiary) } else { app.c(C::audio) });
     }
     if busy {
         // Inline actions pull in 3 points each side (18-point boxes, 12-point glyphs).
@@ -2250,10 +2269,10 @@ fn media_player(app: &mut App, ui: &Ui, r: Rect, t: &Tab) -> f32 {
         }
     }
     favicon(app, ui, t, tab_r.center(), 16.0);
-    let muted = app.web.is_muted(id);
+    let muted = app.tabs.iter().any(|t| t.id == id && t.muted);
     let mr = Rect::from_min_size(Pos2::new(r.right() - 4.0 - 28.0, y), Vec2::splat(28.0));
     if app.icon_button(ui, mr, "pl_mute", if muted { "volume-3" } else { "volume" }, 16.0, if muted { "Unmute Tab" } else { "Mute Tab" }, None, true) {
-        app.web.set_muted(id, !muted);
+        app.push(Act::Mute(id));
     }
     let (prev, next) = m.as_ref().map_or((false, false), |m| (m.prev, m.next));
     let n = 1.0 + prev as u8 as f32 + next as u8 as f32;

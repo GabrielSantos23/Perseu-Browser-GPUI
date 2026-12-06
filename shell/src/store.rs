@@ -250,7 +250,9 @@ pub fn is_chat(url: &str) -> bool {
     let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
     let host = host.trim_start_matches("www.");
     let seg: Vec<&str> = path.split(['?', '#']).next().unwrap_or("").split('/').filter(|s| !s.is_empty()).collect();
-    let long = |s: Option<&&str>| s.is_some_and(|s| s.len() >= 8);
+    // A new conversation's address is provisional at first (ChatGPT's /c/local-chatgpt:<id>), then replaced by its
+    // own: the provisional one isn't kept, or the folder holds it twice.
+    let long = |s: Option<&&str>| s.is_some_and(|s| s.len() >= 8 && !s.starts_with("local-") && !s.contains(':') && !s.to_ascii_lowercase().contains("%3a"));
     match host {
         // Signed out, a conversation is /uc/<id>.
         "chatgpt.com" | "chat.openai.com" => seg.iter().position(|s| *s == "c" || *s == "uc").is_some_and(|i| long(seg.get(i + 1))),
@@ -276,6 +278,7 @@ mod tests {
         assert!(is_chat("https://chatgpt.com/c/6750a1b2-1234-8000-9abc-0123456789ab"));
         assert!(is_chat("https://chatgpt.com/g/g-abc/c/6750a1b2-1234"));
         assert!(is_chat("https://chatgpt.com/uc/6b14a210-9ea0-83ea"));
+        assert!(!is_chat("https://chatgpt.com/c/local-chatgpt%3Ae4a15461-3b88-498a-ab8a-7b9a98e480df"));
         assert!(!is_chat("https://claude.ai/login"));
         assert!(is_chat("https://claude.ai/chat/0f9e8d7c-aaaa-bbbb"));
         assert!(is_chat("https://gemini.google.com/app/3c4d5e6f7a8b"));
