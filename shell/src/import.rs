@@ -132,7 +132,7 @@ fn chromium_bookmarks(json: &str) -> Vec<Bookmark> {
             Some("url") => {
                 let url = node.get("url").and_then(|u| u.as_str()).unwrap_or("");
                 if web(url) {
-                    out.push(Bookmark { folder: String::new(), url: url.into(), title: node.get("name").and_then(|n| n.as_str()).unwrap_or("").into() });
+                    out.push(Bookmark { url: url.into(), title: node.get("name").and_then(|n| n.as_str()).unwrap_or("").into(), ..Default::default() });
                 }
             }
             _ => node.get("children").and_then(|c| c.as_array()).into_iter().flatten().for_each(|c| walk(c, out)),
@@ -153,7 +153,7 @@ fn read_firefox(dir: &Path) -> Result<Found, String> {
     let visits = conn.prepare(&format!("SELECT url, title, visit_count, last_visit_date FROM moz_places WHERE visit_count > 0 AND last_visit_date IS NOT NULL ORDER BY last_visit_date DESC LIMIT {MOST_VISITS}"))
         .and_then(|mut q| q.query_map([], |r| Ok(Visit { url: r.get(0)?, title: r.get::<_, Option<String>>(1)?.unwrap_or_default(), visits: r.get::<_, i64>(2)?.max(1) as u32, last: (r.get::<_, i64>(3)? / 1_000_000).max(0) as u64 }))?.collect::<Result<Vec<_>, _>>());
     let bookmarks = conn.prepare("SELECT p.url, b.title FROM moz_bookmarks b JOIN moz_places p ON b.fk = p.id WHERE b.type = 1 ORDER BY b.position")
-        .and_then(|mut q| q.query_map([], |r| Ok(Bookmark { folder: String::new(), url: r.get(0)?, title: r.get::<_, Option<String>>(1)?.unwrap_or_default() }))?.collect::<Result<Vec<_>, _>>());
+        .and_then(|mut q| q.query_map([], |r| Ok(Bookmark { url: r.get(0)?, title: r.get::<_, Option<String>>(1)?.unwrap_or_default(), ..Default::default() }))?.collect::<Result<Vec<_>, _>>());
     drop(conn);
     drop_copy(tmp);
     Ok(Found {

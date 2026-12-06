@@ -518,6 +518,8 @@ pub enum DKind {
     NewFolder(Option<String>),
     /// A bookmarks bar folder's new name, by its old one.
     RenameFolder(String),
+    /// A bookmark's name, by its address.
+    RenameBookmark(String),
     /// Send feedback: its kind is in `search`, the message in `field`.
     Feedback,
 }
@@ -541,6 +543,7 @@ impl Dialog {
     pub fn edit_space(now: f64, i: usize, name: &str) -> Dialog { Dialog::of(DKind::EditSpace(i), now, name.to_string()) }
     pub fn new_folder(now: f64, url: Option<String>) -> Dialog { Dialog::of(DKind::NewFolder(url), now, crate::l10n::t("New folder").to_string()) }
     pub fn rename_folder(now: f64, name: &str) -> Dialog { Dialog::of(DKind::RenameFolder(name.to_string()), now, name.to_string()) }
+    pub fn rename_bookmark(now: f64, url: &str, title: &str) -> Dialog { Dialog::of(DKind::RenameBookmark(url.to_string()), now, title.to_string()) }
     pub fn feedback(now: f64) -> Dialog { Dialog { search: "bug".into(), ..Dialog::of(DKind::Feedback, now, String::new()) } }
 }
 
@@ -591,6 +594,7 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
         DKind::NewSpace => "New space".to_string(),
         DKind::NewFolder(_) => "New folder".to_string(),
         DKind::RenameFolder(_) => "Rename folder".to_string(),
+        DKind::RenameBookmark(_) => "Rename bookmark".to_string(),
         DKind::Permission(_, host, _) => crate::l10n::f("{} wants to", &[host]),
         DKind::EditSpace(_) | DKind::Feedback => String::new(),
         DKind::Archive(n) => if *n == 1 { crate::l10n::f("Archive 1 tab?", &[]) } else { crate::l10n::f("Archive {} tabs?", &[n]) },
@@ -600,11 +604,12 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
         DKind::NewSpace => "Spaces keep their own tabs, pins and look.".into(),
         DKind::NewFolder(_) => "It goes on the bookmarks bar; its bookmarks open from it.".into(),
         DKind::RenameFolder(_) => "Its bookmarks stay in it.".into(),
+        DKind::RenameBookmark(_) => "Leave it empty to show only its icon on the bar.".into(),
         DKind::Permission(_, _, what) => crate::l10n::f("{}. You can change this later in the site's controls.", &[&crate::l10n::t(what)]),
         DKind::EditSpace(_) | DKind::Feedback => String::new(),
         DKind::Archive(_) => "Every tab below the line closes. They wait in Archived tabs, in the sidebar's menu, to open again.".into(),
     };
-    let named = matches!(kind, DKind::NewSpace | DKind::NewFolder(_) | DKind::RenameFolder(_));
+    let named = matches!(kind, DKind::NewSpace | DKind::NewFolder(_) | DKind::RenameFolder(_) | DKind::RenameBookmark(_));
     let field_h = if named { 34.0 + 12.0 } else { 0.0 };
     let dh = ctx.fonts_mut(|f| {
         let mut job = egui::text::LayoutJob::single_section(crate::l10n::t(&detail).to_string(), egui::TextFormat::simple(draw::font(ty::BODY, W::Regular), Color32::WHITE));
@@ -627,7 +632,7 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
         // Head: the lead (32, r 8, the wash), the title and its detail.
         let lead = Rect::from_min_size(r.min + Vec2::new(16.0, 16.0), Vec2::splat(32.0));
         p.rect_filled(lead, draw::cr(8), fade(app.c(C::dialog_wash), alpha));
-        icon(ui, match kind { DKind::NewSpace => "layout-grid", DKind::NewFolder(_) | DKind::RenameFolder(_) => "folder", DKind::Permission(..) => "shield", DKind::Archive(_) => "archive", _ => "globe" }, lead.center(), 16.0, fade(app.c(C::text_secondary), alpha));
+        icon(ui, match kind { DKind::NewSpace => "layout-grid", DKind::NewFolder(_) | DKind::RenameFolder(_) => "folder", DKind::RenameBookmark(_) => "bookmark", DKind::Permission(..) => "shield", DKind::Archive(_) => "archive", _ => "globe" }, lead.center(), 16.0, fade(app.c(C::text_secondary), alpha));
         let tx = lead.right() + 10.0;
         text(ui, &p, Pos2::new(tx, lead.top() + 1.0), Align2::LEFT_TOP, &title, ty::FIELD, W::Medium, fade(app.c(C::text), alpha), Some(r.right() - 16.0 - tx));
         draw::para(ui, &p, Pos2::new(tx, lead.top() + 21.0), &detail, ty::BODY, fade(app.c(C::text_secondary), alpha), r.right() - 16.0 - tx);
@@ -658,7 +663,7 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
                 dont_ask = !dont_ask;
             }
         }
-        let primary = match kind { DKind::NewSpace | DKind::NewFolder(_) => "Create", DKind::RenameFolder(_) => "Rename", DKind::Permission(..) => "Allow", DKind::Archive(_) => "Archive", _ => "Quit" };
+        let primary = match kind { DKind::NewSpace | DKind::NewFolder(_) => "Create", DKind::RenameFolder(_) | DKind::RenameBookmark(_) => "Rename", DKind::Permission(..) => "Allow", DKind::Archive(_) => "Archive", _ => "Quit" };
         let cancel = if matches!(kind, DKind::Permission(..)) { "Block" } else { "Cancel" };
         let pw = draw::text_w(ui, primary, ty::BODY, W::Medium) + 28.0 + 16.0;
         let cw = draw::text_w(ui, cancel, ty::BODY, W::Medium) + 28.0;
@@ -712,6 +717,7 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
                         app.push(Act::Folder { op: "new", name: field.trim().to_string(), url });
                     }
                 }
+                DKind::RenameBookmark(url) => app.push(Act::RenameBookmark(url, field.trim().to_string())),
                 DKind::RenameFolder(old) => {
                     if !field.trim().is_empty() {
                         app.push(Act::Folder { op: "rename", name: old, url: Some(field.trim().to_string()) });

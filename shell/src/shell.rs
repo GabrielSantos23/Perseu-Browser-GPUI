@@ -155,11 +155,16 @@ fn bookmarks_bar_menu(app: &App) -> MItem {
 /// A bookmark's right-click menu.
 fn bookmark_menu(app: &App, url: &str, title: &str) -> Vec<MItem> {
     let here = app.bookmarks.iter().find(|b| b.url == url).map(|b| b.folder.clone()).unwrap_or_default();
+    let bare = app.bookmarks.iter().find(|b| b.url == url).is_some_and(|b| b.icon_only || b.title.is_empty());
+    // The bar draws one shown as its icon without its name; Copy as Markdown still takes the name.
+    let title = app.bookmarks.iter().find(|b| b.url == url).map(|b| b.title.as_str()).filter(|t| !t.is_empty()).unwrap_or(title);
     let mut to: Vec<MItem> = vec![MItem::Row(Row { checked: here.is_empty(), ..Row::new("Bookmarks bar", Some("bookmark"), None, Act::Folder { op: "move", name: String::new(), url: Some(url.into()) }) })];
     to.extend(app.folders.iter().map(|f| MItem::Row(Row { checked: *f == here, ..Row::new(f, Some("folder"), None, Act::Folder { op: "move", name: f.clone(), url: Some(url.into()) }) })));
     to.push(MItem::Sep);
     to.push(MItem::row("New folder…", Some("folder-plus"), None, Act::Folder { op: "ask", name: String::new(), url: Some(url.into()) }));
     vec![
+        MItem::row("Rename…", Some("pencil"), None, Act::AskRenameBookmark(url.into())),
+        if bare { MItem::row("Show name", Some("type"), None, Act::BookmarkIconOnly(url.into())) } else { MItem::row("Show icon only", Some("image"), None, Act::BookmarkIconOnly(url.into())) },
         MItem::Row(Row { sub: Some(to), ..Row::new("Move to folder", Some("folder"), None, Act::None) }),
         MItem::Sep,
         MItem::row("Open", Some("arrow-up-right"), None, Act::Go(url.into())),
@@ -198,7 +203,8 @@ fn bookmarks_bar(app: &mut App, ui: &mut Ui, r: Rect, in_card: bool, right_room:
     let more = Rect::from_center_size(Pos2::new(r.right() - 6.0 - right_room - b / 2.0, cy), Vec2::splat(b));
     let room_right = more.left() - 8.0;
     let mut x = r.left() + 6.0;
-    let marks: Vec<_> = app.bookmarks.iter().filter(|b| b.folder.is_empty()).cloned().collect();
+    // Those shown as their icon alone are drawn as if they had no name.
+    let marks: Vec<_> = app.bookmarks.iter().filter(|b| b.folder.is_empty()).cloned().map(|mut b| { if b.icon_only { b.title.clear() } b }).collect();
     let mut over: Vec<&crate::store::Bookmark> = vec![];
     let mut over_folders: Vec<String> = vec![];
     for (fi, f) in app.folders.clone().iter().enumerate() {

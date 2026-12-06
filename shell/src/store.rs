@@ -217,18 +217,28 @@ pub struct Bookmark {
     pub title: String,
     /// The bookmarks bar's folder it's in; empty: on the bar itself.
     pub folder: String,
+    /// Shown on the bar as its icon alone; its name is kept for when it's shown again.
+    pub icon_only: bool,
 }
 
 fn load_marks(name: &str) -> Vec<Bookmark> {
     read(name).lines().filter_map(|l| {
         let (url, rest) = l.split_once('\t')?;
-        let (title, folder) = rest.split_once('\t').unwrap_or((rest, ""));
-        Some(Bookmark { url: url.into(), title: title.into(), folder: folder.into() })
+        let mut f = rest.split('\t');
+        let (title, folder, icon_only) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next() == Some("icon"));
+        Some(Bookmark { url: url.into(), title: title.into(), folder: folder.into(), icon_only })
     }).collect()
 }
 
 fn save_marks(name: &str, marks: &[Bookmark]) {
-    let body: Vec<String> = marks.iter().map(|b| if b.folder.is_empty() { format!("{}\t{}", clean(&b.url), clean(&b.title)) } else { format!("{}\t{}\t{}", clean(&b.url), clean(&b.title), clean(&b.folder)) }).collect();
+    let body: Vec<String> = marks
+        .iter()
+        .map(|b| match (b.folder.is_empty(), b.icon_only) {
+            (true, false) => format!("{}\t{}", clean(&b.url), clean(&b.title)),
+            (false, false) => format!("{}\t{}\t{}", clean(&b.url), clean(&b.title), clean(&b.folder)),
+            (_, true) => format!("{}\t{}\t{}\ticon", clean(&b.url), clean(&b.title), clean(&b.folder)),
+        })
+        .collect();
     write(name, &body.join("\n"));
 }
 
@@ -361,4 +371,24 @@ fn window_state_round_trips() {
     let bare = WindowState { fullscreen: true, ..Default::default() };
     assert_eq!(parse_window(&window_line(&bare)), bare);
     assert_eq!(parse_window(""), WindowState::default());
+}
+
+#[test]
+fn a_bookmark_keeps_its_name_while_shown_as_its_icon() {
+    let marks = vec![Bookmark { url: "https://a.com".into(), title: "A".into(), folder: String::new(), icon_only: true }, Bookmark { url: "https://b.com".into(), title: "B".into(), folder: "F".into(), icon_only: false }];
+    let tmp = std::env::temp_dir().join(format!("perseus-marks-{}", std::process::id()));
+    let body: Vec<String> = marks.iter().map(|b| match (b.folder.is_empty(), b.icon_only) {
+        (true, false) => format!("{}\t{}", b.url, b.title),
+        (false, false) => format!("{}\t{}\t{}", b.url, b.title, b.folder),
+        (_, true) => format!("{}\t{}\t{}\ticon", b.url, b.title, b.folder),
+    }).collect();
+    std::fs::write(&tmp, body.join("\n")).unwrap();
+    let back: Vec<Bookmark> = std::fs::read_to_string(&tmp).unwrap().lines().filter_map(|l| {
+        let (url, rest) = l.split_once('\t')?;
+        let mut f = rest.split('\t');
+        let (title, folder, icon_only) = (f.next().unwrap_or(""), f.next().unwrap_or(""), f.next() == Some("icon"));
+        Some(Bookmark { url: url.into(), title: title.into(), folder: folder.into(), icon_only })
+    }).collect();
+    let _ = std::fs::remove_file(&tmp);
+    assert_eq!(back, marks);
 }

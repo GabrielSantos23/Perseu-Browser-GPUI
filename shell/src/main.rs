@@ -256,6 +256,11 @@ pub enum Act {
     /// (its bookmarks go back on the bar), `move` (folder to move bookmark `url` into; "" for the bar itself),
     /// `ask` (the new-folder dialog, for bookmark `url`), `ask_rename`.
     Folder { op: &'static str, name: String, url: Option<String> },
+    /// A bookmark's name (empty: its icon alone on the bar); `AskRename` asks for it.
+    RenameBookmark(String, String),
+    AskRenameBookmark(String),
+    /// A bookmark shown as its icon alone, or with its name again.
+    BookmarkIconOnly(String),
     Toast(String),
     /// Registers Perseus as a browser and opens Windows' Default apps at it.
     MakeDefault,
@@ -1129,6 +1134,29 @@ impl App {
                     _ => {}
                 }
                 store::save_folders(&self.folders);
+                store::save_bookmarks(&self.bookmarks);
+            }
+            Act::AskRenameBookmark(url) => {
+                let title = self.bookmarks.iter().find(|b| b.url == url).map(|b| b.title.clone()).unwrap_or_default();
+                self.dialog = Some(overlay::Dialog::rename_bookmark(self.a.now, &url, &title));
+            }
+            Act::RenameBookmark(url, title) => {
+                if let Some(b) = self.bookmarks.iter_mut().find(|b| b.url == url) {
+                    b.icon_only = title.is_empty();
+                    if !title.is_empty() {
+                        b.title = title;
+                    }
+                }
+                store::save_bookmarks(&self.bookmarks);
+            }
+            Act::BookmarkIconOnly(url) => {
+                if let Some(b) = self.bookmarks.iter_mut().find(|b| b.url == url) {
+                    b.icon_only = !b.icon_only && !b.title.is_empty();
+                    if b.title.is_empty() {
+                        // Saved without a name: it has none to show, so its page's title becomes it.
+                        b.title = self.tabs.iter().find(|t| t.url == url).map(|t| t.title.clone()).or_else(|| self.history.visits.iter().find(|v| v.url == url).map(|v| v.title.clone())).unwrap_or_else(|| web::host(&url));
+                    }
+                }
                 store::save_bookmarks(&self.bookmarks);
             }
             Act::Unbookmark(url) => {
