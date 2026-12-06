@@ -1,0 +1,435 @@
+//! Chrome extensions, ported in part from the gpui build (`app/src/extensions.rs`). Each one is kept unpacked under
+//! the profile and handed to Chromium with `--load-extension` at start, as Chromium forgets extensions between runs.
+//! They come from the Chrome Web Store (a CRX whose signature `crx.rs`, copied from there, checks) or from a folder.
+//!
+//! Not ported: the gpui build's DevTools pipe, which loads and unloads them live (so here installing, turning one on
+//! or off and removing take a restart), and its bridge filling in `chrome.tabs`/`chrome.windows` for pages without a
+//! tab strip (so an extension asking those about its tab gets little back; content scripts, request blocking and
+//! popups work).
+mod crx;
+
+use base64::Engine as _;
+use serde_json::{Map, Value};
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+
+/// Asks the Web Store for an extension's current package.
+const STORE_DOWNLOAD: &str = "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=158.0.0.0&acceptformat=crx3&x=id%3D";
+const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
+const DISABLED_FILE: &str = "disabled.txt";
+pub const STORE_HOME: &str = "https://chromewebstore.google.com/";
+
+pub fn root() -> PathBuf { crate::store::profile().join("extensions") }
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Info {
+    /// Chromium's id: from the manifest's key, else from the folder's path.
+    pub id: String,
+    pub dir: PathBuf,
+    pub name: String,
+    pub version: String,
+    /// The toolbar button's popup and the options page, as paths inside the extension.
+    pub popup: Option<String>,
+    pub options: Option<String>,
+    pub enabled: bool,
+}
+
+impl Info {
+    pub fn page(&self, path: &str) -> String { format!("chrome-extension://{}/{}", self.id, path.trim_start_matches('/')) }
+}
+
+/// A path inside an extension that stays inside it.
+pub fn clean_path(path: &str) -> Option<String> {
+    if path.is_empty() || path.contains(['\\', '\0']) {
+        return None;
+    }
+    let parts: Vec<_> = path.split('/').filter(|part| *part != ".").collect();
+    let climbs = parts.iter().any(|part| part.is_empty() || *part == "..");
+    (!climbs && !parts.is_empty()).then(|| parts.join("/"))
+}
+
+pub fn is_extension_id(text: &str) -> bool { text.len() == 32 && text.bytes().all(|b| (b'a'..=b'p').contains(&b)) }
+
+/// The extension a Web Store page is about.
+pub fn store_id(url: &str) -> Option<String> {
+    let rest = url.strip_prefix("https://chromewebstore.google.com/detail/").or_else(|| url.strip_prefix("https://chrome.google.com/webstore/detail/"))?;
+    rest.split(['?', '#']).next()?.split('/').find(|part| is_extension_id(part)).map(str::to_string)
+}
+
+/// `__MSG_name__` read from the extension's default locale.
+fn localized(dir: &Path, manifest: &Map<String, Value>, text: &str) -> String {
+    let Some(key) = text.strip_prefix("__MSG_").and_then(|rest| rest.strip_suffix("__")) else { return text.to_string() };
+    let locale = manifest.get("default_locale").and_then(Value::as_str).and_then(clean_path).unwrap_or_else(|| "en".into());
+    std::fs::read_to_string(dir.join("_locales").join(locale).join("messages.json"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<Map<String, Value>>(&text).ok())
+        .and_then(|messages| messages.iter().find(|(name, _)| name.eq_ignore_ascii_case(key)).and_then(|(_, m)| m.get("message")?.as_str().map(str::to_string)))
+        .unwrap_or_else(|| key.to_string())
+}
+
+/// Chromium's id for an unpacked extension without a key: the hash of its folder's path as UTF-16, drive letter in
+/// capitals (`crx_file::id_util::GenerateIdForPath`).
+fn id_for_path(dir: &Path) -> String {
+    let mut path: Vec<u16> = dir.as_os_str().to_string_lossy().encode_utf16().collect();
+    if path.len() > 1 && path[1] == b':' as u16 && (b'a' as u16..=b'z' as u16).contains(&path[0]) {
+        path[0] -= 32;
+    }
+    crx::id_of_key(&path.iter().flat_map(|c| c.to_le_bytes()).collect::<Vec<u8>>())
+}
+
+fn read_manifest(dir: &Path) -> Result<Map<String, Value>, String> {
+    let text = std::fs::read_to_string(dir.join("manifest.json")).map_err(|_| "there is no manifest.json in that folder".to_string())?;
+    // Some manifests open with a byte-order mark, which serde refuses.
+    serde_json::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| format!("its manifest.json is not valid ({e})"))
+}
+
+fn disabled() -> Vec<String> { std::fs::read_to_string(root().join(DISABLED_FILE)).unwrap_or_default().lines().map(str::to_string).collect() }
+
+pub fn info(dir: &Path) -> Result<Info, String> {
+    let m = read_manifest(dir)?;
+    let key = m.get("key").and_then(Value::as_str).and_then(|k| base64::engine::general_purpose::STANDARD.decode(k.trim()).ok());
+    let id = key.map(|k| crx::id_of_key(&k)).unwrap_or_else(|| id_for_path(dir));
+    let action = m.get("action").or_else(|| m.get("browser_action")).or_else(|| m.get("page_action"));
+    let page = |v: Option<&Value>| v.and_then(Value::as_str).filter(|s| !s.is_empty()).and_then(|s| clean_path(s.trim_start_matches('/')));
+    let folder = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    Ok(Info {
+        name: localized(dir, &m, m.get("name").and_then(Value::as_str).unwrap_or(&folder)),
+        version: m.get("version").and_then(Value::as_str).unwrap_or("").to_string(),
+        popup: page(action.and_then(|a| a.get("default_popup"))),
+        options: page(m.get("options_page")).or_else(|| page(m.get("options_ui").and_then(|o| o.get("page")))),
+        enabled: !disabled().contains(&folder),
+        dir: dir.to_path_buf(),
+        id,
+    })
+}
+
+/// What is installed, by name.
+pub fn installed() -> Vec<Info> {
+    let mut all: Vec<Info> = std::fs::read_dir(root())
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.is_dir() && !is_staging(p))
+        .filter_map(|p| info(&p).ok())
+        .collect();
+    all.sort_by_key(|i| i.name.to_lowercase());
+    all
+}
+
+fn is_staging(p: &Path) -> bool { p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("staging-")) }
+
+/// The folders Chromium loads at start.
+pub fn enabled_dirs() -> Vec<PathBuf> { installed().into_iter().filter(|i| i.enabled).map(|i| i.dir).collect() }
+
+pub fn set_enabled(info: &Info, on: bool) {
+    let folder = info.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let mut list: Vec<String> = disabled().into_iter().filter(|f| *f != folder).collect();
+    if !on {
+        list.push(folder);
+    }
+    let _ = std::fs::create_dir_all(root());
+    let _ = std::fs::write(root().join(DISABLED_FILE), list.join("\n"));
+}
+
+pub fn remove(info: &Info) {
+    set_enabled(info, true);
+    let _ = std::fs::remove_dir_all(&info.dir);
+}
+
+/// Where an install from the Store is (Ask's `ask.store_progress`, plus the question it asks between).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stage {
+    Downloading,
+    /// Downloaded and checked, waiting on "Add extension" (`abilities`).
+    Asking,
+    Installed,
+    Failed,
+}
+
+#[derive(Clone, Debug)]
+pub struct Progress {
+    pub id: String,
+    pub name: String,
+    pub stage: Stage,
+    pub received: u64,
+    /// 0 while the size is unknown.
+    pub total: u64,
+    /// What it can do, in Chromium's words, and the sites it asks for.
+    pub abilities: Vec<String>,
+    pub sites: Vec<String>,
+    pub error: String,
+}
+
+impl Progress {
+    pub fn new(id: &str, name: &str) -> Progress {
+        Progress { id: id.into(), name: name.into(), stage: Stage::Downloading, received: 0, total: 0, abilities: vec![], sites: vec![], error: String::new() }
+    }
+}
+
+/// What an extension's manifest asks for, as Chromium's install prompt words it: the abilities, then the sites (none
+/// when it asks for every site, which is an ability of its own).
+pub fn abilities(m: &Map<String, Value>) -> (Vec<String>, Vec<String>) {
+    let strings = |v: Option<&Value>| -> Vec<String> { v.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default() };
+    let mut perms = strings(m.get("permissions"));
+    let mut hosts = strings(m.get("host_permissions"));
+    // Manifest v2 put hosts among the permissions; content scripts' matches reach sites too.
+    hosts.extend(perms.iter().filter(|p| p.contains("://") || *p == "<all_urls>").cloned());
+    if let Some(cs) = m.get("content_scripts").and_then(Value::as_array) {
+        for s in cs {
+            hosts.extend(strings(s.get("matches")));
+        }
+    }
+    let all = hosts.iter().any(|h| h == "<all_urls>" || h.starts_with("*://*/") || h.starts_with("http://*/") || h.starts_with("https://*/") || h.starts_with("*://*"));
+    let mut out = vec![];
+    if all {
+        out.push("Read and change all your data on all websites".to_string());
+    }
+    let has = |p: &str| perms.iter().any(|x| x == p);
+    for (p, words) in [
+        ("debugger", "Access the page debugger backend"),
+        ("history", "Read and change your browsing history on all your signed-in devices"),
+        ("tabs", "Read your browsing history"),
+        ("bookmarks", "Read and change your bookmarks"),
+        ("downloads", "Manage your downloads"),
+        ("clipboardRead", "Read data you copy and paste"),
+        ("clipboardWrite", "Modify data you copy and paste"),
+        ("geolocation", "Detect your physical location"),
+        ("management", "Manage your apps, extensions, and themes"),
+        ("nativeMessaging", "Communicate with cooperating native applications"),
+        ("notifications", "Display notifications"),
+        ("privacy", "Change your privacy-related settings"),
+        ("proxy", "Read and change all your data on all websites"),
+        ("declarativeNetRequest", "Block content on any page"),
+        ("topSites", "Read a list of your most frequently visited websites"),
+        ("pageCapture", "Read and change all your data on all websites"),
+        ("desktopCapture", "Capture content of your screen"),
+        ("tabCapture", "Read and change all your data on all websites"),
+    ] {
+        if has(p) && !out.iter().any(|o| o == words) && !(p == "tabs" && has("history")) {
+            out.push(words.to_string());
+        }
+    }
+    let mut sites: Vec<String> = vec![];
+    if !all {
+        for h in &hosts {
+            let site = h.split("://").nth(1).unwrap_or(h).split('/').next().unwrap_or("").trim_start_matches("*.").to_string();
+            if !site.is_empty() && !sites.contains(&site) {
+                sites.push(site);
+            }
+        }
+    }
+    (out, sites)
+}
+
+/// Downloads an extension from the Chrome Web Store, checks it is the one asked for and signed by its publisher, and
+/// unpacks it to one side, its name and what it asks for read into `progress` (then `Stage::Asking`):
+/// [`finish_store_install`] puts it in place, [`discard_store_install`] forgets it.
+pub fn fetch_from_store(id: &str, progress: &std::sync::Mutex<Progress>) -> Result<(), String> {
+    if !is_extension_id(id) {
+        return Err("that is not an extension id".into());
+    }
+    let response = ureq::get(&format!("{STORE_DOWNLOAD}{id}%26uc")).call().map_err(|e| format!("the download failed ({e})"))?;
+    progress.lock().unwrap().total = response.header("Content-Length").and_then(|v| v.parse().ok()).unwrap_or(0);
+    let mut package = Vec::new();
+    let mut reader = response.into_reader().take(MAX_DOWNLOAD);
+    let mut chunk = [0u8; 64 * 1024];
+    loop {
+        let n = reader.read(&mut chunk).map_err(|e| format!("the download failed ({e})"))?;
+        if n == 0 {
+            break;
+        }
+        package.extend_from_slice(&chunk[..n]);
+        progress.lock().unwrap().received = package.len() as u64;
+        crate::web::wake_ui();
+    }
+    let (key, zip) = crx::open_crx(&package, id)?;
+    crx::check_zip(zip)?;
+    let root = root();
+    let staging = root.join(format!("staging-{id}"));
+    let archive = root.join(format!("staging-{id}.zip"));
+    let _ = std::fs::remove_dir_all(&staging);
+    std::fs::create_dir_all(&staging).map_err(|e| e.to_string())?;
+    let done = std::fs::write(&archive, zip).map_err(|e| e.to_string()).and_then(|()| unzip(&archive, &staging)).and_then(|()| {
+        // The key keeps the Store's id when Chromium loads the folder unpacked: without it the id comes from the path.
+        let mut m = read_manifest(&staging)?;
+        m.insert("key".into(), base64::engine::general_purpose::STANDARD.encode(key).into());
+        std::fs::write(staging.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap_or_default()).map_err(|e| e.to_string())?;
+        let (abilities, sites) = abilities(&m);
+        let mut p = progress.lock().unwrap();
+        let fallback = p.name.clone();
+        p.name = localized(&staging, &m, m.get("name").and_then(Value::as_str).unwrap_or(&fallback));
+        (p.abilities, p.sites, p.stage) = (abilities, sites, Stage::Asking);
+        Ok(())
+    });
+    let _ = std::fs::remove_file(&archive);
+    if done.is_err() {
+        let _ = std::fs::remove_dir_all(&staging);
+    }
+    done
+}
+
+/// Puts a fetched extension in place, over an older copy.
+pub fn finish_store_install(id: &str) -> Result<Info, String> {
+    let root = root();
+    let staging = root.join(format!("staging-{id}"));
+    let done = put_in_place(&staging, &root.join(id));
+    let _ = std::fs::remove_dir_all(&staging);
+    done
+}
+
+pub fn discard_store_install(id: &str) {
+    if is_extension_id(id) {
+        let _ = std::fs::remove_dir_all(root().join(format!("staging-{id}")));
+    }
+}
+
+/// The installs pinned to the toolbar, by id.
+pub fn pinned() -> Vec<String> { std::fs::read_to_string(root().join("pinned.txt")).unwrap_or_default().lines().filter(|l| !l.is_empty()).map(str::to_string).collect() }
+
+pub fn set_pinned(id: &str, on: bool) {
+    let mut list: Vec<String> = pinned().into_iter().filter(|p| p != id).collect();
+    if on {
+        list.push(id.to_string());
+    }
+    let _ = std::fs::create_dir_all(root());
+    let _ = std::fs::write(root().join("pinned.txt"), list.join("\n"));
+}
+
+/// Copies an extension's folder in (an unpacked one, in development), over an earlier copy of the same folder.
+pub fn install_folder(source: &Path) -> Result<Info, String> {
+    read_manifest(source)?;
+    let name: String = source.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default().chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
+    let root = root();
+    let staging = root.join(format!("staging-{name}"));
+    let _ = std::fs::remove_dir_all(&staging);
+    let done = copy_tree(source, &staging).and_then(|()| put_in_place(&staging, &root.join(format!("unpacked-{name}"))));
+    let _ = std::fs::remove_dir_all(&staging);
+    done
+}
+
+fn put_in_place(staging: &Path, dest: &Path) -> Result<Info, String> {
+    let _ = std::fs::remove_dir_all(dest);
+    std::fs::rename(staging, dest).map_err(|e| e.to_string())?;
+    info(dest)
+}
+
+/// Copies a tree, refusing links: one could reach outside the folder and hand the extension any file.
+fn copy_tree(from: &Path, to: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(to).map_err(|e| e.to_string())?;
+    for entry in std::fs::read_dir(from).map_err(|e| e.to_string())? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let kind = entry.file_type().map_err(|e| e.to_string())?;
+        let dest = to.join(entry.file_name());
+        if kind.is_symlink() {
+            return Err("the folder has a link in it".into());
+        } else if kind.is_dir() {
+            copy_tree(&entry.path(), &dest)?;
+        } else {
+            std::fs::copy(entry.path(), dest).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// Unpacks with the `tar` Windows has had since Windows 10, which reads zip files too. By its full path, so no
+/// other `tar` on the PATH is run.
+fn unzip(archive: &Path, into: &Path) -> Result<(), String> {
+    use std::os::windows::process::CommandExt as _;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let system = std::env::var_os("SystemRoot").ok_or("no Windows folder")?;
+    let output = std::process::Command::new(PathBuf::from(system).join(r"System32\tar.exe"))
+        .arg("-xf")
+        .arg(archive)
+        .arg("-C")
+        .arg(into)
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if !output.status.success() {
+        return Err("the package could not be unpacked".into());
+    }
+    Ok(())
+}
+
+/// Windows' folder picker, over the browser window.
+pub fn pick_folder(owner: Option<isize>) -> Option<PathBuf> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
+    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH};
+    unsafe {
+        // Already set up on the window's thread, most likely; then this only says so.
+        let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        dialog.SetOptions(dialog.GetOptions().ok()? | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+        dialog.Show(owner.map(|h| HWND(h as _))).ok()?;
+        let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok();
+        CoTaskMemFree(Some(name.0 as _));
+        path.map(PathBuf::from)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn store_pages_name_their_extension() {
+        let id = "ddkjiahejlhfcafbddmgiahcphecmpfh";
+        assert_eq!(store_id(&format!("https://chromewebstore.google.com/detail/ublock-origin-lite/{id}?hl=en")).as_deref(), Some(id));
+        assert_eq!(store_id("https://chromewebstore.google.com/category/extensions"), None);
+        assert_eq!(clean_path("../x.html"), None);
+        assert_eq!(clean_path("./popup/index.html").as_deref(), Some("popup/index.html"));
+    }
+
+    #[test]
+    fn a_folder_without_a_key_gets_its_id_from_its_path() {
+        let a = id_for_path(Path::new(r"c:\ext\one"));
+        assert_eq!(a, id_for_path(Path::new(r"C:\ext\one")), "the drive letter's case doesn't count");
+        assert!(is_extension_id(&a));
+        assert_ne!(a, id_for_path(Path::new(r"C:\ext\two")));
+    }
+
+    /// Over the network, into `%LOCALAPPDATA%\Perseus Shell`: run with LOCALAPPDATA set to a scratch folder, then start
+    /// the browser on it and look for both ids in its Preferences, to see Chromium load them with the ids given here.
+    #[test]
+    #[ignore]
+    fn installs_from_the_store_and_a_folder() {
+        let progress = std::sync::Mutex::new(Progress::new("ddkjiahejlhfcafbddmgiahcphecmpfh", "uBlock Origin Lite"));
+        fetch_from_store("ddkjiahejlhfcafbddmgiahcphecmpfh", &progress).unwrap();
+        assert_eq!(progress.lock().unwrap().stage, Stage::Asking);
+        let lite = finish_store_install("ddkjiahejlhfcafbddmgiahcphecmpfh").unwrap();
+        assert_eq!(lite.id, "ddkjiahejlhfcafbddmgiahcphecmpfh", "the key put in its manifest keeps the Store's id");
+        let src = std::env::temp_dir().join("shell-unpacked-demo");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("manifest.json"), r#"{"manifest_version":3,"name":"Demo","version":"1","action":{"default_popup":"p.html"}}"#).unwrap();
+        std::fs::write(src.join("p.html"), "<p>Hello from the popup</p>").unwrap();
+        let demo = install_folder(&src).unwrap();
+        println!("unpacked id {}", demo.id);
+        assert_eq!(installed().len(), 2);
+    }
+
+    #[test]
+    fn the_install_question_words_what_a_manifest_asks_for() {
+        let m = |s: &str| serde_json::from_str::<Map<String, Value>>(s).unwrap();
+        let (a, sites) = abilities(&m(r#"{"permissions":["storage","tabs","declarativeNetRequest"],"host_permissions":["<all_urls>"]}"#));
+        assert_eq!(a, ["Read and change all your data on all websites", "Read your browsing history", "Block content on any page"]);
+        assert!(sites.is_empty());
+        let (a, sites) = abilities(&m(r#"{"content_scripts":[{"matches":["https://*.github.com/*","https://example.com/*"]}]}"#));
+        assert!(a.is_empty());
+        assert_eq!(sites, ["github.com", "example.com"]);
+    }
+
+    #[test]
+    fn a_manifest_names_its_popup_and_options() {
+        let dir = std::env::temp_dir().join(format!("shell-ext-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("_locales/en")).unwrap();
+        std::fs::write(dir.join("manifest.json"), r#"{"name":"__MSG_n__","version":"1.2","default_locale":"en","action":{"default_popup":"/p.html"},"options_ui":{"page":"o.html"}}"#).unwrap();
+        std::fs::write(dir.join("_locales/en/messages.json"), r#"{"N":{"message":"Blocker"}}"#).unwrap();
+        let i = info(&dir).unwrap();
+        assert_eq!((i.name.as_str(), i.version.as_str(), i.popup.as_deref(), i.options.as_deref()), ("Blocker", "1.2", Some("p.html"), Some("o.html")));
+        assert_eq!(i.page("p.html"), format!("chrome-extension://{}/p.html", i.id));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

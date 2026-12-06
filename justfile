@@ -25,6 +25,13 @@ build:
 bundle:
     cargo run -p xtask
 
+# The egui shell: built, put beside CEF's files in the bundle (made once), and launched
+shell:
+    cargo build --manifest-path shell/Cargo.toml
+    test -f target/bundle/Perseus/libcef.dll || cargo run -p xtask
+    cp shell/target/debug/perseus-shell.exe target/bundle/Perseus/
+    "target/bundle/Perseus/perseus-shell.exe"
+
 # Bundle and launch
 run: bundle
     "target/bundle/Perseus/perseus.exe"

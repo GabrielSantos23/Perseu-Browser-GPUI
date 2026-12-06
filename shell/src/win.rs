@@ -1,0 +1,172 @@
+//! The window's frame on Windows, as the original host sets it (ask_browser.dll, src\shell\glass_windows.rs):
+//! sub_1803a00e0 extends the frame 1 px on every side (Windows keeps its shadow on the borderless window) and sets
+//! DWMWA_BORDER_COLOR to DWMWA_COLOR_NONE; sub_18039f7e0 (re-run on WM_WINDOWPOSCHANGED) asks for round corners,
+//! or square ones while the window covers its monitor (maximized or fullscreen).
+
+#[cfg(windows)]
+mod sys {
+    #[repr(C)]
+    pub struct Margins(pub i32, pub i32, pub i32, pub i32);
+    #[link(name = "dwmapi")]
+    extern "system" {
+        pub fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const core::ffi::c_void, size: u32) -> i32;
+        pub fn DwmExtendFrameIntoClientArea(hwnd: isize, margins: *const Margins) -> i32;
+    }
+}
+
+const DWMWA_WINDOW_CORNER_PREFERENCE: u32 = 0x21;
+const DWMWA_BORDER_COLOR: u32 = 0x22;
+const DWMWA_COLOR_NONE: u32 = 0xFFFF_FFFE;
+
+/// The HWND, when the platform has one.
+pub fn hwnd(h: &impl raw_window_handle::HasWindowHandle) -> Option<isize> {
+    match h.window_handle().ok()?.as_raw() {
+        raw_window_handle::RawWindowHandle::Win32(w) => Some(w.hwnd.get()),
+        _ => None,
+    }
+}
+
+/// Once, as the window is made: the frame extension, no border, and the edges that resize it.
+pub fn setup(hwnd: Option<isize>) {
+    #[cfg(windows)]
+    if let Some(h) = hwnd {
+        unsafe {
+            sys::DwmExtendFrameIntoClientArea(h, &sys::Margins(1, 1, 1, 1));
+            sys::DwmSetWindowAttribute(h, DWMWA_BORDER_COLOR, &DWMWA_COLOR_NONE as *const u32 as _, 4);
+            let _ = windows::Win32::UI::Shell::SetWindowSubclass(windows::Win32::Foundation::HWND(h as _), Some(edges), 1, 0);
+        }
+    }
+    let _ = (hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+}
+
+/// The resize edge in physical pixels, 0 while the window covers its monitor (set each frame by the shell).
+static BORDER_PX: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(6);
+
+/// Each frame: the edge for this scale, or none while maximized or fullscreen.
+pub fn set_resizable(pixels_per_point: f32, covers_monitor: bool) {
+    let px = if covers_monitor { 0 } else { (resize_border(pixels_per_point) * pixels_per_point).round() as i32 };
+    BORDER_PX.store(px, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// WM_NCHITTEST, as the original host answers it (sub_18039fb80): the window's outer band resizes it. Windows starts
+/// the resize on the press itself, so it works however busy the shell's frames are (an edge the shell checked each
+/// frame missed presses just after start).
+#[cfg(windows)]
+unsafe extern "system" fn edges(
+    hwnd: windows::Win32::Foundation::HWND,
+    msg: u32,
+    wparam: windows::Win32::Foundation::WPARAM,
+    lparam: windows::Win32::Foundation::LPARAM,
+    _id: usize,
+    _data: usize,
+) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::{Foundation::{LRESULT, RECT}, UI::{Shell::DefSubclassProc, WindowsAndMessaging::{GetWindowRect, WM_NCHITTEST}}};
+    let b = BORDER_PX.load(std::sync::atomic::Ordering::Relaxed);
+    if msg == WM_NCHITTEST && b > 0 {
+        let (x, y) = ((lparam.0 & 0xFFFF) as i16 as i32, ((lparam.0 >> 16) & 0xFFFF) as i16 as i32);
+        let mut r = RECT::default();
+        if unsafe { GetWindowRect(hwnd, &mut r) }.is_ok() {
+            if let Some(ht) = edge_hit(x - r.left, y - r.top, r.right - r.left, r.bottom - r.top, b) {
+                return LRESULT(ht as isize);
+            }
+        }
+    }
+    unsafe { DefSubclassProc(hwnd, msg, wparam, lparam) }
+}
+
+/// The hit-test code for a point `(x, y)` in a `w`×`h` window: HTLEFT 10 … HTBOTTOMRIGHT 17 within `b` of an edge.
+fn edge_hit(x: i32, y: i32, w: i32, h: i32, b: i32) -> Option<u32> {
+    let (l, r, t, bo) = (x < b, x >= w - b, y < b, y >= h - b);
+    Some(match (l, r, t, bo) {
+        (true, _, true, _) => 13,
+        (_, true, true, _) => 14,
+        (true, _, _, true) => 16,
+        (_, true, _, true) => 17,
+        (true, ..) => 10,
+        (_, true, ..) => 11,
+        (_, _, true, _) => 12,
+        (.., true) => 15,
+        _ => return None,
+    })
+}
+
+/// A private window is left out of screenshots, recordings and screen sharing (Ask's capture_exclusion.rs): Windows
+/// shows nothing where it is (WDA_EXCLUDEFROMCAPTURE, 0x11; Windows 10 2004 and later). The pages are its child
+/// windows, so they go with it. `false` puts it back (WDA_NONE).
+pub fn exclude_from_capture(hwnd: Option<isize>, on: bool) {
+    #[cfg(windows)]
+    if let Some(h) = hwnd {
+        use windows::Win32::UI::WindowsAndMessaging::{SetWindowDisplayAffinity, WINDOW_DISPLAY_AFFINITY};
+        unsafe {
+            let _ = SetWindowDisplayAffinity(windows::Win32::Foundation::HWND(h as _), WINDOW_DISPLAY_AFFINITY(if on { 0x11 } else { 0 }));
+        }
+    }
+    let _ = (hwnd, on);
+}
+
+/// Corner preference: 2 − covers_monitor, i.e. DWMWCP_ROUND (2), or DWMWCP_DONOTROUND (1) when it fills the monitor.
+pub fn corners(hwnd: Option<isize>, covers_monitor: bool) {
+    let pref: u32 = 2 - covers_monitor as u32;
+    #[cfg(windows)]
+    if let Some(h) = hwnd {
+        unsafe {
+            sys::DwmSetWindowAttribute(h, DWMWA_WINDOW_CORNER_PREFERENCE, &pref as *const u32 as _, 4);
+        }
+    }
+    let _ = (hwnd, pref, DWMWA_WINDOW_CORNER_PREFERENCE);
+}
+
+/// Moves (HTCAPTION, 2) or sizes (HTLEFT 10 … HTBOTTOMRIGHT 17) the window from the press under way, as winit's
+/// StartDrag and BeginResize do, without their `dragging` latch: winit clears it only when a move loop ends, so a
+/// press let go before its turn came (the main thread busy just after start) left it set, and every later drag and
+/// resize was ignored until a minimize.
+pub fn os_drag(hwnd: Option<isize>, ht: u32) {
+    #[cfg(windows)]
+    if let Some(h) = hwnd {
+        use windows::Win32::{
+            Foundation::{HWND, LPARAM, POINT, WPARAM},
+            UI::{
+                Input::KeyboardAndMouse::{GetAsyncKeyState, ReleaseCapture, VK_LBUTTON},
+                WindowsAndMessaging::{GetCursorPos, PostMessageW, WM_LBUTTONUP, WM_NCLBUTTONDOWN},
+            },
+        };
+        unsafe {
+            if (GetAsyncKeyState(VK_LBUTTON.0 as i32) as u16) & 0x8000 == 0 {
+                return; // already let go: nothing to move
+            }
+            let mut p = POINT::default();
+            let _ = GetCursorPos(&mut p);
+            let _ = ReleaseCapture();
+            let hwnd = Some(HWND(h as _));
+            let at = (((p.y as u16 as u32) << 16) | p.x as u16 as u32) as isize;
+            let _ = PostMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(ht as usize), LPARAM(at));
+            // The move loop swallows the release: hand it back, or the shell thinks the button is still down.
+            let _ = PostMessageW(hwnd, WM_LBUTTONUP, WPARAM(0), LPARAM(0));
+        }
+    }
+    let _ = (hwnd, ht);
+}
+
+/// The edge that resizes the window (sub_18039fb80, WM_NCHITTEST): max(4, dpi·6/96) physical pixels, in points.
+pub fn resize_border(pixels_per_point: f32) -> f32 { (6.0 * pixels_per_point).floor().max(4.0) / pixels_per_point }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_edges_resize_and_the_middle_is_left_alone() {
+        use super::edge_hit;
+        assert_eq!(edge_hit(0, 0, 100, 80, 6), Some(13));
+        assert_eq!(edge_hit(99, 40, 100, 80, 6), Some(11));
+        assert_eq!(edge_hit(50, 79, 100, 80, 6), Some(15));
+        assert_eq!(edge_hit(2, 79, 100, 80, 6), Some(16));
+        assert_eq!(edge_hit(50, 40, 100, 80, 6), None);
+        assert_eq!(edge_hit(6, 6, 100, 80, 6), None);
+    }
+
+    #[test]
+    fn border_follows_the_hosts_rule() {
+        assert_eq!(super::resize_border(1.0), 6.0);
+        assert_eq!(super::resize_border(2.0), 6.0);
+        assert!((super::resize_border(0.5) - 8.0).abs() < 1e-6); // 3 px is under the 4 px floor
+    }
+}

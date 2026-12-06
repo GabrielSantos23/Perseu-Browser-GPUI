@@ -1,7 +1,8 @@
 [workspace]
 resolver = "2"
 # A separate workspace (Zed's); only its gpui crates are used, as path deps.
-exclude = ["vendor"]
+# shell/ is the egui rebuild: its own workspace, as it needs no gpui.
+exclude = ["vendor", "shell"]
 members = [
     "crates/gpui-cef",
     "crates/orbit-agent",

@@ -1,0 +1,56 @@
+[package]
+name = "perseus-shell"
+description = "Perseus with the egui shell, pages drawn by CEF"
+version = "0.1.15"
+edition = "2021"
+license = "GPL-3.0-only"
+
+# Not in the gpui workspace: it builds without vendor/zed.
+[workspace]
+
+[[bin]]
+name = "perseus-shell"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
+egui_extras = { version = "0.33", features = ["svg"] }
+raw-window-handle = "0.6"
+serde_json = "1"
+# Search suggestions, as the gpui build fetches them.
+ureq = "2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# Checking a Chrome Web Store package is the extension asked for, signed by its publisher (as the gpui build).
+sha2 = "0.10"
+ring = "0.17"
+base64 = "0.22"
+# Reading other browsers' history to import it. Windows has no SQLite of its own, so it is built in.
+rusqlite = { version = "0.32", features = ["bundled"] }
+# Windows only, as Perseus is: pages are CEF child windows of the egui window.
+# The CEF the gpui build uses; no `sandbox`, as there.
+cef = { version = "158", default-features = false }
+windows = { version = "0.62", features = [
+  "Win32_Foundation",
+  "Win32_Graphics_Gdi",
+  "Win32_Security",
+  "Win32_System_Environment",
+  "Win32_System_Pipes",
+  "Win32_System_Com",
+  "Win32_System_Threading",
+  "Win32_UI_Input_KeyboardAndMouse",
+  "Win32_UI_Shell",
+  "Win32_UI_Shell_Common",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+# Signing test packages (ext/crx.rs): `ring` can check an RSA signature but not make a key.
+rsa = { version = "0.9", features = ["sha2"] }
+rand = "0.8"
+
+# As the gpui build: dependencies optimized, our code lightly.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

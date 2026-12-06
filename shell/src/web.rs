@@ -1,0 +1,1449 @@
+//! The pages: each web tab is a CEF browser, a child window of the egui window kept on the page card's rect.
+//! CEF runs its own UI thread (`multi_threaded_message_loop`), so its callbacks land there; they write a tab's
+//! [`PageState`] or queue an [`Event`] and wake egui. Menus and popovers egui draws over the card are cut out of the
+//! page's window region, since a child window always paints above its parent.
+use cef::{rc::Rc as _, *};
+use eframe::egui::{self, Rect};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF, RGN_OR};
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOZORDER, SWP_SHOWWINDOW,
+};
+
+const EVENTFLAG_SHIFT_DOWN: u32 = 1 << 1;
+const EVENTFLAG_CONTROL_DOWN: u32 = 1 << 2;
+
+/// CEF's objects are reference counted with atomics, and the browser methods used here may be called on any thread
+/// of the browser process (cef_browser_capi.h); the cef crate just doesn't mark them `Send`.
+#[derive(Clone)]
+struct AnyThread<T>(T);
+unsafe impl<T> Send for AnyThread<T> {}
+
+/// A site icon, decoded: straight-alpha RGBA rows.
+#[derive(Clone)]
+pub struct Icon {
+    pub size: [usize; 2],
+    pub rgba: Vec<u8>,
+}
+
+/// What a page plays, as its media script reports it (`MEDIA_SCRIPT`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Media {
+    pub playing: bool,
+    pub title: String,
+    pub artist: String,
+    /// Seconds; 0 for a live stream.
+    pub duration: f32,
+    /// Seconds in, when the report came (`at`): while playing it moves on from there.
+    pub position: f32,
+    pub at: std::time::Instant,
+}
+
+impl Media {
+    pub fn now(&self) -> f32 {
+        let moved = if self.playing { self.at.elapsed().as_secs_f32() } else { 0.0 };
+        let pos = self.position + moved;
+        if self.duration > 0.0 { pos.min(self.duration) } else { pos }
+    }
+}
+
+/// How a page's console line carries its media report.
+const MEDIA_PREFIX: &str = "\u{1}perseus-media:";
+
+/// Put in each page's main frame as it loads: finds the audio or video playing (or paused part-way, and audible),
+/// reports it on the console when what plays changes or it is played, paused or sought, and takes commands from
+/// [`Web::media`]. Its title and artist come from the Media Session when the site sets one.
+const MEDIA_SCRIPT: &str = r#"(() => {
+if (window.__perseusMedia) return; window.__perseusMedia = 1;
+const audible = m => !m.muted && m.volume > 0;
+const pick = () => { const all = [...document.querySelectorAll('video,audio')].filter(audible);
+  return all.find(m => !m.paused && !m.ended) || all.find(m => m.currentTime > 0 && !m.ended); };
+let last = '';
+const state = () => { const m = pick(); if (!m) return null;
+  const md = navigator.mediaSession && navigator.mediaSession.metadata;
+  return { playing: !m.paused && !m.ended, title: (md && md.title) || document.title, artist: (md && md.artist) || '',
+    duration: isFinite(m.duration) ? m.duration : 0, position: m.currentTime || 0 }; };
+const send = force => { const s = state();
+  const k = s ? JSON.stringify([s.playing, s.title, s.artist, Math.round(s.duration)]) : 'none';
+  if (force || k !== last) { last = k; console.log('\u0001perseus-media:' + JSON.stringify(s)); } };
+['play', 'pause', 'seeked', 'ended', 'loadedmetadata', 'emptied', 'volumechange'].forEach(e => document.addEventListener(e, () => send(true), true));
+setInterval(() => send(false), 1000);
+const button = q => document.querySelector(q);
+window.__perseusMediaDo = (c, x) => { const m = pick() || document.querySelector('video,audio'); if (!m) return;
+  if (c === 'toggle') { m.paused ? m.play() : m.pause(); }
+  else if (c === 'seek') { m.currentTime = x; }
+  else if (c === 'prev') { const b = m.currentTime > 3 ? null : button('.ytp-prev-button,[data-testid=control-button-skip-back],[aria-label^="Previous"]'); b ? b.click() : (m.currentTime = 0); }
+  else if (c === 'next') { const b = button('.ytp-next-button,[data-testid=control-button-skip-forward],[aria-label^="Next"]'); if (b) b.click(); else if (isFinite(m.duration)) m.currentTime = m.duration; } };
+send(true);
+})()"#;
+
+/// How the Web Store page tells us its "Add to Chrome" was pressed.
+const INSTALL_PREFIX: &str = "\u{1}perseus-install:";
+
+/// Put in Web Store pages: Chrome's store talks to the browser through `chrome.webstorePrivate`, which CEF doesn't
+/// have, so its button does nothing. This stands in for the calls it makes, says the extension can be installed, and
+/// hands the install to the shell (its cards, the Add question) through the console.
+const STORE_SCRIPT: &str = r#"(() => {
+if (window.__perseusStore) return; window.__perseusStore = 1;
+const INSTALLED = __INSTALLED__;
+const reply = v => (...a) => { const cb = a.find(x => typeof x === 'function'); if (cb) setTimeout(() => cb(v)); return Promise.resolve(v); };
+const say = (what, id) => { if (id) console.log('\u0001perseus-' + what + ':' + id); };
+const install = (d, ...a) => { say('install', (d && (d.id || d.extensionId)) || (location.pathname.match(/[a-p]{32}/) || [])[0]); return reply('success')(...a); };
+const status = (id, ...a) => reply(INSTALLED.includes(id) ? 'enabled' : 'installable')(...a);
+const enumOf = (...v) => Object.fromEntries(v.map(x => [x.toUpperCase(), x]));
+window.chrome = window.chrome || {};
+// Chromium's own API, as it reads, with the shell's install: Chromium's installer shows a dialog that crashes CEF.
+const wp = {
+  getExtensionStatus: status, getBrowserLogin: reply({ login: '' }), getStoreLogin: reply(''), setStoreLogin: reply(''),
+  isInIncognitoMode: reply(false), getReferrerChain: reply(''), getMV2DeprecationStatus: reply('inactive'), getIsLauncherEnabled: reply(false),
+  isPendingCustodianApproval: reply(false), getEphemeralAppsEnabled: reply(false), enableAppLauncher: reply(undefined),
+  getWebGLStatus: reply('webgl_allowed'), logEnterprisePromoShown: reply(undefined), onEnterprisePromoClick: reply(undefined),
+  shouldShowEnterprisePromotionBanner: reply('PROMOTION_TYPE_UNSPECIFIED'),
+  getFullChromeVersion: reply({ version_number: (navigator.userAgent.match(/Chrome\/([\d.]+)/) || [])[1] || '' }),
+  beginInstallWithManifest3: install, install: install, completeInstall: reply('success'),
+  ExtensionInstallStatus: enumOf('blacklisted', 'blocked_by_policy', 'can_request', 'corrupted', 'custodian_approval_required', 'custodian_approval_required_for_installation', 'deprecated_manifest_version', 'disabled', 'enabled', 'force_installed', 'installable', 'request_pending', 'terminated'),
+  MV2DeprecationStatus: enumOf('hard_disable', 'inactive', 'soft_disable', 'warning'),
+  PromotionType: { CHROME_ENTERPRISE_CORE: 'CHROME_ENTERPRISE_CORE', CHROME_ENTERPRISE_PREMIUM: 'CHROME_ENTERPRISE_PREMIUM', PROMOTION_TYPE_UNSPECIFIED: 'PROMOTION_TYPE_UNSPECIFIED' },
+  Result: Object.assign({ '': '' }, enumOf('already_installed', 'blacklisted', 'blocked_by_policy', 'blocked_for_child_account', 'feature_disabled', 'icon_error', 'install_error', 'install_in_progress', 'invalid_icon_url', 'invalid_id', 'launch_in_progress', 'manifest_error', 'missing_dependencies', 'success', 'unknown_error', 'unsupported_extension_type', 'user_cancelled', 'user_gesture_required')),
+  WebGlStatus: enumOf('webgl_allowed', 'webgl_blocked'),
+};
+const ev = { addListener() {}, removeListener() {}, hasListener() { return false; } };
+const info = id => ({ id, enabled: true, name: '', type: 'extension', installType: 'normal', mayDisable: true });
+const mgmt = {
+  getAll: reply(INSTALLED.map(info)), get: (id, ...a) => reply(INSTALLED.includes(id) ? info(id) : undefined)(...a),
+  uninstall: (id, ...a) => { say('uninstall', id); return reply(undefined)(...a); }, setEnabled: reply(undefined),
+  getPermissionWarningsById: reply([]), onInstalled: ev, onUninstalled: ev, onEnabled: ev, onDisabled: ev,
+};
+// Fixed in place as the page's context is made, before the store's code and Chromium's own bindings: nothing puts
+// Chromium's installer (or uninstaller) back.
+for (const [k, v] of [['webstorePrivate', wp], ['management', mgmt]]) {
+  try { Object.defineProperty(window.chrome, k, { value: v, configurable: false, writable: false }); } catch (e) {}
+}
+})()"#;
+
+/// A media report from the page's console, or `None` when it isn't one. `Some(None)`: nothing plays.
+fn parse_media(line: &str) -> Option<Option<Media>> {
+    let json: serde_json::Value = serde_json::from_str(line.strip_prefix(MEDIA_PREFIX)?).ok()?;
+    if json.is_null() {
+        return Some(None);
+    }
+    let text = |k: &str| json.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
+    let num = |k: &str| json.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0) as f32;
+    Some(Some(Media {
+        playing: json.get("playing").and_then(|v| v.as_bool()).unwrap_or(false),
+        title: text("title"),
+        artist: text("artist"),
+        duration: num("duration"),
+        position: num("position"),
+        at: std::time::Instant::now(),
+    }))
+}
+
+/// What a page has told us, written on CEF's thread and read each frame.
+#[derive(Default)]
+pub struct PageState {
+    pub url: String,
+    pub title: String,
+    pub loading: bool,
+    pub back: bool,
+    pub forward: bool,
+    /// The site's icon, and a count that moves each time it changes.
+    pub icon: Option<Icon>,
+    pub icon_gen: u64,
+    /// The page closed itself (`window.close()`, as a sign-in popup does when it's done).
+    pub closed: bool,
+    /// Find in page: matches, and which one is selected (1-based).
+    pub found: (i32, i32),
+    /// Sized to its content (an extension's popup), and the size it asked for, in points.
+    fit: bool,
+    pub fitted: Option<(f32, f32)>,
+    /// What it plays, if anything.
+    pub media: Option<Media>,
+    browser: Option<AnyThread<Browser>>,
+    /// Keeps the page's DevTools observer (its snapshots' replies) for as long as the page lives.
+    devtools: Option<AnyThread<Registration>>,
+}
+
+pub type Shared = Arc<Mutex<PageState>>;
+
+/// What a page asks of the shell.
+pub enum Event {
+    /// A link meant for a new tab (from the context menu, or a window that couldn't be a popup).
+    OpenTab(String),
+    /// A window the page opened with an opener (a sign-in, say): CEF made its browser; it wants a tab.
+    Popup(Shared),
+    /// A shell shortcut pressed while the page had the keyboard: virtual key, Ctrl, Shift.
+    Key { vk: i32, ctrl: bool, shift: bool },
+    /// A site asks for a device or a power: answer with [`answer_permission`].
+    Permission { ticket: u64, origin: String, what: String },
+    /// A download started (for the toast and the downloads button).
+    DownloadStarted(String),
+    /// A page took the keyboard (a click in it): in split view, its side becomes the active tab.
+    Focused(Shared),
+    /// The Web Store's own "Add to Chrome" was pressed, for this extension id (`STORE_SCRIPT`).
+    StoreInstall(String),
+    /// The Web Store's "Remove from Chrome", for this extension id.
+    StoreUninstall(String),
+    /// The browser was started again while running (Chromium handed us the launch).
+    Relaunched,
+    /// A right click in a page, for the shell's page menu.
+    ContextMenu(Shared, PageMenu),
+}
+
+static EGUI: OnceLock<egui::Context> = OnceLock::new();
+static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
+/// The egui window, for popups CEF makes on its own thread.
+static PARENT: AtomicIsize = AtomicIsize::new(0);
+/// Hide My Location (Ask's private windows): no location, UTC and US English in every page. Only ever on in a
+/// private window.
+static HIDE_LOCATION: AtomicBool = AtomicBool::new(false);
+
+/// Whether pages hide where you are: the setting, in a private window.
+fn hiding_location() -> bool { HIDE_LOCATION.load(Ordering::Relaxed) }
+
+/// What Hide My Location tells a page's DevTools session, on or off. The overrides last for the page's life,
+/// across its navigations.
+fn cloak_messages(on: bool) -> [String; 3] {
+    let msg = |id: u32, method: &str, params: &str| format!(r#"{{"id":{id},"method":"{method}","params":{params}}}"#);
+    if on {
+        [
+            msg(9001, "Emulation.setTimezoneOverride", r#"{"timezoneId":"UTC"}"#),
+            msg(9002, "Emulation.setLocaleOverride", r#"{"locale":"en-US"}"#),
+            // No coordinates: the page is told its position is unavailable.
+            msg(9003, "Emulation.setGeolocationOverride", "{}"),
+        ]
+    } else {
+        [
+            msg(9001, "Emulation.setTimezoneOverride", r#"{"timezoneId":""}"#),
+            msg(9002, "Emulation.setLocaleOverride", "{}"),
+            msg(9003, "Emulation.clearGeolocationOverride", "{}"),
+        ]
+    }
+}
+
+/// Sends them; on CEF's UI thread, the only one that may.
+fn cloak(host: &BrowserHost, on: bool) {
+    for m in cloak_messages(on) {
+        host.send_dev_tools_message(Some(m.as_bytes()));
+    }
+}
+
+/// Asks for a frame, from any thread.
+pub fn wake_ui() { wake() }
+
+// ---------------------------------------------------------------- presses in a page
+
+/// Where the last press in a page was, in screen pixels, until the shell takes it.
+static PRESS: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+
+/// A press in any page, seen by a mouse hook on CEF's UI thread: the pages are windows of their own, so a click in one
+/// never reaches egui, and the menus and popovers floating over the page wouldn't know to close.
+unsafe extern "system" fn page_mouse(code: i32, w: windows::Win32::Foundation::WPARAM, l: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, MOUSEHOOKSTRUCT, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_NCLBUTTONDOWN, WM_RBUTTONDOWN};
+    if code >= 0 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_NCLBUTTONDOWN) {
+        let info = unsafe { &*(l.0 as *const MOUSEHOOKSTRUCT) };
+        *PRESS.lock().unwrap() = Some((info.pt.x, info.pt.y));
+        wake();
+    }
+    unsafe { CallNextHookEx(None, code, w, l) }
+}
+
+/// Once, on CEF's UI thread (where the pages' windows live).
+fn hook_page_presses() {
+    static HOOKED: AtomicBool = AtomicBool::new(false);
+    if HOOKED.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    unsafe {
+        let thread = windows::Win32::System::Threading::GetCurrentThreadId();
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowsHookExW(windows::Win32::UI::WindowsAndMessaging::WH_MOUSE, Some(page_mouse), None, thread);
+    }
+}
+
+/// A press in a page since the last frame, in the egui window's client pixels.
+pub fn take_page_press() -> Option<(i32, i32)> {
+    let (x, y) = PRESS.lock().unwrap().take()?;
+    let mut pt = windows::Win32::Foundation::POINT { x, y };
+    unsafe {
+        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(HWND(PARENT.load(Ordering::Relaxed) as _), &mut pt);
+    }
+    Some((pt.x, pt.y))
+}
+
+// ---------------------------------------------------------------- snapshots
+
+/// Snapshots asked for and not yet answered: the DevTools call's id, and where the picture goes.
+static SNAPS: Mutex<Vec<(i32, std::path::PathBuf)>> = Mutex::new(Vec::new());
+static NEXT_SNAP: AtomicI32 = AtomicI32::new(20000);
+
+/// The picture a DevTools screenshot answer carries: `{"data": base64}`.
+fn snapshot_bytes(result: &[u8]) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let v: serde_json::Value = serde_json::from_slice(result).ok()?;
+    base64::engine::general_purpose::STANDARD.decode(v.get("data")?.as_str()?).ok()
+}
+
+fn wake() {
+    if let Some(ctx) = EGUI.get() {
+        ctx.request_repaint();
+    }
+}
+
+fn push(event: Event) {
+    EVENTS.lock().unwrap().push(event);
+    wake();
+}
+
+fn string(value: Option<&CefString>) -> String { value.map(|v| v.to_string()).unwrap_or_default() }
+fn userfree(value: &CefStringUserfree) -> String { CefStringUtf16::from(value).to_string() }
+
+/// Top of `main`: CEF's child processes are this executable again, and leave here. Then CEF starts.
+/// `None` in the browser process when CEF could not start (no libcef beside the executable, or another copy
+/// already running on the same profile).
+pub fn boot() -> Option<()> {
+    let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
+    let args = cef::args::Args::new();
+    let code = execute_process(Some(args.as_main_args()), Some(&mut HelperApp::new()), std::ptr::null_mut());
+    if code >= 0 {
+        std::process::exit(code);
+    }
+    // A restart waits for the copy it replaces to be gone: while it runs, Chromium hands this launch to it.
+    if let Some(pid) = std::env::args().find_map(|a| a.strip_prefix("--wait-pid=").and_then(|p| p.parse::<u32>().ok())) {
+        use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
+        unsafe {
+            if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) {
+                WaitForSingleObject(h, 15_000);
+                let _ = windows::Win32::Foundation::CloseHandle(h);
+            }
+        }
+    }
+    // A private window keeps its data in memory (an empty cache path), in a folder of its own: two browsers can't
+    // share one, and the main window may be running.
+    let private = crate::store::private();
+    // Extensions come and go live over a DevTools pipe; a private window has none to load.
+    if !private {
+        crate::pipe::open();
+    }
+    if private {
+        remove_when_gone(&private_dir());
+    }
+    let root = if private { private_dir() } else { crate::store::profile() };
+    let root = root.to_string_lossy();
+    let settings = Settings {
+        no_sandbox: 1,
+        multi_threaded_message_loop: 1,
+        root_cache_path: root.as_ref().into(),
+        cache_path: if private { "".into() } else { root.as_ref().into() },
+        // Hide My Location's US English reaches the Accept-Language header from the start (the rest follows live).
+        accept_language_list: if private && hide_location_saved() { "en-US".into() } else { Default::default() },
+        ..Default::default()
+    };
+    HIDE_LOCATION.store(private && hide_location_saved(), Ordering::Relaxed);
+    let extensions = if private { vec![] } else { crate::ext::enabled_dirs().iter().map(|d| d.to_string_lossy().into_owned()).collect() };
+    let mut app = ShellApp::new(extensions);
+    (initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) == 1).then_some(())
+}
+
+fn hide_location_saved() -> bool { crate::store::load_settings().iter().any(|(k, v)| k == "hide_location" && v == "1") }
+
+/// A private window's folder, removed once it closes.
+pub fn private_dir() -> std::path::PathBuf { std::env::temp_dir().join(format!("Perseus Private {}", std::process::id())) }
+
+/// Has a hidden PowerShell remove `dir` once this process has ended. Started before CEF: libcef keeps files there open
+/// to the end, and a process started later would inherit those handles and hold the files itself.
+fn remove_when_gone(dir: &std::path::Path) {
+    use std::os::windows::process::CommandExt as _;
+    let dir = dir.display().to_string().replace('\'', "''");
+    let script = format!("Wait-Process -Id {}; for ($i = 0; $i -lt 30; $i++) {{ Remove-Item -LiteralPath '{dir}' -Recurse -Force -ErrorAction SilentlyContinue; if (-not (Test-Path -LiteralPath '{dir}')) {{ break }}; Start-Sleep 1 }}", std::process::id());
+    let _ = std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
+        .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+        .spawn();
+}
+
+wrap_render_process_handler! {
+    struct StoreRenderer;
+
+    impl RenderProcessHandler {
+        /// The Web Store's stand-in goes in as each of its pages' script context is made, before the store's own code
+        /// keeps hold of Chromium's installer (put in at load end it came too late, and the store's button crashed).
+        fn on_context_created(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, context: Option<&mut V8Context>) {
+            let (Some(frame), Some(context)) = (frame, context) else { return };
+            if !userfree(&frame.url()).starts_with("https://chromewebstore.google.com/") {
+                return;
+            }
+            let ids: Vec<String> = crate::ext::installed().into_iter().map(|i| i.id).collect();
+            let script = STORE_SCRIPT.replace("__INSTALLED__", &serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()));
+            let (mut value, mut exception) = (None, None);
+            context.eval(Some(&script.as_str().into()), Some(&"perseus:store".into()), 1, Some(&mut value), Some(&mut exception));
+        }
+    }
+}
+
+wrap_app! {
+    struct HelperApp;
+
+    impl App {
+        fn render_process_handler(&self) -> Option<RenderProcessHandler> { Some(StoreRenderer::new()) }
+    }
+}
+
+wrap_app! {
+    struct ShellApp {
+        extensions: Vec<String>,
+    }
+
+    impl App {
+        /// Hands Chromium the installed extensions (it forgets them between runs), in the browser process only.
+        fn on_before_command_line_processing(&self, process_type: Option<&CefString>, command_line: Option<&mut CommandLine>) {
+            let Some(line) = command_line else { return };
+            if process_type.is_some_and(|k| !k.to_string().is_empty()) {
+                return;
+            }
+            crate::pipe::add_switches(line);
+            let name: CefString = "disable-features".into();
+            let mut off = CefString::from(&line.switch_value(Some(&name))).to_string();
+            // Google's one-tap sign-in (FedCM) crashed the browser on a click: Chrome's dialog for it hangs off a
+            // Chrome window these tabs don't have (the gpui build found the same). Sites fall back to their own sign-in.
+            off = with_feature(&off, "FedCm");
+            if !self.extensions.is_empty() {
+                line.append_switch_with_value(Some(&"load-extension".into()), Some(&self.extensions.join(",").as_str().into()));
+                // Chromium 137 on turns `--load-extension` off unless this feature is.
+                off = with_feature(&off, "DisableLoadExtensionCommandLineSwitch");
+            }
+            line.append_switch_with_value(Some(&name), Some(&off.as_str().into()));
+        }
+
+        fn browser_process_handler(&self) -> Option<BrowserProcessHandler> { Some(ShellProcess::new()) }
+    }
+}
+
+wrap_browser_process_handler! {
+    struct ShellProcess;
+
+    impl BrowserProcessHandler {
+        /// The browser started again while running (another launch, or a restart that came too soon): Chromium hands
+        /// us its command line and, left to its default, opens a Chrome window of its own. The window comes forward.
+        fn on_already_running_app_relaunch(&self, _command_line: Option<&mut CommandLine>, _current_directory: Option<&CefString>) -> ::std::os::raw::c_int {
+            push(Event::Relaunched);
+            1
+        }
+
+        /// The client of a browser Chromium makes by itself, as an extension's `chrome.tabs.create` (a welcome page on
+        /// install) or the store's install: without one it is a Chrome window. Its page becomes a tab instead.
+        fn default_client(&self) -> Option<Client> { Some(StrayClient::new(StrayRequests::new())) }
+    }
+}
+
+wrap_client! {
+    struct StrayClient {
+        requests: RequestHandler,
+    }
+
+    impl Client {
+        fn request_handler(&self) -> Option<RequestHandler> { Some(self.requests.clone()) }
+    }
+}
+
+wrap_request_handler! {
+    struct StrayRequests {}
+
+    impl RequestHandler {
+        fn on_before_browse(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, _user_gesture: ::std::os::raw::c_int, _is_redirect: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
+            if !frame.is_some_and(|f| f.is_main() != 0) {
+                return 0;
+            }
+            let url = request.map(|r| userfree(&r.url())).unwrap_or_default();
+            // DevTools opens in a window of its own, as it should.
+            if url.starts_with("devtools://") {
+                return 0;
+            }
+            if stray_url_is_a_page(&url) {
+                push(Event::OpenTab(url));
+            }
+            if let Some(h) = browser.and_then(|b| b.host()) {
+                h.close_browser(1);
+            }
+            1
+        }
+    }
+}
+
+/// Whether a page Chromium opened by itself is worth a tab: not its blank new tab.
+fn stray_url_is_a_page(url: &str) -> bool { !(url.is_empty() || url.starts_with("chrome://newtab") || url.starts_with("chrome-search://") || url == "about:blank") }
+
+/// A comma-separated feature list with one more on it, once: CEF puts features of its own in `disable-features`
+/// (from 158, `AperitifHelpers`, without which no helper process starts), and they have to stay.
+fn with_feature(already: &str, feature: &str) -> String {
+    let mut features: Vec<&str> = already.split(',').map(str::trim).filter(|f| !f.is_empty()).collect();
+    if !features.contains(&feature) {
+        features.push(feature);
+    }
+    features.join(",")
+}
+
+// ---------------------------------------------------------------- downloads
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum DlState {
+    Going,
+    Done,
+    Failed,
+    Cancelled,
+}
+
+#[derive(Clone, Debug)]
+pub struct Download {
+    pub id: u32,
+    pub name: String,
+    pub path: String,
+    pub received: u64,
+    pub total: u64,
+    pub state: DlState,
+}
+
+static DOWNLOADS: Mutex<Vec<Download>> = Mutex::new(Vec::new());
+static DL_CALLBACKS: Mutex<Vec<(u32, AnyThread<DownloadItemCallback>)>> = Mutex::new(Vec::new());
+
+/// This run's downloads, newest first.
+pub fn downloads() -> Vec<Download> { DOWNLOADS.lock().unwrap().iter().rev().cloned().collect() }
+
+pub fn cancel_download(id: u32) {
+    if let Some((_, cb)) = DL_CALLBACKS.lock().unwrap().iter().find(|(i, _)| *i == id) {
+        cb.0.cancel();
+    }
+}
+
+/// The downloads folder, `%USERPROFILE%\Downloads`.
+pub fn download_dir() -> std::path::PathBuf { std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default().join("Downloads") }
+
+/// `name` in `dir`, numbered " (2)", " (3)"… past files already there.
+fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let name = if name.trim().is_empty() { "download" } else { name };
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (name.to_string(), String::new()),
+    };
+    let mut path = dir.join(name);
+    let mut n = 2;
+    while path.exists() {
+        path = dir.join(format!("{stem} ({n}){ext}"));
+        n += 1;
+    }
+    path
+}
+
+// ---------------------------------------------------------------- permissions
+
+enum Answer {
+    Media(MediaAccessCallback, u32),
+    Prompt(PermissionPromptCallback),
+}
+static PENDING: Mutex<Vec<(u64, AnyThread<Answer>)>> = Mutex::new(Vec::new());
+static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
+
+/// Answers a [`Event::Permission`].
+pub fn answer_permission(ticket: u64, allow: bool) {
+    let mut pending = PENDING.lock().unwrap();
+    let Some(at) = pending.iter().position(|(t, _)| *t == ticket) else { return };
+    let (_, answer) = pending.remove(at);
+    match answer.0 {
+        Answer::Media(cb, wanted) => cb.cont(if allow { wanted } else { 0 }),
+        Answer::Prompt(cb) => cb.cont(if allow { PermissionRequestResult::ACCEPT } else { PermissionRequestResult::DENY }),
+    }
+}
+
+fn ask(origin: Option<&CefString>, what: String, answer: Answer) {
+    let ticket = NEXT_TICKET.fetch_add(1, Ordering::Relaxed);
+    PENDING.lock().unwrap().push((ticket, AnyThread(answer)));
+    push(Event::Permission { ticket, origin: string(origin), what });
+}
+
+/// What a permission prompt's bits ask for, in words (cef_permission_request_types_t).
+fn prompt_words(bits: u32) -> String {
+    let names = [(4, "use your camera"), (4096, "use your microphone"), (256, "know your location"), (32768, "show notifications"), (16, "read the clipboard"), (8192, "use MIDI devices"), (16384, "download several files"), (131072, "lock your pointer"), (8388608, "place windows on your screens")];
+    let words: Vec<&str> = names.iter().filter(|(b, _)| bits & b != 0).map(|(_, w)| *w).collect();
+    if words.is_empty() { "use a device".into() } else { words.join(" and ") }
+}
+
+// ---------------------------------------------------------------- the pages
+
+#[derive(PartialEq)]
+struct Placed {
+    rect: RECT,
+    /// Cut-outs in the window's own pixels, each with its corner radius.
+    cuts: Vec<(RECT, i32)>,
+    radius: i32,
+    round_top: bool,
+}
+
+struct Page {
+    state: Shared,
+    /// What the window was last given: shown rect, cut-outs and rounding, or hidden.
+    placed: Option<Placed>,
+}
+
+fn client(state: &Shared) -> Client {
+    PageClient::new(
+        PageDisplay::new(state.clone()),
+        PageLoad::new(state.clone()),
+        PageLife::new(state.clone()),
+        PageKeys::new(state.clone()),
+        PageMenuHandler::new(state.clone()),
+        PageDownloads::new(state.clone()),
+        PagePermissions::new(state.clone()),
+        PageFind::new(state.clone()),
+        PageFocus::new(state.clone()),
+    )
+}
+
+fn child_of_parent() -> WindowInfo {
+    WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
+        .set_as_child(cef::sys::HWND(PARENT.load(Ordering::Relaxed) as _), &cef::Rect { x: 0, y: 0, width: 0, height: 0 })
+}
+
+pub struct Web {
+    parent: HWND,
+    pages: HashMap<u32, Page>,
+    /// Whether egui had the keyboard last frame.
+    shell_typing: bool,
+}
+
+impl Web {
+    pub fn new(ctx: &egui::Context, parent: Option<isize>) -> Web {
+        let _ = EGUI.set(ctx.clone());
+        PARENT.store(parent.unwrap_or(0), Ordering::Relaxed);
+        Web { parent: HWND(parent.unwrap_or(0) as _), pages: HashMap::new(), shell_typing: false }
+    }
+
+    /// Shows `url` in tab `id`, making its browser if it has none.
+    pub fn open(&mut self, id: u32, url: &str) { self.open_with(id, url, false) }
+
+    /// `url` in a page that sizes itself to its content (an extension's popup), between 120×60 and 800×600.
+    pub fn open_fitted(&mut self, id: u32, url: &str) { self.open_with(id, url, true) }
+
+    fn open_with(&mut self, id: u32, url: &str, fit: bool) {
+        if let Some(page) = self.pages.get(&id) {
+            if let Some(frame) = self.browser(page).and_then(|b| b.main_frame()) {
+                frame.load_url(Some(&url.into()));
+            }
+            return;
+        }
+        let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), loading: true, fit, ..Default::default() }));
+        let settings = BrowserSettings { background_color: 0xFF_FF_FF_FF, ..Default::default() };
+        browser_host_create_browser(Some(&child_of_parent()), Some(&mut client(&state)), Some(&url.into()), Some(&settings), None, None);
+        self.pages.insert(id, Page { state, placed: None });
+    }
+
+    /// Gives tab `id` the browser CEF made for a page's popup.
+    pub fn adopt(&mut self, id: u32, state: Shared) { self.pages.insert(id, Page { state, placed: None }); }
+
+    fn browser(&self, page: &Page) -> Option<Browser> { page.state.lock().unwrap().browser.as_ref().map(|b| b.0.clone()) }
+
+    fn with(&self, id: u32, f: impl FnOnce(&Browser)) {
+        if let Some(b) = self.pages.get(&id).and_then(|p| self.browser(p)) {
+            f(&b);
+        }
+    }
+
+    fn host(&self, id: u32, f: impl FnOnce(&BrowserHost)) { self.with(id, |b| if let Some(h) = b.host() { f(&h) }) }
+
+    /// Takes a picture of tab `id`'s page as it shows (DevTools' screenshot, a JPEG) and keeps it at `path`.
+    pub fn snapshot(&self, id: u32, path: std::path::PathBuf) {
+        let Some(b) = self.pages.get(&id).and_then(|p| self.browser(p)) else { return };
+        let mid = NEXT_SNAP.fetch_add(1, Ordering::Relaxed);
+        SNAPS.lock().unwrap().push((mid, path));
+        let json = format!(r#"{{"id":{mid},"method":"Page.captureScreenshot","params":{{"format":"jpeg","quality":70}}}}"#);
+        post_task(ThreadId::UI, Some(&mut SendDevTools::new(AnyThread(b), json)));
+    }
+
+    /// Turns Hide My Location on or off in every open page (a private window's; elsewhere it stays off).
+    pub fn set_hide_location(&self, on: bool) {
+        if !crate::store::private() || hiding_location() == on {
+            return;
+        }
+        HIDE_LOCATION.store(on, Ordering::Relaxed);
+        for p in self.pages.values() {
+            if let Some(b) = self.browser(p) {
+                post_task(ThreadId::UI, Some(&mut Cloak::new(AnyThread(b), on)));
+            }
+        }
+    }
+
+    pub fn back(&self, id: u32) { self.with(id, |b| b.go_back()) }
+    pub fn forward(&self, id: u32) { self.with(id, |b| b.go_forward()) }
+    pub fn reload(&self, id: u32) { self.with(id, |b| b.reload()) }
+    pub fn stop(&self, id: u32) { self.with(id, |b| b.stop_load()) }
+    pub fn print(&self, id: u32) { self.host(id, |h| h.print()) }
+    pub fn download(&self, id: u32, url: &str) { self.host(id, |h| h.start_download(Some(&url.into()))) }
+    /// DevTools, open on the element at `x, y` (page points).
+    pub fn inspect(&self, id: u32, x: i32, y: i32) { self.host(id, |h| h.show_dev_tools(Some(&WindowInfo::default()), None, None, Some(&Point { x, y }))) }
+    /// Copies the picture at `src` as PNG, from inside the page (drawn into a canvas and read back).
+    pub fn copy_image(&self, id: u32, src: &str) {
+        let js = format!("(async()=>{{const i=new Image();i.crossOrigin='anonymous';i.src={};await i.decode();const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;c.getContext('2d').drawImage(i,0,0);const b=await new Promise(r=>c.toBlob(r,'image/png'));await navigator.clipboard.write([new ClipboardItem({{'image/png':b}})]);}})()", serde_json::to_string(src).unwrap_or_default());
+        self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.as_str().into()), None, 0) });
+    }
+    /// Where tab `id`'s page sits in the window, in points.
+    pub fn page_rect(&self, id: u32, ppp: f32) -> Option<Rect> {
+        let r = self.pages.get(&id)?.placed.as_ref()?.rect;
+        Some(Rect::from_min_max(egui::pos2(r.left as f32, r.top as f32) / ppp, egui::pos2(r.right as f32, r.bottom as f32) / ppp))
+    }
+    pub fn view_source(&self, id: u32) {
+        let url = self.read(id, |s| s.url.clone()).unwrap_or_default();
+        self.with(id, |b| if let Some(f) = b.main_frame() { f.load_url(Some(&format!("view-source:{url}").as_str().into())) });
+    }
+    pub fn devtools(&self, id: u32) { self.host(id, |h| h.show_dev_tools(Some(&WindowInfo::default()), None, None, None)) }
+
+    /// Tells tab `id`'s media to `toggle`, go to `prev` or `next`, or `seek` to `at` seconds (`MEDIA_SCRIPT`).
+    pub fn media(&self, id: u32, command: &str, at: f32) {
+        let js = format!("window.__perseusMediaDo && window.__perseusMediaDo({}, {at})", serde_json::to_string(command).unwrap_or_default());
+        self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.as_str().into()), None, 0) });
+        // Seen at once, before the page's answer comes.
+        if let Some(p) = self.pages.get(&id) {
+            if let Some(m) = p.state.lock().unwrap().media.as_mut() {
+                match command {
+                    "toggle" => {
+                        m.position = m.now();
+                        m.at = std::time::Instant::now();
+                        m.playing = !m.playing;
+                    }
+                    "seek" => {
+                        m.position = at;
+                        m.at = std::time::Instant::now();
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// Ctrl+Plus, Ctrl+Minus, Ctrl+0: +1, -1, 0. Returns nothing; CEF keeps the level per site.
+    pub fn zoom(&self, id: u32, step: i32) {
+        self.host(id, |h| h.set_zoom_level(if step == 0 { 0.0 } else { h.zoom_level() + 0.5 * step as f64 }));
+    }
+    pub fn zoom_percent(&self, id: u32) -> u32 {
+        let mut level = 0.0;
+        self.host(id, |h| level = h.zoom_level());
+        (1.2f64.powf(level) * 100.0).round() as u32
+    }
+
+    /// Highlights `text` and moves to its next (or previous) match; an empty text stops.
+    pub fn find(&self, id: u32, text: &str, forward: bool) {
+        self.host(id, |h| if text.is_empty() { h.stop_finding(1) } else { h.find(Some(&text.into()), forward as _, 0, 1) });
+    }
+    pub fn stop_finding(&self, id: u32) {
+        self.host(id, |h| h.stop_finding(1));
+        if let Some(p) = self.pages.get(&id) {
+            p.state.lock().unwrap().found = (0, 0);
+        }
+    }
+
+    /// Closes tab `id`'s browser (a closed or sleeping tab).
+    pub fn close(&mut self, id: u32) {
+        self.host(id, |h| h.close_browser(1));
+        self.pages.remove(&id);
+    }
+
+    pub fn has(&self, id: u32) -> bool { self.pages.contains_key(&id) }
+
+    /// The tab whose page `state` is.
+    pub fn id_of(&self, state: &Shared) -> Option<u32> { self.pages.iter().find(|(_, p)| Arc::ptr_eq(&p.state, state)).map(|(id, _)| *id) }
+
+    /// Reads what tab `id`'s page has reported.
+    pub fn read<T>(&self, id: u32, f: impl FnOnce(&PageState) -> T) -> Option<T> { self.pages.get(&id).map(|p| f(&p.state.lock().unwrap())) }
+
+    pub fn events(&self) -> Vec<Event> { std::mem::take(&mut *EVENTS.lock().unwrap()) }
+
+    /// Clears cookies and the cache's site data (Clear browsing data).
+    pub fn clear_cookies(&self) {
+        if let Some(m) = cookie_manager_get_global_manager(None) {
+            m.delete_cookies(None, None, None);
+        }
+    }
+
+    /// After drawing: the `shown` pages on their rects (points) with the card's corner radius (two in split view, and
+    /// an extension's popup), every other page hidden, `over` (what egui draws above the page, with its corner radius)
+    /// cut out, round-cornered so no square of the window shows round each card.
+    pub fn layout(&mut self, ctx: &egui::Context, shown: &[(u32, Rect, f32, bool)], over: &[(Rect, f32)]) {
+        let ppp = ctx.pixels_per_point();
+        let px = |r: Rect| RECT {
+            left: (r.left() * ppp).round() as i32,
+            top: (r.top() * ppp).round() as i32,
+            right: (r.right() * ppp).round() as i32,
+            bottom: (r.bottom() * ppp).round() as i32,
+        };
+        for (id, page) in self.pages.iter_mut() {
+            let Some(hwnd) = page.state.lock().unwrap().browser.as_ref().and_then(|b| b.0.host()).map(|h| HWND(h.window_handle().0 as _)) else {
+                continue; // not created yet: placed on the frame after it is
+            };
+            let want = shown.iter().find(|s| s.0 == *id).map(|&(_, r, radius, round_top)| {
+                let r = px(r);
+                // The cut-outs in the page window's own coordinates.
+                // An extension's popup sits over the page under it: cut out of every other page, and nothing cut from it.
+                let popup = shown.iter().find(|s| s.0 == crate::EXT_POPUP && *id != crate::EXT_POPUP).map(|s| (s.1, s.2));
+                let over: Vec<(Rect, f32)> = if *id == crate::EXT_POPUP { vec![] } else { over.iter().copied().chain(popup).collect() };
+                let cuts = over.iter().map(|&(o, rad)| (px(o), (rad * ppp).round() as i32)).filter(|(o, _)| o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top)
+                    .map(|(o, rad)| (RECT { left: o.left - r.left, top: o.top - r.top, right: o.right - r.left, bottom: o.bottom - r.top }, rad)).collect::<Vec<_>>();
+                Placed { rect: r, cuts, radius: (radius * ppp).round() as i32, round_top }
+            });
+            if want == page.placed {
+                continue;
+            }
+            let flags = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+            unsafe {
+                match &want {
+                    Some(Placed { rect: r, cuts, radius, round_top }) => {
+                        let (w, h, d) = (r.right - r.left, r.bottom - r.top, radius * 2);
+                        let rgn = CreateRoundRectRgn(0, 0, w + 1, h + 1, d, d);
+                        if !round_top {
+                            // The bar heads the card: only its foot is round.
+                            let top = CreateRectRgn(0, 0, w, h / 2);
+                            CombineRgn(Some(rgn), Some(rgn), Some(top), RGN_OR);
+                            let _ = DeleteObject(top.into());
+                        }
+                        for (c, rad) in cuts {
+                            let cut = CreateRoundRectRgn(c.left, c.top, c.right + 1, c.bottom + 1, rad * 2, rad * 2);
+                            CombineRgn(Some(rgn), Some(rgn), Some(cut), RGN_DIFF);
+                            let _ = DeleteObject(cut.into());
+                        }
+                        // The window owns the region from here.
+                        SetWindowRgn(hwnd, Some(rgn), true);
+                        let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, flags | SWP_SHOWWINDOW);
+                    }
+                    None => {
+                        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, flags | SWP_HIDEWINDOW);
+                    }
+                }
+            }
+            page.placed = want;
+        }
+        // Typing in the shell (the omnibox, a dialog's field) takes the keyboard back from the page.
+        let typing = ctx.wants_keyboard_input();
+        if typing && !self.shell_typing {
+            unsafe {
+                let _ = SetFocus(Some(self.parent));
+            }
+        }
+        self.shell_typing = typing;
+    }
+}
+
+/// The app is dropped as its window closes, before `main` calls [`cef::shutdown`], which wants no browser left.
+impl Drop for Web {
+    fn drop(&mut self) {
+        let ids: Vec<u32> = self.pages.keys().copied().collect();
+        for id in ids {
+            self.close(id);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- handlers
+
+wrap_display_handler! {
+    struct PageDisplay {
+        state: Shared,
+    }
+
+    impl DisplayHandler {
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if let Some(title) = title {
+                self.state.lock().unwrap().title = title.to_string();
+                wake();
+            }
+        }
+
+        fn on_address_change(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
+            // Every frame reports here; only the main frame's address is the page's.
+            if frame.is_some_and(|f| f.is_main() != 0) {
+                if let Some(url) = url {
+                    self.state.lock().unwrap().url = url.to_string();
+                    wake();
+                }
+            }
+        }
+
+        /// The media script's reports come as console lines, kept off the console.
+        fn on_console_message(&self, _browser: Option<&mut Browser>, _level: LogSeverity, message: Option<&CefString>, _source: Option<&CefString>, _line: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
+            let line = string(message);
+            if let Some(id) = line.strip_prefix(INSTALL_PREFIX).filter(|id| crate::ext::is_extension_id(id)) {
+                push(Event::StoreInstall(id.to_string()));
+                return 1;
+            }
+            if let Some(id) = line.strip_prefix("\u{1}perseus-uninstall:").filter(|id| crate::ext::is_extension_id(id)) {
+                push(Event::StoreUninstall(id.to_string()));
+                return 1;
+            }
+            let Some(media) = parse_media(&line) else { return 0 };
+            self.state.lock().unwrap().media = media;
+            wake();
+            1
+        }
+
+        /// A popup sized to its content asks for a size (device-independent pixels).
+        fn on_auto_resize(&self, _browser: Option<&mut Browser>, new_size: Option<&Size>) -> ::std::os::raw::c_int {
+            let Some(size) = new_size else { return 0 };
+            self.state.lock().unwrap().fitted = Some((size.width as f32, size.height as f32));
+            wake();
+            1
+        }
+
+        /// The page's icons changed: download the first, sized for a tab (Chromium adds /favicon.ico if none).
+        fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, icon_urls: Option<&mut CefStringList>) {
+            let first = icon_urls.and_then(|l| strings(l).into_iter().next());
+            let (Some(url), Some(host)) = (first, browser.and_then(|b| b.host())) else { return };
+            host.download_image(Some(&url.as_str().into()), 1, 32, 0, Some(&mut IconDownload::new(self.state.clone())));
+        }
+    }
+}
+
+/// A string list's entries, read through the C API: cef-rs's clone of a borrowed list reads as empty.
+fn strings(list: &CefStringList) -> Vec<String> {
+    let raw: *const cef::sys::_cef_string_list_t = list.into();
+    if raw.is_null() {
+        return vec![];
+    }
+    let raw = raw.cast_mut();
+    unsafe {
+        (0..cef::sys::cef_string_list_size(raw)).filter_map(|i| {
+            let mut value = std::mem::zeroed();
+            if cef::sys::cef_string_list_value(raw, i, &mut value) == 0 {
+                return None;
+            }
+            let text = CefStringUtf16::from(std::ptr::from_ref(&value)).to_string();
+            cef::sys::cef_string_utf16_clear(&mut value);
+            Some(text)
+        }).collect()
+    }
+}
+
+wrap_download_image_callback! {
+    struct IconDownload {
+        state: Shared,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(&self, _image_url: Option<&CefString>, _status: ::std::os::raw::c_int, image: Option<&mut Image>) {
+            let Some(image) = image else { return };
+            let (mut w, mut h) = (0, 0);
+            let Some(bitmap) = image.as_bitmap(2., ColorType::RGBA_8888, AlphaType::POSTMULTIPLIED, Some(&mut w), Some(&mut h)) else { return };
+            if w <= 0 || h <= 0 {
+                return;
+            }
+            let mut rgba = vec![0u8; bitmap.size()];
+            bitmap.data(Some(&mut rgba), 0);
+            if rgba.len() != (w * h * 4) as usize {
+                return;
+            }
+            let mut s = self.state.lock().unwrap();
+            s.icon = Some(Icon { size: [w as usize, h as usize], rgba });
+            s.icon_gen += 1;
+            drop(s);
+            wake();
+        }
+    }
+}
+
+wrap_load_handler! {
+    struct PageLoad {
+        state: Shared,
+    }
+
+    impl LoadHandler {
+        /// A new document: whatever played went with the old one.
+        fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+            if frame.is_some_and(|f| f.is_main() != 0) {
+                self.state.lock().unwrap().media = None;
+                wake();
+            }
+        }
+
+        fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _http_status_code: ::std::os::raw::c_int) {
+            if let Some(f) = frame.filter(|f| f.is_main() != 0) {
+                f.execute_java_script(Some(&MEDIA_SCRIPT.into()), None, 0);
+                if userfree(&f.url()).starts_with("https://chromewebstore.google.com/") {
+                    // Only for a page the renderer missed: the script fixes itself in place there first.
+                    let ids: Vec<String> = crate::ext::installed().into_iter().map(|i| i.id).collect();
+                    let script = STORE_SCRIPT.replace("__INSTALLED__", &serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()));
+                    f.execute_java_script(Some(&script.as_str().into()), None, 0);
+                }
+            }
+        }
+
+        fn on_loading_state_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            is_loading: ::std::os::raw::c_int,
+            can_go_back: ::std::os::raw::c_int,
+            can_go_forward: ::std::os::raw::c_int,
+        ) {
+            let mut s = self.state.lock().unwrap();
+            (s.loading, s.back, s.forward) = (is_loading != 0, can_go_back != 0, can_go_forward != 0);
+            drop(s);
+            wake();
+        }
+    }
+}
+
+wrap_life_span_handler! {
+    struct PageLife {
+        state: Shared,
+    }
+
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            if let Some(browser) = browser {
+                let mut s = self.state.lock().unwrap();
+                if let Some(h) = browser.host() {
+                    if s.fit {
+                        h.set_auto_resize_enabled(1, Some(&Size { width: 120, height: 60 }), Some(&Size { width: 800, height: 600 }));
+                    }
+                    if hiding_location() {
+                        cloak(&h, true);
+                    }
+                    s.devtools = h.add_dev_tools_message_observer(Some(&mut SnapReplies::new())).map(AnyThread);
+                }
+                hook_page_presses();
+                s.browser = Some(AnyThread(browser.clone()));
+                drop(s);
+                wake();
+            }
+        }
+
+        /// A closing page takes only its own window with it. Left to the default (0), CEF closes a windowed browser
+        /// by sending WM_CLOSE to its top-level window, which here is the whole browser: closing an extension's
+        /// popup quit the app. 1 says the app finishes the close, which it does by destroying the page's window,
+        /// a moment later on this thread (CEF's UI thread, which made it).
+        fn do_close(&self, browser: Option<&mut Browser>) -> ::std::os::raw::c_int {
+            let Some(host) = browser.and_then(|b| b.host()) else { return 0 };
+            let hwnd = host.window_handle().0 as isize;
+            if hwnd == 0 {
+                return 0;
+            }
+            post_task(ThreadId::UI, Some(&mut DestroyPage::new(hwnd)));
+            1
+        }
+
+        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            let mut s = self.state.lock().unwrap();
+            s.browser = None;
+            s.closed = true;
+            drop(s);
+            wake();
+        }
+
+        /// A window the page opens is a real popup — CEF's own browser, so `window.opener` works, as sign-in windows
+        /// need — made a child of our window with a client of ours, and given a tab once it exists. A window nobody
+        /// clicked for is refused, as Chrome does.
+        fn on_before_popup(
+            &self,
+            _browser: Option<&mut Browser>,
+            _frame: Option<&mut Frame>,
+            _popup_id: ::std::os::raw::c_int,
+            target_url: Option<&CefString>,
+            _target_frame_name: Option<&CefString>,
+            _target_disposition: WindowOpenDisposition,
+            user_gesture: ::std::os::raw::c_int,
+            _popup_features: Option<&PopupFeatures>,
+            window_info: Option<&mut WindowInfo>,
+            client_out: Option<&mut Option<Client>>,
+            _settings: Option<&mut BrowserSettings>,
+            _extra_info: Option<&mut Option<DictionaryValue>>,
+            _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            let url = string(target_url);
+            let web = url.starts_with("http://") || url.starts_with("https://") || url.starts_with("chrome-extension://") || url == "about:blank" || url.is_empty();
+            if user_gesture == 0 || !web {
+                return 1;
+            }
+            let (Some(info), Some(client_out)) = (window_info, client_out) else {
+                push(Event::OpenTab(url));
+                return 1;
+            };
+            let state: Shared = Arc::new(Mutex::new(PageState { url, loading: true, ..Default::default() }));
+            *info = child_of_parent();
+            *client_out = Some(client(&state));
+            push(Event::Popup(state));
+            0
+        }
+    }
+}
+
+/// The shell's shortcuts (`App::keys`), caught before the page sees them.
+fn is_shell_shortcut(vk: i32, ctrl: bool, shift: bool) -> bool {
+    let vk = vk as u8;
+    match (ctrl, shift) {
+        // T, W, L, K, R, S, F, J, Tab, comma, = + - 0 (main row and keypad)
+        (true, _) => matches!(vk, b'T' | b'W' | b'L' | b'K' | b'R' | b'S' | b'F' | b'J' | b'D' | 0x09 | 0xBC | 0xBB | 0xBD | b'0' | 0x6B | 0x6D | 0x60) || shift && matches!(vk, b'I' | b'N'),
+        // F5, F12, Escape (find bar), Alt is the page's
+        (false, _) => matches!(vk, 0x74 | 0x7B),
+    }
+}
+
+wrap_keyboard_handler! {
+    struct PageKeys {
+        state: Shared,
+    }
+
+    impl KeyboardHandler {
+        fn on_pre_key_event(
+            &self,
+            _browser: Option<&mut Browser>,
+            event: Option<&KeyEvent>,
+            _os_event: Option<&mut cef::sys::MSG>,
+            _is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
+        ) -> ::std::os::raw::c_int {
+            let _ = &self.state;
+            let Some(e) = event else { return 0 };
+            let (ctrl, shift) = (e.modifiers & EVENTFLAG_CONTROL_DOWN != 0, e.modifiers & EVENTFLAG_SHIFT_DOWN != 0);
+            if e.type_ != KeyEventType::RAWKEYDOWN || !is_shell_shortcut(e.windows_key_code, ctrl, shift) {
+                return 0;
+            }
+            push(Event::Key { vk: e.windows_key_code, ctrl, shift });
+            1
+        }
+    }
+}
+
+wrap_context_menu_handler! {
+    struct PageMenuHandler {
+        state: Shared,
+    }
+
+    impl ContextMenuHandler {
+        /// Ask's page menu (features/menus.luau), drawn by the shell: Chromium's own isn't shown, save in a text field
+        /// (cut, copy, paste and spelling stay its). Editing Chromium's model instead crashed CEF 158.
+        fn run_context_menu(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, _model: Option<&mut MenuModel>, callback: Option<&mut RunContextMenuCallback>) -> ::std::os::raw::c_int {
+            let (Some(params), Some(callback)) = (params, callback) else { return 0 };
+            if params.is_editable() == 1 {
+                return 0;
+            }
+            let image = params.has_image_contents() == 1;
+            push(Event::ContextMenu(self.state.clone(), PageMenu {
+                link: userfree(&params.link_url()),
+                src: if image { userfree(&params.source_url()) } else { String::new() },
+                selection: userfree(&params.selection_text()),
+                title: userfree(&params.title_text()),
+                x: params.xcoord(),
+                y: params.ycoord(),
+            }));
+            wake();
+            callback.cancel();
+            1
+        }
+    }
+}
+
+/// Where a page was right-clicked and on what (the shell's page menu).
+#[derive(Clone, Debug, Default)]
+pub struct PageMenu {
+    pub link: String,
+    pub src: String,
+    pub selection: String,
+    pub title: String,
+    /// In the page's own points.
+    pub x: i32,
+    pub y: i32,
+}
+
+/// A link without its trackers (utm_*, fbclid, gclid and the like): Copy Clean Link.
+pub fn clean_link(url: &str) -> String {
+    let (base, frag) = url.split_once('#').map(|(b, f)| (b, Some(f))).unwrap_or((url, None));
+    let Some((path, query)) = base.split_once('?') else { return url.to_string() };
+    const TRACKERS: [&str; 12] = ["fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "mc_eid", "mc_cid", "igshid", "yclid", "_hsenc", "_hsmi"];
+    let kept: Vec<&str> = query.split('&').filter(|kv| {
+        let k = kv.split('=').next().unwrap_or("").to_ascii_lowercase();
+        !k.is_empty() && !k.starts_with("utm_") && !TRACKERS.contains(&k.as_str()) && k != "ref_src" && k != "si"
+    }).collect();
+    let mut out = path.to_string();
+    if !kept.is_empty() {
+        out = format!("{out}?{}", kept.join("&"));
+    }
+    if let Some(f) = frag {
+        out = format!("{out}#{f}");
+    }
+    out
+}
+
+wrap_download_handler! {
+    struct PageDownloads {
+        state: Shared,
+    }
+
+    impl DownloadHandler {
+        /// cef-rs's default here says no; CEF's says yes.
+        fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>) -> ::std::os::raw::c_int { 1 }
+
+        /// Straight into the downloads folder, as browsers do now.
+        fn on_before_download(&self, _browser: Option<&mut Browser>, item: Option<&mut DownloadItem>, suggested_name: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>) -> ::std::os::raw::c_int {
+            let _ = &self.state;
+            let (Some(item), Some(callback)) = (item, callback) else { return 0 };
+            let dir = download_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            let path = unique_path(&dir, &string(suggested_name));
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            DOWNLOADS.lock().unwrap().push(Download { id: item.id(), name: name.clone(), path: path.to_string_lossy().into(), received: 0, total: 0, state: DlState::Going });
+            callback.cont(Some(&path.to_string_lossy().as_ref().into()), 0);
+            push(Event::DownloadStarted(name));
+            1
+        }
+
+        fn on_download_updated(&self, _browser: Option<&mut Browser>, item: Option<&mut DownloadItem>, callback: Option<&mut DownloadItemCallback>) {
+            let Some(item) = item else { return };
+            let id = item.id();
+            let state = if item.is_complete() != 0 { DlState::Done } else if item.is_canceled() != 0 { DlState::Cancelled } else if item.is_interrupted() != 0 { DlState::Failed } else { DlState::Going };
+            {
+                let mut cbs = DL_CALLBACKS.lock().unwrap();
+                cbs.retain(|(i, _)| *i != id);
+                if let (DlState::Going, Some(cb)) = (&state, callback) {
+                    cbs.push((id, AnyThread(cb.clone())));
+                }
+            }
+            if let Some(d) = DOWNLOADS.lock().unwrap().iter_mut().find(|d| d.id == id) {
+                d.received = item.received_bytes().max(0) as u64;
+                d.total = item.total_bytes().max(0) as u64;
+                let path = userfree(&item.full_path());
+                if !path.is_empty() {
+                    d.path = path;
+                }
+                d.state = state;
+            }
+            wake();
+        }
+    }
+}
+
+wrap_permission_handler! {
+    struct PagePermissions {
+        state: Shared,
+    }
+
+    impl PermissionHandler {
+        fn on_request_media_access_permission(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, origin: Option<&CefString>, requested: u32, callback: Option<&mut MediaAccessCallback>) -> ::std::os::raw::c_int {
+            let _ = &self.state;
+            let Some(cb) = callback else { return 0 };
+            if requested == 0 {
+                cb.cont(0);
+                return 1;
+            }
+            // cef_media_access_permission_types_t: mic 1, camera 2, screen audio 4, screen video 8.
+            let mut what = vec![];
+            if requested & 2 != 0 { what.push("use your camera"); }
+            if requested & 1 != 0 { what.push("use your microphone"); }
+            if requested & 12 != 0 { what.push("share your screen"); }
+            ask(origin, what.join(" and "), Answer::Media(cb.clone(), requested));
+            1
+        }
+
+        fn on_show_permission_prompt(&self, _browser: Option<&mut Browser>, _prompt_id: u64, origin: Option<&CefString>, requested: u32, callback: Option<&mut PermissionPromptCallback>) -> ::std::os::raw::c_int {
+            let Some(cb) = callback else { return 0 };
+            // Hide My Location: a site asking where you are is told no, without asking you (cef_permission_request_types_t: 256).
+            if hiding_location() && requested & 256 != 0 {
+                cb.cont(PermissionRequestResult::DENY);
+                return 1;
+            }
+            ask(origin, prompt_words(requested), Answer::Prompt(cb.clone()));
+            1
+        }
+    }
+}
+
+wrap_find_handler! {
+    struct PageFind {
+        state: Shared,
+    }
+
+    impl FindHandler {
+        fn on_find_result(&self, _browser: Option<&mut Browser>, _identifier: ::std::os::raw::c_int, count: ::std::os::raw::c_int, _selection_rect: Option<&cef::Rect>, active: ::std::os::raw::c_int, _final_update: ::std::os::raw::c_int) {
+            self.state.lock().unwrap().found = (count.max(0), active.max(0));
+            wake();
+        }
+    }
+}
+
+wrap_task! {
+    struct SendDevTools {
+        browser: AnyThread<Browser>,
+        json: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            if let Some(h) = self.browser.0.host() {
+                h.send_dev_tools_message(Some(self.json.as_bytes()));
+            }
+        }
+    }
+}
+
+wrap_dev_tools_message_observer! {
+    struct SnapReplies {}
+
+    impl DevToolsMessageObserver {
+        /// A snapshot's answer: the picture is written off this thread.
+        fn on_dev_tools_method_result(&self, _browser: Option<&mut Browser>, message_id: ::std::os::raw::c_int, success: ::std::os::raw::c_int, result: Option<&[u8]>) {
+            let path = {
+                let mut snaps = SNAPS.lock().unwrap();
+                let Some(at) = snaps.iter().position(|(id, _)| *id == message_id) else { return };
+                snaps.remove(at).1
+            };
+            let Some(bytes) = result.filter(|_| success != 0).and_then(snapshot_bytes) else { return };
+            std::thread::spawn(move || {
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let tmp = path.with_extension("tmp");
+                if std::fs::write(&tmp, bytes).is_ok() {
+                    let _ = std::fs::rename(&tmp, &path);
+                }
+            });
+        }
+    }
+}
+
+wrap_task! {
+    struct Cloak {
+        browser: AnyThread<Browser>,
+        on: bool,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            if let Some(h) = self.browser.0.host() {
+                cloak(&h, self.on);
+            }
+        }
+    }
+}
+
+wrap_task! {
+    struct DestroyPage {
+        hwnd: isize,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            // Destroying one already gone fails harmlessly.
+            unsafe {
+                let _ = windows::Win32::UI::WindowsAndMessaging::DestroyWindow(HWND(self.hwnd as _));
+            }
+        }
+    }
+}
+
+wrap_focus_handler! {
+    struct PageFocus {
+        state: Shared,
+    }
+
+    impl FocusHandler {
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) { push(Event::Focused(self.state.clone())) }
+    }
+}
+
+wrap_client! {
+    struct PageClient {
+        display: DisplayHandler,
+        load: LoadHandler,
+        life_span: LifeSpanHandler,
+        keyboard: KeyboardHandler,
+        menu: ContextMenuHandler,
+        download: DownloadHandler,
+        permission: PermissionHandler,
+        find: FindHandler,
+        focus: FocusHandler,
+    }
+
+    impl Client {
+        fn display_handler(&self) -> Option<DisplayHandler> { Some(self.display.clone()) }
+        fn load_handler(&self) -> Option<LoadHandler> { Some(self.load.clone()) }
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> { Some(self.life_span.clone()) }
+        fn keyboard_handler(&self) -> Option<KeyboardHandler> { Some(self.keyboard.clone()) }
+        fn context_menu_handler(&self) -> Option<ContextMenuHandler> { Some(self.menu.clone()) }
+        fn download_handler(&self) -> Option<DownloadHandler> { Some(self.download.clone()) }
+        fn permission_handler(&self) -> Option<PermissionHandler> { Some(self.permission.clone()) }
+        fn find_handler(&self) -> Option<FindHandler> { Some(self.find.clone()) }
+        fn focus_handler(&self) -> Option<FocusHandler> { Some(self.focus.clone()) }
+    }
+}
+
+/// The host part of a URL, for the tab's subtitle.
+pub fn host(url: &str) -> String {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    rest.split(['/', '?', '#']).next().unwrap_or("").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn host_is_the_authority() {
+        assert_eq!(host("https://docs.rs/egui/latest?x=1"), "docs.rs");
+    }
+
+    #[test]
+    fn downloads_never_overwrite() {
+        let dir = std::env::temp_dir().join(format!("shell-dl-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.pdf"), b"").unwrap();
+        assert_eq!(unique_path(&dir, "a.pdf"), dir.join("a (2).pdf"));
+        assert_eq!(unique_path(&dir, "b.pdf"), dir.join("b.pdf"));
+        assert_eq!(unique_path(&dir, ""), dir.join("download"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn shell_keys_are_caught() {
+        assert!(is_shell_shortcut(b'T' as i32, true, false));
+        assert!(is_shell_shortcut(b'I' as i32, true, true));
+        assert!(!is_shell_shortcut(b'I' as i32, true, false));
+        assert!(is_shell_shortcut(0x7B, false, false)); // F12
+        assert!(!is_shell_shortcut(b'A' as i32, false, false));
+        assert!(is_shell_shortcut(b'N' as i32, true, true));
+    }
+
+    #[test]
+    fn a_screenshot_answer_gives_its_picture() {
+        assert_eq!(snapshot_bytes(br#"{"data":"aGVsbG8="}"#), Some(b"hello".to_vec()));
+        assert_eq!(snapshot_bytes(b"{}"), None);
+        assert!(!stray_url_is_a_page("chrome://newtab/"));
+        assert!(stray_url_is_a_page("https://sponsor.ajay.app/welcome"));
+    }
+
+    #[test]
+    fn a_clean_link_keeps_what_the_page_needs() {
+        assert_eq!(super::clean_link("https://a.com/p?id=4&utm_source=x&fbclid=y#top"), "https://a.com/p?id=4#top");
+        assert_eq!(super::clean_link("https://a.com/p?utm_medium=m"), "https://a.com/p");
+        assert_eq!(super::clean_link("https://a.com/p"), "https://a.com/p");
+    }
+
+    #[test]
+    fn hide_location_overrides_are_valid_devtools_calls() {
+        for on in [true, false] {
+            for m in cloak_messages(on) {
+                let v: serde_json::Value = serde_json::from_str(&m).unwrap();
+                assert!(v["id"].is_u64() && v["method"].as_str().unwrap().starts_with("Emulation.") && v["params"].is_object());
+            }
+        }
+        assert!(cloak_messages(true)[0].contains("UTC"));
+    }
+
+    #[test]
+    fn media_reports_are_read_from_the_console() {
+        let m = parse_media(&format!("{MEDIA_PREFIX}{{\"playing\":true,\"title\":\" Song \",\"artist\":\"Band\",\"duration\":200.5,\"position\":12}}")).unwrap().unwrap();
+        assert_eq!((m.playing, m.title.as_str(), m.artist.as_str(), m.duration, m.position), (true, "Song", "Band", 200.5, 12.0));
+        assert_eq!(parse_media(&format!("{MEDIA_PREFIX}null")), Some(None));
+        assert_eq!(parse_media("hello"), None);
+    }
+
+    #[test]
+    fn cefs_disabled_features_stay() {
+        assert_eq!(with_feature("AperitifHelpers", "X"), "AperitifHelpers,X");
+        assert_eq!(with_feature("X, ,", "X"), "X");
+    }
+}
