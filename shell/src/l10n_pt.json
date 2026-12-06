@@ -622,5 +622,7 @@
  "Show icon only": "Mostrar só o ícone",
  "Rename bookmark": "Renomear favorito",
  "Leave it empty to show only its icon on the bar.": "Deixe vazio para mostrar só o ícone na barra.",
- "Show name": "Mostrar nome"
+ "Show name": "Mostrar nome",
+ "Hide the top bar": "Esconder a barra do topo",
+ "It slides out of the way and comes back when you point at the window's top.": "Ela sai do caminho e volta quando você aponta para o topo da janela."
 }

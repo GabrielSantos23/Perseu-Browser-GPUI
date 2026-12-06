@@ -12,6 +12,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("sidebar_bar", "sidebar"),
     ("sidebar_side", "left"),
     ("show_sidebar", "1"),
+    ("auto_hide_top", "0"),
     ("expand_on_hover", "1"),
     ("theme", "dark"),
     ("tint", "sage"),
@@ -162,6 +163,10 @@ fn sections(app: &App, id: &str) -> Vec<Section> {
                 first.push(SRow::Seg("sidebar_bar", "Navigation bar", None, &[("sidebar", "In sidebar"), ("page", "In page")]));
                 first.push(SRow::Seg("sidebar_side", "Sidebar side", None, &[("left", "Left"), ("right", "Right")]));
                 first.push(SRow::Switch("show_sidebar", "Show sidebar", Some("Off, it hides and slides in when you point at the window's edge.")));
+            }
+            // The bar over the page: the navigation bar in the page, or the top bar's strip.
+            if p == "compact" || p == "docked" || p == "sidebar" && app.opt("sidebar_bar") == "page" {
+                first.push(SRow::Switch("auto_hide_top", "Hide the top bar", Some("It slides out of the way and comes back when you point at the window's top.")));
             }
             if p == "compact" {
                 first.push(SRow::Switch("expand_on_hover", "Expand on hover", Some("Hovering the address shows the full bar over the page.")));

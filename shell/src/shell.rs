@@ -44,7 +44,11 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
             let bm = bookmarks_bar_h(app);
             // Under the docked bar the bookmarks bar heads the card; elsewhere it sits in the window's chrome above it.
             let in_card = docked && !on_new_tab(app);
-            let mut card = Rect::from_min_max(Pos2::new(full.left() + size::GUTTER, full.top() + size::STRIP), full.max - Vec2::splat(size::GUTTER));
+            let barred = docked && !on_new_tab(app);
+            // Hidden, everything over the page goes up out of the window: the strip, the bookmarks bar, the docked bar.
+            let chrome = size::STRIP + bm + if barred { size::BAR } else { 0.0 } - size::GUTTER;
+            let off = top_hide(app, ui, full, chrome);
+            let mut card = Rect::from_min_max(Pos2::new(full.left() + size::GUTTER, full.top() + size::STRIP - off), full.max - Vec2::splat(size::GUTTER));
             if !in_card {
                 card.min.y += bm;
             }
@@ -56,9 +60,9 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
             }
             // With the bookmarks bar between them, the active tab meets the bar's top instead of the card's.
             let reach = if in_card { card } else { Rect::from_min_max(Pos2::new(card.left(), card.top() - bm), card.max) };
-            strip(app, ui, Rect::from_min_size(full.min, Vec2::new(full.width(), size::STRIP)), reach, docked);
+            strip(app, ui, Rect::from_min_size(full.min - Vec2::new(0.0, off), Vec2::new(full.width(), size::STRIP)), reach, docked);
             relayout::mark(app, ui, Part::None);
-            window_controls(app, ui, full);
+            window_controls(app, ui, full.translate(Vec2::new(0.0, -off)));
         }
         _ => {
             let room = sidebar_room(app);
@@ -66,32 +70,108 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
             let bm = bookmarks_bar_h(app);
             // Under the nested bar the bookmarks bar heads the card; with the bar in the sidebar it sits above the card.
             let in_card = app.nested() && !on_new_tab(app);
+            // The navigation bar in the page, hidden: it and the bookmarks bar under it go up out of the window.
+            let off = if in_card { top_hide(app, ui, full, size::BAR + bm) } else { top_hide(app, ui, full, 0.0) };
             let mut card = if right {
                 Rect::from_min_max(full.min + Vec2::splat(size::GUTTER), Pos2::new(full.right() - room.max(size::GUTTER), full.bottom() - size::GUTTER))
             } else {
                 Rect::from_min_max(Pos2::new(full.left() + room.max(size::GUTTER), full.top() + size::GUTTER), full.max - Vec2::splat(size::GUTTER))
             };
+            card.min.y -= off;
             if !in_card {
                 card.min.y += bm;
             }
             let card = relayout::card(app, card);
             page_card(app, ui, card, radius::XL, false, if in_card { bm } else { 0.0 });
-            let controls = app.collapsed() && !app.nested();
             if !in_card {
-                // The window's controls sit at its top right, over this row when the sidebar is hidden.
-                let room = if controls && !right { 3.0 * size::CONTROL_W - (full.right() - card.right()) } else { 0.0 };
                 relayout::mark(app, ui, Part::Bar);
-                bookmarks_bar(app, ui, Rect::from_min_max(Pos2::new(card.left(), card.top() - bm), Pos2::new(card.right(), card.top())), false, room.max(0.0));
+                bookmarks_bar(app, ui, Rect::from_min_max(Pos2::new(card.left(), card.top() - bm), Pos2::new(card.right(), card.top())), false, 0.0);
             }
             relayout::mark(app, ui, Part::None);
-            if controls {
-                window_controls(app, ui, full);
-            }
             sidebar(app, ui, full, room);
+            // With the navigation bar in the sidebar, Windows' controls wait at the window's top right, out of sight.
+            if !app.nested() {
+                hidden_controls(app, ui, full);
+            }
             relayout::mark(app, ui, Part::None);
         }
     }
     relayout::finish(app, ui);
+}
+
+/// Settings › Appearance › Hide the top bar: how far what's over the page (`chrome` points of it) is pulled up out of
+/// the window. As the hidden sidebar: the pointer resting at the window's top brings it back, and it goes once the
+/// pointer has left it a moment; never while a menu, a dialog or the command menu is open or the bar is being typed in.
+/// Eases 260 ms outCubic each way; the page grows and shrinks with it.
+fn top_hide(app: &mut App, ui: &Ui, full: Rect, chrome: f32) -> f32 {
+    let on = app.flag("auto_hide_top") && chrome > 0.0 && app.onboarding.is_none();
+    let shown = top_reveal(app, ui, full, "top", on, full.x_range(), chrome + size::GUTTER + 8.0);
+    let k = app.a.to("top_hidden", if on && !shown { 1.0 } else { 0.0 }, 260.0, Ease::OutCubic);
+    k * chrome
+}
+
+/// Whether what hides at the window's top is out: the pointer resting 70 ms at the top edge (within `xs`) brings it,
+/// and it goes 280 ms after the pointer is lower than `keep` below the top; never while a menu, a dialog or the
+/// command menu is open, or something is being typed in. State is kept under `key`.
+fn top_reveal(app: &mut App, ui: &Ui, full: Rect, key: &str, on: bool, xs: egui::Rangef, keep: f32) -> bool {
+    let now = app.a.now;
+    let (k_shown, k_edge, k_leave) = (format!("{key}_shown"), format!("{key}_edge"), format!("{key}_leave"));
+    let mut shown = app.a.peek(&k_shown).unwrap_or(0.0) > 0.5;
+    if on {
+        let ppp = ui.ctx().pixels_per_point();
+        // Over a page the shell hears nothing of the pointer: Windows says where it is.
+        let at = ui.ctx().pointer_hover_pos().or_else(|| crate::win::cursor(app.hwnd).map(|(x, y)| Pos2::new(x, y) / ppp));
+        let band = crate::win::border(ppp);
+        let edge = if band > 0.0 { band + PEEK_EDGE } else { PEEK_EDGE };
+        let busy = app.menu.is_some() || app.dialog.is_some() || app.omni.is_some() || ui.ctx().wants_keyboard_input();
+        if !shown {
+            if at.is_some_and(|p| p.y - full.top() < edge && xs.contains(p.x)) {
+                let since = app.a.peek(&k_edge).filter(|t| *t > 0.0).unwrap_or(now as f32);
+                app.a.set(&k_edge, since);
+                if now as f32 - since >= PEEK_INTENT as f32 {
+                    shown = true;
+                } else {
+                    app.a.busy = true;
+                }
+            } else {
+                app.a.set(&k_edge, 0.0);
+            }
+        } else if busy || at.is_some_and(|p| p.y - full.top() < keep) {
+            app.a.set(&k_leave, 0.0);
+        } else {
+            let since = app.a.peek(&k_leave).filter(|t| *t > 0.0).unwrap_or(now as f32);
+            app.a.set(&k_leave, since);
+            if now as f32 - since >= PEEK_LINGER as f32 {
+                shown = false;
+                app.a.set(&k_leave, 0.0);
+            } else {
+                app.a.busy = true;
+            }
+        }
+    } else {
+        shown = false;
+    }
+    app.a.set(&k_shown, if shown { 1.0 } else { 0.0 });
+    shown
+}
+
+/// The bar-in-sidebar layout's window controls: out of sight above the window's top right, they slide down over the
+/// page when the pointer rests at the top there, and go back once it has left them.
+fn hidden_controls(app: &mut App, ui: &Ui, full: Rect) {
+    let w = 3.0 * size::CONTROL_W;
+    let xs = egui::Rangef::new(full.right() - w - 60.0, full.right());
+    let shown = top_reveal(app, ui, full, "wc", app.onboarding.is_none(), xs, size::STRIP + 12.0);
+    let k = app.a.to("wc_out", if shown { 1.0 } else { 0.0 }, 220.0, Ease::OutCubic);
+    if k < 0.01 {
+        return;
+    }
+    let r = Rect::from_min_size(Pos2::new(full.right() - w, full.top() - size::STRIP * (1.0 - k)), Vec2::new(w, size::STRIP));
+    let crn = CornerRadius { sw: CARD_R, ..Default::default() };
+    app.cover(r, CARD_R as f32);
+    let p = ui.painter();
+    draw::shadow(p, r, crn, &draw::sh_overlay(), k);
+    p.rect_filled(r, crn, app.c(C::window));
+    window_controls(app, ui, r);
 }
 
 /// The width the sidebar takes in the window's row: the list and its sides docked, none hidden (eases 260 ms outCubic).
@@ -1680,30 +1760,9 @@ fn sidebar_header(app: &mut App, ui: &Ui, r: Rect, floating: bool) {
     let cy = r.center().y;
     let b = size::ICON_BUTTON;
     let right = app.right_side();
-    let mut x = r.left() + CORNER_PL;
+    let x = r.left() + CORNER_PL;
     let mut xr = r.right() - CORNER_PL;
-    // Windows' controls lead the header (close, maximize, minimize) when the page card's bar doesn't have them.
-    if !app.nested() {
-        let max = if app.maximized { "restore" } else { "maximize" };
-        for kind in ["close", max, "minimize"] {
-            let br = if right {
-                xr -= b;
-                let rr = Rect::from_min_size(Pos2::new(xr, cy - b / 2.0), Vec2::splat(b));
-                xr -= 2.0;
-                rr
-            } else {
-                let rr = Rect::from_min_size(Pos2::new(x, cy - b / 2.0), Vec2::splat(b));
-                x += b + 2.0;
-                rr
-            };
-            caption(app, ui, br, &format!("sh_{kind}"), kind, draw::cr(radius::CONTROL));
-        }
-        if right {
-            xr -= CORNER_GAP - 2.0;
-        } else {
-            x += CORNER_GAP - 2.0;
-        }
-    }
+    // Windows' controls aren't here: with the bar in the sidebar they wait at the window's top right (hidden_controls).
     let tr = if right { Rect::from_min_size(Pos2::new(xr - b, cy - b / 2.0), Vec2::splat(b)) } else { Rect::from_min_size(Pos2::new(x, cy - b / 2.0), Vec2::splat(b)) };
     let tip = if floating { "Show sidebar" } else { "Hide sidebar" };
     if app.icon_button(ui, tr, "sb_toggle", if right { "panel-right" } else { "panel-left" }, 15.0, tip, Some("Ctrl+S"), true) {

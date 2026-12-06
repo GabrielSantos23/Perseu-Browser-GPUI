@@ -283,7 +283,8 @@ unsafe extern "system" fn page_mouse(code: i32, w: windows::Win32::Foundation::W
             let _ = windows::Win32::Graphics::Gdi::ScreenToClient(parent, &mut pt);
             let _ = GetClientRect(parent, &mut rc);
         }
-        let near = pt.x < 48 || pt.x > rc.right - 48;
+        // The top too, for the hidden top bar.
+        let near = pt.x < 48 || pt.x > rc.right - 48 || pt.y < 24;
         if near || NEAR.load(Ordering::Relaxed) {
             NEAR.store(near, Ordering::Relaxed);
             wake();
