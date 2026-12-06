@@ -6,6 +6,7 @@ mod blocker;
 mod draw;
 mod ext;
 mod pipe;
+mod relayout;
 mod swoop;
 mod icons_data;
 mod import;
@@ -23,6 +24,7 @@ mod song_id;
 mod tray;
 mod search;
 mod store;
+mod swipe;
 mod web;
 mod win;
 
@@ -324,7 +326,7 @@ pub struct App {
     pub set_search: String,
     pub maximized: bool,
     pub reveal_since: Option<f64>,
-    pub relayout_at: f64,
+    pub relayout: relayout::Relayout,
     acts: Vec<Act>,
     shot: Option<Shot>,
     pub strip_scroll: f32,
@@ -338,6 +340,12 @@ pub struct App {
     pub closed: Vec<Tab>,
     pub system_light: bool,
     pub tray_custom: bool,
+    /// The appearance tray as it was last drawn, and when: a theme picked in it sweeps from it.
+    pub tray_rect: Option<(Rect, f64)>,
+    swipe_gpu: Option<std::sync::Arc<swipe::Gpu>>,
+    /// A theme change waiting for the window's picture: where it sweeps from, whether it fades, when it asked.
+    swipe_want: Option<(Option<Rect>, bool, f64)>,
+    swipe: Option<swipe::Swipe>,
     pub hwnd: Option<isize>,
     /// The first run, while it shows (onboarding.rs): the whole window, before the browser.
     pub onboarding: Option<onboarding::Onboarding>,
@@ -423,7 +431,7 @@ impl App {
             set_search: String::new(),
             maximized: false,
             reveal_since: None,
-            relayout_at: -10.0,
+            relayout: Default::default(),
             acts: vec![],
             shot: None,
             strip_scroll: 0.0,
@@ -434,6 +442,10 @@ impl App {
             closed: vec![],
             system_light: false,
             tray_custom: false,
+            tray_rect: None,
+            swipe_gpu: None,
+            swipe_want: None,
+            swipe: None,
             hwnd: win::hwnd(cc),
             onboarding: None,
             covers: None,
@@ -618,6 +630,37 @@ impl App {
         r.clicked() && enabled
     }
 
+    /// A new theme or tint sweeps across the window (kit/theme_swipe): the window is pictured at this frame's end,
+    /// and the palette applies at once under that picture as it arrives. Seeds and text size ease instead.
+    fn swipe_theme(&mut self, ctx: &egui::Context) {
+        let origin = self.tray_rect.filter(|t| t.1 == self.a.now).map(|t| t.0);
+        self.swipe_want = Some((origin, self.flag("reduce_motion"), self.a.now));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::new(swipe::TAG)));
+    }
+
+    /// The picture a theme change asked for: the palette jumps under it and the sweep starts.
+    fn take_swipe(&mut self, ctx: &egui::Context) {
+        let Some((origin, fade, asked)) = self.swipe_want else { return };
+        let img = ctx.input(|i| {
+            i.raw.events.iter().find_map(|e| match e {
+                egui::Event::Screenshot { image, user_data, .. }
+                    if user_data.data.as_ref().and_then(|d| d.downcast_ref::<&str>()) == Some(&swipe::TAG) => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(img) = img {
+            self.swipe_want = None;
+            self.set_theme_now();
+            self.swipe = Some(swipe::Swipe::new(ctx, &img, origin, self.pal[C::accent], self.a.now, fade));
+        } else if self.a.now - asked > 0.5 {
+            // No picture came: the change eases as any other.
+            self.swipe_want = None;
+            self.set_theme();
+        } else {
+            self.a.busy = true;
+        }
+    }
+
     fn set_theme_now(&mut self) {
         self.set_theme();
         self.pal = self.pal_to.clone();
@@ -634,6 +677,22 @@ impl App {
                 return;
             }
             self.a.set("demo_grab", 1.0);
+        } else if d == "swipe" || d == "relayout" {
+            // A theme and a layout change, 3 s in and again 7 s in, for frame-by-frame checks.
+            let n = self.a.peek("demo_step").unwrap_or(0.0);
+            let due = [3.0, 7.0];
+            if n as usize >= due.len() || self.a.now < due[n as usize] {
+                self.a.busy = true;
+                return;
+            }
+            self.a.set("demo_step", n + 1.0);
+            let back = n as usize == 1;
+            if d == "swipe" {
+                self.push(Act::Set("theme", if back { "dark" } else { "light" }.into()));
+            } else {
+                self.push(Act::Set("placement", if back { "sidebar" } else { "docked" }.into()));
+            }
+            return;
         } else if frame != 5 {
             return;
         }
@@ -818,15 +877,19 @@ impl App {
             Act::Set(k, v) => {
                 let relayout = k == "placement" && self.opt("placement") != v
                     || (k == "sidebar_side" || k == "sidebar_bar") && self.opt(k) != v;
-                self.set.insert(k, v);
-                if relayout {
-                    self.relayout_at = self.a.now;
+                if relayout && !self.flag("reduce_motion") && self.onboarding.is_none() {
+                    relayout::change(self, k, v);
+                    return;
                 }
+                let swipes = (k == "theme" || k == "tint") && self.opt(k) != v;
+                self.set.insert(k, v);
                 if k == "tint" {
                     // A preset replaces a seed (theme_engine.luau `fromAppearance`).
                     self.set.insert("seed", String::new());
                 }
-                if k == "theme" || k == "tint" || k == "seed" || k == "text_size" {
+                if swipes {
+                    self.swipe_theme(ctx);
+                } else if k == "theme" || k == "tint" || k == "seed" || k == "text_size" {
                     self.set_theme();
                 }
                 if k == "language" {
@@ -1602,6 +1665,7 @@ impl eframe::App for App {
                 self.toast = Some((l10n::f("Perseus {} is ready. It installs when you quit", &[&v]), self.a.now));
             }
         }
+        self.take_swipe(ctx);
         // The palette eases over 240 ms (smoothstep), as tokens.luau `ease` does.
         let pt = ((self.a.now - self.pal_t0) as f32 * 1000.0 / motion::THEME).clamp(0.0, 1.0);
         self.pal = if pt >= 1.0 { self.pal_to.clone() } else { Palette::lerp(&self.pal_from, &self.pal_to, Ease::Smooth.at(pt, 0.24)) };
@@ -1665,6 +1729,13 @@ impl eframe::App for App {
 
         for act in std::mem::take(&mut self.acts) {
             self.apply(ctx, act);
+        }
+        if let Some(s) = &self.swipe {
+            if s.draw(ctx, self.swipe_gpu.as_ref(), self.a.now) {
+                self.a.busy = true;
+            } else {
+                self.swipe = None;
+            }
         }
         self.place_page(ctx);
         // Kept as we go too, so a crash loses half a minute at most.
@@ -1755,6 +1826,7 @@ fn main() -> eframe::Result {
         opts,
         Box::new(move |cc| {
             let mut app = App::new(cc);
+            app.swipe_gpu = cc.gl.as_ref().and_then(|gl| swipe::init(gl));
             if let Some(p) = shot {
                 app.shot = Some(Shot { path: p, frames: 0, asked: false });
             }

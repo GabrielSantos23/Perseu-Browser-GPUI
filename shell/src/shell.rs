@@ -3,6 +3,7 @@ use crate::anim::{Ease, OUT};
 use crate::draw::{self, fill, icon, text, W};
 use crate::overlay::{self, MItem, Row};
 use crate::theme::{fade, lerp_color, motion, radius, size, ty, C, SWATCHES};
+use crate::relayout::{self, Part};
 use crate::{page, Act, App, Kind, Tab};
 use eframe::egui::{
     self, epaint::PathShape, epaint::PathStroke, Align2, Color32, CornerRadius, CursorIcon, Id, Mesh, Pos2, Rect,
@@ -35,6 +36,7 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
     app.a.set("scr_h", full.height());
     let p = ui.painter().clone();
     p.rect_filled(full, 0.0, app.c(C::window));
+    relayout::begin(app, ui);
 
     match app.placement() {
         "compact" | "docked" => {
@@ -46,13 +48,16 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
             if !in_card {
                 card.min.y += bm;
             }
+            let card = relayout::card(app, card);
             page_card(app, ui, card, if docked { radius::LG } else { radius::XL }, docked, if in_card { bm } else { 0.0 });
             if !in_card {
+                relayout::mark(app, ui, Part::Bar);
                 bookmarks_bar(app, ui, Rect::from_min_max(Pos2::new(card.left(), card.top() - bm), Pos2::new(card.right(), card.top())), false, 0.0);
             }
             // With the bookmarks bar between them, the active tab meets the bar's top instead of the card's.
             let reach = if in_card { card } else { Rect::from_min_max(Pos2::new(card.left(), card.top() - bm), card.max) };
             strip(app, ui, Rect::from_min_size(full.min, Vec2::new(full.width(), size::STRIP)), reach, docked);
+            relayout::mark(app, ui, Part::None);
             window_controls(app, ui, full);
         }
         _ => {
@@ -69,26 +74,24 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
             if !in_card {
                 card.min.y += bm;
             }
+            let card = relayout::card(app, card);
             page_card(app, ui, card, radius::XL, false, if in_card { bm } else { 0.0 });
             let controls = app.collapsed() && !app.nested();
             if !in_card {
                 // The window's controls sit at its top right, over this row when the sidebar is hidden.
                 let room = if controls && !right { 3.0 * size::CONTROL_W - (full.right() - card.right()) } else { 0.0 };
+                relayout::mark(app, ui, Part::Bar);
                 bookmarks_bar(app, ui, Rect::from_min_max(Pos2::new(card.left(), card.top() - bm), Pos2::new(card.right(), card.top())), false, room.max(0.0));
             }
+            relayout::mark(app, ui, Part::None);
             if controls {
                 window_controls(app, ui, full);
             }
             sidebar(app, ui, full, room);
+            relayout::mark(app, ui, Part::None);
         }
     }
-
-    // A layout change: the window fades its chrome back in (features/launch relayout, estimated 320 ms).
-    let k = ((app.a.now - app.relayout_at) as f32 / 0.32).clamp(0.0, 1.0);
-    if k < 1.0 {
-        app.a.busy = true;
-        p.rect_filled(full, 0.0, fade(app.c(C::window), 1.0 - OUT.at(k, 0.32)));
-    }
+    relayout::finish(app, ui);
 }
 
 /// The width the sidebar takes in the window's row: the list and its sides docked, none hidden (eases 260 ms outCubic).
@@ -112,12 +115,14 @@ fn page_card(app: &mut App, ui: &mut Ui, card: Rect, r: u8, docked: bool, bm: f3
     let barred = (docked || app.nested()) && !newtab;
     if barred {
         let bar = Rect::from_min_size(card.min, Vec2::new(card.width(), size::BAR));
+        relayout::mark(app, ui, Part::Bar);
         attached_bar(app, ui, bar, r, app.nested());
         content.min.y = bar.max.y;
         if bm > 0.0 {
             bookmarks_bar(app, ui, Rect::from_min_size(Pos2::new(card.left(), content.min.y), Vec2::new(card.width(), bm)), true, 0.0);
             content.min.y += bm;
         }
+        relayout::mark(app, ui, Part::None);
     }
     page::draw(app, ui, content.shrink2(Vec2::new(1.0, 0.0)), r, !barred);
     ui.painter().rect_stroke(card, draw::cr(r), Stroke::new(1.0, app.c(C::line)), StrokeKind::Inside);
@@ -720,9 +725,11 @@ fn strip(app: &mut App, ui: &mut Ui, r: Rect, card: Rect, docked: bool) {
     let name = app.spaces[app.space].name.clone();
     let sw = draw::text_w(ui, &name, ty::BODY, W::Semi) + 8.0 + 4.0 + 12.0 + 6.0;
     let sb = Rect::from_min_size(Pos2::new(x - 4.0, cy - 13.0), Vec2::new(sw, 26.0));
+    relayout::mark(app, ui, Part::Space { x: sb.left() });
     space_button(app, ui, sb, "strip_space", true);
     x += sw + 2.0;
     if !docked {
+        relayout::mark(app, ui, Part::Strip { x });
         // Compact: history and the address beside the tabs (pen qfyvv).
         for (key, ic, tip, act) in [("st_back", "arrow-left", "Back", Act::Back), ("st_fwd", "arrow-right", "Forward", Act::Forward), ("st_reload", "rotate-cw", "Reload", Act::Reload)] {
             let br = Rect::from_center_size(Pos2::new(x + 13.0, cy), Vec2::splat(26.0));
@@ -794,6 +801,7 @@ fn strip(app: &mut App, ui: &mut Ui, r: Rect, card: Rect, docked: bool) {
                 let cw = draw::text_w(ui, &g.name, ty::BODY, W::Medium) + 16.0 + 19.0;
                 let gr = Rect::from_min_size(Pos2::new(tx, if docked { r.bottom() - 3.0 - 28.0 } else { cy - 14.0 }), Vec2::new(cw, 28.0));
                 let col = crate::theme::hex(SWATCHES[g.color]);
+                relayout::mark(app, ui, Part::Strip { x: gr.left() });
                 let (res, h) = app.hot(ui, gr, &format!("sg{}", g.id), Sense::click());
                 let p = ui.painter().with_clip_rect(clip);
                 p.rect_filled(gr, draw::cr(radius::MD), lerp_color(lerp_color(app.c(C::group), col, 0.13), lerp_color(app.c(C::group), col, 0.2), h));
@@ -846,6 +854,7 @@ fn strip(app: &mut App, ui: &mut Ui, r: Rect, card: Rect, docked: bool) {
         });
     }
     if let Some(pr) = pair_rect {
+        relayout::mark(app, ui, Part::Strip { x: pr.left() });
         let p = ui.painter().with_clip_rect(clip);
         let pr = if docked { Rect::from_min_max(pr.min, Pos2::new(pr.max.x, pr.min.y + 30.0)) } else { pr };
         p.rect_stroke(pr.expand(2.0), draw::cr(radius::MD + 2), Stroke::new(1.0, app.c(C::line_active)), StrokeKind::Outside);
@@ -854,6 +863,7 @@ fn strip(app: &mut App, ui: &mut Ui, r: Rect, card: Rect, docked: bool) {
     let nx = tx.min(view_right) + if docked { 3.0 } else { 5.0 };
     let ny = if docked { r.bottom() - 3.0 - NEW_TAB } else { cy - NEW_TAB / 2.0 };
     let nr = Rect::from_min_size(Pos2::new(nx, ny), Vec2::splat(NEW_TAB));
+    relayout::mark(app, ui, Part::Strip { x: nx });
     if app.icon_button(ui, nr, "strip_new_tab", "plus", 15.0, "New tab", Some("Ctrl+T"), true) {
         app.push(Act::NewTab);
     }
@@ -862,6 +872,7 @@ fn strip(app: &mut App, ui: &mut Ui, r: Rect, card: Rect, docked: bool) {
 fn strip_menu(app: &App) -> Vec<MItem> { section_menu(app) }
 
 fn strip_tab(app: &mut App, ui: &Ui, t: &Tab, r: Rect, pin: bool, docked: bool, card: Rect) {
+    relayout::mark(app, ui, Part::Strip { x: r.left() });
     let key = format!("st{}", t.id);
     let on = t.id == app.active;
     let (res, h) = app.hot(ui, r, &key, Sense::click_and_drag());
@@ -1253,6 +1264,7 @@ fn sidebar(app: &mut App, ui: &mut Ui, full: Rect, room: f32) {
     let left = if right { full.right() - w - x } else { full.left() + x };
     let panel = Rect::from_min_size(Pos2::new(left, full.top() + y), Vec2::new(w, full.height() - 2.0 * y));
     let floating = collapsed;
+    relayout::mark(app, ui, Part::Side { y: panel.top(), pin: None });
     if floating {
         // The peek card: outer corners 8 inside Windows' own (min 4), the inner ones CARD_R.
         let outer = 4;
@@ -1294,6 +1306,7 @@ fn sidebar(app: &mut App, ui: &mut Ui, full: Rect, room: f32) {
     y += LIGHTS_ROW;
     if !app.nested() {
         let ar = Rect::from_min_size(Pos2::new(inner.left(), y + 2.0), Vec2::new(inner.width(), 32.0));
+        relayout::mark(app, ui, Part::Bar);
         sidebar_address(app, ui, ar);
         y += 34.0;
     }
@@ -1318,6 +1331,7 @@ fn sidebar(app: &mut App, ui: &mut Ui, full: Rect, room: f32) {
         y -= PIN_GAP;
     }
     y += SECTION_GAP;
+    relayout::mark(app, ui, Part::Side { y, pin: None });
     // Chats (folded here: the assistant isn't part of this rebuild), then the divider with Tidy (sidebar/init.luau
     // `chatsSection`, `tabsSection`: a 20-point row, a faint hairline and the Tidy button).
     let pp = ui.painter().clone();
@@ -1464,6 +1478,7 @@ fn sidebar(app: &mut App, ui: &mut Ui, full: Rect, room: f32) {
             ui.allocate_space(Vec2::new(list_r.width(), h + 12.0));
         });
     let foot = Rect::from_min_size(Pos2::new(inner.left(), inner.bottom() - foot_h), Vec2::new(inner.width(), foot_h));
+    relayout::mark(app, ui, Part::Foot);
     if let Some(ver) = &update {
         update_pill(app, ui, Rect::from_min_size(Pos2::new(inner.left(), foot.top() - 6.0 - 34.0), Vec2::new(inner.width(), 34.0)), ver);
     }
@@ -1674,6 +1689,7 @@ fn sidebar_address(app: &mut App, ui: &Ui, r: Rect) {
 }
 
 fn pin_tile(app: &mut App, ui: &Ui, t: &Tab, r: Rect) {
+    relayout::mark(app, ui, Part::Side { y: r.top(), pin: Some(r.left()) });
     let key = format!("pin{}", t.id);
     let (res, h) = app.hot(ui, r, &key, Sense::click());
     let on = t.id == app.active;
@@ -1748,6 +1764,7 @@ fn tab_list(app: &mut App, ui: &mut Ui, r: Rect, alpha: f32) -> f32 {
 
 /// A tab group's block (rows.luau Rows.group): p 4, r 8, a tint of its colour; its header folds it (300 ms).
 fn group_block(app: &mut App, ui: &mut Ui, g: &crate::Group, members: &[Tab], r: Rect, alpha: f32) -> f32 {
+    relayout::mark(app, ui, Part::Side { y: r.top(), pin: None });
     let col = crate::theme::hex(SWATCHES[g.color]);
     let open = app.a.to(&format!("gopen{}", g.id), if g.open { 1.0 } else { 0.0 }, 300.0, OUT);
     let mut inner_h = 0.0;
@@ -1798,6 +1815,7 @@ fn group_block(app: &mut App, ui: &mut Ui, g: &crate::Group, members: &[Tab], r:
 }
 
 fn tab_row(app: &mut App, ui: &Ui, t: &Tab, r: Rect, alpha: f32) {
+    relayout::mark(app, ui, Part::Side { y: r.top(), pin: None });
     let key = format!("tr{}", t.id);
     let on = t.id == app.active;
     let (res, h) = app.hot(ui, r, &key, Sense::click_and_drag());

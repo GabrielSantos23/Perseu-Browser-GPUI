@@ -36,6 +36,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
     let custom = app.tray_custom;
     let h = app.a.to("tray_h", height(custom), 260.0, OUT);
     let r = place(scr, anchor.right() - W_TRAY, anchor.top() - 10.0 - h, W_TRAY, h, anchor.top() - 10.0).translate(Vec2::new(0.0, rise));
+    app.tray_rect = Some((r, now));
     let mut close = false;
     egui::Area::new(Id::new("tray")).order(Order::Foreground).fixed_pos(r.min).show(ctx, |ui| {
         let p = ui.painter().with_clip_rect(r.expand(30.0));

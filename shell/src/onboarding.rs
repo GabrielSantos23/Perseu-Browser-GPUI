@@ -15,8 +15,8 @@ use std::sync::mpsc;
 /// Setup's window, and the browser's once it opens (app.luau, onboarding_exit.luau).
 pub const WINDOW: Vec2 = Vec2::new(880.0, 580.0);
 const BROWSER: Vec2 = Vec2::new(1280.0, 860.0);
-/// The splash moves on by itself after its entrance (welcome.luau `SPLASH_MS`).
-const SPLASH_S: f64 = 2.8;
+/// The splash moves on by itself once its entrance has played and held a moment (welcome.luau `SPLASH_MS`).
+const SPLASH_S: f64 = crate::sky::ENTER_S as f64 + 1.2;
 /// A picked tile's fill (sources.luau `TILE_ON`).
 const TILE_ON: Color32 = Color32::from_rgb(0x30, 0x2F, 0x2C);
 /// anime's outQuint, the pages' slide.
@@ -70,6 +70,11 @@ pub struct Onboarding {
     started: bool,
     found: Option<mpsc::Receiver<(usize, Option<Result<import::Found, String>>)>>,
     sky: [Option<TextureHandle>; 2],
+    /// The splash's entrance, frame by frame (`sky::render_at`); its last is the settled splash, `sky[0]`.
+    enter: Vec<Option<TextureHandle>>,
+    /// When the entrance began: once all its frames are in, so it never stalls.
+    enter_at: Option<f64>,
+    /// The entrance's frames by number, and Ready's sky as frame `ENTER_FRAMES`.
     painted: mpsc::Receiver<(usize, ColorImage)>,
     /// Marks of browsers Ask has no picture of, from their own programs.
     icons: HashMap<&'static str, TextureHandle>,
@@ -99,12 +104,22 @@ impl Onboarding {
         let ground = Palette::build(false, "stone", None)[C::window];
         let (tx, painted) = mpsc::channel();
         let repaint = ctx.clone();
-        std::thread::spawn(move || {
-            for (i, stage) in [crate::sky::SPLASH, crate::sky::READY].iter().enumerate() {
-                let _ = tx.send((i, crate::sky::render(stage, WINDOW.x, WINDOW.y, ground)));
-                repaint.request_repaint();
-            }
-        });
+        // The entrance's frames across a few threads (about 90 ms each), then Ready's sky.
+        let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8));
+        let last = (crate::sky::ENTER_FRAMES - 1) as f32;
+        for k in 0..threads {
+            let (tx, repaint) = (tx.clone(), repaint.clone());
+            std::thread::spawn(move || {
+                for i in (k..crate::sky::ENTER_FRAMES).step_by(threads) {
+                    let _ = tx.send((i, crate::sky::render_at(&crate::sky::SPLASH, WINDOW.x, WINDOW.y, ground, i as f32 / last)));
+                    repaint.request_repaint();
+                }
+                if k == 0 {
+                    let _ = tx.send((crate::sky::ENTER_FRAMES, crate::sky::render(&crate::sky::READY, WINDOW.x, WINDOW.y, ground)));
+                    repaint.request_repaint();
+                }
+            });
+        }
         let sources = import::sources();
         let icons = sources.iter().filter(|s| bundled(s.id).is_none())
             .filter_map(|s| Some((s.id, ctx.load_texture(format!("browser:{}", s.id), win::exe_icon(&import::exe(s.id)?, 64)?, egui::TextureOptions::LINEAR))))
@@ -122,7 +137,7 @@ impl Onboarding {
             Some("ready") => Page::Ready,
             _ => Page::Splash,
         };
-        let mut o = Onboarding { page, dir: 1.0, reached: page.step(), sources, picked, jobs: vec![], started: false, found: None, sky: [None, None], painted, icons, pal: Palette::build(false, "stone", None), born: -10.0, placed: false, done: false };
+        let mut o = Onboarding { page, dir: 1.0, reached: page.step(), sources, picked, jobs: vec![], started: false, found: None, sky: [None, None], enter: vec![None; crate::sky::ENTER_FRAMES], enter_at: None, painted, icons, pal: Palette::build(false, "stone", None), born: -10.0, placed: false, done: false };
         // A look at the import running starts it.
         if page == Page::Importing {
             o.start(ctx);
@@ -217,7 +232,18 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
         resize_centred(&ctx, WINDOW);
     }
     while let Ok((i, img)) = o.painted.try_recv() {
-        o.sky[i] = Some(ctx.load_texture(format!("sky{i}"), img, egui::TextureOptions::NEAREST));
+        let tex = ctx.load_texture(format!("sky{i}"), img, egui::TextureOptions::NEAREST);
+        match i.cmp(&(crate::sky::ENTER_FRAMES - 1)) {
+            std::cmp::Ordering::Less => o.enter[i] = Some(tex),
+            std::cmp::Ordering::Equal => {
+                o.enter[i] = Some(tex.clone());
+                o.sky[0] = Some(tex);
+            }
+            std::cmp::Ordering::Greater => o.sky[1] = Some(tex),
+        }
+    }
+    if o.enter_at.is_none() && o.enter.iter().all(Option::is_some) {
+        o.enter_at = Some(app.a.now);
     }
     take_found(app, &mut o);
     let full = ui.max_rect();
@@ -227,7 +253,7 @@ pub fn draw(app: &mut App, ui: &mut Ui) {
 
     // The splash moves on by itself, or on a press or Enter.
     let on_splash = o.page == Page::Splash;
-    if on_splash && app.a.now - o.born > SPLASH_S {
+    if on_splash && o.enter_at.is_some_and(|at| app.a.now - at > SPLASH_S) {
         o.go(app, Page::Language);
     }
     let k = app.a.peek("onb_page").unwrap_or(1.0);
@@ -305,9 +331,20 @@ fn sky(app: &mut App, ui: &Ui, o: &Onboarding, full: Rect) {
         if a <= 0.01 {
             continue;
         }
-        // The splash's planet settles from a little larger as it comes in.
-        let grow = if i == 0 { 1.0 + 0.04 * (1.0 - a) } else { 1.0 };
-        let size = tex.size_vec2() * crate::sky::CELL * grow;
+        // The splash plays its entrance at the shader's 12 fps (it is its own fade in); Reduce motion fades the
+        // settled picture in instead (sky.luau `ctl.enter`).
+        let (tex, a) = match o.enter_at {
+            Some(at) if i == 0 && !app.flag("reduce_motion") => {
+                let n = ((app.a.now - at) * 12.0) as usize;
+                if n < crate::sky::ENTER_FRAMES {
+                    app.a.busy = true;
+                }
+                let frame = o.enter[n.min(crate::sky::ENTER_FRAMES - 1)].as_ref().unwrap_or(tex);
+                (frame, if on { 1.0 } else { a })
+            }
+            _ => (tex, a),
+        };
+        let size = tex.size_vec2() * crate::sky::CELL;
         let r = Rect::from_center_size(full.center(), size);
         ui.painter().image(tex.id(), r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), fade(Color32::WHITE, a));
     }

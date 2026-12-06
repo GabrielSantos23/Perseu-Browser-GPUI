@@ -1,7 +1,8 @@
 //! The sky behind setup's first and last steps (Ask's features/welcome/sky.luau): an eclipse, a dark planet lit from
 //! behind with its rim bright where the light meets it, on a dithered starfield and nebula. Ask runs it as a shader at
 //! 12 fps; here it is the same arithmetic run once per stage on the CPU, at its 2-point cells, into a picture drawn
-//! with nearest filtering so the dither stays crisp. Settled numbers only: no entrance, no drifting clouds.
+//! with nearest filtering so the dither stays crisp. No drifting clouds; the splash's entrance is a run of pictures
+//! at the entrance's steps (`render_at`), played at the shader's 12 fps.
 use eframe::egui::{Color32, ColorImage};
 
 type V2 = (f32, f32);
@@ -29,6 +30,9 @@ const LZ: f32 = 0.85;
 pub const CELL: f32 = 2.0;
 /// The moment the clouds and stars are frozen at.
 const T: f32 = 20.0;
+/// The splash's entrance (sky.luau `M.ENTER_MS`) and its frames, at the shader's 12 fps.
+pub const ENTER_S: f32 = 2.4;
+pub const ENTER_FRAMES: usize = 29;
 
 /// A stage's numbers (sky.luau `M.STAGES`): the planet's centre (shares of the window), its radius (share of half the
 /// short side), the light's angle, nebula and star density, and the quiet zone that keeps the copy readable (points
@@ -163,7 +167,7 @@ struct Form {
 
 /// The planet (a sphere: sky.luau's `sk_form` with no box) at a cell. p: from its centre in units of half the short
 /// side; r: its radius; deg: the light's angle.
-fn form(p: V2, r: f32, deg: f32, id: V2) -> Form {
+fn form(p: V2, r: f32, deg: f32, id: V2, pto: f32) -> Form {
     let mut o = Form::default();
     let a = deg.to_radians();
     let ld = (a.cos(), a.sin());
@@ -175,9 +179,9 @@ fn form(p: V2, r: f32, deg: f32, id: V2) -> Form {
     let nd = if d > 0.0 { mul(p, 1.0 / d) } else { (0.0, 1.0) };
     let face = (nd.0 * ld.0 + nd.1 * ld.1).max(0.0);
     let fl = len((p.0 - hot.0, p.1 - hot.1));
-    o.bloom = DAWN * ((-fl / 0.03).exp() * 1.2 + (-fl / 0.22).exp() * 0.35) * (1.0 + 0.06 * (T * 0.9).sin());
+    o.bloom = pto * DAWN * ((-fl / 0.03).exp() * 1.2 + (-fl / 0.22).exp() * 0.35) * (1.0 + 0.06 * (T * 0.9).sin());
     if sd >= 0.0 {
-        o.glow = (-sd * 22.0).exp() * (HALO + 0.9 * face * face * face);
+        o.glow = pto * (-sd * 22.0).exp() * (HALO + 0.9 * face * face * face);
         return o;
     }
     o.body = true;
@@ -190,15 +194,15 @@ fn form(p: V2, r: f32, deg: f32, id: V2) -> Form {
     let rot = (262.0 - deg).to_radians();
     let turned = (rot.cos() * c.0 - rot.sin() * c.1, rot.sin() * c.0 + rot.cos() * c.1);
     let sp = add(mul(turned, PSCALE / (nz + 0.3)), (SEED + T * 0.05, SEED));
-    let surf = if lam > 0.0 { lam * (0.4 + 0.8 * ss(0.45, 0.8, fbm((sp.0, sp.1 * 2.5)))) } else { 0.0 };
+    let surf = if lam > 0.0 && pto > 0.0 { lam * (0.4 + 0.8 * ss(0.45, 0.8, fbm((sp.0, sp.1 * 2.5)))) } else { 0.0 };
     let x2 = (1.0 - nz) * (1.0 - nz);
     let atmo = x2 * x2 * (HALO * 0.75 + 1.3 * face * face);
-    o.v = surf + atmo;
+    o.v = pto * (surf + atmo);
     o.share = x2 * x2 * x2 * 1.6;
     let lh = hash(add(id, (SEED, SEED)));
-    if lh > 0.985 {
+    if lh > 0.985 && pto > 0.0 {
         let land = ss(0.5, 0.65, fbm(add(mul(sp, 1.5), (9.0, 9.0)))) * ss(0.0, -0.3, lam);
-        o.lights = LIGHTS * land * 0.9 * flare(hash(mul(id, 1.9)), lh * 13.0);
+        o.lights = pto * LIGHTS * land * 0.9 * flare(hash(mul(id, 1.9)), lh * 13.0);
     }
     o
 }
@@ -230,7 +234,20 @@ fn compose(f: &Form, v: f32, share: f32, id: V2, star: f32, qm: f32) -> [f32; 4]
 }
 
 /// The stage drawn over `ground` at a window of `w` × `h` points: one pixel a cell.
-pub fn render(s: &Stage, w: f32, h: f32, ground: Color32) -> ColorImage {
+pub fn render(s: &Stage, w: f32, h: f32, ground: Color32) -> ColorImage { render_at(s, w, h, ground, 1.0) }
+
+/// The stage at a step `e` of the splash's entrance (sky.luau's fill, 0 nothing to 1 settled): a star comes up where
+/// the light will meet the planet, opens into a ring around it as the planet grows out of the dark, and the sky
+/// condenses after.
+pub fn render_at(s: &Stage, w: f32, h: f32, ground: Color32, e: f32) -> ColorImage {
+    let e = e.clamp(0.0, 1.0);
+    let open = ss(0.06, 0.62, e);
+    let light = ss(0.1, 0.55, e);
+    let flaring = ss(0.0, 0.1, e) * (1.0 - ss(0.3, 0.72, e));
+    let sky = ss(0.4, 1.0, e);
+    let radius = (s.pr * open).max(0.0001);
+    let a = s.angle.to_radians();
+    let ld = (a.cos(), a.sin());
     let (cw, ch) = ((w / CELL).ceil() as usize, (h / CELL).ceil() as usize);
     let (rx, ry) = (w.max(1.0), h.max(1.0));
     let aspect = rx / ry;
@@ -248,7 +265,7 @@ pub fn render(s: &Stage, w: f32, h: f32, ground: Color32) -> ColorImage {
             // The top fade keeps the title bar clear.
             qm = qm.max(1.0 - ss(TFADE * 0.2, TFADE * 1.2, uv.1 + en * QNOISE));
             let p = ((at.0 - s.pcx * rx) / unit, (at.1 - s.pcy * ry) / unit);
-            let f = form(p, s.pr, s.angle, id);
+            let f = form(p, radius, s.angle, id, light);
             let (v, share) = if f.body {
                 let calm = 1.0 - qm * BQ;
                 let over = f.bloom * calm;
@@ -256,10 +273,16 @@ pub fn render(s: &Stage, w: f32, h: f32, ground: Color32) -> ColorImage {
                 (v, (f.share + over / v.max(0.001)).clamp(0.0, 1.0))
             } else {
                 let gv = (f.glow + f.bloom) * (1.0 - qm);
-                let v = (nebula(uv, aspect, s.neb) - qm * 0.35).max(0.0) * (1.0 - qm * 0.75) + gv;
+                let v = (nebula(uv, aspect, s.neb * sky) - qm * 0.35).max(0.0) * (1.0 - qm * 0.75) + gv;
                 (v, gv / v.max(0.001))
             };
-            let pm = compose(&f, v, share, id, star(id, s.stars), qm);
+            let mut pm = compose(&f, v, share, id, star(id, s.stars * sky), qm);
+            // The star rides the ring as it opens.
+            if flaring > 0.0 {
+                let fl = len((p.0 - ld.0 * radius, p.1 - ld.1 * radius));
+                let a = (flaring * ((-fl / 0.035).exp() * 1.1 + (-fl / 0.32).exp() * 0.3)).clamp(0.0, 1.0);
+                pm = [GLOW[0] * a + pm[0] * (1.0 - a), GLOW[1] * a + pm[1] * (1.0 - a), GLOW[2] * a + pm[2] * (1.0 - a), a + pm[3] * (1.0 - a)];
+            }
             let c = |i: usize| ((pm[i] + g[i] * (1.0 - pm[3])).clamp(0.0, 1.0) * 255.0).round() as u8;
             px.push(Color32::from_rgb(c(0), c(1), c(2)));
         }
@@ -281,4 +304,15 @@ mod tests {
         assert!(mid.r() < 40, "{mid:?}");
         assert!(img.pixels.iter().any(|c| c.r() > 150));
     }
+
+    #[test]
+    fn the_entrance_starts_dark_flares_then_settles() {
+        let ground = Color32::from_rgb(10, 10, 9);
+        let lit = |img: &ColorImage| img.pixels.iter().filter(|c| c.r() > 60).count();
+        let [start, star, done] = [0.0, 0.15, 1.0].map(|e| render_at(&SPLASH, 880.0, 580.0, ground, e));
+        assert_eq!(lit(&start), 0, "nothing at the start");
+        assert!(lit(&star) > 0, "the star is up");
+        assert_eq!(done.pixels, render(&SPLASH, 880.0, 580.0, ground).pixels);
+    }
 }
+
