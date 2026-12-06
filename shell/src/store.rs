@@ -2,8 +2,34 @@
 //! whole through a temporary file so a crash mid-write leaves the old copy.
 use std::path::PathBuf;
 
-/// `%LOCALAPPDATA%\Perseus Shell`: CEF's cache and our files.
-pub fn profile() -> PathBuf { std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join("Perseus Shell") }
+/// `%LOCALAPPDATA%\Perseus Shell`: CEF's cache and our files. Where there is none yet but the gpui build's profile
+/// is (`Perseus\User Data`, on the same CEF), that one: someone updated from it keeps their logins, cookies and
+/// site data, and starts with the onboarding, as the gpui build's own files (`.json`) aren't ours (`.txt`).
+pub fn profile() -> PathBuf {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIR.get_or_init(|| {
+        let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default();
+        pick_profile(&local.join("Perseus Shell"), &local.join("Perseus").join("User Data"))
+    })
+    .clone()
+}
+
+fn pick_profile(ours: &std::path::Path, gpui: &std::path::Path) -> PathBuf {
+    if !ours.is_dir() && gpui.join("Local State").is_file() { gpui.to_path_buf() } else { ours.to_path_buf() }
+}
+
+#[test]
+fn a_gpui_profile_is_taken_only_while_there_is_none_of_ours() {
+    let tmp = std::env::temp_dir().join(format!("perseus-profile-test-{}", std::process::id()));
+    let (ours, gpui) = (tmp.join("Perseus Shell"), tmp.join("Perseus").join("User Data"));
+    assert_eq!(pick_profile(&ours, &gpui), ours);
+    std::fs::create_dir_all(&gpui).unwrap();
+    std::fs::write(gpui.join("Local State"), "{}").unwrap();
+    assert_eq!(pick_profile(&ours, &gpui), gpui);
+    std::fs::create_dir_all(&ours).unwrap();
+    assert_eq!(pick_profile(&ours, &gpui), ours);
+    let _ = std::fs::remove_dir_all(&tmp);
+}
 
 /// `--private`: a private window. CEF keeps its data in memory and nothing of the run is written here.
 pub fn private() -> bool {

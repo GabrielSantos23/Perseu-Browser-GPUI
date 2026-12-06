@@ -3,7 +3,9 @@ name: Release
 # Builds the browser and publishes it as a GitHub release, which the app's
 # updaters (app/src/updates.rs, shell/src/updates.rs) install from. The egui
 # shell (perseus-shell.exe) ships in the same folder, beside perseus.exe: it
-# runs on the bundle's CEF. Runs for a pushed `v*` tag, or
+# runs on the bundle's CEF. It ships as perseus.exe in place of the gpui
+# build's: the gpui updater installs the zip and starts perseus.exe, so who
+# runs the gpui build moves to the shell with the next update. Runs for a pushed `v*` tag, or
 # by hand / from cef-watch.yml with a tag that already exists.
 on:
   push:
@@ -85,11 +87,12 @@ jobs:
       - name: Build
         run: cargo run -p xtask -- release
 
-      # The shell's updater installs only a zip that holds perseus-shell.exe.
+      # The browser is the egui shell: it takes perseus.exe's place in the bundle xtask laid out (CEF and its
+      # resources), and the gpui build's updater starts it after installing the zip.
       - name: Build the shell
         run: |
           (cd shell && cargo build --release --locked)
-          cp shell/target/release/perseus-shell.exe target/release-bundle/Perseus/
+          cp shell/target/release/perseus-shell.exe target/release-bundle/Perseus/perseus.exe
 
       - name: Zip
         shell: pwsh

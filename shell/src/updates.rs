@@ -14,8 +14,9 @@ use eframe::egui;
 const REPO: &str = "GabrielSantos23/Perseu-Browser-GPUI";
 /// The release asset to install: `Perseus-<version>-windows-x64.zip`.
 const ASSET_SUFFIX: &str = "-windows-x64.zip";
-/// What the zip must hold to be this browser: a release of the gpui build alone is never installed over it.
-const EXE: &str = "perseus-shell.exe";
+/// What the zip must hold: the browser, which releases ship as perseus.exe (the name the gpui build had, so its
+/// updater starts this one).
+const EXE: &str = "perseus.exe";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 const EVERY: Duration = Duration::from_secs(6 * 60 * 60);
 
@@ -175,7 +176,7 @@ pub fn apply_on_quit() {
     let start = if RELAUNCH.load(Ordering::Relaxed) { format!("; Start-Process '{}\\{EXE}'", q(&target)) } else { String::new() };
     let script = format!(
         "Start-Transcript -Path '{log}' -Force; Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         Get-Process perseus-shell -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{target}\\*' }} | Wait-Process -Timeout 30; \
+         Get-Process perseus -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{target}\\*' }} | Wait-Process -Timeout 30; \
          Start-Sleep -Seconds 1; Copy-Item -Path '{source}\\*' -Destination '{target}' -Recurse -Force{start}",
         pid = std::process::id(),
         source = q(&source),

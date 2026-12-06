@@ -1736,6 +1736,7 @@ fn main() -> eframe::Result {
     let first_run = shot.is_none() && onboarding::due(demo.as_deref());
     let mut vp = egui::ViewportBuilder::default()
         .with_title(if store::private() { "Perseus — Private" } else { "Perseus" })
+        .with_icon(std::sync::Arc::new(eframe::icon_data::from_png_bytes(include_bytes!("../assets/perseus.png")).unwrap_or_default()))
         .with_inner_size(if first_run { onboarding::WINDOW } else { Vec2::new(1440.0, 900.0) })
         .with_min_inner_size(Vec2::new(720.0, 480.0))
         .with_decorations(false)
