@@ -1,7 +1,7 @@
 ---
 // The privacy page, and where to write: nothing else. No person and no
 // company is named here or anywhere on the site, on purpose.
-import { EMAIL } from '../data/site';
+import { SUPPORT_URL } from '../data/site';
 import { localePath, t, type Lang } from '../i18n';
 
 interface Props {
@@ -14,5 +14,5 @@ const { lang } = Astro.props;
 <footer>
   <a href={localePath(lang, '/changelog')}>{t(lang, 'common.changelog')}</a>
   <a href={localePath(lang, '/privacy')}>{t(lang, 'common.privacy')}</a>
-  <a href={`mailto:${EMAIL}`}>{EMAIL}</a>
+  <a href={SUPPORT_URL}>{t(lang, 'common.support')}</a>
 </footer>

@@ -4,6 +4,9 @@ import type { TranslationKey } from '../i18n';
 
 export const EMAIL = 'hello@browsewithorbit.com';
 
+// Where people ask for help: the repository's issues.
+export const SUPPORT_URL = 'https://github.com/GabrielSantos23/Perseu-Browser-GPUI/issues';
+
 // How many months PostHog keeps the usage counts and crash summaries: the
 // project's setting in PostHog, said on the privacy page. Change the two
 // together.

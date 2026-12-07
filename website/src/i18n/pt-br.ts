@@ -6,6 +6,7 @@ export const ptBR: Record<TranslationKey, string> = {
   "common.download": "Baixar",
   "common.github": "GitHub",
   "common.privacy": "Privacidade",
+  "common.support": "Suporte",
   "common.changelog": "Novidades",
   "common.language": "Idioma",
   "common.toPortuguese": "Português",
@@ -34,7 +35,7 @@ export const ptBR: Record<TranslationKey, string> = {
     "As notificações de um site só chegam enquanto a aba estiver aberta. Não há notificações push.",
   "home.known.4": "Requer {requires}.",
   "home.known.5":
-    'Encontrou outra coisa? Escolha Ajuda › Enviar comentários no Perseus ou escreva para <a href="mailto:{email}">{email}</a>.',
+    'Encontrou outra coisa? Escolha Ajuda › Enviar comentários no Perseus ou abra uma issue no <a href="{support}">GitHub</a>.',
   "home.closing.title": "Baixe o Perseus",
   "home.closing.free": "Grátis e de código aberto.",
   "home.closing.requires": "Windows 10 ou posterior.",

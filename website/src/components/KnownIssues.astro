@@ -2,7 +2,7 @@
 // What a beta tester should know before downloading: what is missing, and
 // where to say what else is wrong. The app's Help menu links here
 // (/#known-issues), so keep the id. Take a line out when the browser has it.
-import { EMAIL, REQUIRES } from '../data/site';
+import { REQUIRES, SUPPORT_URL } from '../data/site';
 import { t, type Lang } from '../i18n';
 
 interface Props {
@@ -22,7 +22,7 @@ const { lang } = Astro.props;
     <li>{t(lang, 'home.known.2')}</li>
     <li>{t(lang, 'home.known.3')}</li>
     <li>{t(lang, 'home.known.4', { requires: REQUIRES })}</li>
-    <li set:html={t(lang, 'home.known.5', { email: EMAIL })} />
+    <li set:html={t(lang, 'home.known.5', { support: SUPPORT_URL })} />
   </ul>
 </section>
 

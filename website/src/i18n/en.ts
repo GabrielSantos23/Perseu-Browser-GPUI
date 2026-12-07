@@ -8,6 +8,7 @@ export const en = {
   "common.download": "Download",
   "common.github": "GitHub",
   "common.privacy": "Privacy",
+  "common.support": "Support",
   "common.changelog": "Changelog",
   "common.language": "Language",
   "common.toPortuguese": "Português",
@@ -36,7 +37,7 @@ export const en = {
   "home.known.3": "A site’s notifications only arrive while its tab is open. There are no push notifications.",
   "home.known.4": "It needs {requires}.",
   "home.known.5":
-    'Found something else? Choose Help › Send Feedback in Perseus, or write to <a href="mailto:{email}">{email}</a>.',
+    'Found something else? Choose Help › Send Feedback in Perseus, or open an issue on <a href="{support}">GitHub</a>.',
   "home.closing.title": "Get Perseus",
   "home.closing.free": "Free and open source.",
   "home.closing.requires": "Windows 10 or later.",

@@ -107,3 +107,16 @@ jobs:
         run: |
           files="Perseus-$VERSION-windows-x64.zip Perseus-$VERSION-windows-x64-setup.exe"
           gh release upload "$TAG" $files --clobber 2>/dev/null             || gh release create "$TAG" $files --title "Perseus $VERSION" --generate-notes
+
+      # The Microsoft Store needs a URL that serves the installer without a redirect, which GitHub's release links
+      # never do: a copy goes to a public Cloudflare R2 bucket. Skipped until the R2_* secrets are set.
+      - name: Upload installer to R2
+        env:
+          R2_BUCKET: ${{ secrets.R2_BUCKET }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          [ -n "$R2_BUCKET" ] || { echo "No R2 secrets: skipped"; exit 0; }
+          aws s3 cp "Perseus-$VERSION-windows-x64-setup.exe" "s3://$R2_BUCKET/$VERSION/Perseus-$VERSION-windows-x64-setup.exe" \
+            --endpoint-url "https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com" --checksum-algorithm CRC32
