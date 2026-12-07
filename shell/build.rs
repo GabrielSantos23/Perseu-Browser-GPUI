@@ -8,5 +8,9 @@ fn main() {
     println!("cargo:rerun-if-changed=../.git/logs/HEAD");
     let commit = std::process::Command::new("git").args(["rev-parse", "--short=8", "HEAD"]).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
     println!("cargo:rustc-env=PERSEUS_COMMIT={}", commit.unwrap_or_else(|| "unknown".into()));
+    // libcef loads at its first call, not with the program: the launch that only starts the browser again with its
+    // DevTools pipe (pipe.rs) never maps it.
+    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:libcef.dll");
+    println!("cargo:rustc-link-arg-bins=delayimp.lib");
     embed_resource::compile("perseus.rc", embed_resource::NONE).manifest_optional().unwrap();
 }

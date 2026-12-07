@@ -144,6 +144,20 @@ fn snapshot_path(url: &str) -> std::path::PathBuf {
     store::profile().join("Snapshots").join(format!("{h:016x}.jpg"))
 }
 
+/// Snapshots of pages not seen in 30 days go, on a thread: the folder kept one per address ever opened.
+fn prune_snapshots() {
+    std::thread::spawn(|| {
+        let Ok(dir) = std::fs::read_dir(store::profile().join("Snapshots")) else { return };
+        let month = std::time::Duration::from_secs(30 * 24 * 3600);
+        for e in dir.flatten() {
+            let old = e.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age > month);
+            if old {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
+    });
+}
+
 /// The picture and its blurred, greyed copy: made small, blurred, and drawn at the page's size, which blurs it more.
 fn veil_textures(ctx: &egui::Context, id: u32, url: &str) -> Option<(egui::TextureHandle, egui::TextureHandle)> {
     let img = image::open(snapshot_path(url)).ok()?.to_rgba8();
@@ -582,6 +596,7 @@ impl App {
         l10n::set(app.opt("language"));
         blocker::set_on(app.flag("block_trackers"));
         blocker::start();
+        prune_snapshots();
         let saved = store::load_spaces();
         if !saved.is_empty() {
             app.spaces = saved.into_iter().map(Space::from_saved).collect();
@@ -1691,10 +1706,10 @@ impl App {
                     t.veil = None;
                 }
             }
-            // Its snapshot: 1.2 s after a load ends, and every 20 s while it shows.
+            // Its snapshot: 1.2 s after a load ends, and every 60 s while it shows (each is a GPU readback and a JPEG).
             if t.id == self.active && !loading && !store::private() && t.veil.is_none() && t.url.starts_with("http") {
                 let after_load = t.done_at > 0.0 && t.snap_at < t.done_at && now - t.done_at > 1.2;
-                if after_load || (t.snap_at > 0.0 && now - t.snap_at > 20.0) {
+                if after_load || (t.snap_at > 0.0 && now - t.snap_at > 60.0) {
                     t.snap_at = now;
                     self.web.snapshot(t.id, snapshot_path(&t.url));
                 }

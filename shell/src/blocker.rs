@@ -6,9 +6,10 @@
 //! resources (GPL-3.0) aren't shipped: they're downloaded into the profile, as Ask does, from the same addresses, and
 //! every list is fetched again when its copy is four days old.
 //!
-//! The browser process builds the engine and leaves a serialized copy (engine.dat) beside the lists; each renderer
-//! reads that copy to answer its frames' cosmetic rules, as the engine lives in the browser process.
-use adblock::lists::{FilterSet, ParseOptions};
+//! The browser process builds two engines from the lists: the network rules, which it keeps (engine.dat), and what
+//! pages need (engine_cosmetic.dat), which each renderer reads to answer its frames' cosmetic rules. A renderer so
+//! holds no copy of the network rules.
+use adblock::lists::{FilterSet, ParseOptions, RuleTypes};
 use adblock::request::Request;
 use adblock::resources::Resource;
 use adblock::Engine;
@@ -48,18 +49,19 @@ pub fn start() {
         let _ = std::fs::create_dir_all(dir());
         match saved() {
             Some(engine) => *ENGINE.write().unwrap() = Some(Arc::new(engine)),
-            None => install(build()),
+            None => install(),
         }
         if refresh() {
-            install(build());
+            install();
         }
     });
 }
 
-/// engine.dat, when nothing it was built from (the lists, the resources, this build's shipped lists) is newer.
+/// engine.dat, when both engines are there and nothing they were built from (the lists, the resources, this build's
+/// shipped lists) is newer.
 fn saved() -> Option<Engine> {
     let at = |p: PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    let made = at(dir().join("engine.dat"))?;
+    let made = at(dir().join("engine.dat"))?.min(at(dir().join("engine_cosmetic.dat"))?);
     let from = LISTS.iter().map(|(n, _)| dir().join(n)).chain([dir().join("resources.json")]).chain(std::env::current_exe().ok());
     if from.filter_map(at).any(|t| t > made) {
         return None;
@@ -71,7 +73,9 @@ fn saved() -> Option<Engine> {
     Some(engine)
 }
 
-fn install(engine: Engine) {
+fn install() {
+    let _ = std::fs::write(dir().join("engine_cosmetic.dat"), build_lists(true, true).serialize());
+    let engine = build();
     let _ = std::fs::write(dir().join("engine.dat"), engine.serialize());
     *ENGINE.write().unwrap() = Some(Arc::new(engine));
 }
@@ -95,10 +99,17 @@ fn refresh() -> bool {
     got
 }
 
-fn build() -> Engine { build_lists(true) }
+/// The browser process's engine: the network rules.
+fn build() -> Engine { build_lists(true, false) }
 
-/// `trust`: whether uBO's lists may run trusted scriptlets.
-fn build_lists(trust: bool) -> Engine {
+/// Whether a list's line is for pages: a cosmetic rule or scriptlet, an exception that turns them off ($generichide,
+/// $elemhide…), or a `!#if` directive around them.
+fn cosmetic_line(l: &str) -> bool {
+    ["##", "#@#", "#?#", "#@?#", "#$#", "#@$#"].iter().any(|m| l.contains(m)) || (l.starts_with("@@") && l.contains("hide")) || l.starts_with("!#")
+}
+
+/// `trust`: whether uBO's lists may run trusted scriptlets. `cosmetic`: the renderers' engine, else the network one.
+fn build_lists(trust: bool, cosmetic: bool) -> Engine {
     let mut set = FilterSet::new(false);
     for (name, _) in LISTS {
         let text = std::fs::read_to_string(dir().join(name)).ok().or_else(|| {
@@ -107,11 +118,15 @@ fn build_lists(trust: bool) -> Engine {
             flate2::read::GzDecoder::new(*gz).read_to_string(&mut text).ok()?;
             Some(text)
         });
-        if let Some(text) = text {
+        if let Some(mut text) = text {
+            if cosmetic {
+                text = text.lines().filter(|l| cosmetic_line(l)).collect::<Vec<_>>().join("\n");
+            }
+            let rule_types = if cosmetic { RuleTypes::All } else { RuleTypes::NetworkOnly };
             // uBO's own lists may run its trusted scriptlets (YouTube's answer to its ad-blocker wall is among them),
             // as uBO and Brave let them; EasyList's may not.
             let trusted = trust && name.starts_with("ublock-");
-            set.add_filter_list(text, ParseOptions { permissions: adblock::resources::PermissionMask::from_bits(trusted as u8), ..Default::default() });
+            set.add_filter_list(text, ParseOptions { permissions: adblock::resources::PermissionMask::from_bits(trusted as u8), rule_types, ..Default::default() });
         }
     }
     let mut engine = Engine::new_with_filter_set(set);
@@ -148,12 +163,12 @@ pub fn should_block(url: &str, source: &str, kind: &str) -> bool {
 
 // ---------------------------------------------------------------- in a renderer
 
-/// This renderer's engine, read once from the browser's copy; none until the browser has written one.
+/// This renderer's engine, read once from the browser's copy of the page rules; none until the browser has written one.
 fn renderer_engine() -> Option<&'static Engine> {
     static LOADED: OnceLock<Option<Engine>> = OnceLock::new();
     LOADED
         .get_or_init(|| {
-            let data = std::fs::read(dir().join("engine.dat")).ok()?;
+            let data = std::fs::read(dir().join("engine_cosmetic.dat")).ok()?;
             let mut engine = Engine::default();
             engine.deserialize(&data).ok()?;
             engine.use_resources(resources());
@@ -209,11 +224,21 @@ mod tests {
     }
 
     #[test]
+    fn pages_get_their_rules_and_the_exceptions_to_them() {
+        for l in ["##.ad", "example.com#@#.ad", "example.com##+js(nobab)", "@@||example.com^$generichide", "!#if env_chromium", "!#endif"] {
+            assert!(super::cosmetic_line(l), "{l}");
+        }
+        for l in ["||ads.example.com^", "@@||cdn.example.com^$script", "! a comment"] {
+            assert!(!super::cosmetic_line(l), "{l}");
+        }
+    }
+
+    #[test]
     fn youtube_gets_ubos_trusted_scriptlets() {
         if super::resources().is_empty() {
             return; // no downloaded resources in this profile
         }
-        let script = |trust| super::build_lists(trust).url_cosmetic_resources("https://www.youtube.com/watch?v=x").injected_script.len();
+        let script = |trust| super::build_lists(trust, true).url_cosmetic_resources("https://www.youtube.com/watch?v=x").injected_script.len();
         assert!(script(true) > script(false), "no trusted scriptlet for YouTube");
     }
 }

@@ -2406,9 +2406,14 @@ pub fn page_menu(app: &App, id: u32, m: &crate::web::PageMenu) -> Vec<MItem> {
     if v.is_empty() {
         if !m.selection.trim().is_empty() {
             v.push(MItem::row("Copy", Some("copy"), Some("Ctrl+C"), Act::CopyText(m.selection.clone())));
+            // Search the default engine for it in a new tab, as Chromium's menu does.
+            let sel = m.selection.split_whitespace().collect::<Vec<_>>().join(" ");
+            let short: String = if sel.chars().count() > 32 { sel.chars().take(32).collect::<String>() + "…" } else { sel.clone() };
+            let engine = crate::search::engine(app.opt("search_engine"));
+            let label = crate::l10n::f("Search {} for “{}”", &[&engine.1, &short]);
+            v.push(MItem::row(&label, Some("search"), None, Act::OpenTab(crate::search::fill_template(engine.2, &sel))));
             v.push(MItem::Sep);
         }
-        let _ = app;
         v.push(MItem::row("Back", Some("arrow-left"), Some("Alt+Left"), Act::Back));
         v.push(MItem::row("Forward", Some("arrow-right"), Some("Alt+Right"), Act::Forward));
         v.push(MItem::row("Reload", Some("rotate-cw"), Some("Ctrl+R"), Act::Reload));

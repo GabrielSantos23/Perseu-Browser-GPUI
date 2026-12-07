@@ -346,6 +346,12 @@ fn userfree(value: &CefStringUserfree) -> String { CefStringUtf16::from(value).t
 /// `None` in the browser process when CEF could not start (no libcef beside the executable, or another copy
 /// already running on the same profile).
 pub fn boot() -> Option<()> {
+    // The first launch only hands Chromium its DevTools pipe and waits, so it goes first: with libcef delay-loaded
+    // (build.rs), that process never loads it. Not in CEF's helpers (this executable with a --type), nor in a private
+    // window, which has no extensions to load.
+    if !crate::store::private() && !std::env::args().any(|a| a.starts_with("--type=")) {
+        crate::pipe::open();
+    }
     let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
     let args = cef::args::Args::new();
     let code = execute_process(Some(args.as_main_args()), Some(&mut HelperApp::new()), std::ptr::null_mut());
@@ -365,10 +371,6 @@ pub fn boot() -> Option<()> {
     // A private window keeps its data in memory (an empty cache path), in a folder of its own: two browsers can't
     // share one, and the main window may be running.
     let private = crate::store::private();
-    // Extensions come and go live over a DevTools pipe; a private window has none to load.
-    if !private {
-        crate::pipe::open();
-    }
     if private {
         remove_when_gone(&private_dir());
     }
