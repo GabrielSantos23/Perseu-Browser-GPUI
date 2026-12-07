@@ -1,7 +1,7 @@
 [package]
 name = "perseus-shell"
 description = "Perseus with the egui shell, pages drawn by CEF"
-version = "0.1.22"
+version = "0.1.23"
 edition = "2021"
 license = "GPL-3.0-only"
 

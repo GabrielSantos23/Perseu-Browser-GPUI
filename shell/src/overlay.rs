@@ -1240,9 +1240,6 @@ fn omni_rows(app: &App, o: &Omni, suggested: &[String]) -> Vec<ORow> {
     }
     if crate::search::bang_search(q).is_none() {
         rows.push(orow("search", q, crate::l10n::f("Search with {}", &[&engine.1]), "", go(crate::search::fill_template(engine.2, q))));
-        for s in suggested.iter().filter(|s| s.as_str() != q).take(5) {
-            rows.push(orow("search", s.clone(), "", "", go(crate::search::fill_template(engine.2, s))));
-        }
     }
     let lq = q.to_lowercase();
     let mut first = true;
@@ -1256,6 +1253,14 @@ fn omni_rows(app: &App, o: &Omni, suggested: &[String]) -> Vec<ORow> {
         let second = crate::web::host(&v.url);
         rows.push(ORow { sep: first, ..orow("history", if v.title.is_empty() { v.url.clone() } else { v.title.clone() }, second, "", go(v.url.clone())) });
         first = false;
+    }
+    // The engine's suggestions after the pages already opened: sites visited come first.
+    if crate::search::bang_search(q).is_none() {
+        let mut first = rows.len() > 1;
+        for s in suggested.iter().filter(|s| s.as_str() != q).take(5) {
+            rows.push(ORow { sep: first, ..orow("search", s.clone(), "", "", go(crate::search::fill_template(engine.2, s))) });
+            first = false;
+        }
     }
     rows.truncate(12);
     rows

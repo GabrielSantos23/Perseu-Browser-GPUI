@@ -179,7 +179,10 @@ fn site_menu(app: &mut App, ui: &Ui, r: Rect) -> bool {
         }
         app.tip.offer(&key, er, &e.name, None, res.hovered());
         if res.clicked() {
-            app.ext_anchor = er;
+            // As Chrome's: at the window's right, under the bar the address is in, not under this panel's button.
+            let bar = app.pop.as_ref().map(|p| p.anchor).unwrap_or(er);
+            let right = ui.ctx().content_rect().right() - 8.0;
+            app.ext_anchor = Rect::from_min_max(Pos2::new(right, bar.top()), Pos2::new(right, bar.bottom()));
             app.push(Act::ExtOpen(e.id.clone()));
             close = true;
         }

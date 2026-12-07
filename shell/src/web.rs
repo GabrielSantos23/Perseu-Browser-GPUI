@@ -424,7 +424,9 @@ fn remove_when_gone(dir: &std::path::Path) {
 
 /// The renderer's popup browsers (`Web::open_fitted`).
 static POPUPS: Mutex<std::collections::BTreeSet<i32>> = Mutex::new(std::collections::BTreeSet::new());
-const POPUP_SCRIPT: &str = "(()=>{const t=globalThis.chrome&&chrome.tabs;if(t)t.getCurrent=function(cb){if(cb){cb(undefined);return}return Promise.resolve(undefined)};})()";
+/// Chromium installs `chrome` after the context is made, so this waits for its `tabs` (a timer tick, before the
+/// popup's own scripts run) and then says the popup is in no tab.
+const POPUP_SCRIPT: &str = "(()=>{let n=0;const fix=()=>{const t=globalThis.chrome&&chrome.tabs;if(t){t.getCurrent=function(cb){if(cb){cb(undefined);return}return Promise.resolve(undefined)};return}if(++n<200)setTimeout(fix,0)};fix()})()";
 
 wrap_render_process_handler! {
     struct StoreRenderer;
