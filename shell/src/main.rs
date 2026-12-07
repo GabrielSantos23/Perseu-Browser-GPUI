@@ -458,6 +458,7 @@ impl App {
             set.insert(*k, v.to_string());
         }
         let pal = Palette::build(false, "stone", None);
+        let bookmarks = store::load_bookmarks();
         let mut app = App {
             pal: pal.clone(),
             pal_from: pal.clone(),
@@ -522,16 +523,16 @@ impl App {
             dragging: None,
             behind: (0, vec![]),
             split: None,
-            bookmarks: store::load_bookmarks(),
             folders: {
                 let mut f = store::load_folders();
-                for b in store::load_bookmarks() {
+                for b in &bookmarks {
                     if !b.folder.is_empty() && !f.contains(&b.folder) {
-                        f.push(b.folder);
+                        f.push(b.folder.clone());
                     }
                 }
                 f
             },
+            bookmarks,
             archived: store::load_archived(),
             // A private window keeps none, and shows none of the main window's.
             chats: if store::private() { vec![] } else { store::load_chats() },
@@ -645,6 +646,14 @@ impl App {
 
     pub fn opt(&self, k: &str) -> &str { self.set.get(k).map(|s| s.as_str()).unwrap_or("") }
     pub fn flag(&self, k: &str) -> bool { self.opt(k) == "1" }
+    /// Every frame while `animating`; otherwise one frame each `ms` (none at 0) for what only changes slowly.
+    pub fn live(&mut self, ctx: &egui::Context, animating: bool, ms: u64) {
+        if animating {
+            self.a.busy = true;
+        } else if ms > 0 {
+            ctx.request_repaint_after(std::time::Duration::from_millis(ms));
+        }
+    }
     pub fn c(&self, c: C) -> Color32 { self.pal[c] }
 
     pub fn tab(&self, id: u32) -> Option<&Tab> { self.tabs.iter().find(|t| t.id == id) }

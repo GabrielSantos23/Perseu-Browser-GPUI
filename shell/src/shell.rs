@@ -691,7 +691,8 @@ fn wash_at(load_at: f64, done_at: f64, now: f64) -> Option<(f32, f32)> {
 /// with dots, thicker behind, thinner toward the moving edge, under the address.
 fn load_wash(app: &mut App, ui: &Ui, r: Rect, t: &Tab) {
     let Some((progress, shown)) = wash_at(t.load_at, t.done_at, app.a.now) else { return };
-    app.a.busy = true;
+    // Past 8 s a load that never ends barely moves along its curve.
+    app.live(ui.ctx(), t.done_at >= t.load_at || app.a.now - t.load_at < 8.15, 250);
     let ink = if app.light { fade(app.c(C::text_tertiary), 0.55) } else { fade(app.c(C::text), 0.14) };
     let ink = fade(ink, shown);
     let edge = r.left() + r.width() * progress;
@@ -2242,9 +2243,8 @@ fn media_player(app: &mut App, ui: &Ui, r: Rect, t: &Tab) -> f32 {
     };
     let listening = state.as_ref().is_some_and(|s| s.0);
     let found = state.as_ref().and_then(|s| s.1.clone());
-    if playing || open || listening {
-        app.a.busy = true;
-    }
+    // Only the clock and Shazam's note change with time: 4 frames a second covers them.
+    app.live(ui.ctx(), listening, if (playing && open) || state.is_some() { 250 } else { 0 });
     let title = found
         .as_ref()
         .map(|f| f.title.clone())

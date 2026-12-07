@@ -75,7 +75,9 @@ fn new_tab(app: &mut App, ui: &mut Ui, rect: Rect) {
         }
         yy += step;
     }
-    app.a.busy = true;
+    // The light turns slowly: after the entrance, 10 frames a second is enough, and none when unfocused or still.
+    let focused = ui.input(|i| i.viewport().focused).unwrap_or(true);
+    app.live(ui.ctx(), st < crate::swoop::SECONDS || ot < 0.9, if focused && !reduced { 100 } else { 0 });
     // The field.
     let w = (rect.width() - 80.0).min(634.0);
     let field = Rect::from_center_size(Pos2::new(rect.center().x, c.y + rad + 86.0), Vec2::new(w, 46.0));

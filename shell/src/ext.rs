@@ -312,8 +312,11 @@ pub fn discard_store_install(id: &str) {
     }
 }
 
-/// The installs pinned to the toolbar, by id.
-pub fn pinned() -> Vec<String> { std::fs::read_to_string(root().join("pinned.txt")).unwrap_or_default().lines().filter(|l| !l.is_empty()).map(str::to_string).collect() }
+/// The installs pinned to the toolbar, by id; read once, since the toolbar asks every frame and only `set_pinned` writes.
+static PINNED: std::sync::Mutex<Option<Vec<String>>> = std::sync::Mutex::new(None);
+pub fn pinned() -> Vec<String> {
+    PINNED.lock().unwrap().get_or_insert_with(|| std::fs::read_to_string(root().join("pinned.txt")).unwrap_or_default().lines().filter(|l| !l.is_empty()).map(str::to_string).collect()).clone()
+}
 
 pub fn set_pinned(id: &str, on: bool) {
     let mut list: Vec<String> = pinned().into_iter().filter(|p| p != id).collect();
@@ -322,6 +325,7 @@ pub fn set_pinned(id: &str, on: bool) {
     }
     let _ = std::fs::create_dir_all(root());
     let _ = std::fs::write(root().join("pinned.txt"), list.join("\n"));
+    *PINNED.lock().unwrap() = Some(list);
 }
 
 /// Copies an extension's folder in (an unpacked one, in development), over an earlier copy of the same folder.

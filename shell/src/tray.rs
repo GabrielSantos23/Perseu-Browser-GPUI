@@ -27,7 +27,7 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
         app.pop = None;
         return;
     }
-    app.a.busy = true;
+    app.live(ctx, enter < 1.0 || exit.is_some(), 0);
     let (alpha, rise) = match exit {
         Some(e) => (1.0 - EXIT.at(e, 0.12), 6.0 * e),
         None => (OUT.at(enter, 0.2), 8.0 * (1.0 - OUT.at(enter, 0.2))),

@@ -66,6 +66,11 @@ rsa = { version = "0.9", features = ["sha2"] }
 rand = "0.8"
 
 # As the gpui build: dependencies optimized, our code lightly.
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
 [profile.dev]
 opt-level = 1
 

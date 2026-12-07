@@ -145,7 +145,9 @@ fn draw_menu(app: &mut App, ctx: &egui::Context) {
     if exit == Some(1.0) {
         return;
     }
-    app.a.busy = true;
+    let entering = menu.levels.iter().any(|l| ((now - l.opened) as f32 * 1000.0) < ENTER_MS * app.a.scale);
+    // 50 ms keeps the hover-to-open-a-submenu timer on time with the pointer still.
+    app.live(ctx, entering || exit.is_some(), 50);
     let pointer = ctx.pointer_hover_pos();
     let pressed = ctx.input(|i| i.pointer.any_pressed());
     let mut acts = vec![];
@@ -562,7 +564,7 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
         app.dialog = None;
         return;
     }
-    app.a.busy = true;
+    app.live(ctx, enter < 1.0 || exit.is_some(), 0);
     let spring = Ease::Spring { bounce: 0.0 }.at(enter, 0.3);
     let (alpha, dy, k) = match exit {
         Some(e) => {
@@ -888,7 +890,7 @@ fn draw_install(app: &mut App, ctx: &egui::Context) {
         app.install = None;
         return;
     }
-    app.a.busy = true;
+    app.live(ctx, enter < 1.0 || exit.is_some(), 250);
     let spring = Ease::Spring { bounce: 0.0 }.at(enter, 0.3);
     let (alpha, dy, k) = match exit {
         Some(e) => {
@@ -1269,7 +1271,7 @@ fn draw_omni(app: &mut App, ctx: &egui::Context) {
         app.omni = None;
         return;
     }
-    app.a.busy = true;
+    app.a.busy |= enter < 1.0 || exit.is_some(); // the field's caret and suggestions ask for their own frames
     let m = match exit {
         Some(e) => 1.0 - EXIT.at(e, 0.15),
         None => ENTER.at(enter, 0.28),
@@ -1717,7 +1719,7 @@ fn draw_pop(app: &mut App, ctx: &egui::Context) {
         app.pop = None;
         return;
     }
-    app.a.busy = true;
+    app.live(ctx, enter < 1.0 || exit.is_some(), 0);
     let (alpha, k) = match exit {
         Some(e) => (1.0 - EXIT.at(e, 0.12), 1.0 - 0.02 * e),
         None => (OUT.at(enter, 0.18), ENTER_SCALE + (1.0 - ENTER_SCALE) * OUT.at(enter, 0.18)),
