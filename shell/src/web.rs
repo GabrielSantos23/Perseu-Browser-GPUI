@@ -339,6 +339,17 @@ fn push(event: Event) {
     wake();
 }
 
+/// Whether a display adapter is AMD's (PCI vendor 1002), from Windows' list of them.
+fn amd_gpu() -> bool {
+    use windows::Win32::Graphics::Gdi::{EnumDisplayDevicesW, DISPLAY_DEVICEW};
+    (0..32)
+        .map_while(|i| {
+            let mut d = DISPLAY_DEVICEW { cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32, ..Default::default() };
+            unsafe { EnumDisplayDevicesW(windows::core::PCWSTR::null(), i, &mut d, 0) }.as_bool().then_some(d)
+        })
+        .any(|d| String::from_utf16_lossy(&d.DeviceID).to_uppercase().contains("VEN_1002"))
+}
+
 fn string(value: Option<&CefString>) -> String { value.map(|v| v.to_string()).unwrap_or_default() }
 fn userfree(value: &CefStringUserfree) -> String { CefStringUtf16::from(value).to_string() }
 
@@ -505,9 +516,12 @@ wrap_app! {
                 return;
             }
             crate::pipe::add_switches(line);
-            // shortcut: CEF 158's GPU process dies at start with DirectComposition (seen on AMD), 6 times, and Chromium
-            // then renders everything on the CPU; without it pages are still GPU-drawn. Drop once the crash is found.
-            line.append_switch(Some(&"disable-direct-composition".into()));
+            // shortcut: CEF 158's GPU process dies at start with DirectComposition on AMD, 6 times, and Chromium then
+            // renders everything on the CPU; so it's off there only (pages are still GPU-drawn, video and scrolling less
+            // smooth). Drop once the crash is found. PERSEUS_DCOMP=1 keeps it on anyway, to try an AMD card.
+            if amd_gpu() && std::env::var_os("PERSEUS_DCOMP").is_none_or(|v| v != "1") {
+                line.append_switch(Some(&"disable-direct-composition".into()));
+            }
             let name: CefString = "disable-features".into();
             let mut off = CefString::from(&line.switch_value(Some(&name))).to_string();
             // Google's one-tap sign-in (FedCM) crashed the browser on a click: Chrome's dialog for it hangs off a

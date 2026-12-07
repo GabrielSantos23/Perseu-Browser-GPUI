@@ -139,10 +139,57 @@ pub fn installed() -> Vec<Info> {
         .flatten()
         .map(|e| e.path())
         .filter(|p| p.is_dir() && !is_staging(p))
+        .inspect(|p| unbridge(p))
         .filter_map(|p| info(&p).ok())
         .collect();
     all.sort_by_key(|i| i.name.to_lowercase());
     all
+}
+
+const SHIM_TAG: &[u8] = b"<script src=\"/orbit_bridge/shim.js\"></script>";
+
+/// Takes out what the gpui build's extension bridge put into an extension it installed: a shim run first in every
+/// page and in the service worker, which waits on a host page this browser doesn't have, so each `chrome.tabs` call
+/// hung until its timeout (Bitwarden's popup never got its width). The manifest's other changes stay.
+fn unbridge(dir: &Path) {
+    let bridge = dir.join("orbit_bridge");
+    if !bridge.is_dir() {
+        return;
+    }
+    let read = |name: &str| std::fs::read_to_string(dir.join(name)).ok().and_then(|t| serde_json::from_str::<Value>(t.trim_start_matches('\u{feff}')).ok());
+    // The browser's own extension (orbit-core) has no original: it's left as it is.
+    let (Some(mut now), Some(was)) = (read("manifest.json"), read("manifest.original.json")) else { return };
+    let wrapper = now.pointer("/background/service_worker").and_then(Value::as_str).filter(|w| w.ends_with("orbit_worker.js")).and_then(clean_path);
+    if let (Some(_), Some(worker)) = (&wrapper, was.pointer("/background/service_worker")) {
+        now["background"]["service_worker"] = worker.clone();
+    }
+    if std::fs::write(dir.join("manifest.json"), now.to_string()).is_err() {
+        return;
+    }
+    if let Some(w) = wrapper {
+        let _ = std::fs::remove_file(dir.join(w));
+    }
+    fn pages(dir: &Path, skip: &Path, out: &mut Vec<PathBuf>) {
+        for p in std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()) {
+            if p.is_dir() {
+                if p != skip {
+                    pages(&p, skip, out);
+                }
+            } else if p.extension().is_some_and(|x| x.eq_ignore_ascii_case("html") || x.eq_ignore_ascii_case("htm")) {
+                out.push(p);
+            }
+        }
+    }
+    let mut found = vec![];
+    pages(dir, &bridge, &mut found);
+    for page in found {
+        let Ok(html) = std::fs::read(&page) else { continue };
+        if let Some(at) = html.windows(SHIM_TAG.len()).position(|w| w == SHIM_TAG) {
+            let _ = std::fs::write(&page, [&html[..at], &html[at + SHIM_TAG.len()..]].concat());
+        }
+    }
+    let _ = std::fs::remove_dir_all(&bridge);
+    let _ = std::fs::remove_file(dir.join("manifest.original.json"));
 }
 
 fn is_staging(p: &Path) -> bool { p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("staging-")) }
@@ -405,6 +452,26 @@ pub fn pick_folder(owner: Option<isize>) -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_old_bridge_comes_out_and_the_rest_stays() {
+        let dir = std::env::temp_dir().join(format!("perseus-unbridge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("orbit_bridge")).unwrap();
+        std::fs::create_dir_all(dir.join("popup")).unwrap();
+        std::fs::write(dir.join("orbit_bridge/shim.js"), "x").unwrap();
+        std::fs::write(dir.join("orbit_worker.js"), "importScripts('/orbit_bridge/shim.js', '/bg.js');").unwrap();
+        std::fs::write(dir.join("manifest.original.json"), r#"{"name":"A","background":{"service_worker":"bg.js"}}"#).unwrap();
+        std::fs::write(dir.join("manifest.json"), r#"{"name":"A","key":"K","background":{"service_worker":"orbit_worker.js"}}"#).unwrap();
+        std::fs::write(dir.join("popup/index.html"), r#"<html><head><script src="/orbit_bridge/shim.js"></script><title>A</title></head></html>"#).unwrap();
+        unbridge(&dir);
+        let m: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("manifest.json")).unwrap()).unwrap();
+        assert_eq!(m["background"]["service_worker"], "bg.js");
+        assert_eq!(m["key"], "K", "its other changes stay");
+        assert_eq!(std::fs::read_to_string(dir.join("popup/index.html")).unwrap(), "<html><head><title>A</title></head></html>");
+        assert!(!dir.join("orbit_bridge").exists() && !dir.join("orbit_worker.js").exists() && !dir.join("manifest.original.json").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn store_pages_name_their_extension() {
