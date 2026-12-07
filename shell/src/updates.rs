@@ -68,6 +68,10 @@ fn newer_zip(release: &serde_json::Value) -> Result<Option<(String, String)>, St
 pub fn check() -> Result<Found, String> {
     let _checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
     FAILED.store(false, Ordering::Relaxed);
+    // The Microsoft Store build is updated by the Store; its install folder can't be written.
+    if crate::win::package_aumid().is_some() {
+        return Ok(Found::UpToDate);
+    }
     if let Some(v) = ready() {
         return Ok(Found::Staged(v));
     }

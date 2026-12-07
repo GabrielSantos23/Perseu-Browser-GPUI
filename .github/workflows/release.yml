@@ -29,6 +29,8 @@ jobs:
       CEF_PATH: ${{ github.workspace }}/.cef
       TAG: ${{ inputs.tag || github.ref_name }}
       GH_TOKEN: ${{ github.token }}
+      # Azure Artifact Signing (Trusted Signing). With these unset the build is left unsigned, as before.
+      SIGNING_ENDPOINT: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -94,6 +96,24 @@ jobs:
           (cd shell && cargo build --release --locked)
           cp shell/target/release/perseus-shell.exe target/release-bundle/Perseus/perseus.exe
 
+      # Before the zip, so the updaters install the signed exe too.
+      - name: Sign the browser
+        if: env.SIGNING_ENDPOINT != ''
+        uses: azure/trusted-signing-action@v0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}/target/release-bundle/Perseus
+          files-folder-filter: exe
+          files-folder-recurse: true
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
       - name: Zip
         shell: pwsh
         run: Compress-Archive -Path target/release-bundle/Perseus -DestinationPath "Perseus-$env:VERSION-windows-x64.zip"
@@ -103,9 +123,35 @@ jobs:
         shell: pwsh
         run: '& "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DVersion=$env:VERSION" installer/perseus.iss'
 
+      # The Microsoft Store package, which the Store signs and updates: upload it in Partner Center. The identity
+      # is Partner Center's (Product identity), kept as repository variables; unset, no package is made.
+      - name: MSIX
+        if: vars.MSIX_IDENTITY_NAME != ''
+        shell: pwsh
+        run: installer/msix/pack.ps1 -Version $env:VERSION -IdentityName "${{ vars.MSIX_IDENTITY_NAME }}" -Publisher "${{ vars.MSIX_PUBLISHER }}" -PublisherDisplayName "${{ vars.MSIX_PUBLISHER_DISPLAY_NAME }}"
+
+      # The Store refuses an unsigned installer.
+      - name: Sign the installer
+        if: env.SIGNING_ENDPOINT != ''
+        uses: azure/trusted-signing-action@v0
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ secrets.AZURE_SIGNING_ENDPOINT }}
+          trusted-signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
+          files-folder: ${{ github.workspace }}
+          files-folder-filter: exe
+          files-folder-recurse: false
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
       - name: Publish
         run: |
           files="Perseus-$VERSION-windows-x64.zip Perseus-$VERSION-windows-x64-setup.exe"
+          [ -f "Perseus-$VERSION-windows-x64.msix" ] && files="$files Perseus-$VERSION-windows-x64.msix"
           gh release upload "$TAG" $files --clobber 2>/dev/null             || gh release create "$TAG" $files --title "Perseus $VERSION" --generate-notes
 
       # The Microsoft Store needs a URL that serves the installer without a redirect, which GitHub's release links

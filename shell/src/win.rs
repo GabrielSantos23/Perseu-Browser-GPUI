@@ -260,3 +260,13 @@ pub fn recycle(path: &str) -> bool {
     };
     unsafe { SHFileOperationW(&mut op) == 0 && !op.fAnyOperationsAborted.as_bool() }
 }
+
+/// The app's id when it runs from an MSIX package (the Microsoft Store build), else None: the Store then updates it,
+/// and Windows knows it as a browser by its package, not by the registry.
+pub fn package_aumid() -> Option<String> {
+    use windows::Win32::Storage::Packaging::Appx::GetCurrentApplicationUserModelId;
+    let mut buf = [0u16; 256];
+    let mut len = buf.len() as u32;
+    let ok = unsafe { GetCurrentApplicationUserModelId(&mut len, Some(windows::core::PWSTR(buf.as_mut_ptr()))) };
+    (ok.is_ok() && len > 1).then(|| String::from_utf16_lossy(&buf[..len as usize - 1]))
+}

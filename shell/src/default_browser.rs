@@ -16,11 +16,31 @@ pub fn is_default() -> bool {
     let mut len = (buf.len() * 2) as u32;
     let key = HSTRING::from(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice");
     let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, &HSTRING::from("ProgId"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len)) };
-    ok.is_ok() && String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]) == PROG_ID
+    let prog_id = String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]);
+    if !ok.is_ok() {
+        return false;
+    }
+    match crate::win::package_aumid() {
+        // A packaged app's class is an AppX hash; the class names the app it belongs to.
+        Some(aumid) => {
+            let mut buf = [0u16; 256];
+            let mut len = (buf.len() * 2) as u32;
+            let key = HSTRING::from(format!(r"Software\Classes\{prog_id}\Application"));
+            let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, &HSTRING::from("AppUserModelID"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len)) };
+            ok.is_ok() && String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]).eq_ignore_ascii_case(&aumid)
+        }
+        None => prog_id == PROG_ID,
+    }
 }
 
 /// Registers Perseus as a browser and opens Default apps at it. Blocking (it runs `reg` a few times).
 pub fn make_default() {
+    // Packaged, Windows already knows Perseus as a browser from its manifest, and registry writes stay in the package.
+    if let Some(aumid) = crate::win::package_aumid() {
+        let uri = format!("ms-settings:defaultapps?registeredAUMID={aumid}");
+        let _ = std::process::Command::new("cmd").args(["/c", "start", "", &uri]).creation_flags(CREATE_NO_WINDOW).spawn();
+        return;
+    }
     let Some(exe) = std::env::current_exe().ok().map(|exe| exe.display().to_string()) else { return };
     let open = format!("\"{exe}\" \"%1\"");
     let icon = format!("\"{exe}\",0");
