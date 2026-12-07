@@ -41,16 +41,34 @@ pub const COSMETIC: &str = include_str!("cosmetic.js");
 
 fn dir() -> PathBuf { crate::store::profile().join("adblock") }
 
-/// Builds the engine off the UI thread from what's on disk (a second or so; until then nothing is blocked), then
-/// fetches the lists that are missing or old and builds it again with them.
+/// Takes the engine the last run left, or builds it off the UI thread from what's on disk (a second or so; until then
+/// nothing is blocked), then fetches the lists that are missing or old and builds it again with them.
 pub fn start() {
     std::thread::spawn(|| {
         let _ = std::fs::create_dir_all(dir());
-        install(build());
+        match saved() {
+            Some(engine) => *ENGINE.write().unwrap() = Some(Arc::new(engine)),
+            None => install(build()),
+        }
         if refresh() {
             install(build());
         }
     });
+}
+
+/// engine.dat, when nothing it was built from (the lists, the resources, this build's shipped lists) is newer.
+fn saved() -> Option<Engine> {
+    let at = |p: PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let made = at(dir().join("engine.dat"))?;
+    let from = LISTS.iter().map(|(n, _)| dir().join(n)).chain([dir().join("resources.json")]).chain(std::env::current_exe().ok());
+    if from.filter_map(at).any(|t| t > made) {
+        return None;
+    }
+    let mut engine = Engine::default();
+    // A newer adblock crate may not read the old format: then it's built again.
+    engine.deserialize(&std::fs::read(dir().join("engine.dat")).ok()?).ok()?;
+    engine.use_resources(resources());
+    Some(engine)
 }
 
 fn install(engine: Engine) {

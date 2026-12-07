@@ -129,19 +129,21 @@ pub fn history(app: &mut App, ui: &mut Ui, rect: Rect) {
     search_box(app, ui, sr, "hist", "Search history");
 
     let words: Vec<String> = app.hist_q.to_lowercase().split_whitespace().map(str::to_string).collect();
-    let mut found: Vec<crate::store::Visit> = app
-        .history
-        .visits
-        .iter()
-        .filter(|v| {
-            let hay = format!("{} {}", v.url.to_lowercase(), v.title.to_lowercase());
-            words.iter().all(|w| hay.contains(w.as_str()))
-        })
-        .cloned()
-        .collect();
-    found.sort_by(|a, b| b.last.cmp(&a.last));
-    // shortcut: draws the newest 400 every frame, no paging; page it if history pages ever feel slow.
-    found.truncate(400);
+    // shortcut: the newest 400, no paging; page it if history pages ever feel slow.
+    let found = app.history.memo("page", &app.hist_q, |h| {
+        let mut found: Vec<crate::store::Visit> = h
+            .visits
+            .iter()
+            .filter(|v| {
+                let hay = format!("{} {}", v.url.to_lowercase(), v.title.to_lowercase());
+                words.iter().all(|w| hay.contains(w.as_str()))
+            })
+            .cloned()
+            .collect();
+        found.sort_by(|a, b| b.last.cmp(&a.last));
+        found.truncate(400);
+        found
+    });
     let mut y = top + 29.0 + 36.0;
     if found.is_empty() {
         let msg = if words.is_empty() { "Pages you open show up here." } else { "No pages match." };

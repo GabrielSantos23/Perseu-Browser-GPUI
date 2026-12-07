@@ -101,10 +101,23 @@ pub fn icon_rot(ui: &Ui, name: &str, center: Pos2, size: f32, color: Color32, an
     if name == "dl" {
         return crate::downloads::glyph(ui, center, size, color);
     }
-    let Some(src) = svg(name) else { return };
-    let uri = format!("bytes://icon/{name}.svg");
+    // Each glyph's uri and SVG made once and kept for the run (a fixed set), so drawing one allocates nothing.
+    static MADE: std::sync::Mutex<Option<std::collections::HashMap<String, (&'static str, &'static [u8])>>> = std::sync::Mutex::new(None);
+    let made = {
+        let mut m = MADE.lock().unwrap();
+        let m = m.get_or_insert_with(Default::default);
+        match m.get(name) {
+            Some(v) => *v,
+            None => {
+                let Some(src) = svg(name) else { return };
+                let v: (&'static str, &'static [u8]) = (Box::leak(format!("bytes://icon/{name}.svg").into_boxed_str()), Box::leak(src.into_bytes().into_boxed_slice()));
+                m.insert(name.to_string(), v);
+                v
+            }
+        }
+    };
     let rect = Rect::from_center_size(center, Vec2::splat(size));
-    let mut img = egui::Image::from_bytes(uri, src.into_bytes()).tint(color).fit_to_exact_size(Vec2::splat(size));
+    let mut img = egui::Image::from_bytes(made.0, made.1).tint(color).fit_to_exact_size(Vec2::splat(size));
     if angle != 0.0 {
         img = img.rotate(angle, Vec2::splat(0.5));
     }

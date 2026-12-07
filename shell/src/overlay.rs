@@ -1252,7 +1252,7 @@ fn omni_rows(app: &App, o: &Omni, suggested: &[String]) -> Vec<ORow> {
     }
     let open: Vec<&str> = app.tabs.iter().map(|t| t.url.as_str()).collect();
     let mut first = true;
-    for v in app.history.matches(q, 4).into_iter().filter(|v| !open.contains(&v.url.as_str())) {
+    for v in app.history.memo("omni", q, |h| h.matches(q, 4)).into_iter().filter(|v| !open.contains(&v.url.as_str())) {
         let second = crate::web::host(&v.url);
         rows.push(ORow { sep: first, ..orow("history", if v.title.is_empty() { v.url.clone() } else { v.title.clone() }, second, "", go(v.url.clone())) });
         first = false;

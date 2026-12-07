@@ -79,6 +79,8 @@ pub struct Tab {
     pub kind: Kind,
     pub space: usize,
     pub born: f64,
+    /// When it was last in front, in `a.now` seconds: Memory saver puts it to sleep after `sleep_after` minutes.
+    pub used: f64,
     /// A web tab's address, as its page last reported it.
     pub url: String,
     /// The AI conversation it holds: kept through the site's sign-in redirect, so the tab stays in the Chats folder.
@@ -163,20 +165,29 @@ fn veil_textures(ctx: &egui::Context, id: u32, url: &str) -> Option<(egui::Textu
 impl App {
     /// The last picture taken of `url`'s page, for a tab's hover card.
     pub fn preview(&mut self, ctx: &egui::Context, url: &str) -> Option<egui::TextureHandle> {
+        for (path, at, tex) in self.previews_in.lock().unwrap().drain(..) {
+            self.previews.insert(path, (at, tex));
+        }
         let path = snapshot_path(url);
         let modified = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-        if let Some((at, tex)) = self.previews.get(&path) {
-            if *at == modified {
-                return tex.clone();
-            }
-        }
-        let tex = modified.and_then(|_| image::open(&path).ok()).map(|img| {
-            let img = img.resize(576, 1200, image::imageops::FilterType::Triangle).to_rgba8();
-            let c = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
-            ctx.load_texture(format!("preview:{}", path.display()), c, egui::TextureOptions::LINEAR)
+        let old = match self.previews.get(&path) {
+            Some((at, tex)) if *at == modified => return tex.clone(),
+            Some((_, tex)) => tex.clone(),
+            None => None,
+        };
+        // Decoded on a thread; the older picture, if any, shows meanwhile.
+        self.previews.insert(path.clone(), (modified, old.clone()));
+        let (inbox, ctx) = (self.previews_in.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let tex = modified.and_then(|_| image::open(&path).ok()).map(|img| {
+                let img = img.resize(576, 1200, image::imageops::FilterType::Triangle).to_rgba8();
+                let c = egui::ColorImage::from_rgba_unmultiplied([img.width() as usize, img.height() as usize], img.as_raw());
+                ctx.load_texture(format!("preview:{}", path.display()), c, egui::TextureOptions::LINEAR)
+            });
+            inbox.lock().unwrap().push((path, modified, tex));
+            ctx.request_repaint();
         });
-        self.previews.insert(path, (modified, tex.clone()));
-        tex
+        old
     }
 }
 
@@ -439,6 +450,9 @@ pub struct App {
     /// The space the sidebar's foot last scrolled into view.
     pub space_shown: usize,
     previews: HashMap<std::path::PathBuf, (Option<std::time::SystemTime>, Option<egui::TextureHandle>)>,
+    /// Pictures decoded on a thread, waiting for the next frame: hover cards' and waking tabs' (tab, when it woke).
+    previews_in: Arc<Mutex<Vec<(std::path::PathBuf, Option<std::time::SystemTime>, Option<egui::TextureHandle>)>>>,
+    veils_in: Arc<Mutex<Vec<(u32, f64, egui::TextureHandle, egui::TextureHandle)>>>,
     pub history: store::History,
     pub suggest: search::Suggester,
     /// The find bar's text, while it's open.
@@ -544,6 +558,8 @@ impl App {
             install: None,
             ext_rect: Rect::NOTHING,
             previews: HashMap::new(),
+            previews_in: Default::default(),
+            veils_in: Default::default(),
             space_shown: usize::MAX,
             history: store::History::load(),
             suggest: Default::default(),
@@ -600,6 +616,21 @@ impl App {
         app
     }
 
+    /// Memory saver: web tabs out of sight for `sleep_after` minutes close their page, as Sleep does; one playing or
+    /// pinned stays awake.
+    fn sleep_idle(&mut self) {
+        let now = self.a.now;
+        let shown = self.split.map(|(a, b, _)| [self.active, a, b]).unwrap_or([self.active; 3]);
+        for t in self.tabs.iter_mut().filter(|t| shown.contains(&t.id)) {
+            t.used = now;
+        }
+        let Some(secs) = self.opt("sleep_after").parse::<f64>().ok().filter(|_| self.flag("memory_saver")).map(|m| m * 60.0) else { return };
+        let idle: Vec<u32> = self.tabs.iter().filter(|t| t.kind == Kind::Web && !t.asleep && !t.audio && !t.pinned && now - t.used > secs && self.web.has(t.id)).map(|t| t.id).collect();
+        for id in idle {
+            self.push(Act::Sleep(id));
+        }
+    }
+
     fn make_tab(&mut self, title: &str, host: &str, kind: Kind) -> Tab {
         let id = self.next_id;
         self.next_id += 1;
@@ -616,6 +647,7 @@ impl App {
             kind,
             space: self.space,
             born: self.a.now,
+            used: self.a.now,
             url: String::new(),
             chat: None,
             loading: false,
@@ -1582,7 +1614,14 @@ impl App {
     fn sync_pages(&mut self, ctx: &egui::Context) {
         let mut closed = vec![];
         let now = self.a.now;
+        let veils: Vec<_> = self.veils_in.lock().unwrap().drain(..).collect();
         for t in self.tabs.iter_mut().filter(|t| t.kind == Kind::Web && !t.asleep) {
+            // A picture that comes in after its page is already in would only flash over it.
+            if let Some((_, since, sharp, soft)) = veils.iter().find(|v| v.0 == t.id).cloned() {
+                if t.loading || t.done_at < since {
+                    t.veil = Some(Veil { sharp, soft, since, focus_at: None });
+                }
+            }
             let Some((url, title, loading, icon_gen, done)) = self.web.read(t.id, |s| (s.url.clone(), s.title.clone(), s.loading, s.icon_gen, s.closed)) else { continue };
             if done {
                 closed.push(t.id);
@@ -1617,10 +1656,11 @@ impl App {
             if icon_gen != t.icon_gen {
                 t.icon_gen = icon_gen;
                 if let Some(icon) = self.web.read(t.id, |s| s.icon.clone()).flatten() {
-                    store::save_icon(&t.host, icon.size, &icon.rgba);
-                    self.icon_cache.remove(&t.host);
                     let img = egui::ColorImage::from_rgba_unmultiplied(icon.size, &icon.rgba);
                     t.icon = Some(ctx.load_texture(format!("icon{}", t.id), img, egui::TextureOptions::LINEAR));
+                    self.icon_cache.insert(t.host.clone(), t.icon.clone());
+                    let host = t.host.clone();
+                    std::thread::spawn(move || store::save_icon(&host, icon.size, &icon.rgba));
                 }
             }
             if loading && !t.loading {
@@ -1633,7 +1673,14 @@ impl App {
             if t.veil_pending {
                 t.veil_pending = false;
                 if !store::private() {
-                    t.veil = veil_textures(ctx, t.id, &t.url).map(|(sharp, soft)| Veil { sharp, soft, since: now, focus_at: None });
+                    // Decoded and blurred on a thread: it comes in through `veils_in`, with when the tab woke.
+                    let (inbox, ctx, id, url) = (self.veils_in.clone(), ctx.clone(), t.id, t.url.clone());
+                    std::thread::spawn(move || {
+                        if let Some((sharp, soft)) = veil_textures(&ctx, id, &url) {
+                            inbox.lock().unwrap().push((id, now, sharp, soft));
+                            ctx.request_repaint();
+                        }
+                    });
                 }
             }
             if let Some(v) = &mut t.veil {
@@ -1957,7 +2004,10 @@ impl eframe::App for App {
         if pt < 1.0 {
             self.a.busy = true;
         }
-        ctx.style_mut(|s| {
+        // Set again only when the palette has moved: style_mut copies the whole style.
+        let shown = ctx.style();
+        let stale = shown.visuals.selection.bg_fill != self.pal[C::selection] || shown.visuals.text_cursor.stroke.color != self.pal[C::text] || shown.visuals.widgets.inactive.bg_fill != self.pal[C::line_strong] || shown.visuals.widgets.hovered.bg_fill != self.pal[C::text_faint];
+        if stale { ctx.style_mut(|s| {
             s.visuals.selection.bg_fill = self.pal[C::selection];
             s.visuals.text_cursor.stroke.color = self.pal[C::text];
             s.interaction.tooltip_delay = 10.0;
@@ -1967,7 +2017,7 @@ impl eframe::App for App {
             s.visuals.widgets.hovered.bg_fill = self.pal[C::text_faint];
             s.visuals.widgets.active.bg_fill = self.pal[C::text_faint];
             s.visuals.extreme_bg_color = Color32::TRANSPARENT;
-        });
+        }); }
         self.maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(self.maximized));
         // Kept for the next run; while minimized it says nothing about how the window was. A page's fullscreen keeps
         // what the window was before it.
@@ -2049,7 +2099,10 @@ impl eframe::App for App {
             self.saved_at = self.a.now;
             self.save_session();
             self.history.save();
+            self.sleep_idle();
         }
+        // The sleep check above runs with the window idle too.
+        ctx.request_repaint_after(std::time::Duration::from_secs(30));
         if self.a.busy || self.tip.waiting(self.a.now) || self.shot.is_some() {
             ctx.request_repaint();
         }

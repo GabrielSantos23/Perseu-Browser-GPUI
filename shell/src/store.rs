@@ -81,6 +81,9 @@ pub struct Visit {
 pub struct History {
     pub visits: Vec<Visit>,
     dirty: bool,
+    /// Counts changes, so `memo` knows when its answers are stale.
+    gen: u64,
+    memo: std::cell::RefCell<std::collections::HashMap<&'static str, (String, u64, Vec<Visit>)>>,
 }
 
 fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
@@ -91,7 +94,7 @@ impl History {
             let mut f = l.split('\t');
             Some(Visit { url: f.next()?.into(), title: f.next()?.into(), visits: f.next()?.parse().ok()?, last: f.next()?.parse().ok()? })
         }).collect();
-        History { visits, dirty: false }
+        History { visits, dirty: false, gen: 0, memo: Default::default() }
     }
 
     /// A page was opened (or its title came in): counted once per address change.
@@ -112,6 +115,7 @@ impl History {
             None => self.visits.push(Visit { url: url.into(), title: title.into(), visits: 1, last: now() }),
         }
         self.dirty = true;
+        self.gen += 1;
     }
 
     /// The pages whose address or title holds every word of `q`, most visited and recent first.
@@ -130,10 +134,24 @@ impl History {
         found.into_iter().take(n).cloned().collect()
     }
 
+    /// `find`'s answer for `q`, worked out again only when `q` or the history changes: the omnibox and the History page
+    /// ask every frame, and a search goes over every visit. `key` names the asker.
+    pub fn memo(&self, key: &'static str, q: &str, find: impl FnOnce(&History) -> Vec<Visit>) -> Vec<Visit> {
+        if let Some((mq, g, v)) = self.memo.borrow().get(key) {
+            if mq == q && *g == self.gen {
+                return v.clone();
+            }
+        }
+        let v = find(self);
+        self.memo.borrow_mut().insert(key, (q.to_string(), self.gen, v.clone()));
+        v
+    }
+
     /// Forgets one page.
     pub fn forget(&mut self, url: &str) {
         self.visits.retain(|v| v.url != url);
         self.dirty = true;
+        self.gen += 1;
         self.save();
     }
 
@@ -156,12 +174,14 @@ impl History {
             }
         }
         self.dirty = true;
+        self.gen += 1;
         new
     }
 
     pub fn clear(&mut self) {
         self.visits.clear();
         self.dirty = true;
+        self.gen += 1;
     }
 
     pub fn save(&mut self) {
@@ -170,6 +190,7 @@ impl History {
         }
         self.visits.sort_by(|a, b| b.last.cmp(&a.last));
         self.visits.truncate(5000);
+        self.gen += 1;
         let body: Vec<String> = self.visits.iter().map(|v| format!("{}\t{}\t{}\t{}", clean(&v.url), clean(&v.title), v.visits, v.last)).collect();
         write("history.txt", &body.join("\n"));
         self.dirty = false;
@@ -299,7 +320,7 @@ mod tests {
 
     #[test]
     fn history_finds_by_every_word() {
-        let mut h = History { visits: vec![], dirty: false };
+        let mut h = History { visits: vec![], dirty: false, gen: 0, memo: Default::default() };
         h.record("https://docs.rs/egui", "egui - Rust", true);
         h.record("https://docs.rs/egui", "", true);
         h.record("https://example.com", "Example Domain", true);
@@ -309,6 +330,9 @@ mod tests {
         assert_eq!(h.visits[0].title, "egui - Rust", "an empty title keeps the old one");
         assert_eq!(h.matches("rust egui", 5).len(), 1);
         assert!(h.matches("rust cats", 5).is_empty());
+        assert_eq!(h.memo("t", "example", |h| h.matches("example", 5)).len(), 1);
+        h.record("https://example.org", "Example Org", true);
+        assert_eq!(h.memo("t", "example", |h| h.matches("example", 5)).len(), 2, "a new visit refreshes the memo");
         let new = h.import(vec![Visit { url: "https://example.com".into(), title: "x".into(), visits: 4, last: 1 }, Visit { url: "https://new.example".into(), title: "N".into(), visits: 1, last: 1 }]);
         assert_eq!(new, 1);
         assert_eq!(h.visits.iter().find(|v| v.url == "https://example.com").map(|v| (v.visits, v.title.as_str())), Some((5, "Example Domain")));
