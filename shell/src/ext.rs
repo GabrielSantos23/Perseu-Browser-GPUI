@@ -477,6 +477,21 @@ mod tests {
     }
 
     #[test]
+    fn every_extension_gets_the_tabs_fix_and_only_managers_the_shim() {
+        let dir = std::env::temp_dir().join(format!("perseus-bridge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), r#"{"name":"A","background":{"service_worker":"sw.js","type":"module"}}"#).unwrap();
+        bridge(&dir, false).unwrap();
+        let worker = std::fs::read_to_string(dir.join(WRAPPER)).unwrap();
+        assert!(worker.contains("import '/perseus/tabs.js';") && !worker.contains("shim.js") && worker.ends_with("import '/sw.js';\n"));
+        bridge(&dir, true).unwrap();
+        let worker = std::fs::read_to_string(dir.join(WRAPPER)).unwrap();
+        assert!(worker.contains("import '/perseus/shim.js';") && worker.ends_with("import '/sw.js';\n"), "{worker}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn store_pages_name_their_extension() {
         let id = "ddkjiahejlhfcafbddmgiahcphecmpfh";
         assert_eq!(store_id(&format!("https://chromewebstore.google.com/detail/ublock-origin-lite/{id}?hl=en")).as_deref(), Some(id));
@@ -537,26 +552,30 @@ mod tests {
 }
 
 /// Perseus' bridge in an extension: a script first in its service worker, and a page the shell keeps hidden to hear
-/// it (`ext_bridge/`). Only password managers get it, for their windows (unlocking, a passkey) to open in Perseus.
+/// it (`ext_bridge/`). Every extension gets `tabs.js`, so its new tabs open; password managers also get the shim, for
+/// their windows (unlocking, a passkey) to open in Perseus.
 const BRIDGE_DIR: &str = "perseus";
 /// The worker the manifest names once the bridge is in: it loads the shim, then the extension's own.
 const WRAPPER: &str = "perseus_worker.js";
-const BRIDGE_FILES: [(&str, &str); 3] = [("shim.js", include_str!("ext_bridge/shim.js")), ("host.js", include_str!("ext_bridge/host.js")), ("host.html", include_str!("ext_bridge/host.html"))];
+const BRIDGE_FILES: [(&str, &str); 4] = [
+    ("shim.js", include_str!("ext_bridge/shim.js")),
+    ("host.js", include_str!("ext_bridge/host.js")),
+    ("host.html", include_str!("ext_bridge/host.html")),
+    ("tabs.js", include_str!("ext_bridge/tabs.js")),
+];
 
 /// The hidden page the shell hears an extension's bridge through.
 pub fn bridge_host(id: &str) -> String { format!("chrome-extension://{id}/{BRIDGE_DIR}/host.html") }
 
 fn bridge_manager(i: &Info) {
-    if crate::passwords::manager_of(&i.name).is_some() {
-        if let Err(e) = bridge(&i.dir) {
-            eprintln!("no bridge in {}: {e}", i.dir.display());
-        }
+    if let Err(e) = bridge(&i.dir, crate::passwords::manager_of(&i.name).is_some()) {
+        eprintln!("no bridge in {}: {e}", i.dir.display());
     }
 }
 
 /// Puts the bridge in `dir`, or brings it up to date: the manifest's worker becomes a wrapper that loads the shim, then
 /// the extension's own worker (named in `perseus/original.txt` once the manifest names the wrapper).
-fn bridge(dir: &Path) -> Result<(), String> {
+fn bridge(dir: &Path, manager: bool) -> Result<(), String> {
     use sha2::Digest as _;
     let mut m = read_manifest(dir)?;
     let Some(worker) = m.get("background").and_then(|b| b.get("service_worker")).and_then(Value::as_str).map(str::to_string) else { return Ok(()) };
@@ -578,13 +597,21 @@ fn bridge(dir: &Path) -> Result<(), String> {
         None => WRAPPER.to_string(),
     };
     let _ = std::fs::remove_file(here.join("worker.js"));
-    // Chromium keeps a worker's scripts until its own file changes: the shim's hash on the first line makes it change.
-    let hash: String = sha2::Sha256::digest(BRIDGE_FILES[0].1.as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let scripts: &[&str] = if manager { &["tabs.js", "shim.js"] } else { &["tabs.js"] };
+    // Chromium keeps a worker's scripts until its own file changes: the scripts' hash on the first line makes it change.
+    let mut digest = sha2::Sha256::new();
+    for (name, text) in BRIDGE_FILES.iter().filter(|(name, _)| scripts.contains(name)) {
+        digest.update(name.as_bytes());
+        digest.update(text.as_bytes());
+    }
+    let hash: String = digest.finalize()[..8].iter().map(|b| format!("{b:02x}")).collect();
     let module = m.get("background").and_then(|b| b.get("type")).and_then(Value::as_str) == Some("module");
     let body = if module {
-        format!("// Perseus' bridge {hash}\nimport '/{BRIDGE_DIR}/shim.js';\nimport '/{original}';\n")
+        let imports: String = scripts.iter().map(|s| format!("import '/{BRIDGE_DIR}/{s}';\n")).collect();
+        format!("// Perseus' bridge {hash}\n{imports}import '/{original}';\n")
     } else {
-        format!("// Perseus' bridge {hash}\nimportScripts('/{BRIDGE_DIR}/shim.js', '/{original}');\n")
+        let list: Vec<String> = scripts.iter().map(|s| format!("'/{BRIDGE_DIR}/{s}'")).collect();
+        format!("// Perseus' bridge {hash}\nimportScripts({}, '/{original}');\n", list.join(", "))
     };
     let files = BRIDGE_FILES.iter().map(|&(name, text)| (here.join(name), text)).chain([(dir.join(&wrapper), body.as_str())]);
     for (path, text) in files {

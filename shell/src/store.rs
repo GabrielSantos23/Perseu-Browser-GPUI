@@ -205,17 +205,18 @@ pub struct SavedTab {
     pub pinned: bool,
     pub active: bool,
     pub space: usize,
+    pub muted: bool,
 }
 
 pub fn load_session() -> Vec<SavedTab> {
     read("session.txt").lines().filter_map(|l| {
         let mut f = l.split('\t');
-        Some(SavedTab { url: f.next()?.into(), title: f.next()?.into(), pinned: f.next()? == "1", active: f.next()? == "1", space: f.next().and_then(|s| s.parse().ok()).unwrap_or(0) })
+        Some(SavedTab { url: f.next()?.into(), title: f.next()?.into(), pinned: f.next()? == "1", active: f.next()? == "1", space: f.next().and_then(|s| s.parse().ok()).unwrap_or(0), muted: f.next() == Some("1") })
     }).filter(|t| !t.url.is_empty()).collect()
 }
 
 pub fn save_session(tabs: &[SavedTab]) {
-    let body: Vec<String> = tabs.iter().map(|t| format!("{}\t{}\t{}\t{}\t{}", clean(&t.url), clean(&t.title), t.pinned as u8, t.active as u8, t.space)).collect();
+    let body: Vec<String> = tabs.iter().map(|t| format!("{}\t{}\t{}\t{}\t{}\t{}", clean(&t.url), clean(&t.title), t.pinned as u8, t.active as u8, t.space, t.muted as u8)).collect();
     write("session.txt", &body.join("\n"));
 }
 

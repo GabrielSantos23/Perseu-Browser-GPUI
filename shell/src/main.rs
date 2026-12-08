@@ -681,6 +681,10 @@ impl App {
             set_address(&mut t, &s.url);
             t.title = if s.title.is_empty() { t.host.clone() } else { s.title.clone() };
             t.pinned = s.pinned;
+            t.muted = s.muted;
+            if s.muted {
+                app.web.set_muted(t.id, true);
+            }
             t.space = s.space.min(app.spaces.len() - 1);
             t.born = -10.0;
             t.asleep = !s.active;
@@ -1067,7 +1071,6 @@ impl App {
             Act::Sleep(id) => {
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
                     t.asleep = true;
-                    t.muted = false;
                     self.web.close(id);
                 }
             }
@@ -1109,6 +1112,7 @@ impl App {
                 let v = if self.flag("show_sidebar") { "0" } else { "1" };
                 self.set.insert("show_sidebar", v.into());
                 self.peeking = false;
+                store::save_settings(self.set.iter());
             }
             Act::Page(kind) => {
                 if let Some(t) = self.tabs.iter().find(|t| t.kind == kind && t.space == self.space) {
@@ -2079,7 +2083,7 @@ impl App {
 
     fn save_session(&self) {
         let tabs: Vec<store::SavedTab> = self.tabs.iter().filter(|t| t.kind == Kind::Web && !t.url.is_empty())
-            .map(|t| store::SavedTab { url: t.chat.clone().unwrap_or_else(|| t.url.clone()), title: t.title.clone(), pinned: t.pinned, active: t.id == self.active, space: t.space }).collect();
+            .map(|t| store::SavedTab { url: t.chat.clone().unwrap_or_else(|| t.url.clone()), title: t.title.clone(), pinned: t.pinned, active: t.id == self.active, space: t.space, muted: t.muted }).collect();
         store::save_session(&tabs);
     }
 

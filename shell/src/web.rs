@@ -225,6 +225,8 @@ pub struct PageState {
     pub media: Option<Media>,
     /// The page asked for the whole screen (a video's fullscreen button).
     pub fullscreen: bool,
+    /// Muted from the start, as its tab was.
+    muted: bool,
     browser: Option<AnyThread<Browser>>,
     /// Keeps the page's DevTools observer (its snapshots' replies) for as long as the page lives.
     devtools: Option<AnyThread<Registration>>,
@@ -477,6 +479,7 @@ static POPUPS: Mutex<std::collections::BTreeSet<i32>> = Mutex::new(std::collecti
 /// Chromium installs `chrome` after the context is made, so this waits for its `tabs` (a timer tick, before the
 /// popup's own scripts run) and then says the popup is in no tab.
 const EXT_SHIM: &str = include_str!("ext_bridge/shim.js");
+const EXT_TABS: &str = include_str!("ext_bridge/tabs.js");
 const POPUP_SCRIPT: &str = "(()=>{let n=0;const fix=()=>{const t=globalThis.chrome&&chrome.tabs;if(t){t.getCurrent=function(cb){if(cb){cb(undefined);return}return Promise.resolve(undefined)};return}if(++n<200)setTimeout(fix,0)};fix()})()";
 
 wrap_render_process_handler! {
@@ -506,7 +509,7 @@ wrap_render_process_handler! {
             if url.starts_with("chrome-extension://") && frame.is_main() != 0 {
                 // An extension's page here is in no Chrome window: "the current window" failed, and Bitwarden's popup
                 // stopped starting on it (a spinner for good). The bridge's script answers for one, before the page's own.
-                let script = format!("(()=>{{let n=0;const go=()=>{{if(globalThis.chrome&&chrome.windows&&chrome.windows.create&&chrome.runtime&&chrome.runtime.getURL){{{EXT_SHIM}}}else if(++n<200)setTimeout(go,0)}};go()}})()");
+                let script = format!("(()=>{{let n=0;const go=()=>{{if(globalThis.chrome&&chrome.windows&&chrome.windows.create&&chrome.runtime&&chrome.runtime.getURL){{{EXT_TABS}\n{EXT_SHIM}}}else if(++n<200)setTimeout(go,0)}};go()}})()");
                 let (mut value, mut exception) = (None, None);
                 context.eval(Some(&script.as_str().into()), Some(&"perseus:bridge".into()), 1, Some(&mut value), Some(&mut exception));
             }
@@ -897,13 +900,15 @@ pub struct Web {
     pages: HashMap<u32, Page>,
     /// Whether egui had the keyboard last frame.
     shell_typing: bool,
+    /// Tabs muted: their page starts muted each time it opens (a sleeping or restored tab's too).
+    muted: std::collections::HashSet<u32>,
 }
 
 impl Web {
     pub fn new(ctx: &egui::Context, parent: Option<isize>) -> Web {
         let _ = EGUI.set(ctx.clone());
         PARENT.store(parent.unwrap_or(0), Ordering::Relaxed);
-        Web { parent: HWND(parent.unwrap_or(0) as _), pages: HashMap::new(), shell_typing: false }
+        Web { parent: HWND(parent.unwrap_or(0) as _), pages: HashMap::new(), shell_typing: false, muted: Default::default() }
     }
 
     /// Shows `url` in tab `id`, making its browser if it has none.
@@ -919,7 +924,7 @@ impl Web {
             }
             return;
         }
-        let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), loading: true, fit, ..Default::default() }));
+        let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), loading: true, fit, muted: self.muted.contains(&id), ..Default::default() }));
         let settings = BrowserSettings { background_color: 0xFF_FF_FF_FF, ..Default::default() };
         // A popup is told so in its renderer (`POPUPS`), where it is shown as Chrome shows one.
         let mut extra = fit.then(dictionary_value_create).flatten();
@@ -1014,7 +1019,13 @@ if (pw) set(pw, p);
     pub fn devtools(&self, id: u32) { self.host(id, |h| h.show_dev_tools(Some(&WindowInfo::default()), None, None, None)) }
 
     /// Mutes tab `id`'s sound, or lets it be heard again.
-    pub fn set_muted(&self, id: u32, muted: bool) { self.host(id, |h| h.set_audio_muted(muted as i32)) }
+    pub fn set_muted(&mut self, id: u32, muted: bool) {
+        if muted { self.muted.insert(id); } else { self.muted.remove(&id); }
+        if let Some(p) = self.pages.get(&id) {
+            p.state.lock().unwrap().muted = muted;
+        }
+        self.host(id, |h| h.set_audio_muted(muted as i32))
+    }
 
     pub fn is_muted(&self, id: u32) -> bool {
         let mut m = false;
@@ -1360,6 +1371,9 @@ wrap_life_span_handler! {
                     }
                     if hiding_location() {
                         cloak(&h, true);
+                    }
+                    if s.muted {
+                        h.set_audio_muted(1);
                     }
                     s.devtools = h.add_dev_tools_message_observer(Some(&mut SnapReplies::new())).map(AnyThread);
                 }
