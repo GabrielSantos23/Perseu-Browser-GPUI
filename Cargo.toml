@@ -26,7 +26,7 @@ license = "GPL-3.0-only"
 gpui = { path = "vendor/zed/crates/gpui" }
 gpui_platform = { path = "vendor/zed/crates/gpui_platform" }
 # No `sandbox`: on Windows it wants the exe split into bootstrap.exe and a DLL.
-cef = { version = "158", default-features = false }
+cef = { version = "158.1.0+158.0.7", default-features = false }
 log = "0.4"
 parking_lot = "0.12"
 
