@@ -70,6 +70,14 @@ fechando por clique na barra ou na página. O que foi preciso:
 Pendentes: HWND por `FindWindowW` (pedir acessor ao zgx); setas/Enter no menu com o foco no CEF (não testado);
 confirmar se o paliativo 3 ainda é necessário depois do ajuste 2.
 
+## Andamento
+
+- **Fase 1, primeiro passo (08/12/2026):** `perseus-shell --zgx [--open <url>]` abre o shell zgx no mesmo
+  executável do egui (`src/zgx_host.rs`, `ui/app.luau`): barra com voltar/avançar/recarregar, endereço (usa
+  `search::to_url`), botões da janela, uma aba CEF via o `web.rs` de sempre (`Web::with_wake`, `Web::place`, sem
+  egui). `zgx-desktop/` é a cópia corrigida (`zgx-desktop.patch`). Falta: `win.rs` (cantos, bordas de resize, snap),
+  `--screenshot`, eventos do `web` (popups, downloads, permissões).
+
 ## Fases (cada uma termina com o app rodando)
 
 0. **Spike (1–2 dias)** — host zgx mínimo em `shell/` + uma aba CEF filha redimensionando com a janela + um menu

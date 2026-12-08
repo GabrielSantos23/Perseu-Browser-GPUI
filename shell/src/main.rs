@@ -34,6 +34,7 @@ mod store;
 mod swipe;
 mod switcher;
 mod web;
+mod zgx_host;
 mod win;
 
 use anim::{Anims, Ease, OUT};
@@ -2435,6 +2436,13 @@ fn main() -> eframe::Result {
         std::process::exit(1);
     }
     let args: Vec<String> = std::env::args().collect();
+    // The zgx shell (docs/zgx-migration-plan.md), beside the egui one until it does all it does.
+    if args.iter().any(|a| a == "--zgx") {
+        let url = args.windows(2).find(|w| w[0] == "--open").map(|w| w[1].clone()).unwrap_or_else(|| "https://example.com".into());
+        zgx_host::run(url);
+        cef::shutdown();
+        return Ok(());
+    }
     let shot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).cloned();
     let demo = args.iter().position(|a| a == "--demo").and_then(|i| args.get(i + 1)).cloned();
     let first_run = shot.is_none() && onboarding::due(demo.as_deref());

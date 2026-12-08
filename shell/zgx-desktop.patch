@@ -1,0 +1,86 @@
+--- a/src/window_info.rs
++++ b/src/window_info.rs
+@@ -455,7 +455,8 @@
+         // Frames show through a DirectComposition visual (`zgx_gpu`), not
+         // a surface Windows keeps for the window, which would sit under the
+         // visual, opaque, where zgx paints nothing.
+-        attrs = attrs.with_no_redirection_bitmap(true);
++        // spike: CEF child windows need the redirection surface.
++        attrs = attrs.with_no_redirection_bitmap(std::env::var_os("ZGX_REDIRECT").is_none());
+     }
+     if let Some((w, h)) = options.min_size {
+         if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {
+--- a/src/application.rs
++++ b/src/application.rs
+@@ -6014,7 +6014,15 @@
+                 }
+                 // Menus and popovers close as their window or the app
+                 // loses focus, as AppKit's do.
+-                self.context.ui.dismiss_popups();
++                // spike: not when the focus only went to a child window of ours (an embedded CEF page): the
++                // window is still the foreground one.
++                #[cfg(windows)]
++                let to_child = self.window.as_ref().is_some_and(|w| still_foreground(w));
++                #[cfg(not(windows))]
++                let to_child = false;
++                if !to_child {
++                    self.context.ui.dismiss_popups();
++                }
+                 // A drag the platform has goes on: it deactivates as that
+                 // ends (`Handoff`).
+                 if self.native_drag.deactivate() {
+@@ -8814,6 +8822,10 @@
+         if !std::mem::take(&mut self.focus_moved) {
+             return;
+         }
++        // spike: a window whose keyboard focus went to a child of its own (an embedded CEF page) is still active.
++        #[cfg(windows)]
++        let active = self.hosts.values().any(|host| host.native_focused || host.window.as_ref().is_some_and(|w| still_foreground(w)));
++        #[cfg(not(windows))]
+         let active = self.hosts.values().any(|host| host.native_focused);
+         if self.app_was_active != active {
+             self.app_was_active = active;
+@@ -12032,3 +12044,16 @@
+         assert_send_sync::<WindowHandle>();
+     }
+ }
++
++/// spike: whether `window` is still the foreground window (its focus went to one of its own child windows).
++#[cfg(windows)]
++fn still_foreground(window: &winit::window::Window) -> bool {
++    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
++    let Ok(handle) = window.window_handle() else { return false };
++    let RawWindowHandle::Win32(handle) = handle.as_raw() else { return false };
++    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::{GetForegroundWindow, IsChild}};
++    let ours = HWND(handle.hwnd.get() as _);
++    // The probe saw CEF's own window reported as the foreground one: a child of ours counts as us.
++    let foreground = unsafe { GetForegroundWindow() };
++    foreground == ours || unsafe { IsChild(ours, foreground) }.as_bool()
++}
+--- a/src/popup_window/win32.rs
++++ b/src/popup_window/win32.rs
+@@ -600,19 +600,18 @@
+         unsafe {
+             SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, parent.0 as isize);
+             let _ = EnableWindow(self.hwnd, !preview);
+-            let _ = SetWindowPos(
++            let after = if preview { HWND_TOPMOST } else { above_owner(self.hwnd, parent) };
++            let placed = SetWindowPos(
+                 self.hwnd,
+-                Some(if preview {
+-                    HWND_TOPMOST
+-                } else {
+-                    above_owner(self.hwnd, parent)
+-                }),
++                Some(after),
+                 0,
+                 0,
+                 0,
+                 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+             );
++            // spike: why the popup stays hidden beside CEF.
++            eprintln!("SPIKE popup SetWindowPos after={:?} -> {:?} visible_now={}", after.0, placed, windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.hwnd).as_bool());
+         }
+     }
+     fn hide(&mut self) {

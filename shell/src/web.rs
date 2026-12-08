@@ -268,7 +268,8 @@ pub enum Event {
     ExtBridge(Shared, String),
 }
 
-static EGUI: OnceLock<egui::Context> = OnceLock::new();
+/// What wakes the shell's window for a new frame (egui's repaint, or the zgx host's): set once, by `Web::new`.
+static WAKE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
 static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
 /// The egui window, for popups CEF makes on its own thread.
 static PARENT: AtomicIsize = AtomicIsize::new(0);
@@ -381,8 +382,8 @@ fn snapshot_bytes(result: &[u8]) -> Option<Vec<u8>> {
 }
 
 fn wake() {
-    if let Some(ctx) = EGUI.get() {
-        ctx.request_repaint();
+    if let Some(wake) = WAKE.get() {
+        wake();
     }
 }
 
@@ -906,7 +907,13 @@ pub struct Web {
 
 impl Web {
     pub fn new(ctx: &egui::Context, parent: Option<isize>) -> Web {
-        let _ = EGUI.set(ctx.clone());
+        let ctx = ctx.clone();
+        Web::with_wake(Box::new(move || ctx.request_repaint()), parent)
+    }
+
+    /// For a host other than egui (the zgx shell): `wake` asks its window for a frame.
+    pub fn with_wake(wake: Box<dyn Fn() + Send + Sync>, parent: Option<isize>) -> Web {
+        let _ = WAKE.set(wake);
         PARENT.store(parent.unwrap_or(0), Ordering::Relaxed);
         Web { parent: HWND(parent.unwrap_or(0) as _), pages: HashMap::new(), shell_typing: false, muted: Default::default() }
     }
@@ -1104,7 +1111,11 @@ if (pw) set(pw, p);
     /// an extension's popup), every other page hidden, `over` (what egui draws above the page, with its corner radius)
     /// cut out, round-cornered so no square of the window shows round each card.
     pub fn layout(&mut self, ctx: &egui::Context, shown: &[(u32, Rect, f32, bool)], over: &[(Rect, f32)]) {
-        let ppp = ctx.pixels_per_point();
+        self.place(ctx.pixels_per_point(), ctx.wants_keyboard_input(), shown, over)
+    }
+
+    /// `layout` for any host: `ppp` its pixels per point, `typing` whether the shell has the keyboard.
+    pub fn place(&mut self, ppp: f32, typing: bool, shown: &[(u32, Rect, f32, bool)], over: &[(Rect, f32)]) {
         let px = |r: Rect| RECT {
             left: (r.left() * ppp).round() as i32,
             top: (r.top() * ppp).round() as i32,
@@ -1162,7 +1173,6 @@ if (pw) set(pw, p);
             page.placed = want;
         }
         // Typing in the shell (the omnibox, a dialog's field) takes the keyboard back from the page.
-        let typing = ctx.wants_keyboard_input();
         if typing && !self.shell_typing {
             unsafe {
                 let _ = SetFocus(Some(self.parent));
