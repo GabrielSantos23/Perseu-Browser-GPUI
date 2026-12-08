@@ -33,6 +33,8 @@ flate2 = "1"
 chfft = "0.3"
 crc32fast = "1"
 windows-core = "0.62"
+# Waiting on Windows Hello's answer (its IAsyncOperation), the version `windows` itself uses.
+windows-future = "0.3"
 # Windows only, as Perseus is: pages are CEF child windows of the egui window.
 # The CEF the gpui build uses; no `sandbox`, as there.
 cef = { version = "158", default-features = false }
@@ -42,6 +44,10 @@ windows = { version = "0.62", features = [
   "Win32_Graphics_Gdi",
   "Win32_Media_Audio",
   "Win32_Security",
+  "Win32_Security_Cryptography",
+  "Win32_System_WinRT",
+  "Security_Credentials_UI",
+  "Foundation",
   "Win32_Storage_Packaging_Appx",
   "Win32_System_Environment",
   "Win32_System_Pipes",

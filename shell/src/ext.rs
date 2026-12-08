@@ -141,6 +141,7 @@ pub fn installed() -> Vec<Info> {
         .filter(|p| p.is_dir() && !is_staging(p))
         .inspect(|p| unbridge(p))
         .filter_map(|p| info(&p).ok())
+        .inspect(|i| bridge_manager(i))
         .collect();
     all.sort_by_key(|i| i.name.to_lowercase());
     all
@@ -390,7 +391,9 @@ pub fn install_folder(source: &Path) -> Result<Info, String> {
 fn put_in_place(staging: &Path, dest: &Path) -> Result<Info, String> {
     let _ = std::fs::remove_dir_all(dest);
     std::fs::rename(staging, dest).map_err(|e| e.to_string())?;
-    info(dest)
+    let i = info(dest)?;
+    bridge_manager(&i);
+    Ok(i)
 }
 
 /// Copies a tree, refusing links: one could reach outside the folder and hand the extension any file.
@@ -531,4 +534,67 @@ mod tests {
         assert_eq!(i.page("p.html"), format!("chrome-extension://{}/p.html", i.id));
         std::fs::remove_dir_all(&dir).unwrap();
     }
+}
+
+/// Perseus' bridge in an extension: a script first in its service worker, and a page the shell keeps hidden to hear
+/// it (`ext_bridge/`). Only password managers get it, for their windows (unlocking, a passkey) to open in Perseus.
+const BRIDGE_DIR: &str = "perseus";
+/// The worker the manifest names once the bridge is in: it loads the shim, then the extension's own.
+const WRAPPER: &str = "perseus_worker.js";
+const BRIDGE_FILES: [(&str, &str); 3] = [("shim.js", include_str!("ext_bridge/shim.js")), ("host.js", include_str!("ext_bridge/host.js")), ("host.html", include_str!("ext_bridge/host.html"))];
+
+/// The hidden page the shell hears an extension's bridge through.
+pub fn bridge_host(id: &str) -> String { format!("chrome-extension://{id}/{BRIDGE_DIR}/host.html") }
+
+fn bridge_manager(i: &Info) {
+    if crate::passwords::manager_of(&i.name).is_some() {
+        if let Err(e) = bridge(&i.dir) {
+            eprintln!("no bridge in {}: {e}", i.dir.display());
+        }
+    }
+}
+
+/// Puts the bridge in `dir`, or brings it up to date: the manifest's worker becomes a wrapper that loads the shim, then
+/// the extension's own worker (named in `perseus/original.txt` once the manifest names the wrapper).
+fn bridge(dir: &Path) -> Result<(), String> {
+    use sha2::Digest as _;
+    let mut m = read_manifest(dir)?;
+    let Some(worker) = m.get("background").and_then(|b| b.get("service_worker")).and_then(Value::as_str).map(str::to_string) else { return Ok(()) };
+    let here = dir.join(BRIDGE_DIR);
+    std::fs::create_dir_all(&here).map_err(|e| e.to_string())?;
+    // Ours: the wrapper, or the one first put in the bridge's folder (which broke Bitwarden, below).
+    let ours = |w: &str| w.ends_with(WRAPPER) || w == format!("{BRIDGE_DIR}/worker.js");
+    let original = if ours(&worker) {
+        std::fs::read_to_string(here.join("original.txt")).map_err(|e| e.to_string())?.trim().to_string()
+    } else {
+        std::fs::write(here.join("original.txt"), &worker).map_err(|e| e.to_string())?;
+        worker.clone()
+    };
+    let original = clean_path(original.trim_start_matches('/')).ok_or("its worker's path is odd")?;
+    // Beside the extension's own worker: a bundle finds its other files from the worker's address (Bitwarden's
+    // security engine was looked for in perseus/ and never loaded, and its popup waited for good).
+    let wrapper = match original.rsplit_once('/') {
+        Some((folder, _)) => format!("{folder}/{WRAPPER}"),
+        None => WRAPPER.to_string(),
+    };
+    let _ = std::fs::remove_file(here.join("worker.js"));
+    // Chromium keeps a worker's scripts until its own file changes: the shim's hash on the first line makes it change.
+    let hash: String = sha2::Sha256::digest(BRIDGE_FILES[0].1.as_bytes())[..8].iter().map(|b| format!("{b:02x}")).collect();
+    let module = m.get("background").and_then(|b| b.get("type")).and_then(Value::as_str) == Some("module");
+    let body = if module {
+        format!("// Perseus' bridge {hash}\nimport '/{BRIDGE_DIR}/shim.js';\nimport '/{original}';\n")
+    } else {
+        format!("// Perseus' bridge {hash}\nimportScripts('/{BRIDGE_DIR}/shim.js', '/{original}');\n")
+    };
+    let files = BRIDGE_FILES.iter().map(|&(name, text)| (here.join(name), text)).chain([(dir.join(&wrapper), body.as_str())]);
+    for (path, text) in files {
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(text) {
+            std::fs::write(&path, text).map_err(|e| e.to_string())?;
+        }
+    }
+    if worker != wrapper {
+        m["background"]["service_worker"] = wrapper.into();
+        std::fs::write(dir.join("manifest.json"), serde_json::to_string_pretty(&m).unwrap_or_default()).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }

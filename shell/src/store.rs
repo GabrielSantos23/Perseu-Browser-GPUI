@@ -416,3 +416,31 @@ fn a_bookmark_keeps_its_name_while_shown_as_its_icon() {
     let _ = std::fs::remove_file(&tmp);
     assert_eq!(back, marks);
 }
+
+/// A site's kept icon as an address `draw::icon` draws; when none is kept yet, asks Google's favicon service once in
+/// the background (only the host name goes out) and keeps the answer, for the next frame.
+pub fn icon_uri(host: &str) -> Option<&'static str> {
+    static ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+    let path = icon_path(host)?;
+    if path.exists() {
+        return Some(crate::shell::forever(format!("file://{}", path.display())));
+    }
+    let mut asked = ASKED.lock().unwrap();
+    if !asked.iter().any(|h| h == host) {
+        asked.push(host.to_string());
+        let host = host.to_string();
+        std::thread::spawn(move || {
+            let url = format!("https://www.google.com/s2/favicons?domain={host}&sz=64");
+            let Ok(res) = ureq::get(&url).timeout(std::time::Duration::from_secs(10)).call() else { return };
+            let mut bytes = vec![];
+            if std::io::Read::read_to_end(&mut res.into_reader(), &mut bytes).is_err() {
+                return;
+            }
+            if let Ok(img) = image::load_from_memory(&bytes) {
+                let img = img.to_rgba8();
+                save_icon(&host, [img.width() as usize, img.height() as usize], img.as_raw());
+            }
+        });
+    }
+    None
+}

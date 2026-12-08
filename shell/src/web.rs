@@ -97,6 +97,48 @@ Object.defineProperty(window, '__perseusActions', { value: actions });
 ms.setActionHandler = function (a, h) { actions[a] = h; return Reflect.apply(set, this, arguments); };
 } catch (e) {} })()"#;
 
+/// How a code field (`mailcodes::FIELD_SCRIPT`) and a mailbox's rows (`mailcodes::SCRAPER`) reach the shell.
+const CODE_PREFIX: &str = "\u{1}perseus-code:";
+pub const MAIL_PREFIX: &str = "\u{1}perseus-mail:";
+
+/// How a page's sign-in reaches the shell (`LOGIN_SCRIPT`): this, then `{"u":…,"p":…}`.
+const LOGIN_PREFIX: &str = "\u{1}perseus-login:";
+
+/// Put in each web page's main frame before its scripts (they may silence `console.log` later): as a form goes off
+/// (submitted, its button pressed, Enter in a field) with a password typed in it, it reports the account and password.
+/// A sign-in that asks for the account on one page and the password on the next keeps the account in the tab's
+/// sessionStorage between them.
+const LOGIN_SCRIPT: &str = r#"(() => { try {
+const log = console.log.bind(console), KEY = '__perseusUser';
+let last = '';
+const shown = (i) => i.getClientRects().length > 0;
+const named = (i) => /^(text|email|tel)$/.test(i.type) && shown(i) && i.value;
+const userish = (i) => named(i) && (i.type === 'email' || /user|mail|login|account|ident/i.test(i.name + ' ' + i.id + ' ' + i.autocomplete));
+const send = (root) => {
+  root = root || document;
+  const pw = [...root.querySelectorAll('input[type=password]')].find((i) => i.value && shown(i));
+  const fields = [...root.querySelectorAll('input')];
+  if (!pw) {
+    const u = fields.find(userish);
+    if (u) try { sessionStorage.setItem(KEY, u.value); } catch (e) {}
+    return;
+  }
+  const before = fields.filter((i) => named(i) && (i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING));
+  let user = before.length ? before[before.length - 1].value : '';
+  if (!user) try { user = sessionStorage.getItem(KEY) || ''; } catch (e) {}
+  const said = user + '\n' + pw.value;
+  if (said === last) return;
+  last = said;
+  log('PREFIX' + JSON.stringify({ u: user, p: pw.value }));
+};
+addEventListener('submit', (e) => send(e.target), true);
+addEventListener('click', (e) => {
+  const b = e.target instanceof Element && e.target.closest('button,input[type=submit],input[type=image],[role=button]');
+  if (b) send(b.closest('form'));
+}, true);
+addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) send(e.target.form); }, true);
+} catch (e) {} })()"#;
+
 /// How the Web Store page tells us its "Add to Chrome" was pressed.
 const INSTALL_PREFIX: &str = "\u{1}perseus-install:";
 
@@ -214,6 +256,14 @@ pub enum Event {
     Relaunched(Vec<String>),
     /// A right click in a page, for the shell's page menu.
     ContextMenu(Shared, PageMenu),
+    /// A sign-in went off in a page (`LOGIN_SCRIPT`): its page, the account and the password.
+    Login(Shared, String, String),
+    /// A code field took the focus: its page, and where it is in the page (left, top, width, height).
+    CodeField(Shared, [f32; 4]),
+    /// A mailbox's page read its inbox (`mailcodes::SCRAPER`), as JSON.
+    Mail(Shared, String),
+    /// A password manager's bridge said something, on the page `EXT_HOST` keeps (the shell checks it's that page).
+    ExtBridge(Shared, String),
 }
 
 static EGUI: OnceLock<egui::Context> = OnceLock::new();
@@ -426,6 +476,7 @@ fn remove_when_gone(dir: &std::path::Path) {
 static POPUPS: Mutex<std::collections::BTreeSet<i32>> = Mutex::new(std::collections::BTreeSet::new());
 /// Chromium installs `chrome` after the context is made, so this waits for its `tabs` (a timer tick, before the
 /// popup's own scripts run) and then says the popup is in no tab.
+const EXT_SHIM: &str = include_str!("ext_bridge/shim.js");
 const POPUP_SCRIPT: &str = "(()=>{let n=0;const fix=()=>{const t=globalThis.chrome&&chrome.tabs;if(t){t.getCurrent=function(cb){if(cb){cb(undefined);return}return Promise.resolve(undefined)};return}if(++n<200)setTimeout(fix,0)};fix()})()";
 
 wrap_render_process_handler! {
@@ -452,9 +503,26 @@ wrap_render_process_handler! {
                 let (mut value, mut exception) = (None, None);
                 context.eval(Some(&POPUP_SCRIPT.into()), Some(&"perseus:popup".into()), 1, Some(&mut value), Some(&mut exception));
             }
+            if url.starts_with("chrome-extension://") && frame.is_main() != 0 {
+                // An extension's page here is in no Chrome window: "the current window" failed, and Bitwarden's popup
+                // stopped starting on it (a spinner for good). The bridge's script answers for one, before the page's own.
+                let script = format!("(()=>{{let n=0;const go=()=>{{if(globalThis.chrome&&chrome.windows&&chrome.windows.create&&chrome.runtime&&chrome.runtime.getURL){{{EXT_SHIM}}}else if(++n<200)setTimeout(go,0)}};go()}})()");
+                let (mut value, mut exception) = (None, None);
+                context.eval(Some(&script.as_str().into()), Some(&"perseus:bridge".into()), 1, Some(&mut value), Some(&mut exception));
+            }
             if url.starts_with("http") {
                 let (mut value, mut exception) = (None, None);
                 context.eval(Some(&ACTIONS_HOOK.into()), Some(&"perseus:media".into()), 1, Some(&mut value), Some(&mut exception));
+                // shortcut: the main frame only, so a sign-in is the page's own address's; a sign-in inside a frame
+                // from another site isn't offered. Upgrade by sending the frame's origin with a check that it's real.
+                if frame.is_main() != 0 {
+                    let script = LOGIN_SCRIPT.replace("PREFIX", &LOGIN_PREFIX.escape_unicode().to_string());
+                    let (mut value, mut exception) = (None, None);
+                    context.eval(Some(&script.as_str().into()), Some(&"perseus:login".into()), 1, Some(&mut value), Some(&mut exception));
+                    let script = crate::mailcodes::FIELD_SCRIPT.replace("PREFIX", &CODE_PREFIX.escape_unicode().to_string());
+                    let (mut value, mut exception) = (None, None);
+                    context.eval(Some(&script.as_str().into()), Some(&"perseus:codes".into()), 1, Some(&mut value), Some(&mut exception));
+                }
             }
             if let Some((scriptlets, page, exceptions)) = crate::blocker::frame_rules(&url) {
                 let (mut value, mut exception) = (None, None);
@@ -518,6 +586,10 @@ wrap_app! {
                 return;
             }
             crate::pipe::add_switches(line);
+            // For development: PERSEUS_DEBUG_PORT=9333 opens DevTools on that local port, to watch pages and extensions.
+            if let Some(port) = std::env::var("PERSEUS_DEBUG_PORT").ok().filter(|p| p.parse::<u16>().is_ok()) {
+                line.append_switch_with_value(Some(&"remote-debugging-port".into()), Some(&port.as_str().into()));
+            }
             // shortcut: CEF 158's GPU process dies at start with DirectComposition on AMD, 6 times, and Chromium then
             // renders everything on the CPU; so it's off there only (pages are still GPU-drawn, video and scrolling less
             // smooth). Drop once the crash is found. PERSEUS_DCOMP=1 keeps it on anyway, to try an AMD card.
@@ -911,6 +983,25 @@ impl Web {
         let js = format!("(async()=>{{const i=new Image();i.crossOrigin='anonymous';i.src={};await i.decode();const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;c.getContext('2d').drawImage(i,0,0);const b=await new Promise(r=>c.toBlob(r,'image/png'));await navigator.clipboard.write([new ClipboardItem({{'image/png':b}})]);}})()", serde_json::to_string(src).unwrap_or_default());
         self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.as_str().into()), None, 0) });
     }
+    /// Runs `js` in tab `id`'s page.
+    pub fn run_js(&self, id: u32, js: &str) { self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.into()), None, 0) }) }
+
+    /// Fills a saved sign-in into tab `id`'s page: the account into the field before its password field (or the one
+    /// named for an account, on a page that asks for it alone), as if typed.
+    pub fn fill_login(&self, id: u32, user: &str, pass: &str) {
+        let js = format!(r#"(() => {{
+const u = {}, p = {}, shown = (i) => i.getClientRects().length > 0;
+const set = (el, v) => {{ Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); }};
+const pw = [...document.querySelectorAll('input[type=password]')].find(shown);
+const texts = [...document.querySelectorAll('input')].filter((i) => /^(text|email|tel)$/.test(i.type) && shown(i) && !i.readOnly);
+const acct = pw ? texts.filter((i) => i.compareDocumentPosition(pw) & Node.DOCUMENT_POSITION_FOLLOWING).pop() : texts.find((i) => i.type === 'email' || /user|mail|login|account|ident/i.test(i.name + ' ' + i.id + ' ' + i.autocomplete));
+if (acct && u) set(acct, u);
+if (pw) set(pw, p);
+(pw || acct) && (pw || acct).focus();
+}})()"#, serde_json::to_string(user).unwrap_or_default(), serde_json::to_string(pass).unwrap_or_default());
+        self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.as_str().into()), None, 0) });
+    }
+
     /// Where tab `id`'s page sits in the window, in points.
     pub fn page_rect(&self, id: u32, ppp: f32) -> Option<Rect> {
         let r = self.pages.get(&id)?.placed.as_ref()?.rect;
@@ -1017,8 +1108,9 @@ impl Web {
                 let r = px(r);
                 // The cut-outs in the page window's own coordinates.
                 // An extension's popup sits over the page under it: cut out of every other page, and nothing cut from it.
-                let popup = shown.iter().find(|s| s.0 == crate::EXT_POPUP && *id != crate::EXT_POPUP).map(|s| (s.1, s.2));
-                let over: Vec<(Rect, f32)> = if *id == crate::EXT_POPUP { vec![] } else { over.iter().copied().chain(popup).collect() };
+                let floating = |i: u32| i == crate::EXT_POPUP || i == crate::EXT_WINDOW;
+                let popup = shown.iter().filter(|s| floating(s.0) && !floating(*id)).map(|s| (s.1, s.2)).collect::<Vec<_>>();
+                let over: Vec<(Rect, f32)> = if floating(*id) { vec![] } else { over.iter().copied().chain(popup).collect() };
                 let cuts = over.iter().map(|&(o, rad)| (px(o), (rad * ppp).round() as i32)).filter(|(o, _)| o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top)
                     .map(|(o, rad)| (RECT { left: o.left - r.left, top: o.top - r.top, right: o.right - r.left, bottom: o.bottom - r.top }, rad)).collect::<Vec<_>>();
                 Placed { rect: r, cuts, radius: (radius * ppp).round() as i32, round_top }
@@ -1053,7 +1145,7 @@ impl Web {
                     }
                 }
             }
-            if let (Some(p), false) = (&want, *id == crate::EXT_POPUP) {
+            if let (Some(p), false) = (&want, *id == crate::EXT_POPUP || *id == crate::EXT_WINDOW) {
                 *PAGE_BOUNDS.lock().unwrap() = (p.rect.left, p.rect.top, p.rect.right - p.rect.left, p.rect.bottom - p.rect.top);
             }
             page.placed = want;
@@ -1113,6 +1205,27 @@ wrap_display_handler! {
             }
             if let Some(id) = line.strip_prefix("\u{1}perseus-uninstall:").filter(|id| crate::ext::is_extension_id(id)) {
                 push(Event::StoreUninstall(id.to_string()));
+                return 1;
+            }
+            if let Some(json) = line.strip_prefix(MAIL_PREFIX) {
+                push(Event::Mail(self.state.clone(), json.to_string()));
+                return 1;
+            }
+            if let Some(json) = line.strip_prefix("\u{1}perseus-ext:") {
+                push(Event::ExtBridge(self.state.clone(), json.to_string()));
+                return 1;
+            }
+            if let Some(json) = line.strip_prefix(CODE_PREFIX) {
+                let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                let n = |k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
+                push(Event::CodeField(self.state.clone(), [n("x"), n("y"), n("w"), n("h")]));
+                return 1;
+            }
+            if let Some(json) = line.strip_prefix(LOGIN_PREFIX) {
+                let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
+                if let (Some(u), Some(p)) = (v["u"].as_str(), v["p"].as_str()) {
+                    push(Event::Login(self.state.clone(), u.to_string(), p.to_string()));
+                }
                 return 1;
             }
             let Some(media) = parse_media(&line) else { return 0 };
@@ -1320,8 +1433,8 @@ wrap_life_span_handler! {
 fn is_shell_shortcut(vk: i32, ctrl: bool, shift: bool) -> bool {
     let vk = vk as u8;
     match (ctrl, shift) {
-        // T, W, L, K, R, S, F, J, Tab, comma, = + - 0 (main row and keypad)
-        (true, _) => matches!(vk, b'T' | b'W' | b'L' | b'K' | b'R' | b'S' | b'F' | b'J' | b'D' | b'H' | b'Y' | 0x09 | 0xBC | 0xBB | 0xBD | b'0' | 0x6B | 0x6D | 0x60) || shift && matches!(vk, b'I' | b'N' | b'C'),
+        // T, W, L, K, R, S, F, J, Tab, comma, = + - 0 (main row and keypad), 1…9 for the tabs
+        (true, _) => matches!(vk, b'T' | b'W' | b'L' | b'K' | b'R' | b'S' | b'F' | b'J' | b'D' | b'H' | b'Y' | 0x09 | 0xBC | 0xBB | 0xBD | b'0' | 0x6B | 0x6D | 0x60) || shift && matches!(vk, b'I' | b'N' | b'C') || !shift && matches!(vk, b'1'..=b'9' | 0x61..=0x69),
         // F5, F12, Escape (find bar), Alt is the page's
         (false, _) => matches!(vk, 0x74 | 0x7B),
     }

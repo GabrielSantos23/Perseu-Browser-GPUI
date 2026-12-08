@@ -8,14 +8,17 @@ mod draw;
 mod default_browser;
 mod feedback;
 mod ext;
+mod extwin;
 mod pipe;
 mod relayout;
 mod swoop;
 mod icons_data;
 mod import;
 mod l10n;
+mod mailcodes;
 mod onboarding;
 mod overlay;
+mod passwords;
 mod page;
 mod pages;
 mod settings;
@@ -29,6 +32,7 @@ mod tray;
 mod search;
 mod store;
 mod swipe;
+mod switcher;
 mod web;
 mod win;
 
@@ -41,6 +45,9 @@ use theme::{motion, Palette, C};
 
 /// The page id of an extension's popup, which is no tab.
 pub const EXT_POPUP: u32 = u32::MAX;
+/// A password manager's own window (`extwin`), and the hidden page its bridge speaks through.
+pub const EXT_WINDOW: u32 = u32::MAX - 5;
+pub const EXT_HOST: u32 = u32::MAX - 6;
 /// Set by Restart: `main` starts the browser again once CEF has shut down.
 static RESTART: AtomicBool = AtomicBool::new(false);
 
@@ -205,6 +212,16 @@ impl App {
     }
 }
 
+/// A sign-in a page reported that isn't saved yet: its tab and site, the account (which the offer may edit) and the
+/// password, and whether it changes a saved account's password.
+pub struct LoginOffer {
+    pub tab: u32,
+    pub origin: String,
+    pub user: String,
+    pub pass: String,
+    pub update: bool,
+}
+
 #[derive(Clone)]
 pub struct Group {
     pub id: u32,
@@ -328,6 +345,28 @@ pub enum Act {
     ReopenClosed,
     FoldAll(bool),
     Copy(String),
+    /// The waiting sign-in's answer: "save", "never" (for its site) or "later".
+    LoginAnswer(&'static str),
+    /// Fills saved sign-in `i` into the active page.
+    FillLogin(usize),
+    DeleteLogin(usize),
+    /// Offers to save passwords on this site again.
+    UnNever(String),
+    /// The site's passwords, hung from this button.
+    PasswordsPop(Rect),
+    /// Ctrl+Tab (true: with Shift): the tab switcher opens, or steps.
+    CycleTab(bool),
+    /// Asks Windows Hello first: always (true), or when Settings › Passwords › Confirm before filling is on.
+    Confirm(Box<Act>, bool),
+    /// Settings shows saved password `i` in full.
+    ShowPassword(usize),
+    /// Settings › Passwords › Password check: runs it.
+    CheckPasswords,
+    /// Settings › Saved passwords › Add: its dialog, then the sign-in (site, username, password).
+    AddPassword,
+    AddLogin(String, String, String),
+    /// Settings › Saved passwords › Export…: a CSV in Downloads (after Windows Hello).
+    ExportPasswords,
     /// Split view: the active tab beside this one, and back to one page.
     Split(u32),
     Unsplit,
@@ -452,6 +491,9 @@ pub struct App {
     /// What an extension's popup hangs from (the button clicked), and whether one is open.
     pub ext_anchor: Rect,
     pub ext_popup: Option<Rect>,
+    pub ext_window: Option<extwin::ExtWindow>,
+    /// The extension whose hidden page is open for its bridge.
+    pub ext_host: Option<String>,
     /// Extensions changed since the start: Chromium takes them at the next.
     pub ext_restart: bool,
     /// Web Store installs finishing on their threads: the name, or what went wrong.
@@ -473,6 +515,25 @@ pub struct App {
     pub find: Option<String>,
     /// Sites waiting for an answer about a permission: ticket, origin, what.
     pub perms: Vec<(u64, String, String)>,
+    /// Saved passwords, and a sign-in waiting to be saved.
+    pub vault: passwords::Vault,
+    pub login_offer: Option<LoginOffer>,
+    /// Where the address's key was drawn last frame, for the save offer to hang from.
+    pub key_rect: Option<Rect>,
+    /// The saved password Settings shows in full.
+    pub shown_pw: Option<usize>,
+    /// Ctrl+Tab's row of tabs, while Ctrl is held.
+    pub switcher: Option<switcher::Switcher>,
+    /// A sign-in code being looked for in the email, for a page's code field.
+    pub code: Option<mailcodes::Offer>,
+    /// The mailboxes' hidden pages: where you're signed in, and what they're doing.
+    pub mail: mailcodes::Mail,
+    /// What Windows Hello let through, for the next frame.
+    pub confirmed: Arc<Mutex<Vec<Act>>>,
+    /// The password check's last run.
+    pub pw_check: Arc<Mutex<passwords::Check>>,
+    /// Settings › Saved passwords' search.
+    pub pw_query: String,
     saved_at: f64,
 }
 
@@ -579,6 +640,18 @@ impl App {
             suggest: Default::default(),
             find: None,
             perms: vec![],
+            vault: passwords::Vault::load(),
+            login_offer: None,
+            key_rect: None,
+            shown_pw: None,
+            switcher: None,
+            code: None,
+            mail: Default::default(),
+            confirmed: Default::default(),
+            ext_window: None,
+            ext_host: None,
+            pw_check: Default::default(),
+            pw_query: String::new(),
             saved_at: 0.0,
         };
         let loaded = store::load_settings();
@@ -693,6 +766,15 @@ impl App {
 
     pub fn opt(&self, k: &str) -> &str { self.set.get(k).map(|s| s.as_str()).unwrap_or("") }
     pub fn flag(&self, k: &str) -> bool { self.opt(k) == "1" }
+    /// Where sign-ins are filled from (Settings › Passwords): the one picked, else the manager whose extension is on,
+    /// else Perseus Passwords.
+    pub fn manager(&self) -> &'static str {
+        let picked = self.opt("password_manager");
+        if let Some(m) = passwords::MANAGERS.iter().find(|m| m.0 == picked) {
+            return m.0;
+        }
+        "builtin"
+    }
     /// Every frame while `animating`; otherwise one frame each `ms` (none at 0) for what only changes slowly.
     pub fn live(&mut self, ctx: &egui::Context, animating: bool, ms: u64) {
         if animating {
@@ -928,6 +1010,11 @@ impl App {
         match act {
             Act::None => {}
             Act::Activate(id) => {
+                // The tab left is the last one used, for Ctrl+Tab's order.
+                let (left, now) = (self.active, self.a.now);
+                if let Some(t) = self.tabs.iter_mut().find(|t| t.id == left && left != id) {
+                    t.used = now;
+                }
                 if let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) {
                     t.asleep = false;
                     if t.kind == Kind::Web && !self.web.has(id) {
@@ -1062,6 +1149,12 @@ impl App {
                     return;
                 }
                 let swipes = (k == "theme" || k == "tint") && self.opt(k) != v;
+                // A password manager picked without its extension: the Web Store's, added the usual way (it asks).
+                if k == "password_manager" && !passwords::detected(&self.exts).contains(&v.as_str()) {
+                    if let Some(id) = passwords::store_id(&v).filter(|id| !self.exts.iter().any(|e| e.id == *id)) {
+                        self.push(Act::InstallExt(id.to_string()));
+                    }
+                }
                 self.set.insert(k, v);
                 if k == "tint" {
                     // A preset replaces a seed (theme_engine.luau `fromAppearance`).
@@ -1329,6 +1422,101 @@ impl App {
             Act::Copy(text) => {
                 ctx.copy_text(text);
                 self.toast = Some(("Copied".into(), self.a.now));
+            }
+            Act::LoginAnswer(answer) => {
+                if let Some(o) = self.login_offer.take() {
+                    match answer {
+                        "save" => {
+                            self.vault.keep(&o.origin, o.user.trim(), &o.pass);
+                            self.toast = Some((if o.update { "Password updated" } else { "Password saved" }.into(), self.a.now));
+                        }
+                        "never" => {
+                            self.vault.never.push(o.origin);
+                            self.vault.save();
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            Act::FillLogin(i) => {
+                let here = self.active_tab().and_then(|t| passwords::origin(&t.url));
+                if let Some(l) = self.vault.logins.get(i).filter(|l| Some(&l.origin) == here.as_ref()) {
+                    self.web.fill_login(self.active, &l.user, &l.pass);
+                }
+            }
+            Act::DeleteLogin(i) => {
+                if i < self.vault.logins.len() {
+                    self.vault.logins.remove(i);
+                    self.vault.save();
+                    self.shown_pw = None;
+                    self.toast = Some(("Password deleted".into(), self.a.now));
+                }
+            }
+            Act::UnNever(origin) => {
+                self.vault.never.retain(|n| *n != origin);
+                self.vault.save();
+            }
+            Act::CycleTab(back) => switcher::step(self, back, ctx.pointer_hover_pos()),
+            Act::Confirm(inner, always) => {
+                if !always && !self.flag("confirm_fill") {
+                    self.apply(ctx, *inner);
+                } else {
+                    let (hwnd, inbox, ctx) = (self.hwnd.unwrap_or(0), self.confirmed.clone(), ctx.clone());
+                    let why = l10n::t("Perseus wants to use a saved password").to_string();
+                    std::thread::spawn(move || {
+                        if passwords::verify(hwnd, &why) {
+                            inbox.lock().unwrap().push(*inner);
+                            ctx.request_repaint();
+                        }
+                    });
+                }
+            }
+            Act::ShowPassword(i) => self.shown_pw = Some(i),
+            Act::AddPassword => self.dialog = Some(overlay::Dialog::add_password(self.a.now)),
+            Act::AddLogin(site, user, pass) => {
+                let site = site.trim();
+                let url = if site.contains("://") { site.to_string() } else { format!("https://{site}") };
+                match passwords::origin(&url).filter(|_| !pass.is_empty()) {
+                    Some(origin) => {
+                        self.vault.keep(&origin, user.trim(), &pass);
+                        self.toast = Some(("Password saved".into(), self.a.now));
+                    }
+                    None => self.toast = Some(("Add a site and a password".into(), self.a.now)),
+                }
+            }
+            Act::ExportPasswords => {
+                let path = web::download_dir().join("Perseus Passwords.csv");
+                self.toast = Some((match std::fs::write(&path, passwords::csv(&self.vault.logins)) {
+                    Ok(()) => crate::l10n::f("Saved to Downloads as {}", &[&"Perseus Passwords.csv"]),
+                    Err(e) => crate::l10n::f("Couldn't export: {}", &[&e]),
+                }, self.a.now));
+            }
+            Act::CheckPasswords => {
+                let mut c = self.pw_check.lock().unwrap();
+                if c.running {
+                    return;
+                }
+                c.running = true;
+                drop(c);
+                let (passes, out, ctx) = (self.vault.logins.iter().map(|l| l.pass.clone()).collect::<Vec<_>>(), self.pw_check.clone(), ctx.clone());
+                std::thread::spawn(move || {
+                    let mut seen = std::collections::HashSet::new();
+                    let (mut breached, mut failed) = (vec![], false);
+                    for p in passes.into_iter().filter(|p| seen.insert(p.clone())) {
+                        match passwords::pwned(&p) {
+                            Some(true) => breached.push(passwords::sha1(&p)),
+                            Some(false) => {}
+                            None => failed = true,
+                        }
+                    }
+                    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                    *out.lock().unwrap() = passwords::Check { at, running: false, failed, breached };
+                    ctx.request_repaint();
+                });
+            }
+            Act::PasswordsPop(anchor) => {
+                overlay::close_menu(self);
+                self.pop = Some(overlay::Pop { kind: "passwords", anchor, opened: self.a.now, closing: None, born: true });
             }
             Act::Navigate(q) => {
                 let url = search::to_url(&q, self.opt("search_engine"));
@@ -1754,6 +1942,42 @@ impl App {
                     }
                     Act::None
                 }
+                web::Event::Login(state, user, pass) => {
+                    let Some(id) = self.web.id_of(&state) else { continue };
+                    let url = state.lock().unwrap().url.clone();
+                    let origin = passwords::origin(&url).filter(|_| !store::private() && self.flag("save_passwords") && self.manager() == "builtin");
+                    if let Some(update) = origin.as_deref().and_then(|o| self.vault.offer(o, &user, &pass)) {
+                        self.login_offer = Some(LoginOffer { tab: id, origin: origin.unwrap_or_default(), user, pass, update });
+                        // It opens by itself once, over the tab that signed in; the key keeps it a click away after.
+                        if id == self.active {
+                            let anchor = self.key_rect.unwrap_or_else(|| {
+                                let r = ctx.content_rect();
+                                Rect::from_min_size(Pos2::new(r.right() - 48.0, r.top() + 8.0), Vec2::new(40.0, 32.0))
+                            });
+                            overlay::close_menu(self);
+                            self.pop = Some(overlay::Pop { kind: "passwords", anchor, opened: self.a.now, closing: None, born: true });
+                        }
+                    }
+                    Act::None
+                }
+                web::Event::CodeField(state, [x, y, w, h]) => {
+                    if let Some(id) = self.web.id_of(&state) {
+                        mailcodes::start(self, id, Rect::from_min_size(Pos2::new(x, y), Vec2::new(w, h)));
+                    }
+                    Act::None
+                }
+                web::Event::ExtBridge(state, json) => {
+                    if self.web.id_of(&state) == Some(EXT_HOST) {
+                        extwin::heard(self, &json);
+                    }
+                    Act::None
+                }
+                web::Event::Mail(state, json) => {
+                    if let Some(id) = self.web.id_of(&state) {
+                        mailcodes::answered(self, id, &json);
+                    }
+                    Act::None
+                }
                 web::Event::ContextMenu(state, m) => {
                     let Some(id) = self.web.id_of(&state) else { continue };
                     let Some(page) = self.web.page_rect(id, ctx.pixels_per_point()) else { continue };
@@ -1823,13 +2047,9 @@ impl App {
             (0xBD | 0x6D, true) => Act::Zoom(-1),
             (b'0' | 0x60, true) => Act::Zoom(0),
             (0xBC, true) => Act::Settings("general"),
-            (0x09, true) => {
-                let list = self.listed();
-                match list.iter().position(|t| t.id == self.active) {
-                    Some(i) => Act::Activate(list[(i + 1) % list.len()].id),
-                    None => Act::None,
-                }
-            }
+            (0x09, true) => Act::CycleTab(shift),
+            (b'1'..=b'9', true) => self.nth_tab_act((vk - b'0') as usize),
+            (0x61..=0x69, true) => self.nth_tab_act((vk - 0x60) as usize),
             _ => Act::None,
         }
     }
@@ -1845,6 +2065,13 @@ impl App {
         if self.ext_popup.take().is_some() {
             self.web.close(EXT_POPUP);
         }
+    }
+
+    /// Ctrl+1…8: that tab, as the sidebar lists them (pins first); Ctrl+9: the last, as in Chrome.
+    fn nth_tab_act(&self, n: usize) -> Act {
+        let order: Vec<u32> = self.pins().iter().chain(self.listed().iter()).map(|t| t.id).collect();
+        let i = if n == 9 { order.len().wrapping_sub(1) } else { n - 1 };
+        order.get(i).map(|&id| Act::Activate(id)).unwrap_or(Act::None)
     }
 
     /// Ctrl+T: a new tab, or the command menu when Settings › General says so.
@@ -1898,6 +2125,9 @@ impl App {
             let x = (anchor.right() - w).clamp(screen.left() + 8.0, (screen.right() - w - 8.0).max(screen.left() + 8.0));
             self.ext_rect = Rect::from_min_size(Pos2::new(x, anchor.bottom() + 6.0), Vec2::new(w, h));
             shown.push((EXT_POPUP, self.ext_rect, 10.0, true));
+        }
+        if let Some((_, page)) = extwin::frame(self, ctx.content_rect()) {
+            shown.push((EXT_WINDOW, page, 9.0, true));
         }
         self.web.layout(ctx, &shown, &over);
     }
@@ -1964,11 +2194,17 @@ impl App {
         if pressed(Key::Num0, Modifiers::COMMAND) {
             self.push(Act::Zoom(0));
         }
-        if pressed(Key::Tab, Modifiers::COMMAND) {
-            let list = self.listed();
-            if let Some(i) = list.iter().position(|t| t.id == self.active) {
-                self.push(Act::Activate(list[(i + 1) % list.len()].id));
+        for (n, k) in [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9].into_iter().enumerate() {
+            if pressed(k, Modifiers::COMMAND) {
+                let act = self.nth_tab_act(n + 1);
+                self.push(act);
             }
+        }
+        if pressed(Key::Tab, Modifiers::COMMAND | Modifiers::SHIFT) {
+            self.push(Act::CycleTab(true));
+        }
+        if pressed(Key::Tab, Modifiers::COMMAND) {
+            self.push(Act::CycleTab(false));
         }
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             if self.ext_popup.is_some() {
@@ -2013,6 +2249,19 @@ impl eframe::App for App {
             }
         }
         self.take_swipe(ctx);
+        mailcodes::tick(self, ctx);
+        extwin::tick(self);
+        let passed: Vec<Act> = std::mem::take(&mut *self.confirmed.lock().unwrap());
+        for act in passed {
+            self.push(act);
+        }
+        // A waiting sign-in goes once its tab has left the site (or closed), unless its offer is open.
+        if let Some(o) = &self.login_offer {
+            let open = self.pop.as_ref().is_some_and(|p| p.kind == "passwords" && p.closing.is_none());
+            if self.tab(o.tab).is_none_or(|t| passwords::origin(&t.url).as_deref() != Some(o.origin.as_str()) && !open) {
+                self.login_offer = None;
+            }
+        }
         // The palette eases over 240 ms (smoothstep), as tokens.luau `ease` does.
         let pt = ((self.a.now - self.pal_t0) as f32 * 1000.0 / motion::THEME).clamp(0.0, 1.0);
         self.pal = if pt >= 1.0 { self.pal_to.clone() } else { Palette::lerp(&self.pal_from, &self.pal_to, Ease::Smooth.at(pt, 0.24)) };

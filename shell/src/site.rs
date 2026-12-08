@@ -24,7 +24,11 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
         None => (OUT.at(enter, 0.18), 0.98 + 0.02 * OUT.at(enter, 0.18)),
     };
     let info = kind == "siteinfo";
-    let (w, h) = if info { (320.0, 12.0 + 40.0 + 8.0 + 34.0 + 3.0 * 46.0 + 34.0 + 10.0) } else { (300.0, 344.0) };
+    let (w, h) = match kind {
+        "siteinfo" => (320.0, 12.0 + 40.0 + 8.0 + 34.0 + 3.0 * 46.0 + 34.0 + 10.0),
+        "passwords" => (320.0, passwords_h(app)),
+        _ => (300.0, 344.0),
+    };
     let scr = screen(app);
     let x = if info { anchor.left() - 10.0 } else { anchor.right() - w + 8.0 };
     let r = place(scr, x, anchor.bottom() + 8.0, w, h, anchor.top() - 8.0);
@@ -38,7 +42,11 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
         p.rect_stroke(shown, draw::cr(radius::XL), Stroke::new(1.0, fade(app.c(C::line_strong), alpha)), StrokeKind::Inside);
         ui.allocate_rect(r, Sense::click());
         ui.set_opacity(alpha);
-        close = if info { site_info(app, ui, r) } else { site_menu(app, ui, r) };
+        close = match kind {
+            "siteinfo" => site_info(app, ui, r),
+            "passwords" => passwords(app, ui, r),
+            _ => site_menu(app, ui, r),
+        };
     });
     let pressed_out = ctx.input(|i| i.pointer.any_pressed()) && ctx.pointer_hover_pos().map(|p| !r.contains(p) && !anchor.contains(p)).unwrap_or(false);
     if let Some(p) = &mut app.pop {
@@ -197,10 +205,19 @@ fn site_menu(app: &mut App, ui: &Ui, r: Rect) -> bool {
     let title = if site.is_empty() { "This page".to_string() } else { site.clone() };
     y += head(app, ui, Rect::from_min_size(Pos2::new(x0, y), Vec2::new(w, 26.0)), &title, "Show all", "sm_all", &mut close, Act::Settings("privacy"));
     let on = app.flag("block_trackers");
+    let here = app.active_tab().and_then(|t| crate::passwords::origin(&t.url)).unwrap_or_default();
+    let saved = app.vault.for_origin(&here).len();
+    let filler = crate::passwords::MANAGERS.iter().find(|m| m.0 == app.manager()).map(|m| m.1).unwrap_or_default();
+    let saved = match saved {
+        _ if app.manager() != "builtin" => crate::l10n::f("Filled by {}", &[&crate::l10n::t(filler)]),
+        0 => crate::l10n::t("None saved for this site").to_string(),
+        1 => crate::l10n::f("1 saved", &[]),
+        n => crate::l10n::f("{} saved", &[&n]),
+    };
     let rows: [(&str, &str, &str, &str); 3] = [
         ("sm_ads", "shield-check", "Ad blocking", if on { "On" } else { "Off for this site" }),
         ("sm_boost", "zap", "Boost", "Your own CSS and JavaScript"),
-        ("sm_dev", "code", "Developer tools", "Closed"),
+        ("sm_pw", "key-round", "Passwords", &saved),
     ];
     for (key, ic, t, sub) in rows {
         let rr = Rect::from_min_size(Pos2::new(x0 - 4.0, y), Vec2::new(w + 8.0, 44.0));
@@ -209,7 +226,8 @@ fn site_menu(app: &mut App, ui: &Ui, r: Rect) -> bool {
             app.push(match key {
                 "sm_ads" => Act::Set("block_trackers", if on { "0" } else { "1" }.into()),
                 "sm_boost" => Act::Toast("Boost isn't part of this rebuild".into()),
-                _ => Act::Toast("Developer tools need the web engine".into()),
+                _ if app.manager() != "builtin" => Act::Settings("passwords"),
+                _ => Act::PasswordsPop(app.pop.as_ref().map(|p| p.anchor).unwrap_or(rr)),
             });
         }
         y += 44.0;
@@ -253,4 +271,130 @@ fn head(app: &mut App, ui: &Ui, r: Rect, name: &str, link: &str, key: &str, clos
         *close = true;
     }
     r.height() + 4.0
+}
+
+/// The passwords popover's height: the waiting sign-in's offer, or the site's saved accounts (four show).
+fn passwords_h(app: &App) -> f32 {
+    if app.login_offer.is_some() {
+        return 16.0 + 22.0 + 20.0 + 14.0 + 2.0 * 44.0 + 6.0 + 32.0 + 14.0;
+    }
+    let here = app.active_tab().and_then(|t| crate::passwords::origin(&t.url)).unwrap_or_default();
+    let n = app.vault.for_origin(&here).len().clamp(1, 4) as f32;
+    14.0 + 22.0 + 10.0 + n * 46.0 + 8.0 + 32.0 + 12.0
+}
+
+/// A pill button, the dialog's: filled ink for the main answer, the wash for the rest.
+fn pill(app: &mut App, ui: &Ui, r: Rect, key: &str, label: &str, primary: bool) -> bool {
+    let (res, h) = app.hot(ui, r, key, Sense::click());
+    let k = app.a.to(&format!("press:{key}"), if res.is_pointer_button_down_on() { 0.97 } else { 1.0 }, 120.0, OUT);
+    let (fill, ink) = if primary { (lerp_color(app.c(C::ink), app.c(C::ink_hover), h), app.c(C::on_ink)) } else { (lerp_color(app.c(C::raised), app.c(C::selected), h), app.c(C::text)) };
+    ui.painter().rect_filled(draw::scale(r, k), draw::cr(14), fill);
+    text(ui, ui.painter(), r.center(), Align2::CENTER_CENTER, label, ty::BODY, W::Medium, ink, None);
+    res.clicked()
+}
+
+/// A field of the offer: its glyph, its value, and what trails it.
+fn offer_field(app: &App, ui: &Ui, r: Rect, ic: &str) {
+    ui.painter().rect_filled(r, draw::cr(radius::LG), app.c(C::raised));
+    icon(ui, ic, Pos2::new(r.left() + 18.0, r.center().y), 14.0, app.c(C::text_secondary));
+}
+
+/// Ask Passwords' popover (navbar/passwords.luau): Save password? (or Update password?) after a sign-in, else the
+/// site's saved accounts, each filled into the page with a click. Returns whether it should close.
+fn passwords(app: &mut App, ui: &mut Ui, r: Rect) -> bool {
+    let p = ui.painter().clone();
+    let mut close = false;
+    let x0 = r.left() + 14.0;
+    let w = r.width() - 28.0;
+    if let Some((origin, update, pass)) = app.login_offer.as_ref().map(|o| (o.origin.clone(), o.update, o.pass.clone())) {
+        let mut y = r.top() + 16.0;
+        text(ui, &p, Pos2::new(x0, y), Align2::LEFT_TOP, if update { "Update password?" } else { "Save password?" }, ty::FIELD, W::Semi, app.c(C::text), Some(w));
+        y += 22.0;
+        text(ui, &p, Pos2::new(x0, y), Align2::LEFT_TOP, crate::passwords::site(&origin), ty::SMALL, W::Regular, app.c(C::text_tertiary), Some(w));
+        y += 20.0 + 14.0;
+        // The account, which may be corrected before saving.
+        let ur = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(w, 38.0));
+        offer_field(app, ui, ur, "user");
+        let mut user = app.login_offer.as_ref().map(|o| o.user.clone()).unwrap_or_default();
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(ur.left() + 36.0, ur.top() + 9.0), Pos2::new(ur.right() - 10.0, ur.bottom() - 9.0))));
+        child.add(egui::TextEdit::singleline(&mut user).frame(false).hint_text(crate::l10n::t("Username")).font(draw::font(ty::BODY, W::Regular)).text_color(app.c(C::text)).desired_width(w - 46.0));
+        if let Some(o) = &mut app.login_offer {
+            o.user = user;
+        }
+        y += 44.0;
+        // The password, masked until the eye is pressed.
+        let pr = Rect::from_min_size(Pos2::new(x0, y), Vec2::new(w, 38.0));
+        offer_field(app, ui, pr, "lock");
+        let shown = app.shown_pw == Some(usize::MAX);
+        let masked: String = if shown { pass.clone() } else { "•".repeat(pass.chars().count().min(16)) };
+        text(ui, &p, Pos2::new(pr.left() + 36.0, pr.center().y), Align2::LEFT_CENTER, &masked, ty::BODY, W::Regular, app.c(C::text), Some(w - 80.0));
+        let er = Rect::from_center_size(Pos2::new(pr.right() - 20.0, pr.center().y), Vec2::splat(26.0));
+        if app.icon_button(ui, er, "pw_offer_eye", if shown { "eye-off" } else { "eye" }, 14.0, if shown { "Hide password" } else { "Show password" }, None, true) {
+            app.shown_pw = if shown { None } else { Some(usize::MAX) };
+        }
+        y += 44.0 + 6.0;
+        // Never for this site at the start; Not now and Save at the end.
+        let label_w = |ui: &Ui, s: &str| draw::text_w(ui, s, ty::BODY, W::Medium) + 28.0;
+        let sw = label_w(ui, "Save");
+        let save = Rect::from_min_size(Pos2::new(r.right() - 14.0 - sw, y), Vec2::new(sw, 32.0));
+        let lw = label_w(ui, "Not now");
+        let later = Rect::from_min_size(Pos2::new(save.left() - 6.0 - lw, y), Vec2::new(lw, 32.0));
+        let (nres, nh) = app.hot(ui, Rect::from_min_size(Pos2::new(x0, y), Vec2::new((later.left() - 8.0 - x0).max(10.0), 32.0)), "pw_never", Sense::click());
+        text(ui, &p, Pos2::new(x0 + 2.0, y + 16.0), Align2::LEFT_CENTER, "Never for this site", ty::SMALL, W::Regular, lerp_color(app.c(C::text_secondary), app.c(C::text), nh), Some(later.left() - 10.0 - x0));
+        let answer = if pill(app, ui, save, "pw_save", if update { "Update" } else { "Save" }, true) || ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+            Some("save")
+        } else if pill(app, ui, later, "pw_later", "Not now", false) {
+            Some("later")
+        } else if nres.clicked() {
+            Some("never")
+        } else {
+            None
+        };
+        if let Some(a) = answer {
+            app.shown_pw = None;
+            app.push(Act::LoginAnswer(a));
+            close = true;
+        }
+        return close;
+    }
+    // Passwords for this site.
+    let here = app.active_tab().and_then(|t| crate::passwords::origin(&t.url)).unwrap_or_default();
+    let mut y = r.top() + 14.0;
+    text(ui, &p, Pos2::new(x0, y), Align2::LEFT_TOP, &crate::l10n::f("Passwords for {}", &[&crate::passwords::site(&here)]), ty::FIELD, W::Semi, app.c(C::text), Some(w));
+    y += 22.0 + 10.0;
+    let accounts: Vec<(usize, String, String)> = app.vault.for_origin(&here).into_iter().take(4).map(|(i, l)| (i, l.user.clone(), l.pass.clone())).collect();
+    if accounts.is_empty() {
+        text(ui, &p, Pos2::new(x0, y + 23.0), Align2::LEFT_CENTER, "Sign in here and Perseus offers to save it.", ty::BODY, W::Regular, app.c(C::text_secondary), Some(w));
+        y += 46.0;
+    }
+    for (i, user, pass) in accounts {
+        let rr = Rect::from_min_size(Pos2::new(x0 - 6.0, y), Vec2::new(w + 12.0, 44.0));
+        let cb = Rect::from_center_size(Pos2::new(rr.right() - 20.0, rr.center().y), Vec2::splat(26.0));
+        let (res, h) = app.hot(ui, rr.with_max_x(cb.left() - 2.0), &format!("pw_acct{i}"), Sense::click());
+        p.rect_filled(rr, draw::cr(radius::LG), fade(app.c(C::raised), h));
+        // The account's letter tile (pen "Avatar").
+        let tile = Rect::from_center_size(Pos2::new(rr.left() + 22.0, rr.center().y), Vec2::splat(28.0));
+        p.rect_filled(tile, draw::cr(8), app.c(C::selected));
+        let letter: String = user.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_else(|| "?".into());
+        text(ui, &p, tile.center(), Align2::CENTER_CENTER, &letter, ty::BODY, W::Semi, app.c(C::text), None);
+        let name = if user.is_empty() { crate::l10n::t("No username").to_string() } else { user.clone() };
+        text(ui, &p, Pos2::new(tile.right() + 10.0, rr.center().y - 8.0), Align2::LEFT_CENTER, &name, ty::BODY, W::Medium, app.c(C::text), Some(cb.left() - tile.right() - 16.0));
+        text(ui, &p, Pos2::new(tile.right() + 10.0, rr.center().y + 9.0), Align2::LEFT_CENTER, "••••••••", ty::SMALL, W::Regular, app.c(C::text_muted), None);
+        app.tip.offer(&format!("pw_acct{i}"), rr, "Fill in this page", None, res.hovered());
+        if app.icon_button(ui, cb, &format!("pw_copy{i}"), "copy", 14.0, "Copy password", None, true) {
+            app.push(Act::Confirm(Box::new(Act::Copy(pass)), true));
+        }
+        if res.clicked() {
+            app.push(Act::Confirm(Box::new(Act::FillLogin(i)), false));
+            close = true;
+        }
+        y += 46.0;
+    }
+    let fy = r.bottom() - 12.0 - 32.0;
+    let mw = draw::text_w(ui, "Manage passwords", ty::BODY, W::Medium) + 28.0;
+    if pill(app, ui, Rect::from_min_size(Pos2::new(r.right() - 14.0 - mw, fy), Vec2::new(mw, 32.0)), "pw_manage", "Manage passwords", false) {
+        app.push(Act::Settings("passwords"));
+        close = true;
+    }
+    close
 }

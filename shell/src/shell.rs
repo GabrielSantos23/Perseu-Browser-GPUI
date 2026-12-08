@@ -612,7 +612,8 @@ fn address_field(app: &mut App, ui: &Ui, r: Rect, key: &str, rest: Color32, hove
         _ => icon(ui, "search", Pos2::new(x + 7.0, cy), 13.0, app.c(C::text_muted)),
     }
     let x = x + 22.0;
-    let actions = if reload { 3.0 } else { 2.0 } * 26.0;
+    let key_on = !empty && has_key(app);
+    let actions = (if reload { 3.0 } else { 2.0 } + if key_on { 1.0 } else { 0.0 }) * 26.0;
     let max_w = r.right() - actions - 6.0 - x;
     let clip = p.with_clip_rect(r);
     match &t {
@@ -648,12 +649,35 @@ fn address_field(app: &mut App, ui: &Ui, r: Rect, key: &str, rest: Color32, hove
         if field_button(app, ui, sr, &format!("{key}:site"), "sliders-horizontal", "Site controls", rad) {
             overlay::toggle_pop(app, "sitemenu", sr);
         }
+        if key_on {
+            // Lit while a sign-in waits to be saved (navbar/passwords.luau "In the toolbar").
+            let kr = sr.translate(Vec2::new(-26.0, 0.0));
+            app.key_rect = Some(kr);
+            if app.login_offer.as_ref().is_some_and(|o| o.tab == app.active) {
+                ui.painter().rect_filled(kr, draw::cr(rad), fade(app.c(C::selected), 0.9));
+            }
+            if field_button(app, ui, kr, &format!("{key}:key"), "key-round", "Passwords", rad) {
+                overlay::toggle_pop(app, "passwords", kr);
+            }
+        }
     }
     address_extras(app, ui, &res, r, (!empty).then_some(Pos2::new(r.left() + 17.0, cy)));
     if res.clicked() {
         app.omni_anchor(r);
         app.push(Act::Omnibox);
     }
+}
+
+/// Whether the address shows its key: a sign-in on this tab waits to be saved, or the site has saved passwords.
+fn has_key(app: &App) -> bool {
+    if app.manager() != "builtin" {
+        return false;
+    }
+    if app.login_offer.as_ref().is_some_and(|o| o.tab == app.active) {
+        return true;
+    }
+    let here = app.active_tab().and_then(|t| crate::passwords::origin(&t.url));
+    here.is_some_and(|o| !app.vault.for_origin(&o).is_empty())
 }
 
 /// The "Connecting" curve (tokens.luau `connecting`): a quintic ease-out into an exponential cap at 99.5 %.
@@ -1897,18 +1921,11 @@ fn pin_tile(app: &mut App, ui: &Ui, t: &Tab, r: Rect) {
 fn tab_list(app: &mut App, ui: &mut Ui, r: Rect, alpha: f32) -> f32 {
     let mut y = r.top();
     let w = r.width();
-    let nr = Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(w, NEW_TAB_ROW));
-    let (res, h) = app.hot(ui, nr, "sb_newtab", Sense::click());
-    let p = ui.painter().clone();
-    let press = app.a.to("press:sb_newtab", if res.is_pointer_button_down_on() { 0.985 } else { 1.0 }, 160.0, OUT);
-    p.rect_filled(draw::scale(nr, press), draw::cr(radius::MD), fade(app.c(C::raised), h));
-    icon(ui, "plus", Pos2::new(nr.left() + 9.0 + 7.0, nr.center().y), 14.0, fade(app.c(C::text_tertiary), alpha));
-    text(ui, &p, Pos2::new(nr.left() + 9.0 + 14.0 + 9.0, nr.center().y), Align2::LEFT_CENTER, "New tab", ty::BODY, W::Regular, fade(app.c(C::text_tertiary), alpha), None);
-    app.tip.offer("sb_newtab", nr, "New tab", Some("Ctrl+T"), res.hovered());
-    if res.clicked() {
-        app.push(Act::NewTab);
+    let below = app.opt("new_tab_button") == "bottom";
+    if !below {
+        new_tab_row(app, ui, Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(w, NEW_TAB_ROW)), alpha);
+        y += NEW_TAB_ROW + ROW_GAP;
     }
-    y += NEW_TAB_ROW + ROW_GAP;
     let list = app.listed();
     let mut i = 0;
     while i < list.len() {
@@ -1945,7 +1962,25 @@ fn tab_list(app: &mut App, ui: &mut Ui, r: Rect, alpha: f32) -> f32 {
         y += size::ROW * born + ROW_GAP;
         i += 1;
     }
+    if below {
+        new_tab_row(app, ui, Rect::from_min_size(Pos2::new(r.left(), y), Vec2::new(w, NEW_TAB_ROW)), alpha);
+        y += NEW_TAB_ROW + ROW_GAP;
+    }
     y - r.top()
+}
+
+/// The sidebar's New tab row, above or below the tabs as Settings › Appearance says.
+fn new_tab_row(app: &mut App, ui: &mut Ui, nr: Rect, alpha: f32) {
+    let (res, h) = app.hot(ui, nr, "sb_newtab", Sense::click());
+    let p = ui.painter().clone();
+    let press = app.a.to("press:sb_newtab", if res.is_pointer_button_down_on() { 0.985 } else { 1.0 }, 160.0, OUT);
+    p.rect_filled(draw::scale(nr, press), draw::cr(radius::MD), fade(app.c(C::raised), h));
+    icon(ui, "plus", Pos2::new(nr.left() + 9.0 + 7.0, nr.center().y), 14.0, fade(app.c(C::text_tertiary), alpha));
+    text(ui, &p, Pos2::new(nr.left() + 9.0 + 14.0 + 9.0, nr.center().y), Align2::LEFT_CENTER, "New tab", ty::BODY, W::Regular, fade(app.c(C::text_tertiary), alpha), None);
+    app.tip.offer("sb_newtab", nr, "New tab", Some("Ctrl+T"), res.hovered());
+    if res.clicked() {
+        app.push(Act::NewTab);
+    }
 }
 
 /// A tab group's block (rows.luau Rows.group): p 4, r 8, a tint of its colour; its header folds it (300 ms).

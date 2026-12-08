@@ -27,6 +27,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("reduce_motion", "0"),
     ("search_engine", "google"),
     ("ctrl_t", "tab"),
+    ("new_tab_button", "top"),
+    ("mail_signed_in", "????"),
     ("suggestions", "1"),
     ("links_open", "tab"),
     ("confirm_quit", "1"),
@@ -41,6 +43,10 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("block_trackers", "1"),
     ("https_only", "1"),
     ("save_passwords", "1"),
+    ("email_codes", "1"),
+    ("code_mail_action", "leave"),
+    ("password_manager", "builtin"),
+    ("confirm_fill", "0"),
     ("dev_frames", "0"),
     ("private_extensions", "0"),
     ("show_chats", "1"),
@@ -93,6 +99,8 @@ const ROUTES: &[Route] = &[
     Route { id: "privacy", label: "Privacy & security", icon: "shield", group: 4, tabs: &["privacy", "private_browsing", "passwords"], tab_of: None },
     Route { id: "private_browsing", label: "Private browsing", icon: "", group: 4, tabs: &[], tab_of: Some("privacy") },
     Route { id: "passwords", label: "Passwords", icon: "", group: 4, tabs: &[], tab_of: Some("privacy") },
+    Route { id: "passwords_saved", label: "Saved passwords", icon: "", group: 4, tabs: &[], tab_of: Some("passwords") },
+    Route { id: "passwords_check", label: "Password check", icon: "", group: 4, tabs: &[], tab_of: Some("passwords") },
     Route { id: "developer", label: "Developer", icon: "square-terminal", group: 4, tabs: &[], tab_of: None },
     Route { id: "about", label: "About", icon: "info", group: 4, tabs: &[], tab_of: None },
 ];
@@ -116,6 +124,22 @@ enum SRow {
     Seeds,
     Layout,
     Space(usize),
+    /// A saved password, by its place in the vault.
+    Login(usize),
+    /// A site never offered for, by its place in the vault's list.
+    Never(usize),
+    /// The password manager and its menu.
+    Manager,
+    /// A row that opens a page under this one: title, what's there, the page.
+    Link(&'static str, String, &'static str),
+    /// A mailbox codes are read from, by its place in `mailcodes::MAILS`.
+    Mail(usize),
+    /// A line under a section, with a lock.
+    Note(&'static str),
+    /// Saved passwords' search, Add and Export….
+    PwSearch,
+    /// Password check's three counts.
+    PwStats,
 }
 
 struct Section {
@@ -162,6 +186,7 @@ fn sections(app: &App, id: &str) -> Vec<Section> {
             if p == "sidebar" {
                 first.push(SRow::Seg("sidebar_bar", "Navigation bar", None, &[("sidebar", "In sidebar"), ("page", "In page")]));
                 first.push(SRow::Seg("sidebar_side", "Sidebar side", None, &[("left", "Left"), ("right", "Right")]));
+                first.push(SRow::Seg("new_tab_button", "New tab button", None, &[("top", "Above the tabs"), ("bottom", "Below the tabs")]));
                 first.push(SRow::Switch("show_sidebar", "Show sidebar", Some("Off, it hides and slides in when you point at the window's edge.")));
             }
             // The bar over the page: the navigation bar in the page, or the top bar's strip.
@@ -254,7 +279,61 @@ fn sections(app: &App, id: &str) -> Vec<Section> {
             ]),
             sec(Some("Shortcuts"), vec![SRow::Keys("New private window", "Ctrl+Shift+N")]),
         ],
-        "passwords" => vec![sec(None, vec![SRow::Switch("save_passwords", "Offer to save passwords", None)])],
+        "passwords" => {
+            let mut v = vec![sec(Some("Password manager"), vec![SRow::Manager])];
+            if app.manager() == "builtin" {
+                v.push(sec(Some("Perseus Passwords"), vec![
+                    SRow::Link("Saved passwords", saved_desc(app), "passwords_saved"),
+                    SRow::Link("Password check", check_desc(app), "passwords_check"),
+                    SRow::Switch("confirm_fill", "Confirm before filling", Some("Before filling, Perseus asks for Windows Hello. Showing or copying a password always asks.")),
+                ]));
+            }
+            v.extend([
+                sec(Some("Sign-in codes"), vec![
+                    SRow::Switch("email_codes", "Fill sign-in codes from email", Some("Perseus finds the newest code in your inbox and offers it under the code field. You choose to fill it.")),
+                    SRow::Select("code_mail_action", "After filling a code", Some("What happens to a code's email after Perseus fills the code. Each choice also marks it read; Leave as it is doesn't touch it."), AFTER_FILL),
+                    SRow::Mail(0),
+                    SRow::Mail(1),
+                    SRow::Mail(2),
+                    SRow::Mail(3),
+                    SRow::Note("Codes stay on this computer and are never saved."),
+                ]),
+            ]);
+            v
+        }
+        "passwords_check" => {
+            let c = app.pw_check.lock().unwrap().clone();
+            let mut v = vec![sec(None, vec![SRow::PwStats])];
+            let breached: Vec<usize> = (0..app.vault.logins.len()).filter(|&i| c.breached.contains(&crate::passwords::sha1(&app.vault.logins[i].pass))).collect();
+            let reused = crate::passwords::reused(&app.vault.logins);
+            let weak: Vec<usize> = (0..app.vault.logins.len()).filter(|&i| crate::passwords::weak(&app.vault.logins[i].pass)).collect();
+            if c.at > 0 && !breached.is_empty() {
+                v.push(sec(Some("In a breach"), breached.into_iter().map(SRow::Login).collect()));
+            }
+            if !reused.is_empty() {
+                v.push(sec(Some("Reused"), reused.into_iter().map(SRow::Login).collect()));
+            }
+            if !weak.is_empty() {
+                v.push(sec(Some("Weak"), weak.into_iter().map(SRow::Login).collect()));
+            }
+            v
+        }
+        "passwords_saved" => {
+            let q = app.pw_query.trim().to_lowercase();
+            let found: Vec<usize> = (0..app.vault.logins.len()).filter(|&i| q.is_empty() || app.vault.logins[i].origin.to_lowercase().contains(&q) || app.vault.logins[i].user.to_lowercase().contains(&q)).collect();
+            let mut saved = vec![SRow::PwSearch];
+            match (app.vault.logins.is_empty(), found.is_empty()) {
+                (true, _) => saved.push(SRow::Info("No saved passwords".into(), Some("Sign in on a site and Perseus offers to save it.".into()), String::new())),
+                (false, true) => saved.push(SRow::Info("No passwords match".into(), None, String::new())),
+                _ => saved.extend(found.into_iter().map(SRow::Login)),
+            }
+            let never = if app.vault.never.is_empty() { vec![SRow::Info("No sites".into(), None, String::new())] } else { (0..app.vault.never.len()).map(SRow::Never).collect() };
+            vec![
+                sec(Some("Saved passwords"), saved),
+                sec(Some("Never saved"), never),
+                sec(Some("Offering"), vec![SRow::Switch("save_passwords", "Offer to save passwords", Some("After you sign in on a site. Passwords are kept on this computer, sealed to your Windows account."))]),
+            ]
+        }
         // Drawn by `about`; these are what Search finds there.
         "about" => vec![sec(None, vec![
             SRow::Info("Version".into(), None, crate::updates::VERSION.into()),
@@ -274,6 +353,9 @@ fn row_title(r: &SRow) -> String {
         SRow::Seeds => "Accent colour".into(),
         SRow::Layout => "Layout".into(),
         SRow::Space(_) => "Space".into(),
+        SRow::Login(_) | SRow::Never(_) | SRow::Mail(_) | SRow::Note(_) | SRow::PwSearch | SRow::PwStats => String::new(),
+        SRow::Manager => "Password manager".into(),
+        SRow::Link(t, ..) => t.to_string(),
     }
 }
 
@@ -540,7 +622,9 @@ fn nav(app: &mut App, ui: &mut Ui, r: Rect, wheel: f32) {
             clicked = Some(route.id);
         }
     }
-    let chosen = spots.iter().find(|s| s.0.id == app.route).map(|s| s.1).unwrap_or(spots[0].1);
+    // A page under a tab (Saved passwords) keeps its tab chosen.
+    let here = if spots.iter().any(|s| s.0.id == app.route) { app.route } else { ROUTES.iter().find(|r| r.id == app.route).and_then(|r| r.tab_of).unwrap_or(app.route) };
+    let chosen = spots.iter().find(|s| s.0.id == here).map(|s| s.1).unwrap_or(spots[0].1);
     let target = hovered.unwrap_or(chosen);
     let py = app.a.to("nav_pill_y", target.top(), motion::SLIDE, OUT);
     let px = app.a.to("nav_pill_x", target.left(), motion::SLIDE, OUT);
@@ -548,7 +632,7 @@ fn nav(app: &mut App, ui: &mut Ui, r: Rect, wheel: f32) {
     let ph = app.a.to("nav_pill_h", target.height(), motion::SLIDE, OUT);
     p.rect_filled(Rect::from_min_size(Pos2::new(px, py), Vec2::new(pw, ph)), draw::cr(if ph < 30.0 { 7 } else { 8 }), app.c(C::raised));
     for (route, rr, tab) in &spots {
-        let on = route.id == app.route || (route.tabs.contains(&app.route) && !tab);
+        let on = route.id == here || (route.tabs.contains(&here) && !tab);
         let k = app.a.to(&format!("nav_on:{}", route.id), if on { 1.0 } else { 0.0 }, motion::FAST, OUT);
         let ink = lerp_color(app.c(C::text_secondary), app.c(C::text), k);
         let mut x = rr.left() + 10.0;
@@ -580,21 +664,78 @@ fn page(app: &mut App, ui: &mut Ui, at: Pos2, w: f32, route: &'static str) -> f3
     if route == "about" {
         return about(app, ui, at, w);
     }
+    if route == "passwords" {
+        crate::mailcodes::probe(app);
+        for m in crate::passwords::MANAGERS {
+            if let Some(host) = crate::passwords::manager_host(m.0) {
+                crate::store::icon_uri(host);
+            }
+        }
+    }
     let p = ui.painter().clone();
     let mut y = at.y;
     if let Some(r) = ROUTES.iter().find(|r| r.id == route).and_then(|r| r.tab_of) {
         let pr = text(ui, &p, Pos2::new(at.x, y), Align2::LEFT_TOP, page_title(r), ty::PAGE_TITLE, W::Medium, app.c(C::text_tertiary), None);
+        // The parent is a way back.
+        let (back, h) = app.hot(ui, pr.expand(2.0), &format!("crumb:{r}"), Sense::click());
+        if h > 0.0 {
+            text(ui, &p, Pos2::new(at.x, y), Align2::LEFT_TOP, page_title(r), ty::PAGE_TITLE, W::Medium, fade(app.c(C::text), h), None);
+        }
+        if back.clicked() {
+            app.push(Act::Settings(r));
+        }
         let sl = text(ui, &p, Pos2::new(pr.right() + 8.0, y), Align2::LEFT_TOP, "/", ty::PAGE_TITLE, W::Regular, app.c(C::text_muted), None);
         text(ui, &p, Pos2::new(sl.right() + 8.0, y), Align2::LEFT_TOP, page_title(route), ty::PAGE_TITLE, W::Medium, app.c(C::text), None);
     } else {
         text(ui, &p, Pos2::new(at.x, y), Align2::LEFT_TOP, page_title(route), ty::PAGE_TITLE, W::Medium, app.c(C::text), None);
     }
-    y += 29.0 + 32.0;
+    if let Some((label, act)) = page_action(app, route) {
+        let bw = draw::text_w(ui, label, ty::BODY, W::Medium) + 24.0;
+        let br = Rect::from_min_size(Pos2::new(at.x + w - bw, y), Vec2::new(bw, 30.0));
+        let (res, h) = app.hot(ui, br, &format!("page_action:{route}"), Sense::click());
+        p.rect_filled(br, draw::cr(radius::CONTROL), lerp_color(app.c(C::set_control), app.c(C::set_control_hover), h));
+        text(ui, &p, br.center(), Align2::CENTER_CENTER, label, ty::BODY, W::Medium, app.c(C::text), None);
+        if res.clicked() {
+            app.push(act);
+        }
+    }
+    y += 29.0;
+    if let Some(note) = page_note(app, route) {
+        text(ui, &p, Pos2::new(at.x, y + 2.0), Align2::LEFT_TOP, &note, ty::NOTE, W::Regular, app.c(C::text_tertiary), Some(w));
+        y += 20.0;
+    }
+    y += 32.0;
     for s in sections(app, route) {
         y += section(app, ui, Pos2::new(at.x, y), w, &s, route) + 32.0;
     }
     y - at.y
 }
+
+/// A line under a page's title.
+fn page_note(app: &App, route: &str) -> Option<String> {
+    match route {
+        "passwords_saved" => Some(saved_desc(app)),
+        "passwords_check" => {
+            let c = app.pw_check.lock().unwrap().clone();
+            Some(match crate::passwords::local(c.at).filter(|_| c.at > 0) {
+                _ if c.running => crate::l10n::t("Checking…").to_string(),
+                Some((d, m, h, min)) => crate::l10n::f("Last checked on {} {} at {}.", &[&d, &crate::l10n::t(MONTHS[(m as usize).clamp(1, 12) - 1]), &format!("{h:02}:{min:02}")]),
+                None => crate::l10n::t("Not checked yet.").to_string(),
+            })
+        }
+        _ => None,
+    }
+}
+
+/// A button beside a page's title.
+fn page_action(app: &App, route: &str) -> Option<(&'static str, Act)> {
+    match route {
+        "passwords_check" => Some((if app.pw_check.lock().unwrap().running { "Checking…" } else { "Check now" }, Act::CheckPasswords)),
+        _ => None,
+    }
+}
+
+const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 fn results(app: &mut App, ui: &mut Ui, at: Pos2, w: f32) -> f32 {
     let p = ui.painter().clone();
@@ -630,7 +771,10 @@ fn section(app: &mut App, ui: &mut Ui, at: Pos2, w: f32, s: &Section, route: &st
     let heights: Vec<f32> = s.rows.iter().map(|r| row_h(app, ui, r, w)).collect();
     let total: f32 = heights.iter().sum();
     let g = Rect::from_min_size(Pos2::new(at.x, y), Vec2::new(w, total));
-    p.rect_filled(g, draw::cr(12), app.c(C::group));
+    // Password check's counts are cards of their own.
+    if !matches!(s.rows.as_slice(), [SRow::PwStats]) {
+        p.rect_filled(g, draw::cr(12), app.c(C::group));
+    }
     for (i, (r, h)) in s.rows.iter().zip(&heights).enumerate() {
         let rr = Rect::from_min_size(Pos2::new(at.x, y), Vec2::new(w, *h));
         if i > 0 {
@@ -651,6 +795,8 @@ fn desc_of(r: &SRow) -> Option<String> {
         SRow::Switch(_, _, d) | SRow::Select(_, _, d, _) | SRow::Button(_, d, ..) => d.map(|s| s.to_string()),
         SRow::Seg(_, _, d, _) => d.clone(),
         SRow::Info(_, d, _) => d.clone(),
+        SRow::Link(_, d, _) => Some(d.clone()),
+        SRow::Manager => Some(MANAGER_DESC.into()),
         _ => None,
     }
 }
@@ -660,7 +806,12 @@ fn label_w(w: f32) -> f32 { (w - 32.0 - 12.0 - 240.0).max(180.0) }
 fn row_h(app: &App, ui: &Ui, r: &SRow, w: f32) -> f32 {
     match r {
         SRow::Layout => return 200.0 + 12.0 + layout_tile_h(w) + 12.0,
-        SRow::Space(_) => return 52.0,
+        SRow::Space(_) | SRow::Login(_) => return 52.0,
+        SRow::Never(_) => return 44.0,
+        SRow::Mail(_) => return 56.0,
+        SRow::Note(_) => return 36.0,
+        SRow::PwSearch => return 52.0,
+        SRow::PwStats => return 76.0,
         _ => {}
     }
     let _ = app;
@@ -678,6 +829,33 @@ fn row(app: &mut App, ui: &mut Ui, rr: Rect, r: &SRow, off: bool, route: &str) {
     let p = ui.painter().clone();
     if let SRow::Layout = r {
         layout_picker(app, ui, rr);
+        return;
+    }
+    if let SRow::Login(i) = r {
+        return login_row(app, ui, rr, *i);
+    }
+    if let SRow::Mail(i) = r {
+        return mail_row(app, ui, rr, *i);
+    }
+    if let SRow::PwSearch = r {
+        return pw_search(app, ui, rr);
+    }
+    if let SRow::PwStats = r {
+        return pw_stats(app, ui, rr);
+    }
+    if let SRow::Note(t) = r {
+        icon(ui, "lock", Pos2::new(rr.left() + 22.0, rr.center().y), 12.0, app.c(C::text_tertiary));
+        text(ui, &p, Pos2::new(rr.left() + 34.0, rr.center().y), Align2::LEFT_CENTER, t, ty::NOTE, W::Regular, app.c(C::text_tertiary), Some(rr.width() - 50.0));
+        return;
+    }
+    if let SRow::Never(i) = r {
+        let Some(origin) = app.vault.never.get(*i).cloned() else { return };
+        text(ui, &p, Pos2::new(rr.left() + 16.0, rr.center().y), Align2::LEFT_CENTER, crate::passwords::site(&origin), ty::FIELD, W::Regular, app.c(C::text), None);
+        let w = draw::text_w(ui, "Remove", ty::BODY, W::Medium) + 24.0;
+        let br = Rect::from_min_size(Pos2::new(rr.right() - 16.0 - w, rr.center().y - 14.0), Vec2::new(w, 28.0));
+        if button(app, ui, br, &format!("pw_never{i}"), "Remove") {
+            app.push(Act::UnNever(origin));
+        }
         return;
     }
     if let SRow::Space(i) = r {
@@ -772,6 +950,15 @@ fn row(app: &mut App, ui: &mut Ui, rr: Rect, r: &SRow, off: bool, route: &str) {
         }
         SRow::Tint => tint_swatches(app, ui, Pos2::new(slot_r, cy)),
         SRow::Seeds => crate::tray::seeds(app, ui, Pos2::new(slot_r - crate::tray::seeds_w(18.0, 8.0), cy), 18.0, 8.0),
+        SRow::Manager => manager_button(app, ui, Pos2::new(slot_r, cy)),
+        SRow::Link(_, _, to) => {
+            let (res, h) = app.hot(ui, rr, &format!("link:{to}"), Sense::click());
+            p.rect_filled(rr.shrink(1.0), draw::cr(10), fade(app.c(C::group_hover), h * 0.6));
+            icon(ui, "chevron-right", Pos2::new(slot_r - 6.0, cy), 14.0, app.c(C::text_tertiary));
+            if res.clicked() {
+                app.push(Act::Settings(to));
+            }
+        }
         _ => {}
     }
 }
@@ -982,5 +1169,199 @@ pub fn wire(app: &App, ui: &Ui, r: Rect, id: &str, on: bool) {
                 pill(card.center().x - card.width() * 0.32, card.top() + 4.0 * s, card.width() * 0.64, 8.0 * s, line);
             }
         }
+    }
+}
+
+/// A saved password: the site's letter tile, the site and account, the password (masked until its eye is pressed),
+/// and copy and delete.
+fn login_row(app: &mut App, ui: &mut Ui, rr: Rect, i: usize) {
+    let Some(l) = app.vault.logins.get(i).cloned() else { return };
+    let p = ui.painter().clone();
+    let site = crate::passwords::site(&l.origin).to_string();
+    let tile = Rect::from_min_size(Pos2::new(rr.left() + 16.0, rr.center().y - 14.0), Vec2::splat(28.0));
+    p.rect_filled(tile, draw::cr(8), app.c(C::set_control_hover));
+    let letter: String = site.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+    text(ui, &p, tile.center(), Align2::CENTER_CENTER, &letter, ty::BODY, W::Semi, app.c(C::text), None);
+    let user = if l.user.is_empty() { crate::l10n::t("No username").to_string() } else { l.user.clone() };
+    let tx = tile.right() + 12.0;
+    let pw_x = rr.left() + (rr.width() * 0.55).max(tx - rr.left() + 160.0);
+    text(ui, &p, Pos2::new(tx, rr.center().y - 8.0), Align2::LEFT_CENTER, &site, ty::FIELD, W::Regular, app.c(C::text), Some(pw_x - tx - 12.0));
+    text(ui, &p, Pos2::new(tx, rr.center().y + 9.0), Align2::LEFT_CENTER, &user, ty::NOTE, W::Regular, app.c(C::text_tertiary), Some(pw_x - tx - 12.0));
+    let shown = app.shown_pw == Some(i);
+    let masked = if shown { l.pass.clone() } else { "•".repeat(l.pass.chars().count().clamp(6, 12)) };
+    let del = Rect::from_center_size(Pos2::new(rr.right() - 16.0 - 13.0, rr.center().y), Vec2::splat(26.0));
+    let copy = del.translate(Vec2::new(-30.0, 0.0));
+    let eye = copy.translate(Vec2::new(-30.0, 0.0));
+    text(ui, &p, Pos2::new(pw_x, rr.center().y), Align2::LEFT_CENTER, &masked, ty::BODY, W::Regular, app.c(C::text_secondary), Some(eye.left() - pw_x - 8.0));
+    if app.icon_button(ui, eye, &format!("pw_eye{i}"), if shown { "eye-off" } else { "eye" }, 14.0, if shown { "Hide password" } else { "Show password" }, None, true) {
+        if shown { app.shown_pw = None } else { app.push(Act::Confirm(Box::new(Act::ShowPassword(i)), true)) }
+    }
+    if app.icon_button(ui, copy, &format!("pw_cp{i}"), "copy", 14.0, "Copy password", None, true) {
+        app.push(Act::Confirm(Box::new(Act::Copy(l.pass.clone())), true));
+    }
+    if app.icon_button(ui, del, &format!("pw_del{i}"), "trash-2", 14.0, "Delete", None, true) {
+        app.push(Act::DeleteLogin(i));
+    }
+}
+
+const MANAGER_DESC: &str = "Where sign-ins are filled from. A manager's own extension fills its passwords; Perseus Passwords are kept here.";
+const AFTER_FILL: &[(&str, &str)] = &[("leave", "Leave as it is"), ("read", "Mark as read"), ("archive", "Archive"), ("trash", "Move to trash")];
+
+/// The password check's line: not run yet, running, all clear, or how many need a look.
+fn check_desc(app: &App) -> String {
+    let c = app.pw_check.lock().unwrap().clone();
+    if c.running {
+        return crate::l10n::t("Checking…").to_string();
+    }
+    let reused = crate::passwords::reused(&app.vault.logins).len();
+    let weak = app.vault.logins.iter().filter(|l| crate::passwords::weak(&l.pass)).count();
+    let breached = app.vault.logins.iter().filter(|l| c.breached.contains(&crate::passwords::sha1(&l.pass))).count();
+    match breached + reused + weak {
+        0 if c.at == 0 => crate::l10n::t("Find weak, reused and breached passwords.").to_string(),
+        0 => crate::l10n::t("No problems found.").to_string(),
+        1 => crate::l10n::f("1 password needs a look.", &[]),
+        n => crate::l10n::f("{} passwords need a look.", &[&n]),
+    }
+}
+
+/// The manager's button: its glyph, its name and the chevrons; a click opens the menu, the managers whose extension is
+/// on in this browser first (the likeliest one says so), then the rest and None (settings/screens/passwords.luau).
+fn manager_button(app: &mut App, ui: &Ui, right_center: Pos2) {
+    let cur = app.manager();
+    let rec = crate::passwords::MANAGERS.iter().find(|m| m.0 == cur).copied().unwrap_or(crate::passwords::MANAGERS[0]);
+    let exts = app.exts.clone();
+    let glyph = move |id: &str| -> &'static str {
+        match id {
+            "builtin" => "key-round",
+            "none" => "ban",
+            _ => {
+                let word = crate::passwords::MANAGERS.iter().find(|m| m.0 == id).map(|m| m.3).unwrap_or_default();
+                let ext = exts.iter().find(|e| e.enabled && !word.is_empty() && e.name.to_lowercase().contains(word)).filter(|e| e.icon.is_some());
+                ext.map(|e| e.glyph()).or_else(|| crate::passwords::manager_host(id).and_then(crate::store::icon_uri)).unwrap_or("puzzle")
+            }
+        }
+    };
+    let name = crate::l10n::t(rec.1).to_string();
+    let w = draw::text_w(ui, &name, ty::BODY, W::Medium) + 10.0 + 16.0 + 8.0 + 12.0 + 10.0;
+    let r = Rect::from_min_size(Pos2::new(right_center.x - w, right_center.y - 14.0), Vec2::new(w, 28.0));
+    let (res, h) = app.hot(ui, r, "pw_manager", Sense::click());
+    let p = ui.painter();
+    p.rect_filled(r, draw::cr(radius::CONTROL), lerp_color(app.c(C::set_control), app.c(C::set_control_hover), h));
+    icon(ui, glyph(rec.0), Pos2::new(r.left() + 10.0 + 7.0, r.center().y), 14.0, app.c(C::text));
+    text(ui, p, Pos2::new(r.left() + 10.0 + 16.0 + 6.0, r.center().y), Align2::LEFT_CENTER, &name, ty::BODY, W::Medium, app.c(C::text), None);
+    icon(ui, "chevrons-up-down", Pos2::new(r.right() - 10.0 - 6.0, r.center().y), 12.0, app.c(C::text_muted));
+    if !res.clicked() {
+        return;
+    }
+    let on = crate::passwords::detected(&app.exts);
+    let entry = |m: &(&'static str, &'static str, &'static str, &'static str), desc: String| {
+        overlay::MItem::Row(overlay::Row { checked: m.0 == cur, desc: Some(desc), ..overlay::Row::new(m.1, Some(glyph(m.0)), None, Act::Set("password_manager", m.0.to_string())) })
+    };
+    let mut items = vec![];
+    if !on.is_empty() {
+        items.push(overlay::MItem::Header(crate::l10n::t("In this browser").to_string()));
+        for (k, id) in on.iter().enumerate() {
+            let m = crate::passwords::MANAGERS.iter().find(|m| m.0 == *id).unwrap();
+            items.push(entry(m, crate::l10n::t(if k == 0 { "Extension on · most likely" } else { "Extension on" }).to_string()));
+        }
+        items.push(overlay::MItem::Sep);
+        items.push(overlay::MItem::Header(crate::l10n::t("Others").to_string()));
+    }
+    for m in crate::passwords::MANAGERS.iter().filter(|m| !on.contains(&m.0)) {
+        let desc = if m.0 == "builtin" || m.0 == "none" { crate::l10n::t(m.2).to_string() } else { crate::l10n::f("{} · extension not added", &[&m.2]) };
+        items.push(entry(m, desc));
+    }
+    overlay::open_menu(app, "pw_manager", r, true, items, 300.0, true);
+}
+
+/// A mailbox codes are read from: its glyph, its name, where it is, what Perseus found, and Open or Sign in.
+fn mail_row(app: &mut App, ui: &mut Ui, rr: Rect, i: usize) {
+    use crate::mailcodes::{Status, MAILS, SIGN_IN};
+    let p = ui.painter().clone();
+    let tile = Rect::from_min_size(Pos2::new(rr.left() + 16.0, rr.center().y - 14.0), Vec2::splat(28.0));
+    p.rect_filled(tile, draw::cr(8), app.c(C::set_control));
+    p.rect_stroke(tile, draw::cr(8), Stroke::new(1.0, app.c(C::line)), StrokeKind::Inside);
+    let host = ["mail.google.com", "outlook.live.com", "proton.me", "mail.yahoo.com"][i];
+    match crate::store::icon_uri(host) {
+        Some(uri) => icon(ui, uri, tile.center(), 18.0, Color32::WHITE),
+        None => {
+            let letter: String = MAILS[i].2.chars().next().map(String::from).unwrap_or_default();
+            let tint = [crate::theme::hex("EA4335"), crate::theme::hex("0F6CBD"), crate::theme::hex("6D4AFF"), crate::theme::hex("6001D2")][i];
+            text(ui, &p, tile.center(), Align2::CENTER_CENTER, &letter, ty::BODY, W::Semi, tint, None);
+        }
+    }
+    text(ui, &p, Pos2::new(tile.right() + 12.0, rr.center().y - 8.0), Align2::LEFT_CENTER, MAILS[i].2, ty::FIELD, W::Regular, app.c(C::text), None);
+    text(ui, &p, Pos2::new(tile.right() + 12.0, rr.center().y + 9.0), Align2::LEFT_CENTER, "Webmail in this browser", ty::NOTE, W::Regular, app.c(C::text_tertiary), None);
+    let status = app.mail.status[i];
+    let (said, dot) = match status {
+        Status::Connected => ("Connected", app.c(C::done)),
+        Status::SignedOut => ("Signed out", app.c(C::text_muted)),
+        Status::Checking => ("Checking…", app.c(C::text_muted)),
+        Status::NotFound | Status::Unknown => ("Not found", app.c(C::text_muted)),
+    };
+    let link = if status == Status::SignedOut { "Sign in" } else { "Open" };
+    let lw = draw::text_w(ui, link, ty::BODY, W::Regular) + 18.0;
+    let lr = Rect::from_min_size(Pos2::new(rr.right() - 16.0 - lw, rr.center().y - 12.0), Vec2::new(lw, 24.0));
+    let (res, h) = app.hot(ui, lr, &format!("mail_open{i}"), Sense::click());
+    let ink = lerp_color(app.c(C::text_secondary), app.c(C::text), h);
+    text(ui, &p, Pos2::new(lr.left(), lr.center().y), Align2::LEFT_CENTER, link, ty::BODY, W::Regular, ink, None);
+    icon(ui, "arrow-up-right", Pos2::new(lr.right() - 6.0, lr.center().y), 12.0, ink);
+    if res.clicked() {
+        app.push(Act::OpenTab(SIGN_IN[i].into()));
+    }
+    let sr = text(ui, &p, Pos2::new(lr.left() - 14.0, rr.center().y), Align2::RIGHT_CENTER, said, ty::NOTE, W::Regular, app.c(C::text_secondary), None);
+    p.circle_filled(Pos2::new(sr.left() - 8.0, rr.center().y), 3.0, dot);
+}
+
+/// Saved passwords' line: how many, or none yet.
+fn saved_desc(app: &App) -> String {
+    match app.vault.logins.len() {
+        0 => crate::l10n::t("No logins saved on this computer yet.").to_string(),
+        1 => crate::l10n::f("1 password", &[]),
+        n => crate::l10n::f("{} passwords", &[&n]),
+    }
+}
+
+/// Saved passwords' head: the search, then Add and Export….
+fn pw_search(app: &mut App, ui: &mut Ui, rr: Rect) {
+    let p = ui.painter().clone();
+    let cy = rr.center().y;
+    let label = |s: &str| draw::text_w(ui, s, ty::BODY, W::Medium) + 24.0;
+    let (aw, ew) = (label("Add"), label("Export…"));
+    let er = Rect::from_min_size(Pos2::new(rr.right() - 12.0 - ew, cy - 15.0), Vec2::new(ew, 30.0));
+    let ar = Rect::from_min_size(Pos2::new(er.left() - 8.0 - aw, cy - 15.0), Vec2::new(aw, 30.0));
+    let sr = Rect::from_min_max(Pos2::new(rr.left() + 12.0, cy - 15.0), Pos2::new(ar.left() - 8.0, cy + 15.0));
+    p.rect_filled(sr, draw::cr(radius::CONTROL), app.c(C::set_control));
+    icon(ui, "search", Pos2::new(sr.left() + 16.0, cy), 13.0, app.c(C::text_muted));
+    let mut q = app.pw_query.clone();
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_min_max(Pos2::new(sr.left() + 30.0, cy - 8.0), Pos2::new(sr.right() - 10.0, cy + 9.0))));
+    child.add(egui::TextEdit::singleline(&mut q).frame(false).hint_text(egui::RichText::new(crate::l10n::t("Search passwords")).color(app.c(C::text_muted))).font(draw::font(ty::BODY, W::Regular)).text_color(app.c(C::text)).desired_width(sr.width() - 40.0));
+    app.pw_query = q;
+    for (r, name, act) in [(ar, "Add", Act::AddPassword), (er, "Export…", Act::Confirm(Box::new(Act::ExportPasswords), true))] {
+        let (res, h) = app.hot(ui, r, &format!("pw_head:{name}"), Sense::click());
+        p.rect_filled(r, draw::cr(radius::CONTROL), lerp_color(app.c(C::set_control), app.c(C::set_control_hover), h));
+        text(ui, &p, r.center(), Align2::CENTER_CENTER, name, ty::BODY, W::Medium, app.c(C::text), None);
+        if res.clicked() {
+            app.push(act);
+        }
+    }
+}
+
+/// Password check's counts, as Ask shows them: in a breach, reused, weak.
+fn pw_stats(app: &mut App, ui: &mut Ui, rr: Rect) {
+    let p = ui.painter().clone();
+    let c = app.pw_check.lock().unwrap().clone();
+    let logins = &app.vault.logins;
+    let breached = logins.iter().filter(|l| c.breached.contains(&crate::passwords::sha1(&l.pass))).count();
+    let reused = crate::passwords::reused(logins).len();
+    let weak = logins.iter().filter(|l| crate::passwords::weak(&l.pass)).count();
+    let amber = crate::theme::hex("E8B34A");
+    let gap = 12.0;
+    let cw = (rr.width() - 2.0 * gap) / 3.0;
+    for (i, (n, label, tint)) in [(breached, "Compromised", amber), (reused, "Reused", amber), (weak, "Weak", app.c(C::text))].into_iter().enumerate() {
+        let r = Rect::from_min_size(Pos2::new(rr.left() + i as f32 * (cw + gap), rr.top()), Vec2::new(cw, rr.height()));
+        p.rect_filled(r, draw::cr(12), app.c(C::group));
+        text(ui, &p, Pos2::new(r.left() + 16.0, r.top() + 14.0), Align2::LEFT_TOP, &n.to_string(), ty::PAGE_TITLE, W::Medium, tint, None);
+        text(ui, &p, Pos2::new(r.left() + 16.0, r.bottom() - 14.0), Align2::LEFT_BOTTOM, label, ty::NOTE, W::Regular, app.c(C::text_secondary), None);
     }
 }

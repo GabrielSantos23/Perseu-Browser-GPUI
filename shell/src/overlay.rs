@@ -243,12 +243,16 @@ fn draw_menu(app: &mut App, ctx: &egui::Context) {
                             }
                             x += 64.0 + 10.0;
                         }
+                        if let (Some(ic), Some(_)) = (r.icon, &r.desc) {
+                            icon(ui, ic, Pos2::new(x + 9.0, row_r.center().y), 18.0, fade(glyph, alpha));
+                            x += 18.0 + 10.0;
+                        }
                         if let Some(d) = &r.desc {
                             let lw = row_r.right() - 8.0 - x;
                             text(ui, &p, Pos2::new(x, row_r.top() + 7.0), Align2::LEFT_TOP, &r.label, ty::BODY, if r.checked { W::Medium } else { W::Regular }, fade(ink, alpha), Some(lw));
                             draw::para(ui, &p.with_clip_rect(row_r), Pos2::new(x, row_r.top() + 24.0), d, ty::SMALL - 0.5, fade(if r.disabled { app.c(C::text_faint) } else { app.c(C::text_muted) }, alpha), lw);
                         }
-                        if let Some(ic) = r.icon {
+                        if let Some(ic) = r.icon.filter(|_| r.desc.is_none()) {
                             icon(ui, ic, Pos2::new(x + 7.0, row_r.center().y), 14.0, fade(if r.waiting { app.c(C::waiting) } else { glyph }, alpha));
                             x += 14.0 + 9.0;
                         }
@@ -524,6 +528,8 @@ pub enum DKind {
     RenameBookmark(String),
     /// Send feedback: its kind is in `search`, the message in `field`.
     Feedback,
+    /// Settings › Saved passwords › Add: the site in `field`, the username in `search`, the password in `pass`.
+    AddPassword,
 }
 
 pub struct Dialog {
@@ -534,10 +540,12 @@ pub struct Dialog {
     pub field: String,
     /// The space editor's icon search.
     pub search: String,
+    pub pass: String,
 }
 
 impl Dialog {
-    fn of(kind: DKind, now: f64, field: String) -> Dialog { Dialog { kind, opened: now, closing: None, dont_ask: false, field, search: String::new() } }
+    fn of(kind: DKind, now: f64, field: String) -> Dialog { Dialog { kind, opened: now, closing: None, dont_ask: false, field, search: String::new(), pass: String::new() } }
+    pub fn add_password(now: f64) -> Dialog { Dialog::of(DKind::AddPassword, now, String::new()) }
     pub fn archive(now: f64, tabs: usize) -> Dialog { Dialog::of(DKind::Archive(tabs), now, String::new()) }
     pub fn quit(now: f64, tabs: usize) -> Dialog { Dialog::of(DKind::Quit(tabs), now, String::new()) }
     pub fn permission(now: f64, ticket: u64, host: String, what: String) -> Dialog { Dialog::of(DKind::Permission(ticket, host, what), now, String::new()) }
@@ -597,6 +605,7 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
         DKind::NewFolder(_) => "New folder".to_string(),
         DKind::RenameFolder(_) => "Rename folder".to_string(),
         DKind::RenameBookmark(_) => "Rename bookmark".to_string(),
+        DKind::AddPassword => "Add a password".to_string(),
         DKind::Permission(_, host, _) => crate::l10n::f("{} wants to", &[host]),
         DKind::EditSpace(_) | DKind::Feedback => String::new(),
         DKind::Archive(n) => if *n == 1 { crate::l10n::f("Archive 1 tab?", &[]) } else { crate::l10n::f("Archive {} tabs?", &[n]) },
@@ -607,12 +616,14 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
         DKind::NewFolder(_) => "It goes on the bookmarks bar; its bookmarks open from it.".into(),
         DKind::RenameFolder(_) => "Its bookmarks stay in it.".into(),
         DKind::RenameBookmark(_) => "Leave it empty to show only its icon on the bar.".into(),
+        DKind::AddPassword => "Perseus fills it when you sign in on the site. It's kept on this computer, sealed to your Windows account.".into(),
         DKind::Permission(_, _, what) => crate::l10n::f("{}. You can change this later in the site's controls.", &[&crate::l10n::t(what)]),
         DKind::EditSpace(_) | DKind::Feedback => String::new(),
         DKind::Archive(_) => "Every tab below the line closes. They wait in Archived tabs, in the sidebar's menu, to open again.".into(),
     };
-    let named = matches!(kind, DKind::NewSpace | DKind::NewFolder(_) | DKind::RenameFolder(_) | DKind::RenameBookmark(_));
-    let field_h = if named { 34.0 + 12.0 } else { 0.0 };
+    let named = matches!(kind, DKind::NewSpace | DKind::NewFolder(_) | DKind::RenameFolder(_) | DKind::RenameBookmark(_) | DKind::AddPassword);
+    let fields = if matches!(kind, DKind::AddPassword) { 3.0 } else { 1.0 };
+    let field_h = if named { (34.0 + 12.0) * fields } else { 0.0 };
     let dh = ctx.fonts_mut(|f| {
         let mut job = egui::text::LayoutJob::single_section(crate::l10n::t(&detail).to_string(), egui::TextFormat::simple(draw::font(ty::BODY, W::Regular), Color32::WHITE));
         job.wrap.max_width = w - 16.0 - 42.0 - 16.0;
@@ -626,6 +637,8 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
     let mut act: Option<&str> = None;
     let mut dont_ask = app.dialog.as_ref().map(|d| d.dont_ask).unwrap_or(false);
     let mut field = app.dialog.as_ref().map(|d| d.field.clone()).unwrap_or_default();
+    let mut user = app.dialog.as_ref().map(|d| d.search.clone()).unwrap_or_default();
+    let mut pass = app.dialog.as_ref().map(|d| d.pass.clone()).unwrap_or_default();
     egui::Area::new(Id::new("dialog_card")).order(Order::Foreground).fixed_pos(r.min).show(ctx, |ui| {
         let p = ui.painter().clone();
         draw::shadow(&p, r, draw::cr(18), &draw::sh_toast(app.light), alpha);
@@ -634,21 +647,29 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
         // Head: the lead (32, r 8, the wash), the title and its detail.
         let lead = Rect::from_min_size(r.min + Vec2::new(16.0, 16.0), Vec2::splat(32.0));
         p.rect_filled(lead, draw::cr(8), fade(app.c(C::dialog_wash), alpha));
-        icon(ui, match kind { DKind::NewSpace => "layout-grid", DKind::NewFolder(_) | DKind::RenameFolder(_) => "folder", DKind::RenameBookmark(_) => "bookmark", DKind::Permission(..) => "shield", DKind::Archive(_) => "archive", _ => "globe" }, lead.center(), 16.0, fade(app.c(C::text_secondary), alpha));
+        icon(ui, match kind { DKind::AddPassword => "key-round", DKind::NewSpace => "layout-grid", DKind::NewFolder(_) | DKind::RenameFolder(_) => "folder", DKind::RenameBookmark(_) => "bookmark", DKind::Permission(..) => "shield", DKind::Archive(_) => "archive", _ => "globe" }, lead.center(), 16.0, fade(app.c(C::text_secondary), alpha));
         let tx = lead.right() + 10.0;
         text(ui, &p, Pos2::new(tx, lead.top() + 1.0), Align2::LEFT_TOP, &title, ty::FIELD, W::Medium, fade(app.c(C::text), alpha), Some(r.right() - 16.0 - tx));
         draw::para(ui, &p, Pos2::new(tx, lead.top() + 21.0), &detail, ty::BODY, fade(app.c(C::text_secondary), alpha), r.right() - 16.0 - tx);
         let mut y = r.top() + 16.0 + head_h + 12.0;
         if named {
-            let fr = Rect::from_min_size(Pos2::new(r.left() + 12.0, y), Vec2::new(w * k - 24.0, 34.0));
-            p.rect_filled(fr, draw::cr(12), fade(app.c(C::dialog_field), alpha));
-            let mut child = ui.new_child(egui::UiBuilder::new().max_rect(fr.shrink2(Vec2::new(12.0, 8.0))));
-            let te = egui::TextEdit::singleline(&mut field).frame(false).font(draw::font(ty::FIELD, W::Regular)).text_color(app.c(C::text)).desired_width(fr.width() - 24.0);
-            let resp = child.add(te);
-            if enter < 1.0 && closing.is_none() {
-                resp.request_focus();
+            let adding = matches!(kind, DKind::AddPassword);
+            let hints: &[&str] = if adding { &["Site, like example.com", "Username or email", "Password"] } else { &[""] };
+            let mut values = [&mut field, &mut user, &mut pass];
+            for (n, hint) in hints.iter().enumerate() {
+                let fr = Rect::from_min_size(Pos2::new(r.left() + 12.0, y), Vec2::new(w * k - 24.0, 34.0));
+                p.rect_filled(fr, draw::cr(12), fade(app.c(C::dialog_field), alpha));
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(fr.shrink2(Vec2::new(12.0, 8.0))));
+                let mut te = egui::TextEdit::singleline(&mut *values[n]).frame(false).font(draw::font(ty::FIELD, W::Regular)).text_color(app.c(C::text)).desired_width(fr.width() - 24.0).password(adding && n == 2);
+                if !hint.is_empty() {
+                    te = te.hint_text(egui::RichText::new(crate::l10n::t(hint)).color(app.c(C::text_muted)));
+                }
+                let resp = child.add(te);
+                if n == 0 && enter < 1.0 && closing.is_none() {
+                    resp.request_focus();
+                }
+                y += 34.0 + 12.0;
             }
-            y += 34.0 + 12.0;
         }
         // Foot: the option at its start, the answers as r 14 pills at its end.
         let fy = y + 16.0;
@@ -665,7 +686,7 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
                 dont_ask = !dont_ask;
             }
         }
-        let primary = match kind { DKind::NewSpace | DKind::NewFolder(_) => "Create", DKind::RenameFolder(_) | DKind::RenameBookmark(_) => "Rename", DKind::Permission(..) => "Allow", DKind::Archive(_) => "Archive", _ => "Quit" };
+        let primary = match kind { DKind::AddPassword => "Save", DKind::NewSpace | DKind::NewFolder(_) => "Create", DKind::RenameFolder(_) | DKind::RenameBookmark(_) => "Rename", DKind::Permission(..) => "Allow", DKind::Archive(_) => "Archive", _ => "Quit" };
         let cancel = if matches!(kind, DKind::Permission(..)) { "Block" } else { "Cancel" };
         let pw = draw::text_w(ui, primary, ty::BODY, W::Medium) + 28.0 + 16.0;
         let cw = draw::text_w(ui, cancel, ty::BODY, W::Medium) + 28.0;
@@ -693,6 +714,8 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
     if let Some(d) = &mut app.dialog {
         d.dont_ask = dont_ask;
         d.field = field.clone();
+        d.search = user.clone();
+        d.pass = pass.clone();
     }
     match act {
         Some("ok") => {
@@ -720,6 +743,7 @@ fn draw_dialog(app: &mut App, ctx: &egui::Context) {
                     }
                 }
                 DKind::RenameBookmark(url) => app.push(Act::RenameBookmark(url, field.trim().to_string())),
+                DKind::AddPassword => app.push(Act::AddLogin(field.clone(), user.clone(), pass.clone())),
                 DKind::RenameFolder(old) => {
                     if !field.trim().is_empty() {
                         app.push(Act::Folder { op: "rename", name: old, url: Some(field.trim().to_string()) });
@@ -1713,7 +1737,7 @@ fn draw_pop(app: &mut App, ctx: &egui::Context) {
     let Some(pop) = &app.pop else { return };
     match pop.kind {
         "appearance" => return crate::tray::draw(app, ctx),
-        "siteinfo" | "sitemenu" => return crate::site::draw(app, ctx),
+        "siteinfo" | "sitemenu" | "passwords" => return crate::site::draw(app, ctx),
         _ => {}
     }
     let now = app.a.now;
@@ -1816,6 +1840,9 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
     draw_install(app, ctx);
     draw_toast(app, ctx);
     draw_tips(app, ctx);
+    crate::switcher::draw(app, ctx);
+    crate::mailcodes::draw(app, ctx);
+    crate::extwin::draw(app, ctx);
 }
 
 // ---------------------------------------------------------------- region screenshot
