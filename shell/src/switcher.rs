@@ -24,6 +24,11 @@ pub struct Switcher {
     pub opened: f64,
     /// Where the pointer was as the row opened: a card under a still pointer waits for it to move.
     pub pointer: Option<Pos2>,
+    /// The first card shown: it moves only as far as keeps the selection in view, so a card picked by the pointer
+    /// doesn't slide the row under it.
+    pub first: usize,
+    /// Frames the left button has been down for: a press that isn't on the row cancels it.
+    pub pressed: u8,
 }
 
 /// Ctrl+Tab (back: with Shift): opens the switcher on the last tab used, or steps it.
@@ -40,14 +45,14 @@ pub fn step(app: &mut App, back: bool, pointer: Option<Pos2>) {
         return;
     }
     let sel = if back { order.len() - 1 } else { 1 };
-    app.switcher = Some(Switcher { order, sel, opened: app.a.now, pointer });
+    app.switcher = Some(Switcher { order, sel, opened: app.a.now, pointer, first: 0, pressed: 0 });
 }
 
 fn held(vk: i32) -> bool { unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(vk) as u16 & 0x8000 != 0 } }
 
 pub fn draw(app: &mut App, ctx: &egui::Context) {
     let Some(s) = &app.switcher else { return };
-    let (order, mut sel, opened, still) = (s.order.clone(), s.sel, s.opened, s.pointer);
+    let (order, mut sel, opened, still, first) = (s.order.clone(), s.sel, s.opened, s.pointer, s.first);
     // Ctrl and Esc are read from the keyboard itself: the page may hold the focus.
     if held(0x1B) {
         app.switcher = None;
@@ -70,12 +75,23 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
     let scr = screen(app);
     let n = order.len();
     let count = n.min(SHOWN).min(((scr.width() - 80.0) / (CARD_W + GAP)).floor().max(1.0) as usize);
-    let first = sel.saturating_sub(count / 2).min(n - count);
+    let first = window(first, sel, count, n);
     let row_w = count as f32 * CARD_W + (count - 1) as f32 * GAP;
     let card_h = PIC_H + 40.0;
     let body = Rect::from_center_size(scr.center(), Vec2::new(row_w + 2.0 * 16.0, card_h + 2.0 * 16.0));
     app.cover(body, radius::XL as f32 + 6.0);
     let pointer = ctx.pointer_hover_pos();
+    // A click outside the row cancels it, the page's included: the page's window takes the press itself, so the
+    // button is read from the mouse, and a press egui doesn't see on the row a frame later landed elsewhere.
+    let pressed = if held(0x01) { app.switcher.as_ref().map_or(0, |s| s.pressed).saturating_add(1) } else { 0 };
+    let on_row = ctx.input(|i| i.pointer.any_down() && i.pointer.interact_pos().is_some_and(|p| body.contains(p)));
+    if pressed >= 2 && !on_row {
+        app.switcher = None;
+        return;
+    }
+    if let Some(s) = &mut app.switcher {
+        s.pressed = pressed;
+    }
     let moved = pointer.is_some() && pointer != still;
     let mut take = None;
     egui::Area::new(Id::new("tab_switcher")).order(Order::Tooltip).fixed_pos(body.min).show(ctx, |ui| {
@@ -136,5 +152,25 @@ pub fn draw(app: &mut App, ctx: &egui::Context) {
     }
     if let Some(s) = &mut app.switcher {
         s.sel = sel;
+        s.first = first;
+    }
+}
+
+/// The first of `count` cards shown out of `n`, moved from `first` only as far as `sel` needs to be in view.
+fn window(first: usize, sel: usize, count: usize, n: usize) -> usize {
+    let first = if sel < first { sel } else if sel >= first + count { sel + 1 - count } else { first };
+    first.min(n - count)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_row_moves_only_for_a_selection_out_of_view() {
+        use super::window;
+        assert_eq!(window(0, 3, 5, 9), 0); // a card in view (the pointer's) leaves the row where it is
+        assert_eq!(window(0, 5, 5, 9), 1);
+        assert_eq!(window(4, 2, 5, 9), 2);
+        assert_eq!(window(0, 8, 5, 9), 4); // Shift+Tab to the last
+        assert_eq!(window(6, 0, 5, 9), 0); // wrapping to the first
     }
 }
