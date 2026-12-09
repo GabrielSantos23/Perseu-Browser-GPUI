@@ -5,7 +5,7 @@
 use crate::web::{self, Web};
 use crate::store;
 use eframe::egui::{pos2, Rect};
-use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::atomic::{AtomicIsize, Ordering}, time::Duration};
+use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::atomic::{AtomicBool, AtomicIsize, Ordering}, time::Duration};
 use windows::Win32::{Foundation::*, UI::HiDpi::GetDpiForWindow, UI::WindowsAndMessaging::*};
 use zgx_desktop::{Application, Titlebar, WindowOptions};
 use zgx_script::{ScriptHost, Value};
@@ -16,6 +16,8 @@ const BAR: f32 = 40.0;
 const TAB: u32 = 1;
 /// The zgx window, once found (`find_window`).
 static HWND_MAIN: AtomicIsize = AtomicIsize::new(0);
+/// Whether the tab is still loading, for `--screenshot` to wait on.
+static LOADING: AtomicBool = AtomicBool::new(true);
 
 /// The scripts: `ui/` beside the program (a copied build), else the crate's own while it is developed.
 fn ui_dir() -> PathBuf {
@@ -26,7 +28,14 @@ fn ui_dir() -> PathBuf {
     }
 }
 
-pub fn run(url: String) {
+/// A setting as Settings saved it, else its default (settings.rs `DEFAULTS`).
+fn setting(key: &str) -> String {
+    let saved = store::load_settings().into_iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    saved.or_else(|| crate::settings::DEFAULTS.iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_string())).unwrap_or_default()
+}
+
+/// `shot`: `--screenshot <file.png>`, the window's picture (page included) after about two seconds, then it closes.
+pub fn run(url: String, shot: Option<String>) {
     // zgx-desktop.patch: the window keeps the surface Windows gives it, or CEF's child windows show nothing.
     std::env::set_var("ZGX_REDIRECT", "1");
     let script = ui_dir().join("app.luau");
@@ -38,18 +47,13 @@ pub fn run(url: String) {
             width: 1440.,
             height: 900.,
             min_size: Some((720., 480.)),
-            titlebar: Titlebar::Hidden,
+            // zgx draws Windows' caption buttons, with snap layouts; ui/app.luau leaves them room (`ui.window.controls`).
+            titlebar: Titlebar::Inset,
             ..Default::default()
         })
         .run(move |cx| {
             let host = ScriptHost::new(&cx.ui.runtime, script.clone()).app_id("perseus");
             host.on_error(|m| eprintln!("ui: {m}"));
-            let window = cx.window.clone();
-            host.action("window_minimize", move |_| window.set_minimized(true));
-            let (window, maximized) = (cx.window.clone(), cx.maximized.clone());
-            host.action("window_toggle_maximize", move |_| window.set_maximized(!maximized.with_untracked(|m| *m)));
-            let window = cx.window.clone();
-            host.action("window_close", move |_| window.close());
             host.window_chrome(cx.window_info.titlebar_area.clone(), cx.window_info.controls.clone());
             host.window_state(&cx.ui);
             host.window_size(cx.viewport.clone());
@@ -67,14 +71,14 @@ pub fn run(url: String) {
             host.action("page_open", move |v| {
                 let typed = match &v { Value::Str(s) => s.to_string(), _ => return };
                 if let Some(w) = w.borrow_mut().as_mut() {
-                    let engine = store::load_settings().into_iter().find(|(k, _)| k == "search_engine").map(|(_, v)| v).unwrap_or_else(|| "google".into());
-                    w.open(TAB, &crate::search::to_url(&typed, &engine));
+                    w.open(TAB, &crate::search::to_url(&typed, &setting("search_engine")));
                 }
             });
             let _ = host.reload();
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));
             cx.render(host.view());
 
+            let (window_for_shot, cx_tasks) = (cx.window.clone(), cx.tasks.clone());
             cx.tasks.spawn(async move {
                 let parent = loop {
                     if let Some(h) = find_window() {
@@ -84,6 +88,27 @@ pub fn run(url: String) {
                 };
                 HWND_MAIN.store(parent.0 as isize, Ordering::Relaxed);
                 nudge_loop(parent.0 as isize);
+                // A private window is left out of screenshots and screen sharing unless Settings allows it (as egui's).
+                if store::private() {
+                    crate::win::exclude_from_capture(Some(parent.0 as isize), setting("allow_screenshots") != "1");
+                }
+                if let Some(path) = shot.clone() {
+                    let window = window_for_shot.clone();
+                    cx_tasks.spawn(async move {
+                        // The page loaded (or 15 s gone), then a moment for it to paint.
+                        for _ in 0..150 {
+                            zgx::timer::sleep(Duration::from_millis(100)).await;
+                            if !LOADING.load(Ordering::Relaxed) {
+                                break;
+                            }
+                        }
+                        zgx::timer::sleep(Duration::from_millis(800)).await;
+                        if let Err(e) = save_shot(parent, &path) {
+                            eprintln!("--screenshot: {e}");
+                        }
+                        window.close();
+                    });
+                }
                 *web.borrow_mut() = Some(Web::with_wake(Box::new(wake), Some(parent.0 as isize)));
                 if let Some(w) = web.borrow_mut().as_mut() {
                     w.open(TAB, &url);
@@ -93,13 +118,22 @@ pub fn run(url: String) {
                     zgx::timer::sleep(Duration::from_millis(16)).await;
                     let mut guard = web.borrow_mut();
                     let Some(w) = guard.as_mut() else { continue };
-                    let _ = w.events(); // shortcut: phase 1 has one tab and no dialogs; events matter from phase 2
+                    // shortcut: one tab and no dialogs yet: new-tab links load here, permissions are refused, the rest
+                    // waits for tabs and dialogs (phases 2-4).
+                    for event in w.events() {
+                        match event {
+                            web::Event::OpenTab(u) | web::Event::OpenTabBehind(u) => w.open(TAB, &u),
+                            web::Event::Permission { ticket, .. } => web::answer_permission(ticket, false),
+                            _ => {}
+                        }
+                    }
                     // The page fills the client area under the bar.
                     let ppp = unsafe { GetDpiForWindow(parent) } as f32 / 96.0;
                     let mut rc = RECT::default();
                     unsafe { let _ = GetClientRect(parent, &mut rc); }
                     let card = Rect::from_min_max(pos2(0.0, BAR), pos2(rc.right as f32 / ppp, rc.bottom as f32 / ppp));
                     w.place(ppp, false, &[(TAB, card, 0.0, false)], &[]);
+                    LOADING.store(w.read(TAB, |s| s.loading || s.url.is_empty()).unwrap_or(true), Ordering::Relaxed);
                     if let Some(json) = w.read(TAB, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "back": s.back, "forward": s.forward}).to_string()) {
                         if json != last {
                             page.set(Value::from_json(&json).unwrap_or_default());
@@ -151,4 +185,34 @@ fn nudge_loop(main: isize) {
         std::thread::sleep(Duration::from_millis(16));
         unsafe { let _ = PostMessageW(Some(HWND(main as _)), WM_NULL, WPARAM(0), LPARAM(0)); }
     });
+}
+
+/// The window's own pixels, CEF's child windows included (PrintWindow, full content), as a PNG at `path`.
+fn save_shot(hwnd: HWND, path: &str) -> Result<(), String> {
+    use windows::Win32::{Graphics::Gdi::*, Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS}};
+    let mut rc = RECT::default();
+    unsafe { GetClientRect(hwnd, &mut rc) }.map_err(|e| e.to_string())?;
+    let (w, h) = (rc.right, rc.bottom);
+    let mut bgra = vec![0u8; (w * h * 4) as usize];
+    unsafe {
+        let screen = GetDC(Some(hwnd));
+        let dc = CreateCompatibleDC(Some(screen));
+        let bmp = CreateCompatibleBitmap(screen, w, h);
+        let old = SelectObject(dc, bmp.into());
+        let printed = PrintWindow(hwnd, dc, PRINT_WINDOW_FLAGS(3)).as_bool(); // PW_CLIENTONLY | PW_RENDERFULLCONTENT
+        let mut info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+        GetDIBits(dc, bmp, 0, h as u32, Some(bgra.as_mut_ptr() as _), &mut info, DIB_RGB_COLORS);
+        SelectObject(dc, old);
+        let _ = DeleteObject(bmp.into());
+        let _ = DeleteDC(dc);
+        ReleaseDC(Some(hwnd), screen);
+        if !printed {
+            return Err("PrintWindow failed".into());
+        }
+    }
+    for px in bgra.chunks_exact_mut(4) {
+        px.swap(0, 2);
+        px[3] = 255;
+    }
+    image::RgbaImage::from_raw(w as u32, h as u32, bgra).ok_or("bad size")?.save(path).map_err(|e| e.to_string())
 }

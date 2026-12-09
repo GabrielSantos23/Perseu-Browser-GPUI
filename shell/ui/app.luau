@@ -9,7 +9,7 @@ local menu = ui.state("menu_open", false)
 
 local C = {
 	window = "#0A0A09", raised = "#1F1F1D", chip = "#1C1C1A", line = "#262521",
-	text = "#EDEBE5", secondary = "#A3A199", faint = "#4A4943", close = "#C42B1C",
+	text = "#EDEBE5", secondary = "#A3A199", faint = "#4A4943",
 }
 
 -- The address field follows the page until it is typed in.
@@ -31,16 +31,6 @@ local function icon_button(glyph: string, tip: string, on_click, enabled)
 	}
 end
 
--- Windows' caption buttons, 46 wide, close turning red (ask: bar.luau B.captions).
-local function caption(glyph: string, tip: string, action: string, close: boolean?)
-	return ui.button {
-		w = 46, h = 40, px = 0, rounded = 0, bg = "#00000000", color = C.secondary, justify = "center", label = tip,
-		hover = if close then { bg = C.close, color = "#FFFFFF" } else { bg = C.raised, color = C.text },
-		on_click = function() ui.invoke(action) end,
-		ui.text { glyph, text_size = 12 },
-	}
-end
-
 local address = ui.input {
 	id = "address", label = "Address", placeholder = "Search or type an address", value = typed,
 	grow = 1, h = 28, px = 10, rounded = 8, bg = C.chip, color = C.text, text_size = 13, select_on_focus = true,
@@ -57,7 +47,9 @@ local address = ui.input {
 }
 
 return ui.column { w_full = true, h_full = true, bg = C.window,
+	-- zgx draws Windows' caption buttons (Titlebar::Inset, snap layouts included): the bar ends where they start.
 	ui.row { h = 40, pl = 8, gap = 4, items = "center", shrink = 0, window_drag = true,
+		pr = function() local r = ui.window.controls:get() return if r then r.width else 0 end,
 		icon_button("←", "Back", function() ui.invoke("page_back") end, function() return page:get().back end),
 		icon_button("→", "Forward", function() ui.invoke("page_forward") end, function() return page:get().forward end),
 		ui.switch(function() return if page:get().loading then "stop" else "reload" end, {
@@ -65,9 +57,6 @@ return ui.column { w_full = true, h_full = true, bg = C.window,
 			stop = icon_button("✕", "Stop", function() ui.invoke("page_stop") end),
 		}),
 		ui.row { grow = 1, px = 8, items = "center", address },
-		caption("—", "Minimize", "window_minimize"),
-		caption("☐", "Maximize", "window_toggle_maximize"),
-		caption("✕", "Close", "window_close", true),
 	},
 	-- The page sits here: a CEF window over this part of ours.
 	ui.div { grow = 1 },

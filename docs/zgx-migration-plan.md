@@ -75,8 +75,11 @@ confirmar se o paliativo 3 ainda é necessário depois do ajuste 2.
 - **Fase 1, primeiro passo (08/12/2026):** `perseus-shell --zgx [--open <url>]` abre o shell zgx no mesmo
   executável do egui (`src/zgx_host.rs`, `ui/app.luau`): barra com voltar/avançar/recarregar, endereço (usa
   `search::to_url`), botões da janela, uma aba CEF via o `web.rs` de sempre (`Web::with_wake`, `Web::place`, sem
-  egui). `zgx-desktop/` é a cópia corrigida (`zgx-desktop.patch`). Falta: `win.rs` (cantos, bordas de resize, snap),
-  `--screenshot`, eventos do `web` (popups, downloads, permissões).
+  egui). `zgx-desktop/` é a cópia corrigida (`zgx-desktop.patch`).
+- **Fase 1 concluída (09/12/2026):** `Titlebar::Inset`, ou seja, o zgx desenha os botões do Windows com snap
+  layouts, cantos e bordas de resize (o `win.rs` do egui não é preciso; só `exclude_from_capture` na janela
+  privada). `--screenshot <png>` espera a página carregar e usa `PrintWindow` (pega o CEF). Eventos do `web`:
+  links de nova aba carregam na aba única e permissões são negadas, até haver abas e diálogos (fases 2 a 4).
 
 ## Fases (cada uma termina com o app rodando)
 

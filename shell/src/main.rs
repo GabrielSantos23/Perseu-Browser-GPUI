@@ -2439,7 +2439,8 @@ fn main() -> eframe::Result {
     // The zgx shell (docs/zgx-migration-plan.md), beside the egui one until it does all it does.
     if args.iter().any(|a| a == "--zgx") {
         let url = args.windows(2).find(|w| w[0] == "--open").map(|w| w[1].clone()).unwrap_or_else(|| "https://example.com".into());
-        zgx_host::run(url);
+        let shot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).cloned();
+        zgx_host::run(url, shot);
         cef::shutdown();
         return Ok(());
     }
