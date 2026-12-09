@@ -4,16 +4,15 @@
 //! redirection surface (`ZGX_REDIRECT`, zgx-desktop.patch), a nudge for zgx's loop, and a hook for presses in the page.
 use crate::web::{self, Web};
 use crate::store;
+use crate::bridge::Model;
 use eframe::egui::{pos2, Rect};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::atomic::{AtomicBool, AtomicIsize, Ordering}, time::Duration};
 use windows::Win32::{Foundation::*, UI::HiDpi::GetDpiForWindow, UI::WindowsAndMessaging::*};
 use zgx_desktop::{Application, Titlebar, WindowOptions};
 use zgx_script::{ScriptHost, Value};
 
-/// The bar over the page, in points (ui/app.luau `BAR`).
-const BAR: f32 = 40.0;
-/// The one tab of phase 1.
-const TAB: u32 = 1;
+/// The tab strip and the bar over the page, in points (ui/app.luau: 36 + 40).
+const BAR: f32 = 76.0;
 /// The zgx window, once found (`find_window`).
 static HWND_MAIN: AtomicIsize = AtomicIsize::new(0);
 /// Whether the tab is still loading, for `--screenshot` to wait on.
@@ -35,7 +34,7 @@ fn setting(key: &str) -> String {
 }
 
 /// `shot`: `--screenshot <file.png>`, the window's picture (page included) after about two seconds, then it closes.
-pub fn run(url: String, shot: Option<String>) {
+pub fn run(url: Option<String>, shot: Option<String>) {
     // zgx-desktop.patch: the window keeps the surface Windows gives it, or CEF's child windows show nothing.
     std::env::set_var("ZGX_REDIRECT", "1");
     let script = ui_dir().join("app.luau");
@@ -59,21 +58,46 @@ pub fn run(url: String, shot: Option<String>) {
             host.window_size(cx.viewport.clone());
             host.window_maximized(cx.maximized.clone());
 
-            // The page: CEF waits for the window, found once zgx has made it.
+            // The model (tabs, spaces) and the pages: CEF waits for the window, found once zgx has made it.
+            let model = Rc::new(RefCell::new(Model::load()));
+            if let Some(u) = &url {
+                model.borrow_mut().open(u, true);
+            }
             let web: Rc<RefCell<Option<Web>>> = Rc::new(RefCell::new(None));
             let page = host.shared("page", Value::from_json(r#"{"url":"","title":"","loading":false,"back":false,"forward":false}"#).unwrap_or_default());
+            let shared_model = host.shared("model", Value::from_json(&model.borrow().json()).unwrap_or_default());
             let presses = host.shared("page_press", 0.0);
             for (name, go) in [("page_back", Web::back as fn(&Web, u32)), ("page_forward", Web::forward), ("page_reload", Web::reload), ("page_stop", Web::stop)] {
-                let web = web.clone();
-                host.action(name, move |_| if let Some(w) = web.borrow().as_ref() { go(w, TAB) });
+                let (web, model) = (web.clone(), model.clone());
+                host.action(name, move |_| if let Some(w) = web.borrow().as_ref() { go(w, model.borrow().active) });
             }
-            let w = web.clone();
+            let (w, m) = (web.clone(), model.clone());
             host.action("page_open", move |v| {
-                let typed = match &v { Value::Str(s) => s.to_string(), _ => return };
+                let Value::Str(typed) = &v else { return };
+                let url = crate::search::to_url(typed, &setting("search_engine"));
+                let mut m = m.borrow_mut();
+                let id = if m.active == 0 { m.open(&url, true) } else { m.active };
+                if let Some(t) = m.tab_mut(id) {
+                    t.url = url.clone();
+                }
                 if let Some(w) = w.borrow_mut().as_mut() {
-                    w.open(TAB, &crate::search::to_url(&typed, &setting("search_engine")));
+                    w.open(id, &url);
                 }
             });
+            let m = model.clone();
+            host.action("tab_new", move |_| { m.borrow_mut().open("", true); });
+            let m = model.clone();
+            host.action("tab_select", move |v| if let Some(id) = v.as_f64() { m.borrow_mut().select(id as u32) });
+            let (w, m) = (web.clone(), model.clone());
+            host.action("tab_close", move |v| {
+                let Some(id) = v.as_f64().map(|id| id as u32) else { return };
+                m.borrow_mut().close(id);
+                if let Some(w) = w.borrow_mut().as_mut() {
+                    w.close(id);
+                }
+            });
+            let m = model.clone();
+            host.action("space_select", move |v| if let Some(i) = v.as_f64() { m.borrow_mut().select_space(i as usize) });
             let _ = host.reload();
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));
             cx.render(host.view());
@@ -110,31 +134,53 @@ pub fn run(url: String, shot: Option<String>) {
                     });
                 }
                 *web.borrow_mut() = Some(Web::with_wake(Box::new(wake), Some(parent.0 as isize)));
-                if let Some(w) = web.borrow_mut().as_mut() {
-                    w.open(TAB, &url);
-                }
-                let (mut last, mut n) = (String::new(), 0.0);
+                let (mut last, mut last_model, mut n) = (String::new(), String::new(), 0.0);
                 loop {
                     zgx::timer::sleep(Duration::from_millis(16)).await;
                     let mut guard = web.borrow_mut();
                     let Some(w) = guard.as_mut() else { continue };
-                    // shortcut: one tab and no dialogs yet: new-tab links load here, permissions are refused, the rest
-                    // waits for tabs and dialogs (phases 2-4).
+                    let mut m = model.borrow_mut();
+                    // shortcut: no dialogs yet: permissions are refused, and the rest (downloads, menus, sign-ins)
+                    // waits for them (phases 3-4).
                     for event in w.events() {
                         match event {
-                            web::Event::OpenTab(u) | web::Event::OpenTabBehind(u) => w.open(TAB, &u),
+                            web::Event::OpenTab(u) => { m.open(&u, true); }
+                            web::Event::OpenTabBehind(u) => { m.open(&u, false); }
+                            web::Event::Popup(state) => {
+                                let id = m.open("", true);
+                                w.adopt(id, state);
+                            }
                             web::Event::Permission { ticket, .. } => web::answer_permission(ticket, false),
                             _ => {}
                         }
                     }
+                    // The tab in front has its page (a tab from last run sleeps until then); a new tab has none.
+                    let tab = m.active;
+                    if let Some(url) = m.tab(tab).map(|t| t.url.clone()).filter(|u| !u.is_empty()) {
+                        if !w.has(tab) {
+                            w.open(tab, &url);
+                        }
+                    }
+                    for t in m.tabs.iter_mut().filter(|t| w.has(t.id)) {
+                        w.read(t.id, |s| (t.url, t.title, t.loading) = (s.url.clone(), s.title.clone(), s.loading));
+                    }
+                    let json = m.json();
+                    if json != last_model {
+                        shared_model.set(Value::from_json(&json).unwrap_or_default());
+                        m.save();
+                        last_model = json;
+                    }
+                    drop(m);
                     // The page fills the client area under the bar.
                     let ppp = unsafe { GetDpiForWindow(parent) } as f32 / 96.0;
                     let mut rc = RECT::default();
                     unsafe { let _ = GetClientRect(parent, &mut rc); }
                     let card = Rect::from_min_max(pos2(0.0, BAR), pos2(rc.right as f32 / ppp, rc.bottom as f32 / ppp));
-                    w.place(ppp, false, &[(TAB, card, 0.0, false)], &[]);
-                    LOADING.store(w.read(TAB, |s| s.loading || s.url.is_empty()).unwrap_or(true), Ordering::Relaxed);
-                    if let Some(json) = w.read(TAB, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "back": s.back, "forward": s.forward}).to_string()) {
+                    let shown: Vec<_> = w.has(tab).then_some((tab, card, 0.0, false)).into_iter().collect();
+                    w.place(ppp, false, &shown, &[]);
+                    LOADING.store(w.read(tab, |s| s.loading || s.url.is_empty()).unwrap_or(false), Ordering::Relaxed);
+                    let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "back": s.back, "forward": s.forward}).to_string());
+                    if let Some(json) = json.or_else(|| Some(r#"{"url":"","title":"","loading":false,"back":false,"forward":false}"#.into())) {
                         if json != last {
                             page.set(Value::from_json(&json).unwrap_or_default());
                             last = json;

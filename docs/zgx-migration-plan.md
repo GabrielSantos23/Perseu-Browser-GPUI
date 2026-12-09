@@ -81,6 +81,12 @@ confirmar se o paliativo 3 ainda é necessário depois do ajuste 2.
   privada). `--screenshot <png>` espera a página carregar e usa `PrintWindow` (pega o CEF). Eventos do `web`:
   links de nova aba carregam na aba única e permissões são negadas, até haver abas e diálogos (fases 2 a 4).
 
+- **Fase 2 (09/12/2026), mudada de rumo:** em vez de tirar o `App` do `main.rs` (cheio de tipos do egui; o egui
+  sai no fim), o que os dois shells dividem é o disco: `src/bridge.rs` (sem egui, com testes) lê e grava as abas e os
+  espaços nos mesmos arquivos do `store.rs` (`session.txt`, `spaces.txt`). O zgx tem barra de abas (selecionar,
+  fechar, nova aba), troca de espaço, abas da sessão dormindo até ficarem na frente, links de nova aba e popups
+  (`Event::Popup` → `Web::adopt`). Testes manuais: use `LOCALAPPDATA=<pasta>` para não mexer no perfil real.
+
 ## Fases (cada uma termina com o app rodando)
 
 0. **Spike (1–2 dias)** — host zgx mínimo em `shell/` + uma aba CEF filha redimensionando com a janela + um menu
