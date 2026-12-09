@@ -3659,6 +3659,7 @@ dependencies = [
  "zgx",
  "zgx-desktop",
  "zgx-gpu",
+ "zgx-run",
  "zgx-script",
 ]
 
@@ -6737,7 +6738,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "parking_lot",
  "percent-encoding",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
  "x11rb",
 ]
 
@@ -6936,6 +6937,18 @@ name = "zgx-module"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d7f0e5b9f91dd25ac1962bb5180f7f155f9a61a8a607d9749440d156b626ff07"
+
+[[package]]
+name = "zgx-run"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de8bcff2ab58ae14164dc9eeb5d4d5a22e767100cd73c532ad92641241c9bfdd"
+dependencies = [
+ "serde_json",
+ "zgx",
+ "zgx-desktop",
+ "zgx-script",
+]
 
 [[package]]
 name = "zgx-script"

@@ -12,6 +12,25 @@ local toast = ui.shared("toast", { n = 0, text = "" })
 local page_key = ui.shared("page_key", { n = 0, keys = "" })
 local typed = ui.state("typed", "")
 local toast_shown = ui.state("toast_shown", "")
+-- Ctrl+S: the sidebar hides and slides in over the page while the pointer rests on the window's left edge (egui's
+-- Show sidebar off). The host keeps the page's window off it while it shows (`sidebar_set`, `sidebar_peek`).
+local show_sidebar = ui.shared("show_sidebar", true)
+local sidebar_shown = ui.state("sidebar_shown", show_sidebar:peek())
+local peeking = ui.state("peeking", false)
+local over_sidebar = ui.state("over_sidebar", false)
+local function set_peek(on)
+	peeking:set(on)
+	ui.invoke("sidebar_peek", on)
+end
+local function toggle_sidebar()
+	sidebar_shown:set(not sidebar_shown:peek())
+	ui.invoke("sidebar_set", sidebar_shown:peek())
+	set_peek(false)
+end
+-- Not built in the zgx shell yet: says so, as egui's own placeholders do.
+local function later(what)
+	return function() say(what .. " isn't in this shell yet") end
+end
 local menu = ui.state("menu_open", false)
 
 -- theme.rs sizes: sidebar, gutter, rows, controls, radii, text.
@@ -53,6 +72,26 @@ local function icon(name, size, color)
 	}
 end
 
+-- The egui shell's menus (overlay.rs `draw_menu`): an elevated panel, 30-point rows with an 18-point glyph, the label
+-- and the keys at the end.
+local MENU_STYLE = { bg = c("elevated"), rounded = 10, p = 4, gap = 0, w = 248, border = 1, border_color = c("line_strong") }
+local function mi(label, glyph, keys, run, opts)
+	opts = opts or {}
+	return ui.menu_item {
+		h = 30, pl = 6, pr = 8, gap = 8, items = "center", rounded = 6, text_size = BODY,
+		color = if opts.danger then c("error") else c("text_body"), disabled = opts.disabled, bold = opts.bold,
+		opacity = if opts.disabled then 0.45 else 1, shortcut = keys, on_click = run,
+		if glyph then icon(glyph, 16, if opts.danger then c("error") else c("text_secondary")) else ui.div { w = 16, shrink = 0 },
+		ui.text { label, grow = 1, truncate = true },
+	}
+end
+local function sep()
+	return ui.separator { my = 4, bg = c("line") }
+end
+local function header(text)
+	return ui.text { text, h = 24, pl = 8, pt = 6, text_size = 11.5, color = c("text_tertiary") }
+end
+
 -- A glyph that changes with `name()`: zgx takes an SVG's code once, so each name is a row of its own.
 local function icon_of(name, size, color)
 	return ui.each(ui.computed(function() return { name() } end), function(n) return icon(n, size, color) end,
@@ -77,26 +116,53 @@ end
 -- A row of the tab list: the site's mark, its title, and × on the one in front.
 local function tab_row(t)
 	local front = function() return model:get().active == t.id end
+	local move_open = ui.state("move_open_" .. t.id, false)
 	return ui.button {
 		h = ROW, pl = 8, pr = 2, gap = 8, items = "center", rounded = R_CONTROL, w_full = true, label = t.title,
 		bg = function() return if front() then theme:get().selected else CLEAR end,
 		hover = { bg = c("hover_fill") },
 		on_click = function() ui.invoke("tab_select", t.id) end,
+		context_menu_style = MENU_STYLE,
 		context_menu = function()
-			local function item(label, action, keys)
-				return ui.menu_item { label, shortcut = keys, on_click = function() ui.invoke(action, t.id) end }
+			local m = model:peek()
+			local act = function(name, arg) return function() ui.invoke(name, arg or t.id) end end
+			local spaces = {}
+			for i, sp in m.spaces do
+				table.insert(spaces, mi(sp.name, sp.icon, nil, function() ui.invoke("tab_move", t.id .. "," .. (i - 1)) end,
+					{ checked = m.space == i - 1 }))
 			end
+			local title = if t.title ~= "" then t.title else t.url
 			return {
-				ui.menu_item { "Reload", shortcut = "ctrl+r", on_click = function()
+				mi("Ask about this tab", "sparkles", "ctrl+j", function() say("The assistant isn't part of this rebuild") end),
+				sep(),
+				mi("Duplicate", "copy", nil, act("tab_duplicate")),
+				mi("Reload", "rotate-cw", if m.active == t.id then "ctrl+r" else nil, function()
 					ui.invoke("tab_select", t.id)
 					ui.invoke("page_reload")
-				end },
-				item("Duplicate", "tab_duplicate"),
-				item(if t.pinned then "Unpin" else "Pin", "tab_pin"),
-				item(if t.muted then "Unmute site" else "Mute site", "tab_mute"),
-				ui.separator(),
-				item("Close", "tab_close", "ctrl+w"),
-				item("Close other tabs", "tab_close_others"),
+				end),
+				mi(if t.muted then "Unmute tab" else "Mute tab", if t.muted then "volume-2" else "volume-3", nil, act("tab_mute")),
+				mi(if t.pinned then "Unpin tab" else "Pin as tile", "pin", nil, act("tab_pin")),
+				mi("Add to new group", "folder", nil, later("Tab groups")),
+				ui.submenu { open = move_open, label = "Move to space", w = 220, p = 4, rounded = 10, bg = c("elevated"),
+					border = 1, border_color = c("line_strong"), items = "stretch", h = 30, text_size = BODY, color = c("text_body"),
+					spaces },
+				mi("Open in split view", "columns-2", nil, later("Split view")),
+				mi("Put tab to sleep", "moon", nil, act("tab_sleep"), { disabled = m.active == t.id }),
+				mi("Sleep other tabs", "moon", nil, act("tab_sleep_others")),
+				sep(),
+				mi("Copy link", "link", "ctrl+shift+s", function() ui.clipboard.write(t.url) say("Copied") end, { disabled = t.url == "" }),
+				mi("Copy as Markdown", "link", nil, function() ui.clipboard.write("[" .. title .. "](" .. t.url .. ")") say("Copied") end,
+					{ disabled = t.url == "" }),
+				sep(),
+				mi("Developer tools", "code", "ctrl+shift+i", function()
+					ui.invoke("tab_select", t.id)
+					ui.invoke("page_devtools")
+				end),
+				sep(),
+				mi("Close tab", "x", "ctrl+w", act("tab_close")),
+				mi("Close other tabs", nil, nil, act("tab_close_others")),
+				mi("Close tabs above", nil, nil, act("tab_close_above")),
+				mi("Close tabs below", nil, nil, act("tab_close_below")),
 			}
 		end,
 		-- shortcut: a globe for every site; favicons come with the page events (phase 4).
@@ -176,6 +242,8 @@ local KEYS = {
 	["ctrl+-"] = function() ui.invoke("page_zoom", -1) end,
 	["ctrl+0"] = function() ui.invoke("page_zoom", 0) end,
 	["ctrl+i"] = function() ui.invoke("page_devtools") end,
+	["ctrl+shift+i"] = function() ui.invoke("page_devtools") end,
+	["ctrl+s"] = toggle_sidebar,
 	["f12"] = function() ui.invoke("page_devtools") end,
 }
 for n = 1, 9 do
@@ -196,7 +264,23 @@ local function space_icon(i)
 	end
 end
 
-local sidebar = ui.column { w = SIDEBAR, h_full = true, shrink = 0, px = 10, pb = 8, gap = 6,
+-- Ctrl+S folds it to nothing; the host moves the page's card over its place (`sidebar_set`).
+local function sidebar_open() return sidebar_shown:get() or peeking:get() end
+local sidebar = ui.column { h_full = true, shrink = 0, pb = 8, gap = 6, overflow = "hidden",
+	w = function() return if sidebar_open() then SIDEBAR else 0 end,
+	px = function() return if sidebar_open() then 10 else 0 end,
+	-- Hidden, it slides in over the page: out of the row, on top, edged as egui's floating sidebar.
+	absolute = function() return not sidebar_shown:get() end, left = 0, top = 0, bottom = 0, z = 10,
+	bg = c("window"), rounded_tr = R_CARD, rounded_br = R_CARD,
+	border = function() return if sidebar_shown:get() then 0 else 1 end, border_color = c("line"),
+	on_hover = function(inside)
+		over_sidebar:set(inside)
+		if not inside and peeking:peek() then
+			ui.after(300, function()
+				if not over_sidebar:peek() then set_peek(false) end
+			end)
+		end
+	end,
 	-- Navigation, under the title bar's drag area.
 	ui.row { h = 40, items = "center", gap = 2, window_drag = true,
 		ui.div { grow = 1 },
@@ -223,6 +307,41 @@ local sidebar = ui.column { w = SIDEBAR, h_full = true, shrink = 0, px = 10, pb 
 	}),
 	-- The space's tabs.
 	ui.column { grow = 1, min_h = 0, gap = 2, pt = 8, overflow_y = "scroll",
+		-- The sidebar's own menu (shell.rs `section_menu`), on a right click where no tab is.
+		context_menu_style = MENU_STYLE,
+		context_menu = function()
+			local m = model:peek()
+			local loose = 0
+			for _, t in m.tabs do
+				if not t.pinned then loose += 1 end
+			end
+			return {
+				mi("New tab", "plus", "ctrl+t", function() KEYS["ctrl+t"]() end),
+				mi("New chat", "square-pen", nil, function() say("The assistant isn't part of this rebuild") end),
+				mi("New folder", "folder-plus", nil, later("Folders")),
+				sep(),
+				mi("Archive tabs", "archive", nil, later("Archiving"), { disabled = loose == 0 }),
+				mi("Clear tabs", "trash-2", nil, function()
+					for _, t in model:peek().tabs do
+						if not t.pinned then ui.invoke("tab_close", t.id) end
+					end
+				end, { danger = loose > 0, disabled = loose == 0 }),
+				mi("Reopen closed tabs", "rotate-ccw", "ctrl+shift+t", function() ui.invoke("tab_reopen") end),
+				mi("Archived tabs", "archive", "None yet", nil, { disabled = true }),
+				sep(),
+				header("Show in sidebar"),
+				mi("Bookmarks", "star", "0", later("Bookmarks")),
+				mi("Chats", "message-circle", "0", later("Chats")),
+				sep(),
+				mi("Sort tabs", "arrow-down-up", nil, nil, { disabled = true }),
+				mi("Fold everything", "chevrons-down-up", nil, later("Folders")),
+				mi("Layout", "layout-template", nil, later("Layouts")),
+				mi("Bookmarks bar", "bookmark", nil, later("The bookmarks bar")),
+				mi(if sidebar_shown:peek() then "Hide sidebar" else "Show sidebar", "panel-left", "ctrl+s", toggle_sidebar),
+				sep(),
+				mi("Settings", "settings", "ctrl+,", later("Settings")),
+			}
+		end,
 		ui.button { h = ROW, pl = 8, gap = 8, items = "center", rounded = R_CONTROL, w_full = true, label = "New tab",
 			bg = CLEAR, hover = { bg = c("hover_fill") }, on_click = function() ui.invoke("tab_new") end,
 			icon("plus", 16, c("text_tertiary")),
@@ -254,10 +373,25 @@ local sidebar = ui.column { w = SIDEBAR, h_full = true, shrink = 0, px = 10, pb 
 	},
 }
 
-return ui.row { w_full = true, h_full = true, bg = c("window"),
+-- The window's left edge while the sidebar hides: a rest of 150 ms there slides it in (a pass doesn't).
+local edge = ui.div { absolute = true, left = 0, top = 0, bottom = 0, w = GUTTER + 2, z = 5,
+	invisible = function() return sidebar_shown:get() end,
+	on_hover = function(inside)
+		over_sidebar:set(inside)
+		if inside and not sidebar_shown:peek() then
+			ui.after(150, function()
+				if over_sidebar:peek() and not sidebar_shown:peek() then set_peek(true) end
+			end)
+		end
+	end,
+}
+
+return ui.row { w_full = true, h_full = true, bg = c("window"), relative = true,
 	sidebar,
+	edge,
 	-- The page's card: CEF's window sits on it, under zgx's caption buttons.
 	ui.column { grow = 1, h_full = true, pr = GUTTER, pb = GUTTER,
+		pl = function() return if sidebar_shown:get() then 0 else GUTTER end,
 		pt = function() local r = ui.window.controls:get() return if r then math.max(GUTTER, r.y + r.height) else GUTTER end,
 		ui.div { grow = 1, w_full = true, rounded = R_CARD, bg = c("page"), border = 1, border_color = c("card_line") },
 	},

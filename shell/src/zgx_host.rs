@@ -20,6 +20,10 @@ const CARD_RADIUS: f32 = 8.0;
 static HWND_MAIN: AtomicIsize = AtomicIsize::new(0);
 /// Whether the tab is still loading, for `--screenshot` to wait on.
 static LOADING: AtomicBool = AtomicBool::new(true);
+/// Whether the sidebar shows (Ctrl+S): the card takes its place when it doesn't.
+static SIDEBAR_SHOWN: AtomicBool = AtomicBool::new(true);
+/// The hidden sidebar slid in over the page (ui/app.luau `peeking`): the page's window keeps off it.
+static PEEKING: AtomicBool = AtomicBool::new(false);
 
 /// The scripts: `ui/` beside the program (a copied build), else the crate's own while it is developed.
 fn ui_dir() -> PathBuf {
@@ -137,6 +141,53 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     gone.iter().for_each(|g| w.close(*g));
                 }
             });
+            SIDEBAR_SHOWN.store(setting("show_sidebar") != "0", Ordering::Relaxed);
+            host.shared("show_sidebar", Value::Bool(SIDEBAR_SHOWN.load(Ordering::Relaxed)));
+            host.action("sidebar_set", |v| {
+                let on = matches!(v, Value::Bool(true));
+                SIDEBAR_SHOWN.store(on, Ordering::Relaxed);
+                save_setting("show_sidebar", if on { "1" } else { "0" });
+            });
+            host.action("sidebar_peek", |v| PEEKING.store(matches!(v, Value::Bool(true)), Ordering::Relaxed));
+            // Close tabs above / below: the ids come from the model, the pages go with them.
+            for (name, above) in [("tab_close_above", true), ("tab_close_below", false)] {
+                let (w, m) = (web.clone(), model.clone());
+                host.action(name, move |v| {
+                    let Some(id) = id_of(&v) else { return };
+                    let mut m = m.borrow_mut();
+                    for g in m.around(id, above) {
+                        m.close(g);
+                        if let Some(w) = w.borrow_mut().as_mut() {
+                            w.close(g);
+                        }
+                    }
+                });
+            }
+            // A tab asleep keeps its place and lets its page go; it loads again in front.
+            let (w, m) = (web.clone(), model.clone());
+            host.action("tab_sleep", move |v| {
+                let Some(id) = id_of(&v) else { return };
+                if id != m.borrow().active {
+                    if let Some(w) = w.borrow_mut().as_mut() { w.close(id) }
+                }
+            });
+            let (w, m) = (web.clone(), model.clone());
+            host.action("tab_sleep_others", move |v| {
+                let Some(id) = id_of(&v) else { return };
+                let m = m.borrow();
+                if let Some(w) = w.borrow_mut().as_mut() {
+                    let asleep: Vec<u32> = m.tabs.iter().filter(|t| t.id != id && t.id != m.active && w.has(t.id)).map(|t| t.id).collect();
+                    asleep.into_iter().for_each(|t| w.close(t));
+                }
+            });
+            // "id,space": Move to space.
+            let m = model.clone();
+            host.action("tab_move", move |v| {
+                let Value::Str(s) = &v else { return };
+                if let Some((id, space)) = s.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) {
+                    m.borrow_mut().move_to(id, space);
+                }
+            });
             let (w, m) = (web.clone(), model.clone());
             host.action("page_zoom", move |v| if let (Some(step), Some(w)) = (v.as_f64(), w.borrow().as_ref()) { w.zoom(m.borrow().active, step as i32) });
             let (w, m) = (web.clone(), model.clone());
@@ -160,6 +211,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let page_key = host.shared("page_key", Value::from_json(r#"{"n":0,"keys":""}"#).unwrap_or_default());
             let _ = host.reload();
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));
+            // The scripts' commands are the window's keys (ui/app.luau `KEYS`), as ask-browser's.
+            std::mem::forget(zgx_run::serve_commands(&host, cx));
             cx.render(host.view());
 
             let (window_for_shot, cx_tasks, controls) = (cx.window.clone(), cx.tasks.clone(), cx.window_info.controls.clone());
@@ -200,6 +253,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let mut guard = web.borrow_mut();
                     let Some(w) = guard.as_mut() else { continue };
                     let mut m = model.borrow_mut();
+                    // What the scripts are told runs their effects at once, and those call actions that borrow the model
+                    // and the pages: told once both are let go, at the end of the turn.
+                    let mut later: Vec<Box<dyn FnOnce()>> = vec![];
                     for event in w.events() {
                         match event {
                             web::Event::OpenTab(u) => { m.open(&u, true); }
@@ -212,19 +268,22 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 let mut q = asks.borrow_mut();
                                 q.push_back((ticket, origin, what));
                                 if q.len() == 1 {
-                                    permission.set(ask_value(q.front()));
+                                    let (permission, v) = (permission.clone(), ask_value(q.front()));
+                                    later.push(Box::new(move || { permission.set(v); }));
                                 }
                             }
                             // A shell key pressed in a page: ui/app.luau runs it as its own (`page_key`).
                             web::Event::Key { vk, ctrl, shift } => {
                                 if let Some(keys) = key_name(vk, ctrl, shift) {
                                     keys_n += 1.0;
-                                    page_key.set(Value::from_json(&serde_json::json!({"n": keys_n, "keys": keys}).to_string()).unwrap_or_default());
+                                    let (page_key, v) = (page_key.clone(), Value::from_json(&serde_json::json!({"n": keys_n, "keys": keys}).to_string()).unwrap_or_default());
+                                    later.push(Box::new(move || { page_key.set(v); }));
                                 }
                             }
                             web::Event::DownloadStarted(name) => {
                                 toast_n += 1.0;
-                                toast.set(Value::from_json(&serde_json::json!({"n": toast_n, "text": format!("Downloading {name}")}).to_string()).unwrap_or_default());
+                                let (toast, v) = (toast.clone(), Value::from_json(&serde_json::json!({"n": toast_n, "text": format!("Downloading {name}")}).to_string()).unwrap_or_default());
+                                later.push(Box::new(move || { toast.set(v); }));
                             }
                             // shortcut: the page's own menu, sign-ins, codes and the store wait for their screens (phase 5).
                             _ => {}
@@ -253,9 +312,12 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     unsafe { let _ = GetClientRect(parent, &mut rc); }
                     // The card beside the sidebar, under zgx's caption buttons (CEF's window would cover them).
                     let top = controls.with_untracked(|r| r.map(|r| r.y + r.height)).unwrap_or(0.0).max(GUTTER);
-                    let card = Rect::from_min_max(pos2(SIDEBAR + GUTTER, top), pos2(rc.right as f32 / ppp - GUTTER, rc.bottom as f32 / ppp - GUTTER));
+                    let left = if SIDEBAR_SHOWN.load(Ordering::Relaxed) { SIDEBAR + GUTTER } else { GUTTER };
+                    let card = Rect::from_min_max(pos2(left, top), pos2(rc.right as f32 / ppp - GUTTER, rc.bottom as f32 / ppp - GUTTER));
                     let shown: Vec<_> = w.has(tab).then_some((tab, card, CARD_RADIUS, true)).into_iter().collect();
-                    w.place(ppp, false, &shown, &[]);
+                    let floating = !SIDEBAR_SHOWN.load(Ordering::Relaxed) && PEEKING.load(Ordering::Relaxed);
+                    let over: Vec<_> = floating.then(|| (Rect::from_min_max(pos2(0.0, 0.0), pos2(SIDEBAR, rc.bottom as f32 / ppp)), CARD_RADIUS)).into_iter().collect();
+                    w.place(ppp, false, &shown, &over);
                     LOADING.store(w.read(tab, |s| s.loading || s.url.is_empty()).unwrap_or(false), Ordering::Relaxed);
                     let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "back": s.back, "forward": s.forward}).to_string());
                     if let Some(json) = json.or_else(|| Some(r#"{"url":"","title":"","loading":false,"back":false,"forward":false}"#.into())) {
@@ -269,12 +331,26 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         n += 1.0;
                         presses.set(n.into());
                     }
+                    drop(guard);
+                    later.into_iter().for_each(|tell| tell());
                 }
             });
         });
     if let Err(e) = result {
         eprintln!("{e}");
     }
+}
+
+/// One setting changed in the profile's settings.txt, the rest kept (egui's `App::set` writes the same file).
+fn save_setting(key: &str, value: &str) {
+    if store::private() {
+        return;
+    }
+    let mut set: Vec<(&'static str, String)> = crate::settings::DEFAULTS.iter().map(|(k, _)| (*k, setting(k))).collect();
+    if let Some(slot) = set.iter_mut().find(|(k, _)| *k == key) {
+        slot.1 = value.to_string();
+    }
+    store::save_settings(set.iter().map(|(k, v)| (k, v)));
 }
 
 const NO_ASK: &str = r#"{"ticket":0,"origin":"","what":""}"#;

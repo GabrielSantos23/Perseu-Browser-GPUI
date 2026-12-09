@@ -139,6 +139,30 @@ impl Model {
         Some(new)
     }
 
+    /// The tabs listed above `id` (or below), but pinned ones (Close tabs above / below).
+    pub fn around(&self, id: u32, above: bool) -> Vec<u32> {
+        let list: Vec<&Tab> = self.listed();
+        let Some(at) = list.iter().position(|t| t.id == id) else { return vec![] };
+        let side = if above { &list[..at] } else { &list[at + 1..] };
+        side.iter().filter(|t| !t.pinned).map(|t| t.id).collect()
+    }
+
+    /// `id` goes to space `space`, at its end; the tab in front stays where it is, or the next one comes.
+    pub fn move_to(&mut self, id: u32, space: usize) {
+        if space >= self.spaces.len() || self.tab(id).is_none_or(|t| t.space == space) {
+            return;
+        }
+        if id == self.active {
+            let list: Vec<u32> = self.listed().iter().map(|t| t.id).collect();
+            let at = list.iter().position(|&t| t == id).unwrap_or(0);
+            self.active = list.iter().skip(at + 1).chain(list.iter().take(at).rev()).copied().find(|&t| t != id).unwrap_or(0);
+        }
+        let at = self.tabs.iter().position(|t| t.id == id).unwrap();
+        let mut t = self.tabs.remove(at);
+        t.space = space;
+        self.tabs.push(t);
+    }
+
     pub fn toggle_pin(&mut self, id: u32) {
         if let Some(t) = self.tab_mut(id) {
             t.pinned = !t.pinned;
@@ -246,5 +270,13 @@ mod tests {
         assert_eq!(m.close_others(3), vec![1, d]);
         assert_eq!(m.listed().len(), 2, "the pinned tab stays");
         assert_eq!(m.reopen().map(|id| m.tab(id).unwrap().url.clone()), Some("a".into()));
+    }
+
+    #[test]
+    fn around_and_move_to() {
+        let mut m = Model::new(vec![], vec![saved("a", 0, false), saved("b", 0, true), saved("c", 0, false)]);
+        assert_eq!((m.around(2, true), m.around(2, false)), (vec![1], vec![3]));
+        m.move_to(2, 1);
+        assert_eq!((m.active, m.tab(2).unwrap().space), (3, 1));
     }
 }

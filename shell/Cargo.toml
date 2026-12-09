@@ -19,6 +19,7 @@ zgx = "0.2.1"
 zgx-desktop = { path = "zgx-desktop" }
 zgx-script = "0.2.1"
 zgx-gpu = "0.2.1"
+zgx-run = { version = "0.2.1", default-features = false }
 eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
 egui_extras = { version = "0.33", features = ["svg", "file", "image"] }
 raw-window-handle = "0.6"
