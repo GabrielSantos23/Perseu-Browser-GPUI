@@ -306,6 +306,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
                 *web.borrow_mut() = Some(Web::with_wake(Box::new(wake), Some(parent.0 as isize)));
                 let (mut last, mut last_model, mut n, mut keys_n, mut toast_n) = (String::new(), String::new(), 0.0, 0.0, 0.0);
+                // The new tab in front (its id, when it came, when its mark was last drawn) and the light's clock.
+                let mut newtab: Option<(u32, std::time::Instant, std::time::Instant)> = None;
+                let clock = std::time::Instant::now();
                 loop {
                     zgx::timer::sleep(Duration::from_millis(16)).await;
                     let mut guard = web.borrow_mut();
@@ -376,6 +379,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         m.save();
                         last_model = json;
                     }
+                    let fresh = m.tab(tab).is_some_and(|t| t.url.is_empty());
                     drop(m);
                     // The page fills the client area under the bar.
                     let ppp = unsafe { GetDpiForWindow(parent) } as f32 / 96.0;
@@ -387,6 +391,35 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let shown: Vec<_> = w.has(tab).then_some((tab, card, CARD_RADIUS, true)).into_iter().collect();
                     let over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
                     w.place(ppp, false, &shown, &over);
+                    // A new tab in front: its mark and, arriving, the swoop, as pictures for ui/newtab.luau (page.rs
+                    // `new_tab`): every frame while it arrives, then the light's turn 10 times a second.
+                    if !fresh {
+                        newtab = None;
+                    } else {
+                        let now = std::time::Instant::now();
+                        if newtab.is_some_and(|(id, ..)| id != tab) {
+                            newtab = None;
+                        }
+                        let (_, since, last) = newtab.get_or_insert((tab, now, now - Duration::from_secs(1)));
+                        let age = now.duration_since(*since).as_secs_f32();
+                        let arriving = age < crate::swoop::SECONDS;
+                        if arriving || now.duration_since(*last) >= Duration::from_millis(100) {
+                            *last = now;
+                            let pal = palette();
+                            let (ink, page) = (pal.0[crate::theme::C::text as usize], pal.0[crate::theme::C::page as usize]);
+                            let ot = (age - 0.12).clamp(0.0, 0.9);
+                            let orb_k = crate::anim::OUT.at(ot / 0.9, 0.9);
+                            let t = clock.elapsed().as_secs_f32();
+                            let (mw, mh, mark) = crate::page::mark_rgba(t, orb_k, ink, ppp);
+                            icon_host.image("nt_mark", zgx::image::ImageData::new(mw, mh, mark).ok().map(std::sync::Arc::new));
+                            let swoop = arriving.then(|| {
+                                let (lo, hi) = (crate::theme::lerp_color(page, ink, 0.04), crate::theme::lerp_color(page, ink, 0.1));
+                                let (sw, sh, px) = crate::swoop::grid_rgba(card.size(), age / crate::swoop::SECONDS, lo, hi);
+                                zgx::image::ImageData::new(sw, sh, px).ok().map(std::sync::Arc::new)
+                            }).flatten();
+                            icon_host.image("nt_swoop", swoop);
+                        }
+                    }
                     LOADING.store(w.read(tab, |s| s.loading || s.url.is_empty()).unwrap_or(false), Ordering::Relaxed);
                     let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "back": s.back, "forward": s.forward}).to_string());
                     if let Some(json) = json.or_else(|| Some(r#"{"url":"","title":"","loading":false,"back":false,"forward":false}"#.into())) {
@@ -454,12 +487,17 @@ fn page_keys_are_named_as_the_commands() {
 }
 
 /// The egui shell's palette for the saved appearance, as `#rrggbbaa` by slot name (theme.rs).
-fn theme_json() -> String {
-    use crate::theme::{Palette, NAMES};
+fn palette() -> crate::theme::Palette {
+    use crate::theme::Palette;
     // shortcut: "system" reads as dark here; follow Windows' app mode when Settings comes over (phase 4).
     let light = setting("theme") == "light" && !store::private();
     let seed = Some(setting("seed")).filter(|s| s.len() == 6).map(|s| crate::theme::hex(&s));
-    let pal = if store::private() { Palette::private() } else { Palette::build(light, &setting("tint"), seed) };
+    if store::private() { Palette::private() } else { Palette::build(light, &setting("tint"), seed) }
+}
+
+fn theme_json() -> String {
+    use crate::theme::NAMES;
+    let pal = palette();
     let map: serde_json::Map<_, _> = NAMES.iter().zip(&pal.0).map(|(n, c)| {
         let [r, g, b, a] = c.to_srgba_unmultiplied();
         (n.to_string(), serde_json::Value::from(format!("#{r:02x}{g:02x}{b:02x}{a:02x}")))

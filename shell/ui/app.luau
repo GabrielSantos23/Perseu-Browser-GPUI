@@ -7,6 +7,7 @@ local M = require("./model")
 local B = require("./bar")
 local SB = require("./sidebar")
 local St = require("./strip")
+local NT = require("./newtab")
 local c, S, R = Tk.c, Tk.size, Tk.radius
 
 local page = ui.shared("page", { url = "", title = "", loading = false, back = false, forward = false })
@@ -139,13 +140,16 @@ do
 		if v[3] then M.settings:set_key("sidebar_side", v[3]) end
 	end
 end
+if table.find(ui.args or {}, "--new-tab") then ui.after(1500, function() M.newTab() end) end
 if table.find(ui.args or {}, "--open-site") then ui.after(3000, function() B.toggle("sitemenu:sb") end) end
 if table.find(ui.args or {}, "--open-omni") then ui.after(3000, function() B.openOmni("sb") end) end
 
 -- The page's card: CEF's window sits on it, under the bar that heads it in some layouts.
 local function card(head: any?): any
 	return ui.column { grow = 1, w_full = true, rounded = R.lg, bg = c("page"), border = 1, border_color = c("card_line"),
-		overflow = "hidden", head, ui.div { grow = 1, w_full = true } }
+		overflow = "hidden", head, ui.div { grow = 1, w_full = true,
+			-- A new tab has no page: its own (ui/newtab.luau) shows on the card.
+			ui.show(function() local tb = M.activeTab() return tb == nil or tb.kind == "newtab" end, NT.view()) } }
 end
 
 -- Sidebar: the room the sidebar's layer draws over, the card beside it (the nested bar heading it "In page").

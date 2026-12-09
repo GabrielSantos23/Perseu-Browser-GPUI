@@ -95,6 +95,32 @@ fn cell(id: (f32, f32), size: Vec2, progress: f32) -> Option<(f32, f32)> {
 }
 
 /// Paints the swoop over `rect` at `progress` (0 to 1; nothing at 1), its cells from `ink` to `crest`.
+/// The swoop as a picture for the zgx shell (`host:nt_swoop`), a pixel a point over a page of `size` points: each
+/// cell a `CELL`-pixel square, so it stays crisp without nearest filtering.
+#[allow(dead_code)]
+pub fn grid_rgba(size: Vec2, progress: f32, ink: Color32, crest: Color32) -> (u32, u32, Vec<u8>) {
+    let (w, h) = (size.x.ceil().max(1.0) as u32, size.y.ceil().max(1.0) as u32);
+    let mut buf = vec![0u8; (w * h * 4) as usize];
+    if (0.0..1.0).contains(&progress) {
+        let c = CELL as u32;
+        for y in 0..h.div_ceil(c) {
+            for x in 0..w.div_ceil(c) {
+                let Some((on, mix)) = cell((x as f32, y as f32), size, progress) else { continue };
+                let [r, g, b, a] = crate::theme::lerp_color(ink, crest, mix).to_srgba_unmultiplied();
+                let px = [r, g, b, (a as f32 * on) as u8];
+                for yy in y * c..((y + 1) * c).min(h) {
+                    let row = (yy * w) as usize;
+                    for xx in x * c..((x + 1) * c).min(w) {
+                        let i = (row + xx as usize) * 4;
+                        buf[i..i + 4].copy_from_slice(&px);
+                    }
+                }
+            }
+        }
+    }
+    (w, h, buf)
+}
+
 pub fn paint(p: &Painter, rect: Rect, progress: f32, ink: Color32, crest: Color32) {
     if !(0.0..1.0).contains(&progress) {
         return;
