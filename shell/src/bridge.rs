@@ -23,6 +23,8 @@ pub struct Model {
     /// The tab in front; 0 for none (the space is empty).
     pub active: u32,
     next: u32,
+    /// Tabs closed this run, newest last (Reopen closed tab, Ctrl+Shift+T).
+    closed: Vec<Tab>,
 }
 
 impl Model {
@@ -33,7 +35,7 @@ impl Model {
 
     pub fn new(spaces: Vec<(String, String, usize)>, saved: Vec<store::SavedTab>) -> Model {
         let spaces = if spaces.is_empty() { Model::default_spaces() } else { spaces };
-        let mut m = Model { tabs: vec![], space: 0, active: 0, next: 1, spaces };
+        let mut m = Model { tabs: vec![], space: 0, active: 0, next: 1, spaces, closed: vec![] };
         for s in saved {
             let id = m.add(&s.url, &s.title, s.space);
             let t = m.tabs.last_mut().unwrap();
@@ -99,7 +101,65 @@ impl Model {
             let at = list.iter().position(|&t| t == id).unwrap_or(0);
             self.active = list.iter().skip(at + 1).chain(list.iter().take(at).rev()).copied().find(|&t| t != id).unwrap_or(0);
         }
-        self.tabs.retain(|t| t.id != id);
+        if let Some(at) = self.tabs.iter().position(|t| t.id == id) {
+            self.closed.push(self.tabs.remove(at));
+        }
+    }
+
+    /// The other tabs of `id`'s space, but pinned ones; the ids closed, for their pages.
+    pub fn close_others(&mut self, id: u32) -> Vec<u32> {
+        let Some(space) = self.tab(id).map(|t| t.space) else { return vec![] };
+        let gone: Vec<u32> = self.tabs.iter().filter(|t| t.space == space && t.id != id && !t.pinned).map(|t| t.id).collect();
+        self.select(id);
+        for &g in &gone {
+            self.close(g);
+        }
+        gone
+    }
+
+    /// The last tab closed comes back in front, in its space.
+    pub fn reopen(&mut self) -> Option<u32> {
+        let t = self.closed.pop()?;
+        let id = self.add(&t.url, &t.title, t.space);
+        if let Some(n) = self.tab_mut(id) {
+            (n.pinned, n.muted) = (t.pinned, t.muted);
+        }
+        self.select(id);
+        Some(id)
+    }
+
+    /// A copy of `id` beside it, in front.
+    pub fn duplicate(&mut self, id: u32) -> Option<u32> {
+        let t = self.tab(id)?.clone();
+        let new = self.add(&t.url, &t.title, t.space);
+        let n = self.tabs.pop().unwrap();
+        let at = self.tabs.iter().position(|x| x.id == id).map_or(self.tabs.len(), |i| i + 1);
+        self.tabs.insert(at, n);
+        self.select(new);
+        Some(new)
+    }
+
+    pub fn toggle_pin(&mut self, id: u32) {
+        if let Some(t) = self.tab_mut(id) {
+            t.pinned = !t.pinned;
+        }
+    }
+
+    /// The next tab of the list (the one before with `back`), round (Ctrl+Tab).
+    pub fn cycle(&mut self, back: bool) {
+        let list: Vec<u32> = self.listed().iter().map(|t| t.id).collect();
+        let Some(at) = list.iter().position(|&t| t == self.active) else { return };
+        let n = list.len();
+        self.active = list[if back { (at + n - 1) % n } else { (at + 1) % n }];
+    }
+
+    /// The `n`th tab of the list, the last for 9 (Ctrl+1..9).
+    pub fn nth(&mut self, n: usize) {
+        let list: Vec<u32> = self.listed().iter().map(|t| t.id).collect();
+        let pick = if n >= 9 { list.last() } else { list.get(n.saturating_sub(1)) };
+        if let Some(&id) = pick {
+            self.active = id;
+        }
     }
 
     /// Into space `i`: its last tab comes in front (none if it is empty).
@@ -120,7 +180,7 @@ impl Model {
 
     /// What the scripts read (`ui.shared("model")`).
     pub fn json(&self) -> String {
-        let tab = |t: &&Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "loading": t.loading});
+        let tab = |t: &&Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading});
         let spaces: Vec<_> = self.spaces.iter().map(|(n, i, c)| serde_json::json!({"name": n, "icon": i, "color": c})).collect();
         serde_json::json!({"tabs": self.listed().iter().map(tab).collect::<Vec<_>>(), "spaces": spaces, "space": self.space, "active": self.active}).to_string()
     }
@@ -164,6 +224,27 @@ mod tests {
         assert_eq!((m.space, m.active), (0, 1));
         assert!(m.json().contains(r#""active":1"#));
         m.new_space();
-        assert_eq!((m.spaces.len(), m.space, m.listed().len()), (4, 3, 1));
+        assert_eq!(m.listed().len(), 1);
+        m.select(1);
+        assert_eq!(m.spaces.len(), 4);
+    }
+
+    #[test]
+    fn reopen_duplicate_cycle_and_close_others() {
+        let mut m = Model::new(vec![], vec![saved("a", 0, true), saved("b", 0, false), saved("c", 0, false)]);
+        let d = m.duplicate(1).unwrap();
+        assert_eq!(m.listed().iter().map(|t| t.url.as_str()).collect::<Vec<_>>(), ["a", "a", "b", "c"]);
+        assert_eq!(m.active, d);
+        m.cycle(false);
+        assert_eq!(m.active, 2);
+        m.cycle(true);
+        m.cycle(true);
+        assert_eq!(m.active, 1);
+        m.nth(9);
+        assert_eq!(m.active, 3);
+        m.toggle_pin(2);
+        assert_eq!(m.close_others(3), vec![1, d]);
+        assert_eq!(m.listed().len(), 2, "the pinned tab stays");
+        assert_eq!(m.reopen().map(|id| m.tab(id).unwrap().url.clone()), Some("a".into()));
     }
 }

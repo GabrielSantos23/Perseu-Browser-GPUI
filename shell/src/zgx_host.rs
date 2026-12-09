@@ -106,6 +106,58 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             host.action("downloads_open", |_| { let _ = std::process::Command::new("explorer").arg(web::download_dir()).spawn(); });
             let m = model.clone();
             host.action("space_select", move |v| if let Some(i) = v.as_f64() { m.borrow_mut().select_space(i as usize) });
+
+            // The tab menu's and the keys' (phase 4).
+            let id_of = |v: &Value| v.as_f64().map(|id| id as u32);
+            let m = model.clone();
+            host.action("tab_reopen", move |_| { m.borrow_mut().reopen(); });
+            let m = model.clone();
+            host.action("tab_duplicate", move |v| if let Some(id) = id_of(&v) { m.borrow_mut().duplicate(id); });
+            let m = model.clone();
+            host.action("tab_pin", move |v| if let Some(id) = id_of(&v) { m.borrow_mut().toggle_pin(id) });
+            let m = model.clone();
+            host.action("tab_cycle", move |v| m.borrow_mut().cycle(matches!(v, Value::Bool(true))));
+            let m = model.clone();
+            host.action("tab_nth", move |v| if let Some(n) = v.as_f64() { m.borrow_mut().nth(n as usize) });
+            let (w, m) = (web.clone(), model.clone());
+            host.action("tab_mute", move |v| {
+                let Some(id) = id_of(&v) else { return };
+                let mut m = m.borrow_mut();
+                let Some(t) = m.tab_mut(id) else { return };
+                t.muted = !t.muted;
+                if let Some(w) = w.borrow_mut().as_mut() {
+                    w.set_muted(id, t.muted);
+                }
+            });
+            let (w, m) = (web.clone(), model.clone());
+            host.action("tab_close_others", move |v| {
+                let Some(id) = id_of(&v) else { return };
+                let gone = m.borrow_mut().close_others(id);
+                if let Some(w) = w.borrow_mut().as_mut() {
+                    gone.iter().for_each(|g| w.close(*g));
+                }
+            });
+            let (w, m) = (web.clone(), model.clone());
+            host.action("page_zoom", move |v| if let (Some(step), Some(w)) = (v.as_f64(), w.borrow().as_ref()) { w.zoom(m.borrow().active, step as i32) });
+            let (w, m) = (web.clone(), model.clone());
+            host.action("page_devtools", move |_| if let Some(w) = w.borrow().as_ref() { w.devtools(m.borrow().active) });
+            // The keyboard comes back to our window (from a page's), for the address field.
+            host.action("window_focus", |_| unsafe { let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(HWND(HWND_MAIN.load(Ordering::Relaxed) as _))); });
+            // Sites' asks, one at a time: the first is `permission` (ticket 0 for none) until it is answered.
+            let asks: Rc<RefCell<std::collections::VecDeque<(u64, String, String)>>> = Rc::default();
+            let permission = host.shared("permission", Value::from_json(NO_ASK).unwrap_or_default());
+            for (name, allow) in [("permission_allow", true), ("permission_block", false)] {
+                let (asks, permission) = (asks.clone(), permission.clone());
+                host.action(name, move |_| {
+                    let mut q = asks.borrow_mut();
+                    if let Some((ticket, ..)) = q.pop_front() {
+                        web::answer_permission(ticket, allow);
+                    }
+                    permission.set(ask_value(q.front()));
+                });
+            }
+            let toast = host.shared("toast", Value::from_json(r#"{"n":0,"text":""}"#).unwrap_or_default());
+            let page_key = host.shared("page_key", Value::from_json(r#"{"n":0,"keys":""}"#).unwrap_or_default());
             let _ = host.reload();
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));
             cx.render(host.view());
@@ -142,14 +194,12 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     });
                 }
                 *web.borrow_mut() = Some(Web::with_wake(Box::new(wake), Some(parent.0 as isize)));
-                let (mut last, mut last_model, mut n) = (String::new(), String::new(), 0.0);
+                let (mut last, mut last_model, mut n, mut keys_n, mut toast_n) = (String::new(), String::new(), 0.0, 0.0, 0.0);
                 loop {
                     zgx::timer::sleep(Duration::from_millis(16)).await;
                     let mut guard = web.borrow_mut();
                     let Some(w) = guard.as_mut() else { continue };
                     let mut m = model.borrow_mut();
-                    // shortcut: no dialogs yet: permissions are refused, and the rest (downloads, menus, sign-ins)
-                    // waits for them (phases 3-4).
                     for event in w.events() {
                         match event {
                             web::Event::OpenTab(u) => { m.open(&u, true); }
@@ -158,7 +208,25 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 let id = m.open("", true);
                                 w.adopt(id, state);
                             }
-                            web::Event::Permission { ticket, .. } => web::answer_permission(ticket, false),
+                            web::Event::Permission { ticket, origin, what } => {
+                                let mut q = asks.borrow_mut();
+                                q.push_back((ticket, origin, what));
+                                if q.len() == 1 {
+                                    permission.set(ask_value(q.front()));
+                                }
+                            }
+                            // A shell key pressed in a page: ui/app.luau runs it as its own (`page_key`).
+                            web::Event::Key { vk, ctrl, shift } => {
+                                if let Some(keys) = key_name(vk, ctrl, shift) {
+                                    keys_n += 1.0;
+                                    page_key.set(Value::from_json(&serde_json::json!({"n": keys_n, "keys": keys}).to_string()).unwrap_or_default());
+                                }
+                            }
+                            web::Event::DownloadStarted(name) => {
+                                toast_n += 1.0;
+                                toast.set(Value::from_json(&serde_json::json!({"n": toast_n, "text": format!("Downloading {name}")}).to_string()).unwrap_or_default());
+                            }
+                            // shortcut: the page's own menu, sign-ins, codes and the store wait for their screens (phase 5).
                             _ => {}
                         }
                     }
@@ -207,6 +275,37 @@ pub fn run(url: Option<String>, shot: Option<String>) {
     if let Err(e) = result {
         eprintln!("{e}");
     }
+}
+
+const NO_ASK: &str = r#"{"ticket":0,"origin":"","what":""}"#;
+
+fn ask_value(ask: Option<&(u64, String, String)>) -> Value {
+    let json = ask.map_or(NO_ASK.to_string(), |(t, o, w)| serde_json::json!({"ticket": t, "origin": o, "what": w}).to_string());
+    Value::from_json(&json).unwrap_or_default()
+}
+
+/// A page's shell key as ui/app.luau's commands name it ("ctrl+shift+t", "f5"), from egui's `key_act` keys.
+fn key_name(vk: i32, ctrl: bool, shift: bool) -> Option<String> {
+    let key = match vk as u8 {
+        k @ (b'A'..=b'Z' | b'0'..=b'9') => (k as char).to_ascii_lowercase().to_string(),
+        k @ 0x60..=0x69 => ((k - 0x60 + b'0') as char).to_string(),
+        0x09 => "tab".into(),
+        0x74 => "f5".into(),
+        0x7B => "f12".into(),
+        0xBB | 0x6B => "=".into(),
+        0xBD | 0x6D => "-".into(),
+        0xBC => ",".into(),
+        _ => return None,
+    };
+    Some(format!("{}{}{key}", if ctrl { "ctrl+" } else { "" }, if shift { "shift+" } else { "" }))
+}
+
+#[test]
+fn page_keys_are_named_as_the_commands() {
+    assert_eq!(key_name(b'T' as i32, true, true).as_deref(), Some("ctrl+shift+t"));
+    assert_eq!(key_name(0x63, true, false).as_deref(), Some("ctrl+3"));
+    assert_eq!(key_name(0x74, false, false).as_deref(), Some("f5"));
+    assert_eq!(key_name(0x20, true, false), None);
 }
 
 /// The egui shell's palette for the saved appearance, as `#rrggbbaa` by slot name (theme.rs).

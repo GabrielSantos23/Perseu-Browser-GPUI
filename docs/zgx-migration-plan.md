@@ -93,6 +93,12 @@ confirmar se o paliativo 3 ainda é necessário depois do ajuste 2.
   botões do Windows (a janela do CEF os cobriria); favicons, Chats/Arquivo, mostrar/ocultar sidebar, favoritos e
   downloads entram com a fase 4.
 
+- **Fase 4, primeira parte (09/12/2026):** menu de contexto da aba (recarregar, duplicar, fixar, silenciar, fechar,
+  fechar as outras), atalhos do `key_act` do egui (`ui.command` com a janela em foco; o host repassa os da página
+  em `page_key`), aviso de permissão como balão sob o endereço (um popup do zgx fica sobre o CEF) e toast de
+  download. Faltam: omnibox com sugestões, busca na página, Ctrl+Tab com lista, tooltips, diálogos de extensão,
+  editor de espaço e feedback.
+
 ## Fases (cada uma termina com o app rodando)
 
 0. **Spike (1–2 dias)** — host zgx mínimo em `shell/` + uma aba CEF filha redimensionando com a janela + um menu

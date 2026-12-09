@@ -7,7 +7,11 @@ local page = ui.shared("page", { url = "", title = "", loading = false, back = f
 local presses = ui.shared("page_press", 0)
 local theme = ui.shared("theme", {})
 local icons = ui.shared("icons", {})
+local permission = ui.shared("permission", { ticket = 0, origin = "", what = "" })
+local toast = ui.shared("toast", { n = 0, text = "" })
+local page_key = ui.shared("page_key", { n = 0, keys = "" })
 local typed = ui.state("typed", "")
+local toast_shown = ui.state("toast_shown", "")
 local menu = ui.state("menu_open", false)
 
 -- theme.rs sizes: sidebar, gutter, rows, controls, radii, text.
@@ -28,6 +32,18 @@ end)
 -- A press in the page closes the shell's menus: zgx never hears it.
 ui.effect(function()
 	if presses:get() > 0 then menu:set(false) end
+end)
+
+-- A short note at the foot of the sidebar for 3 s (a download starting, a tab reopened).
+local function say(text)
+	toast_shown:set(text)
+	ui.after(3000, function()
+		if toast_shown:peek() == text then toast_shown:set("") end
+	end)
+end
+ui.effect(function()
+	local t = toast:get()
+	if t.n > 0 then say(t.text) end
 end)
 
 local function icon(name, size, color)
@@ -66,6 +82,23 @@ local function tab_row(t)
 		bg = function() return if front() then theme:get().selected else CLEAR end,
 		hover = { bg = c("hover_fill") },
 		on_click = function() ui.invoke("tab_select", t.id) end,
+		context_menu = function()
+			local function item(label, action, keys)
+				return ui.menu_item { label, shortcut = keys, on_click = function() ui.invoke(action, t.id) end }
+			end
+			return {
+				ui.menu_item { "Reload", shortcut = "ctrl+r", on_click = function()
+					ui.invoke("tab_select", t.id)
+					ui.invoke("page_reload")
+				end },
+				item("Duplicate", "tab_duplicate"),
+				item(if t.pinned then "Unpin" else "Pin", "tab_pin"),
+				item(if t.muted then "Unmute site" else "Mute site", "tab_mute"),
+				ui.separator(),
+				item("Close", "tab_close", "ctrl+w"),
+				item("Close other tabs", "tab_close_others"),
+			}
+		end,
 		-- shortcut: a globe for every site; favicons come with the page events (phase 4).
 		icon("globe", 16, c("text_tertiary")),
 		ui.text { t.title ~= "" and t.title or "New tab", grow = 1, min_w = 0, truncate = true, text_size = BODY,
@@ -81,8 +114,9 @@ local function tab_row(t)
 	}
 end
 
+local address_el = nil
 local address = ui.input {
-	id = "address", label = "Address", placeholder = "Search or type an address", value = typed,
+	id = "address", on_mount = function(el) address_el = el end, label = "Address", placeholder = "Search or type an address", value = typed,
 	grow = 1, min_w = 0, h = FIELD, pl = 8, pr = 8, bg = CLEAR, color = c("text"), text_size = BODY, select_on_focus = true,
 	on_key = function(e)
 		if e.key == "Enter" then
@@ -95,6 +129,65 @@ local address = ui.input {
 		return nil
 	end,
 }
+
+-- A site's ask, under the address as a browser's bubble: zgx's popups are windows of their own, so it shows over
+-- the page (CEF's window would cover anything drawn in ours).
+local asking = ui.computed(function() return permission:get().ticket ~= 0 end)
+local function host_of(origin)
+	return (origin:gsub("^%a+://", ""):gsub("/.*$", ""))
+end
+local function permission_bubble(anchor)
+	return ui.menu {
+		open = asking, anchor = anchor, placement = { side = "bottom", align = "start", offset = 6 },
+		w = 300, p = 12, gap = 10, rounded = 10, bg = c("elevated"), border = 1, border_color = c("line"),
+		ui.text { function() local p = permission:get() return host_of(p.origin) .. " wants to " .. p.what end,
+			text_size = BODY, color = c("text"), wrap = true },
+		ui.row { gap = 8, justify = "end",
+			ui.button { h = 28, px = 12, rounded = R_CONTROL, bg = c("set_control"), color = c("text"), text_size = BODY,
+				hover = { bg = c("set_control_hover") }, label = "Block",
+				on_click = function() ui.invoke("permission_block") end, ui.text("Block") },
+			ui.button { h = 28, px = 12, rounded = R_CONTROL, bg = c("accent"), color = c("on_accent"), text_size = BODY,
+				label = "Allow", on_click = function() ui.invoke("permission_allow") end, ui.text("Allow") },
+		},
+	}
+end
+
+local function focus_address()
+	ui.invoke("window_focus")
+	if address_el then
+		address_el:focus()
+		address_el:select_all()
+	end
+end
+
+-- The shell's keys (egui's `key_act`): zgx hears them while our window has the keyboard, the host forwards them
+-- from a page (`page_key`).
+local KEYS = {
+	["ctrl+t"] = function() ui.invoke("tab_new") focus_address() end,
+	["ctrl+w"] = function() ui.invoke("tab_close", model:peek().active) end,
+	["ctrl+shift+t"] = function() ui.invoke("tab_reopen") end,
+	["ctrl+l"] = focus_address,
+	["ctrl+k"] = focus_address,
+	["ctrl+r"] = function() ui.invoke("page_reload") end,
+	["f5"] = function() ui.invoke("page_reload") end,
+	["ctrl+tab"] = function() ui.invoke("tab_cycle", false) end,
+	["ctrl+shift+tab"] = function() ui.invoke("tab_cycle", true) end,
+	["ctrl+="] = function() ui.invoke("page_zoom", 1) end,
+	["ctrl+-"] = function() ui.invoke("page_zoom", -1) end,
+	["ctrl+0"] = function() ui.invoke("page_zoom", 0) end,
+	["ctrl+i"] = function() ui.invoke("page_devtools") end,
+	["f12"] = function() ui.invoke("page_devtools") end,
+}
+for n = 1, 9 do
+	KEYS["ctrl+" .. n] = function() ui.invoke("tab_nth", n) end
+end
+for keys, run in KEYS do
+	ui.command { id = keys, menu = "Tabs", key = keys, run = run }
+end
+ui.effect(function()
+	local k = page_key:get()
+	if k.n > 0 and KEYS[k.keys] then KEYS[k.keys]() end
+end)
 
 local function space_icon(i)
 	return function()
@@ -123,11 +216,11 @@ local sidebar = ui.column { w = SIDEBAR, h_full = true, shrink = 0, px = 10, pb 
 			stop = icon_button("x", "Stop loading", function() ui.invoke("page_stop") end),
 		}),
 	},
-	-- The address.
-	ui.row { h = FIELD, rounded = R_CARD, bg = c("selected"), items = "center", pl = 8, pr = 4, shrink = 0,
+	-- The address, and a site's ask under it.
+	permission_bubble(ui.row { h = FIELD, rounded = R_CARD, bg = c("selected"), items = "center", pl = 8, pr = 4, shrink = 0,
 		icon("globe", 16, c("text_tertiary")),
 		address,
-	},
+	}),
 	-- The space's tabs.
 	ui.column { grow = 1, min_h = 0, gap = 2, pt = 8, overflow_y = "scroll",
 		ui.button { h = ROW, pl = 8, gap = 8, items = "center", rounded = R_CONTROL, w_full = true, label = "New tab",
@@ -137,6 +230,11 @@ local sidebar = ui.column { w = SIDEBAR, h_full = true, shrink = 0, px = 10, pb 
 		},
 		ui.each(ui.computed(function() return model:get().tabs end), tab_row, { key = function(t) return t.id end }),
 	},
+	ui.show(function() return toast_shown:get() ~= "" end, function()
+		return ui.row { h = 32, px = 10, rounded = R_CARD, bg = c("toast_card"), items = "center", shrink = 0,
+			ui.text { function() return toast_shown:get() end, text_size = BODY, color = c("text"), truncate = true, grow = 1, min_w = 0 },
+		}
+	end),
 	-- Downloads, the spaces, a new space.
 	ui.row { h = BUTTON, items = "center", gap = 0, shrink = 0,
 		icon_button("download", "Open downloads folder", function() ui.invoke("downloads_open") end),
