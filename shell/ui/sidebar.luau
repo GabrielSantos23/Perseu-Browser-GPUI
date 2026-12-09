@@ -110,7 +110,12 @@ SB.TabRow = ui.component(function(p: any)
 			weight = function() return if on() then 500 else 400 end,
 			color = function() return if on() then c("text") elseif tb().asleep then c("text_asleep") else c("text_tab") end },
 		K.icon("moon", 12, c("text_asleep"), { hidden = function() return not tb().asleep or hot:get() or on() end }),
-		K.icon("volume-2", 12, c("audio"), { hidden = function() return not tb().audio or hot:get() or on() end }),
+		-- Its sound, when it plays or is muted: a click mutes it or gives it back.
+		K.button(K.tipProps({ w = 18, h = 18, px = 0, py = 0, rounded = 5, bg = "#00000000", shrink = 0,
+			color = function() return if tb().muted then c("text_muted") else c("audio") end,
+			hover = { bg = c("selected") }, focus = { border = 0 }, justify = "center", label = "Mute tab",
+			hidden = function() return not (tb().audio or tb().muted) end, on_click = function() M.mute(id) end,
+			K.icon(function() return if tb().muted then "volume-x" else "volume-2" end, 12) }, "Mute tab")),
 		-- Inline actions pull in 3 points each side (18-point boxes, 12-point glyphs).
 		K.button(K.tipProps({ w = 18, h = 18, px = 0, py = 0, mr = -3, rounded = 5, bg = "#00000000", color = c("text_muted"),
 			hover = { bg = c("selected"), color = c("text") }, focus = { border = 0 }, justify = "center", label = "Close tab",
@@ -263,6 +268,13 @@ local function pinTile(id: number, n: number): any
 		on_press = function() M.activate(id) end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
 		ui.presence(function() return `{tb().fav}{tb().icon}` end, function() return B.favicon(tb(), 17) end, { w = 17, h = 17 }),
+		-- Its sound, at the tile's corner when it plays or is muted: a click mutes it or gives it back.
+		K.div { absolute = true, top = 3, right = 3, w = 16, h = 16, rounded = 8, items = "center", justify = "center",
+			bg = c("elevated"), hover = { bg = c("raised") }, role = "button", label = "Mute tab",
+			hidden = function() return not (tb().audio or tb().muted) end,
+			on_click = function() M.mute(id) end,
+			K.icon(function() return if tb().muted then "volume-x" else "volume-2" end, 10,
+				function() return if tb().muted then c("text_muted") else c("audio") end) },
 	}, if preview then { tooltip = preview, tooltip_delay = 800, tooltip_placement = { side = "bottom", align = "start", offset = 8 } } else {}))
 end
 
@@ -321,12 +333,12 @@ function SB.panel(): any
 				run = function() M.toast("The assistant isn't part of this rebuild") end }),
 			ui.show(function() return M.get("chats_open") end, K.row { h = 24, pl = 7, items = "center",
 				K.text("No chats yet", "small", c("text_muted")) }) }),
-		-- The divider and Tidy (a 20-point row, a faint hairline).
+		-- The divider and Archive (a 20-point row, a faint hairline): every tab below it put away.
 		K.row { w_full = true, h = 20, pl = 8, gap = 6, items = "center", shrink = 0,
 			K.div { grow = 1, h = 1, bg = c("text"), opacity = 0.1 },
 			K.row(K.tipProps({ h = 20, px = 6, gap = 4, rounded = R.sm, items = "center", hover = { bg = c("raised"), color = c("text") },
-				color = c("text_tertiary"), on_click = function() M.toast("Tidy needs the assistant") end,
-				K.icon("sparkles", 11), ui.text { "Tidy", text_size = t("small"), color = "currentColor" } }, "Group loose tabs by what they're for")) },
+				color = c("text_tertiary"), on_click = M.archiveBelow,
+				K.icon("archive", 11), ui.text { "Archive", text_size = t("small"), color = "currentColor" } }, "Archive every tab below the line")) },
 		-- The list scrolls; a space switch swipes it.
 		ui.scroll(K.merge({ w_full = true, grow = 1, min_h = 0, gap = ROW_GAP, fade = { 0, 20 }, rounded = R.md,
 			bg = function() return if unpinOver:get() then c("raised") else "#00000000" end,

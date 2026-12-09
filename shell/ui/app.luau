@@ -39,7 +39,10 @@ local insets = ui.computed(function()
 		if M.right() then r = room else l = room end
 		top = (if M.nested() then g + S.bar + 1 else g) + marks
 	end
-	return { l, top, r }
+	-- Something heads the page inside the card (the docked or nested bar, the bookmarks bar under it): the page's
+	-- top corners stay square under it, only the card's own are round.
+	local headed = p == "docked" or (p ~= "compact" and M.nested())
+	return { l, top, r, headed }
 end)
 local cl, ct, cr = ui.state("card_l", 0), ui.state("card_t", 0), ui.state("card_r", 0)
 local moved, moving = 0, false
@@ -57,7 +60,7 @@ ui.effect(function()
 	end
 end)
 ui.effect(function()
-	ui.invoke("card", `{cl:get()},{ct:get()},{cr:get()}`)
+	ui.invoke("card", `{cl:get()},{ct:get()},{cr:get()},{if insets:get()[4] then 0 else 1}`)
 end)
 ui.effect(function()
 	local over = M.collapsed() and not M.horizontal() and (SB.peeking:get() or SB.x:get() > -SB.width:peek())
@@ -77,18 +80,14 @@ end)
 
 -- The notice (M.toast): a popup, so it shows over the page, hung from the window's bottom middle.
 local noticeOpen = ui.computed(function() return M.notice:get().text ~= "" end)
-local notice = ui.popover {
-	open = noticeOpen, dismiss_on_backdrop = false, autofocus = false,
-	anchor = ui.div { absolute = true, left = "50%", bottom = 24, w = 1, h = 1 },
-	placement = { side = "top", align = "center", offset = 0 },
-	-- shortcut: its width is estimated from the text's length (no text measure here).
-	w = function() return 12 + 14 + 8 + #M.notice:get().text * 6.4 + 16 end, h = 32, p = 0,
-	rounded = 16, bg = c("elevated"), border = 1, border_color = c("line"), shadow = K.SHADOW_RAISED,
-	build = function()
-		return K.row { w_full = true, h_full = true, pl = 12, pr = 14, gap = 8, items = "center",
-			K.icon("check", 14, c("text_secondary")),
-			ui.text { function() return M.notice:get().text end, text_size = t("label"), weight = 500, color = c("text") } }
-	end,
+local notice = ui.layer {
+	-- A layer, not a popover: the pointer passes through it (a popover's backdrop held every click while it showed).
+	open = noticeOpen, absolute = true, left = 0, right = 0, bottom = 24, h = 32, direction = "row", justify = "center",
+	K.row { h = 32, pl = 12, pr = 14, gap = 8, items = "center", rounded = 16, bg = c("elevated"),
+		border = 1, border_color = c("line"), shadow = K.SHADOW_RAISED,
+		K.icon(function() return if M.notice:get().icon ~= nil then M.notice:get().icon else "check" end, 14, c("text_secondary"),
+			{ hidden = function() return M.notice:get().icon == "" end }),
+		ui.text { function() return M.notice:get().text end, text_size = t("label"), weight = 500, color = c("text") } },
 }
 
 -- A site's ask, under the sidebar's address as a browser's bubble: a zgx popup, so it shows over the page.
@@ -164,6 +163,8 @@ do
 	end
 end
 if table.find(ui.args or {}, "--open-command") then ui.after(3000, CM.open) ui.after(4500, function() M.toast("Saved to bookmarks") end) end
+if table.find(ui.args or {}, "--open-folder") then ui.after(3000, function() BM.addFolder() end) end
+if table.find(ui.args or {}, "--open-archive") then ui.after(3000, M.archiveBelow) end
 if table.find(ui.args or {}, "--new-tab") then ui.after(1500, function() M.newTab() end) end
 if table.find(ui.args or {}, "--open-site") then ui.after(3000, function() B.toggle("sitemenu:sb") end) end
 if table.find(ui.args or {}, "--open-omni") then ui.after(3000, function() B.openOmni("sb") end) end
@@ -219,5 +220,5 @@ return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	bubble,
 	notice,
 	CM.view,
-	BM.prompt,
+	require("./dialog").view,
 }

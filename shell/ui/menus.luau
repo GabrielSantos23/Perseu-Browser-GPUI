@@ -25,6 +25,7 @@ function Menus.tab(id: number): { any }
 			else { label = "Pin as tile", icon = "pin", run = function() M.pin(id, true) end },
 		{ label = "Add to new group", icon = "folder", run = function() M.newGroup(id) end },
 		{ label = "Move to space", icon = "layout-grid", sub = spaces },
+		{ label = if tb.muted then "Unmute tab" else "Mute tab", icon = if tb.muted then "volume-2" else "volume-x", run = function() M.mute(id) end },
 		{ label = "Put tab to sleep", icon = "moon", run = function() M.sleep(id) end },
 		{ label = "Sleep other tabs", icon = "moon", run = function() M.sleepOthers(id) end },
 		"sep",
@@ -103,14 +104,14 @@ function Menus.section(): { any }
 		{ label = "New chat", icon = "square-pen", run = function() M.toast("The assistant isn't part of this rebuild") end },
 		{ label = "New folder", icon = "folder-plus", run = M.newFolder },
 		"sep",
-		{ label = "Tidy tabs", icon = "sparkles", disabled = true },
+		{ label = "Archive tabs", icon = "archive", disabled = loose == 0, run = M.archiveBelow },
 		{ label = "Clear tabs", icon = "trash-2", danger = loose > 0, disabled = loose == 0, note = if loose == 0 then "No loose tabs" else nil,
 			run = function()
 				local n = M.closeWhere(0, "loose")
 				M.toast(`Cleared {n} tabs — Ctrl+Shift+T reopens them`)
 			end },
 		{ label = "Reopen closed tabs", icon = "rotate-ccw", keys = "Ctrl+Shift+T", disabled = #M.closed:peek() == 0, run = M.reopen },
-		{ label = "Archived tabs", icon = "archive", run = function() M.toast("No archived tabs yet") end },
+		{ label = "Archived tabs", icon = "archive", sub = M.archivedItems() },
 		"sep",
 		{ header = "Show in sidebar" },
 		{ label = "Bookmarks", icon = "star", keys = "1", checked = M.peek("show_bookmarks"), run = function() M.flip("show_bookmarks") end },
@@ -145,7 +146,7 @@ function Menus.spaces(): { any }
 		{ label = "New private window", icon = "venetian-mask", keys = "Ctrl+Shift+N", run = function() M.toast("Private windows need the web engine") end },
 		"sep",
 		{ label = "History", icon = "history", keys = "Ctrl+Y", run = function() M.toast("History isn't part of this rebuild") end },
-		{ label = "Archived tabs", icon = "archive", run = function() M.toast("No archived tabs yet") end },
+		{ label = "Archived tabs", icon = "archive", sub = M.archivedItems() },
 		{ label = "Extensions", icon = "puzzle", run = function() M.openSettings("extensions") end },
 		{ label = "Downloads", icon = "arrow-down-to-line", keys = "Ctrl+Shift+Y", run = function() M.toast("Downloads open from the toolbar") end },
 		{ label = "Bookmarks", icon = "bookmark", sub = {

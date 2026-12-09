@@ -24,6 +24,8 @@ thread_local! {
     /// The page's place in the window, as insets left, top, right (ui/app.luau `card`, by layout), and the hidden sidebar's card while it
     /// slides over the page (`sidebar_cover`), which the page's window keeps off.
     static CARD: std::cell::Cell<(f32, f32, f32)> = const { std::cell::Cell::new((SIDEBAR + GUTTER, GUTTER, GUTTER)) };
+    /// Whether the page is the card's top (round there too) or something heads it (a bar: only its foot is round).
+    static CARD_TOP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     static COVER: std::cell::Cell<Option<(f32, f32, f32)>> = const { std::cell::Cell::new(None) };
 }
 
@@ -140,6 +142,29 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     w.close(id);
                 }
             });
+            // The sidebar's Archive: the tab put away in the profile's archived tabs (the egui shell's file), then closed.
+            let archived_json = || {
+                let list: Vec<_> = store::load_archived().into_iter().rev().map(|b| serde_json::json!({"url": b.url, "title": b.title})).collect();
+                Value::from_json(&serde_json::Value::Array(list).to_string()).unwrap_or_default()
+            };
+            let archived = host.shared("archived", archived_json());
+            let (w, m) = (web.clone(), model.clone());
+            host.action("tab_archive", move |v| {
+                let Some(id) = v.as_f64().map(|id| id as u32) else { return };
+                let mut model = m.borrow_mut();
+                let Some(t) = model.tab(id) else { return };
+                if !t.url.is_empty() {
+                    let mut list = store::load_archived();
+                    list.retain(|b| b.url != t.url);
+                    list.push(store::Bookmark { url: t.url.clone(), title: t.title.clone(), ..Default::default() });
+                    store::save_archived(&list);
+                }
+                model.close(id);
+                if let Some(w) = w.borrow_mut().as_mut() {
+                    w.close(id);
+                }
+                archived.set(archived_json());
+            });
             let m = model.clone();
             host.action("space_new", move |_| m.borrow_mut().new_space());
             host.action("downloads_open", |_| { let _ = std::process::Command::new("explorer").arg(web::download_dir()).spawn(); });
@@ -207,7 +232,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             host.action("card", |v| {
                 if let Value::Str(s) = &v {
                     let n: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect();
-                    if n.len() == 3 { CARD.set((n[0], n[1], n[2])) }
+                    if n.len() >= 3 { CARD.set((n[0], n[1], n[2])) }
+                    CARD_TOP.set(n.get(3).is_none_or(|r| *r != 0.0));
                 }
             });
             host.action("sidebar_cover", |v| {
@@ -330,6 +356,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let mut newtab: Option<(u32, std::time::Instant, std::time::Instant)> = None;
                 let clock = std::time::Instant::now();
                 let mut ready_tab = 0;
+                // New tabs that have had their entrance: coming back to one, it is already there (page.rs keeps it per tab).
+                let mut entered: std::collections::HashSet<u32> = Default::default();
                 // Each page's pictures (main.rs's snapshots): when its load ended, when it was last taken, whether it
                 // was loading last turn and the snapshot file's time as last shown; and when the files were last looked at.
                 let mut snaps: std::collections::HashMap<u32, (Option<std::time::Instant>, Option<std::time::Instant>, bool, Option<std::time::SystemTime>)> = Default::default();
@@ -420,6 +448,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         if !t.asleep {
                             w.read(t.id, |s| {
                                 (t.url, t.title, t.loading) = (s.url.clone(), s.title.clone(), s.loading);
+                                t.audio = s.media.as_ref().is_some_and(|m| m.playing);
                                 // A new icon goes to the scripts as `host:fav<id>` (ui/bar.luau `B.favicon`).
                                 if s.icon_gen != t.icon {
                                     if let Some(i) = &s.icon {
@@ -448,7 +477,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     // The card beside the sidebar's room (ui/app.luau), the gutter around it.
                     let (left, top, right) = CARD.get();
                     let card = Rect::from_min_max(pos2(left, top), pos2(rc.right as f32 / ppp - right, rc.bottom as f32 / ppp - GUTTER));
-                    let shown: Vec<_> = w.has(tab).then_some((tab, card, CARD_RADIUS, true)).into_iter().collect();
+                    let shown: Vec<_> = w.has(tab).then_some((tab, card, CARD_RADIUS, CARD_TOP.get())).into_iter().collect();
                     let over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
                     w.place(ppp, false, &shown, &over);
                     // A new tab in front: its mark and, arriving, the swoop, as pictures for ui/newtab.luau (page.rs
@@ -460,7 +489,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         if newtab.is_some_and(|(id, ..)| id != tab) {
                             newtab = None;
                         }
-                        let (_, since, last) = newtab.get_or_insert((tab, now, now - Duration::from_secs(1)));
+                        let arrived = if entered.insert(tab) { now } else { now - Duration::from_secs(10) };
+                        let (_, since, last) = newtab.get_or_insert((tab, arrived, now - Duration::from_secs(1)));
                         let age = now.duration_since(*since).as_secs_f32();
                         let arriving = age < crate::swoop::SECONDS;
                         if arriving || now.duration_since(*last) >= Duration::from_millis(100) {

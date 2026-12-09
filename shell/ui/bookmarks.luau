@@ -68,50 +68,14 @@ function BM.shown(): boolean
 end
 
 ---------- Asking a name (Rename…, Add folder…) ----------
-local asking = ui.state("bm_ask", { n = 0, title = "", value = "" })
-local askValue = ui.state("bm_ask_value", "")
-local askDone: ((string) -> ())? = nil
-local function ask(title: string, value: string, done: (string) -> ())
-	askDone = done
-	askValue:set(value)
-	asking:set({ n = asking:peek().n + 1, title = title, value = value })
+local D = require("./dialog")
+local function ask(title: string, value: string, done: (string) -> (), text: string?, confirm: string?, icon: string?)
+	D.ask { icon = icon or "folder", title = title, text = text, value = value, confirm = confirm or "Save", run = done }
 end
-local askOpen = ui.state("bm_ask_open", false)
-ui.effect(function() if asking:get().n > 0 then askOpen:set(true) end end)
-local function answer()
-	local v = askValue:peek():gsub("^%s+", ""):gsub("%s+$", "")
-	askOpen:set(false)
-	if askDone and v ~= "" then askDone(v) end
-	askDone = nil
-end
--- A popup (so it shows over the page) at the window's top middle: the name, Enter keeps it, Esc leaves it.
-BM.prompt = ui.popover {
-	open = askOpen, autofocus = true, label = "Name",
-	anchor = ui.div { absolute = true, left = "50%", top = 72, w = 1, h = 1 },
-	placement = { side = "bottom", align = "center", offset = 0 },
-	w = 340, p = 16, gap = 12, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED,
-	build = function()
-		return K.column { w_full = true, gap = 12,
-			K.text(function() return asking:get().title end, "body", c("text"), { weight = 500 }),
-			ui.input { value = askValue, w_full = true, h = 32, px = 10, rounded = R.md, bg = c("raised"), border = 1,
-				border_color = c("line"), color = c("text"), text_size = t("field"), select_on_focus = true, label = "Name",
-				on_mount = function(el) el:focus() end,
-				on_key = function(e)
-					if e.key == "Enter" then answer() return true end
-					if e.key == "Escape" then askOpen:set(false) return true end
-					return false
-				end },
-			K.row { w_full = true, gap = 8, justify = "end",
-				ui.button { h = 28, px = 12, rounded = R.control, bg = c("set_control"), color = c("text"), label = "Cancel",
-					hover = { bg = c("set_control_hover") }, on_click = function() askOpen:set(false) end, ui.text("Cancel") },
-				ui.button { h = 28, px = 12, rounded = R.control, bg = c("accent"), color = c("on_accent"), label = "Save",
-					on_click = answer, ui.text("Save") } } }
-	end,
-}
 
 ---------- Folders ----------
 local function addFolder(moving: string?)
-	ask("New folder", "", function(name)
+	ask("New folder", "New folder", function(name)
 		local dirs = table.clone(folders())
 		if not table.find(dirs, name) then table.insert(dirs, name) end
 		local list = marks()
@@ -120,8 +84,9 @@ local function addFolder(moving: string?)
 			for i, b in list do if b.url == moving then list[i] = table.clone(b) list[i].folder = name end end
 		end
 		save(list, dirs)
-	end)
+	end, "It goes on the bookmarks bar; its bookmarks open from it.", "Create")
 end
+BM.addFolder = addFolder
 local function renameFolder(old: string)
 	ask("Rename folder", old, function(name)
 		local dirs = table.clone(folders())
@@ -174,7 +139,7 @@ local function markMenu(b: any): { any }
 	table.insert(to, { label = "New folder…", icon = "folder-plus", run = function() addFolder(b.url) end })
 	local name = if b.title ~= "" then b.title else b.url
 	return {
-		{ label = "Rename…", icon = "pencil", run = function() ask("Rename bookmark", b.title, function(v) edit(b.url, function(x) x.title = v end) end) end },
+		{ label = "Rename…", icon = "pencil", run = function() ask("Rename bookmark", b.title, function(v) edit(b.url, function(x) x.title = v end) end, b.url, "Save", "pencil") end },
 		if bare then { label = "Show name", icon = "type", run = function() edit(b.url, function(x) x.icon_only = false end) end }
 			else { label = "Show icon only", icon = "image", run = function() edit(b.url, function(x) x.icon_only = true end) end },
 		{ label = "Move to folder", icon = "folder", sub = to },
@@ -224,10 +189,12 @@ local function siteIcon(b: any): any
 end
 -- shortcut: widths are estimated from the name's length (no text measure here), so the overflow point is close, not exact.
 local function nameW(s: string): number return math.min(#s * 6.6, 180) end
-local function button(w: number, menu: any, click: (any) -> (), aux: any?, ...): any
-	return K.row { w = w, h = S.bar_button, shrink = 0, gap = 6, pl = 7, items = "center", rounded = R.sm,
+local function button(w: number, menu: any, click: (any) -> (), aux: any?, icon: any, label: any?, extra: any?): any
+	local props = { w = w, h = S.bar_button, shrink = 0, gap = 6, pl = 7, items = "center", rounded = R.sm,
 		hover = { bg = c("selected") }, on_click = click, on_aux_click = aux,
-		context_menu = menu, context_menu_style = K.contextStyle, ... }
+		context_menu = menu, context_menu_style = K.contextStyle, icon, label }
+	if extra then for k, v in extra do props[k] = v end end
+	return K.row(props)
 end
 local moreOpen = ui.state("bm_more_open", false)
 local folderOpen = {}
@@ -279,8 +246,22 @@ function BM.bar(in_card: boolean): any
 				function(e) open(b.url, e and e.ctrl or false) end,
 				function(e) if e.button == "middle" then open(b.url, true) end end,
 				siteIcon(b),
-				if bare then nil else K.text(b.title, "body", c("text_secondary"), { truncate = true, max_w = 180 }))
-		end), },
+				if bare then nil else K.text(b.title, "body", c("text_secondary"), { truncate = true, max_w = 180 }),
+				-- Its address in the notice pill while the pointer is on it.
+				{ on_hover = function(inside: boolean) M.hint(if inside then b.url else nil) end })
+		end, { key = function(b) return b.url end, animate = { duration = Tk.motion.medium },
+			-- Dragged among the others, it takes the place it lands on (the bar's order is the saved one).
+			reorder = function(from: number, to: number)
+				local shown = placed:peek().sm
+				local a, z = shown[from], shown[to]
+				if not a or not z then return end
+				local list = {}
+				for _, x in marks() do if x.url ~= a.url then table.insert(list, x) end end
+				local at = #list + 1
+				for i, x in list do if x.url == z.url then at = if from < to then i + 1 else i end end
+				table.insert(list, at, a)
+				save(list)
+			end }), },
 		K.div { grow = 1 },
 		K.menu(moreOpen, K.iconButton { icon = "ellipsis", size = S.bar_button, glyph = 13, rounded = R.sm,
 			tip = "Bookmarks bar", run = function() moreOpen:set(not moreOpen:peek()) end }, function()

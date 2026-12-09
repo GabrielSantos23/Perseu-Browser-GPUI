@@ -130,7 +130,7 @@ M.tabs = ui.computed(function()
 	for _, t in host_model:get().tabs do
 		local host = host_of(t.url or "")
 		table.insert(out, { id = t.id, title = if t.title ~= "" and t.url ~= "" then t.title else "New tab", host = host,
-			fav = fav_of(host), pinned = t.pinned, asleep = t.asleep, audio = false, muted = t.muted, loading = t.loading,
+			fav = fav_of(host), pinned = t.pinned, asleep = t.asleep, audio = t.audio or false, muted = t.muted, loading = t.loading,
 			kind = if (t.url or "") == "" then "newtab" else "web", icon = t.icon or 0, snap = t.snap or 0, space = t.space + 1, url = t.url,
 			group = groupOf:get()[t.id] })
 	end
@@ -192,10 +192,15 @@ end
 M.toastText = ui.state("toast_text", "")
 -- A short notice, a small pill at the window's bottom middle (ui/app.luau shows it, as Ask's toasts look).
 M.notice = ui.state("notice", { n = 0, text = "" })
-function M.toast(text: string)
+function M.toast(text: string, icon: string?)
 	local n = M.notice:peek().n + 1
-	M.notice:set({ n = n, text = text })
+	M.notice:set({ n = n, text = text, icon = icon })
 	ui.after(2600, function() if M.notice:peek().n == n then M.notice:set({ n = n, text = "" }) end end)
+end
+-- The same pill with no icon while something is under the pointer (a bookmark's address); `nil` takes it away.
+function M.hint(text: string?)
+	local n = M.notice:peek().n + 1
+	M.notice:set({ n = n, text = text or "", icon = "" })
 end
 
 function M.activate(id: number) ui.invoke("tab_select", id) end
@@ -241,6 +246,29 @@ end
 -- A drag in a list: `id` takes `target`'s place.
 function M.place(id: number, target: number) ui.invoke("tab_place", `{id},{target}`) end
 function M.mute(id: number) ui.invoke("tab_mute", id) end
+-- Tabs put away (the host's `archived`, newest first): the sidebar's Archive sends them there.
+M.archived = ui.shared("archived", {})
+-- The sidebar's Archive: every tab below the line (this space's, not pinned) put away, once it's asked.
+function M.archiveBelow()
+	local ids = {}
+	for _, tb in M.listed() do table.insert(ids, tb.id) end
+	if #ids == 0 then M.toast("No tabs below the line", "archive") return end
+	require("./dialog").ask { icon = "archive", title = if #ids == 1 then "Archive 1 tab?" else `Archive {#ids} tabs?`,
+		text = "Every tab below the line closes. They wait in Archived tabs, in the sidebar's menu, to open again.",
+		confirm = "Archive", run = function()
+			for _, id in ids do ui.invoke("tab_archive", id) end
+			M.toast(if #ids == 1 then "1 tab archived" else `{#ids} tabs archived`, "archive")
+		end }
+end
+-- Archived tabs, as a menu's rows: each opens again in a new tab.
+function M.archivedItems(): { any }
+	local out = {}
+	for i, a in M.archived:peek() do
+		if i > 15 then break end
+		table.insert(out, { label = if a.title ~= "" then a.title else a.url, icon = "archive", run = function() ui.invoke("tab_open", a.url) end })
+	end
+	return if #out > 0 then out else { { header = "No archived tabs yet" } }
+end
 function M.sleep(id: number) ui.invoke("tab_sleep", id) end
 function M.sleepOthers(id: number) ui.invoke("tab_sleep_others", id) end
 function M.closeWhere(id: number, which: string)

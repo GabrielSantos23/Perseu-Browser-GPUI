@@ -88,10 +88,10 @@ end
 
 local function panel(): any
 	return K.column { w_full = true, gap = 0,
-		K.row { w_full = true, h = 52, pl = 16, pr = 10, gap = 10, items = "center",
+		K.row { w_full = true, h = 46, pl = 14, pr = 8, gap = 10, items = "center",
 			K.icon("search", 15, c("text_tertiary")),
 			ui.input { value = query, grow = 1, min_w = 0, placeholder = "Search, enter an address or type !bang",
-				placeholder_color = c("text_muted"), bg = "#00000000", border = 0, px = 0, text_size = t("lead"), color = c("text"),
+				placeholder_color = c("text_muted"), bg = "#00000000", border = 0, px = 0, text_size = t("field"), color = c("text"),
 				focus = { border = 0 }, select_on_focus = true, label = "Search or enter address",
 				on_mount = function(el) el:focus() end,
 				on_key = function(e)
@@ -106,14 +106,14 @@ local function panel(): any
 			chip("search", "Search", c("text"), c("raised")),
 			chip("sparkles", "Ask", c("text_secondary")) },
 		ui.show(function() return #rows() > 0 end, K.div { h = 1, w_full = true, bg = c("line") }),
-		K.column { w_full = true, p = 6, gap = 0,
+		K.column { w_full = true, p = 5, gap = 0,
 			ui.each(ui.computed(rows), function(r: any, i: number)
 				local lit = function() return hl:get() == i end
 				local tb = r.tab and M.tab(r.tab)
 				return K.column { w_full = true, gap = 0,
 					r.sep and K.div { h = 1, w_full = true, bg = c("line"), my = 4 } or nil,
 					K.row {
-						w_full = true, h = 36, pl = 10, pr = 8, gap = 10, rounded = R.md, items = "center",
+						w_full = true, h = 34, pl = 10, pr = 6, gap = 10, rounded = 10, items = "center",
 						bg = function() return if lit() then c("selected") else "#00000000" end,
 						on_hover = function(inside: boolean) if inside then hl:set(i) end end,
 						on_click = function() take(i) end,
@@ -134,9 +134,9 @@ end
 -- A popup (so it shows over the page) hung from the window's top middle.
 CM.view = ui.popover {
 	open = open, autofocus = true, label = "Command menu",
-	anchor = ui.div { absolute = true, left = "50%", top = 64, w = 1, h = 1 },
+	anchor = ui.div { absolute = true, left = "50%", top = "16%", w = 1, h = 1 },
 	placement = { side = "bottom", align = "center", offset = 0 },
-	w = 740, p = 0, gap = 0, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED,
+	w = 640, p = 0, gap = 0, rounded = 18, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED,
 	build = panel,
 }
 CM.isOpen = open

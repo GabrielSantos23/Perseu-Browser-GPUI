@@ -18,6 +18,8 @@ pub struct Tab {
     pub icon: u64,
     /// The page's picture for its preview, as `host:snap<id>` shows it: its generation (0 for none yet).
     pub snap: u64,
+    /// Its page plays sound (web.rs's media report): its row and tile offer to mute it.
+    pub audio: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -71,7 +73,7 @@ impl Model {
         let id = self.next;
         self.next += 1;
         let space = space.min(self.spaces.len() - 1);
-        self.tabs.push(Tab { id, url: url.into(), title: title.into(), pinned: false, muted: false, space, loading: false, asleep: true, icon: 0, snap: 0 });
+        self.tabs.push(Tab { id, url: url.into(), title: title.into(), pinned: false, muted: false, space, loading: false, asleep: true, icon: 0, snap: 0, audio: false });
         id
     }
 
@@ -217,7 +219,7 @@ impl Model {
 
     /// What the scripts read (`ui.shared("model")`).
     pub fn json(&self) -> String {
-        let tab = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep, "icon": t.icon, "snap": t.snap});
+        let tab = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep, "icon": t.icon, "snap": t.snap, "audio": t.audio});
         let spaces: Vec<_> = self.spaces.iter().map(|(n, i, c)| serde_json::json!({"name": n, "icon": i, "color": c})).collect();
         // Every space's tabs, in order: ui/model.luau lists a space's and the pins itself.
         serde_json::json!({"tabs": self.tabs.iter().map(tab).collect::<Vec<_>>(), "spaces": spaces, "space": self.space, "active": self.active}).to_string()

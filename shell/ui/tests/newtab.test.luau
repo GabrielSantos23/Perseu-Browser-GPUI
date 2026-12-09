@@ -1,0 +1,7 @@
+test("new tab field takes typing", function()
+	local app = mount()
+	app:frames(5)
+	app:type("@143", "hello")
+	app:frames(3)
+	expect(app:state("nt_query")).to_be("hello")
+end)

@@ -34,8 +34,10 @@ local function field(): any
 		ui.input { value = query, grow = 1, min_w = 0, placeholder = "Search or type a URL", placeholder_color = c("text_muted"),
 			bg = "#00000000", border = 0, px = 0, text_size = t("field"), color = c("text"), focus = { border = 0 },
 			label = "Search or type a URL",
-			on_mount = function(el) el:focus() end,
-			on_focus = function(on: boolean) focused:set(on) end,
+			-- The keyboard comes back from the page (a page's window keeps it, so typing went there).
+			on_mount = function(el) ui.invoke("window_focus") el:focus() end,
+			on_press = function() ui.invoke("window_focus") end,
+			on_focus = function(on: boolean) if on then ui.invoke("window_focus") end focused:set(on) end,
 			on_key = function(e)
 				if e.key == "Enter" then go() return true end
 				if e.key == "Escape" then query:set("") return true end
