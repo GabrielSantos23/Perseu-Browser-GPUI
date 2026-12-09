@@ -12,6 +12,8 @@ pub struct Tab {
     pub muted: bool,
     pub space: usize,
     pub loading: bool,
+    /// No page open for it (last run's, or put to sleep): the host says, each turn.
+    pub asleep: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -65,7 +67,7 @@ impl Model {
         let id = self.next;
         self.next += 1;
         let space = space.min(self.spaces.len() - 1);
-        self.tabs.push(Tab { id, url: url.into(), title: title.into(), pinned: false, muted: false, space, loading: false });
+        self.tabs.push(Tab { id, url: url.into(), title: title.into(), pinned: false, muted: false, space, loading: false, asleep: true });
         id
     }
 
@@ -204,9 +206,10 @@ impl Model {
 
     /// What the scripts read (`ui.shared("model")`).
     pub fn json(&self) -> String {
-        let tab = |t: &&Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading});
+        let tab = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep});
         let spaces: Vec<_> = self.spaces.iter().map(|(n, i, c)| serde_json::json!({"name": n, "icon": i, "color": c})).collect();
-        serde_json::json!({"tabs": self.listed().iter().map(tab).collect::<Vec<_>>(), "spaces": spaces, "space": self.space, "active": self.active}).to_string()
+        // Every space's tabs, in order: ui/model.luau lists a space's and the pins itself.
+        serde_json::json!({"tabs": self.tabs.iter().map(tab).collect::<Vec<_>>(), "spaces": spaces, "space": self.space, "active": self.active}).to_string()
     }
 }
 

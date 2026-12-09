@@ -1,0 +1,276 @@
+--!nocheck
+-- The browser's data and what can be done to it: tabs, folders (groups), spaces, settings, closed tabs, the player.
+-- Rows read their record by id, so a change to one tab updates that row only.
+local Tk = require("./tokens")
+local M = {}
+
+M.DEFAULTS = {
+	placement = "sidebar", sidebar_bar = "sidebar", sidebar_side = "left", show_sidebar = true, expand_on_hover = true,
+	theme = "dark", tint = "sage", seed = "", text_size = 2, window = "solid", omnibox_style = "docked",
+	show_full_url = false, bookmarks_bar = "never", assistant_button = true, downloads_button = true,
+	extensions_button = true, zoom = "100", reduce_motion = false, search_engine = "google", suggestions = true,
+	links_open = "tab", confirm_quit = true, warn_quit = false, language = "en", tab_size = "normal", scroll_tabs = true,
+	sticky_tab = true, sleep_after = "60", memory_saver = true, block_trackers = true, https_only = true,
+	save_passwords = true, dev_frames = false, show_chats = true, show_bookmarks = false, chats_open = false,
+	bookmarks_open = true,
+}
+M.settings = ui.state("settings_v1", M.DEFAULTS)
+-- Show sidebar is the profile's (the host keeps it for both shells).
+M.settings:set_key("show_sidebar", ui.shared("show_sidebar", true):peek())
+function M.get(key: string): any
+	return M.settings:get()[key]
+end
+function M.peek(key: string): any
+	return M.settings:peek()[key]
+end
+function M.set(key: string, value: any)
+	M.settings:set_key(key, value)
+	if key == "show_sidebar" then ui.invoke("sidebar_set", value) end
+end
+function M.flip(key: string)
+	M.set(key, not M.peek(key))
+end
+
+---------- Theme ----------
+local systemLight = false
+function M.applyTheme(instant: boolean?)
+	local s = M.settings:peek()
+	local light = s.theme == "light" or (s.theme == "system" and systemLight)
+	local seed = if type(s.seed) == "string" and #s.seed == 6 then s.seed else nil
+	Tk.apply(Tk.build(light, s.tint, seed), instant)
+	M.light:set(light)
+end
+M.light = ui.state("theme_light", false)
+function M.setTheme(key: string, value: any)
+	ui.batch(function()
+		M.set(key, value)
+		if key == "tint" then
+			M.set("seed", "")
+		end
+	end)
+	if key == "text_size" then
+		Tk.setTextScale(({ 0.92, 1, 1.08, 1.16 })[value] or 1)
+	end
+	M.applyTheme()
+end
+function M.followSystem(light: boolean)
+	systemLight = light
+	if M.peek("theme") == "system" then
+		M.applyTheme()
+	end
+end
+
+---------- Placement ----------
+function M.placement(): string
+	return M.get("placement")
+end
+-- navbar/model.luau `M.horizontal`: tabs along the top.
+function M.horizontal(): boolean
+	local p = M.get("placement")
+	return p == "compact" or p == "docked"
+end
+function M.collapsed(): boolean
+	return M.horizontal() or not M.get("show_sidebar")
+end
+function M.nested(): boolean
+	return M.get("placement") == "sidebar" and M.get("sidebar_bar") == "page"
+end
+function M.right(): boolean
+	return M.get("placement") == "sidebar" and M.get("sidebar_side") == "right"
+end
+-- A layout change fades the window's chrome back in (features/launch relayout; estimated 320 ms).
+M.relayout = ui.state("relayout", 0)
+function M.setPlacement(key: string, value: any)
+	if M.peek(key) == value then
+		return
+	end
+	M.set(key, value)
+	M.relayout:set(M.relayout:peek() + 1)
+end
+
+---------- Tabs ----------
+-- The tabs, spaces and the tab in front are the host's (src/bridge.rs, saved in the profile as the egui shell's):
+-- `ui.shared("model")` mirrors them here in ask's shape, and every change goes to a host action. Folders (groups)
+-- stay here, unsaved, until the host keeps them.
+local groupOf = ui.state("tab_groups", {} :: { [number]: number })
+type Tab = { id: number, title: string, host: string, fav: string, pinned: boolean, group: number?, asleep: boolean,
+	audio: boolean, kind: string, space: number, url: string }
+local host_model = ui.shared("model", { tabs = {}, spaces = {}, space = 0, active = 0 })
+-- A site's stand-in colour, the same for a host every time (ask's `fav`).
+local FAVS = { "E9A696", "A8BFC4", "E5CB89", "A7B0EF", "BDC9AB", "E6B887", "C9A6D3" }
+local function fav_of(host: string): string
+	local h = 0
+	for i = 1, #host do h = (h * 31 + string.byte(host, i)) % 1000003 end
+	return FAVS[h % #FAVS + 1]
+end
+local function host_of(url: string): string
+	return (url:gsub("^%a+://", ""):gsub("/.*$", ""):gsub("^www%.", ""))
+end
+M.tabs = ui.computed(function()
+	local out = {}
+	for _, t in host_model:get().tabs do
+		local host = host_of(t.url or "")
+		table.insert(out, { id = t.id, title = if t.title ~= "" and t.url ~= "" then t.title else "New tab", host = host,
+			fav = fav_of(host), pinned = t.pinned, asleep = t.asleep, audio = false, muted = t.muted, loading = t.loading,
+			kind = if (t.url or "") == "" then "newtab" else "web", space = t.space + 1, url = t.url,
+			group = groupOf:get()[t.id] })
+	end
+	return out
+end)
+M.spaces = ui.computed(function()
+	local out = {}
+	for _, sp in host_model:get().spaces do table.insert(out, { name = sp.name, icon = sp.icon }) end
+	return out
+end)
+M.space = ui.computed(function() return host_model:get().space + 1 end)
+M.active = ui.computed(function() return host_model:get().active end)
+M.groups = ui.state("groups_v1", {})
+M.closed = ui.state("closed", {} :: { Tab })
+M.nextId = 200
+M.route = ui.state("settings_route", "appearance")
+M.toastSeq = 0
+
+function M.tab(id: number?): Tab?
+	if not id then return nil end
+	for _, t in M.tabs:get() do
+		if t.id == id then return t end
+	end
+	return nil
+end
+function M.activeTab(): Tab?
+	return M.tab(M.active:get())
+end
+function M.listed(): { Tab }
+	local out, sp = {}, M.space:get()
+	for _, t in M.tabs:get() do
+		if not t.pinned and t.space == sp then table.insert(out, t) end
+	end
+	return out
+end
+function M.pins(): { Tab }
+	local out = {}
+	for _, t in M.tabs:get() do
+		if t.pinned then table.insert(out, t) end
+	end
+	return out
+end
+function M.group(id: number): any
+	for _, g in M.groups:get() do
+		if g.id == id then return g end
+	end
+	return nil
+end
+-- The fields the host keeps go to it; a folder stays here.
+function M.update(id: number, fields: { [string]: any })
+	if fields.space then ui.invoke("tab_move", id .. "," .. (fields.space - 1)) end
+	if fields.group ~= nil or fields.pinned ~= nil then
+		local g = table.clone(groupOf:peek())
+		g[id] = fields.group
+		groupOf:set(g)
+	end
+end
+
+M.toastText = ui.state("toast_text", "")
+function M.toast(text: string)
+	ui.toast { title = text, duration = 2600 }
+end
+
+function M.activate(id: number) ui.invoke("tab_select", id) end
+function M.newTab(after: number?)
+	ui.invoke("tab_new")
+	return M.active:peek()
+end
+function M.closeTabs(ids: { number })
+	for _, id in ids do ui.invoke("tab_close", id) end
+end
+function M.close(id: number) ui.invoke("tab_close", id) end
+function M.reopen() ui.invoke("tab_reopen") end
+function M.duplicate(id: number) ui.invoke("tab_duplicate", id) end
+function M.pin(id: number, on: boolean)
+	local t = M.tab(id)
+	if t and t.pinned ~= on then ui.invoke("tab_pin", id) end
+end
+function M.mute(id: number) ui.invoke("tab_mute", id) end
+function M.sleep(id: number) ui.invoke("tab_sleep", id) end
+function M.sleepOthers(id: number) ui.invoke("tab_sleep_others", id) end
+function M.closeWhere(id: number, which: string)
+	local list, at = M.listed(), 0
+	for i, t in list do
+		if t.id == id then at = i end
+	end
+	local ids = {}
+	for i, t in list do
+		if (which == "others" and t.id ~= id) or (which == "below" and i > at) or (which == "above" and i < at)
+			or (which == "loose" and t.group == nil) then
+			table.insert(ids, t.id)
+		end
+	end
+	M.closeTabs(ids)
+	return #ids
+end
+function M.toggleGroup(gid: number)
+	local i = M.groups:index_of("id", gid)
+	if i then M.groups:set_key({ i, "open" }, not M.groups:peek()[i].open) end
+end
+function M.newGroup(id: number)
+	M.nextId += 1
+	local gid = 1000 + M.nextId
+	M.groups:push({ id = gid, name = "New group", color = (#M.groups:peek() + 1) % 8 + 1, open = true, space = M.space:peek() })
+	M.update(id, { group = gid })
+end
+function M.newFolder()
+	M.newGroup(M.newTab())
+end
+function M.foldAll(open: boolean)
+	ui.batch(function()
+		for i, g in M.groups:peek() do
+			if g.space == M.space:peek() then M.groups:set_key({ i, "open" }, open) end
+		end
+		M.set("chats_open", open)
+	end)
+end
+M.swipe = ui.state("space_swipe", 0)
+function M.switchSpace(i: number)
+	if i == M.space:peek() or i > #M.spaces:peek() then return end
+	local dir = if i > M.space:peek() then 1 else -1
+	ui.invoke("space_select", i - 1)
+	-- The list swipes in from the side it came from (sidebar/init.luau SWIPE 28).
+	M.swipe:set(28 * dir)
+	anime.animate(M.swipe, { value = 0, duration = 300, ease = Tk.ease.out })
+end
+-- shortcut: the name isn't the host's yet (a new space is "New space"), until Spaces has its editor.
+function M.addSpace(name: string)
+	ui.invoke("space_new")
+end
+function M.openSettings(route: string)
+	M.toast("Settings aren't in this shell yet")
+end
+function M.navigate(q: string)
+	q = q:gsub("^%s+", ""):gsub("%s+$", "")
+	if q ~= "" then ui.invoke("page_open", q) end
+end
+-- The page in front, as the host reads it from CEF (url, title, loading, back, forward).
+M.page = ui.shared("page", { url = "", title = "", loading = false, back = false, forward = false })
+M.spin = ui.state("reload_spin", 0)
+function M.reload()
+	M.spin:set(M.spin:peek() + 360)
+	ui.invoke("page_reload")
+end
+
+---------- Overlays the shell opens ----------
+M.quitOpen = ui.state("quit_open", false)
+M.spaceOpen = ui.state("space_dialog_open", false)
+M.omniOpen = ui.state("omni_open", false)
+function M.askQuit()
+	if M.peek("confirm_quit") then
+		M.quitOpen:set(true)
+	else
+		ui.invoke("window_close")
+	end
+end
+
+---------- The player (new: not in the original) ----------
+M.TRACKS = { { "Morning Light", "Focus mix", 214 }, { "Slow Tide", "Focus mix", 187 }, { "Paper Planes", "Focus mix", 243 } }
+M.player = ui.state("player", { playing = true, pos = 71, track = 1 })
+
+return M

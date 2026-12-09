@@ -1,0 +1,379 @@
+--!nocheck
+-- The sidebar (features/sidebar): the header (Windows' buttons, the toggle, the space capsule, history), the address,
+-- the pins four to a row, Chats and Tidy, New tab, the folders and tabs, the player, the foot (downloads, spaces).
+-- Hidden, it slides out (240 ms, in(2)) and the page takes its room; resting 70 ms at the window's edge peeks it back
+-- as a card (460 ms spring, bounce 0.12), which goes 280 ms after the pointer leaves it.
+local Tk = require("./tokens")
+local K = require("./kit")
+local M = require("./model")
+local B = require("./bar")
+local Menus = require("./menus")
+local Player = require("./player")
+local SB = {}
+local c, t, S, R = Tk.c, Tk.t, Tk.size, Tk.radius
+
+SB.width = ui.state("sidebar_list_w", S.sidebar)
+SB.peeking = ui.state("sidebar_peeking", false)
+local resizing = ui.state("sidebar_resizing", false)
+local ROW_GAP, PIN_H, PIN_GAP, SECTION_GAP = 2, 36, 6, 6
+local PEEK = { EDGE = 8, INSET = 8, LINGER = 280, INTENT = 70 }
+
+---------- Motion ----------
+-- The room it takes in the window's row (list + 12 docked, none hidden), eased 260 ms outCubic (kit/resize).
+SB.room = ui.state("sidebar_room", S.sidebar + 12)
+SB.x = ui.state("sidebar_x", 0)
+SB.y = ui.state("sidebar_y", 0)
+ui.effect(function()
+	local collapsed = M.collapsed()
+	local w = if collapsed then 0 else SB.width:get() + 12
+	if resizing:peek() then
+		SB.room:set(w)
+	else
+		anime.animate(SB.room, { value = w, duration = 260, ease = "outCubic" })
+	end
+end)
+ui.effect(function()
+	local collapsed, peek = M.collapsed(), SB.peeking:get()
+	local gone = -(SB.width:peek() + 20) - 24
+	local target = if not collapsed then 0 elseif peek then PEEK.INSET else gone
+	if target > SB.x:peek() then
+		anime.animate(SB.x, { value = target, ease = anime.spring { bounce = 0.12, duration = 460 } })
+	else
+		anime.animate(SB.x, { value = target, duration = 240, ease = "in(2)" })
+	end
+	anime.animate(SB.y, { value = if collapsed and peek then PEEK.INSET else 0, duration = 300, ease = Tk.ease.out })
+end)
+local peekTimer: any = nil
+local function peekSoon(on: boolean, ms: number)
+	if peekTimer then peekTimer() peekTimer = nil end
+	peekTimer = ui.after(ms, function()
+		peekTimer = nil
+		if not M.collapsed() then return end
+		SB.peeking:set(on)
+	end)
+end
+-- The window's edge strip: resting on it peeks the hidden sidebar.
+function SB.edge(): any
+	return ui.div {
+		absolute = true, top = 40, bottom = 0, w = PEEK.EDGE, z = 5,
+		left = function() return if M.right() then nil else 0 end, right = function() return if M.right() then 0 else nil end,
+		hidden = function() return not M.collapsed() or M.horizontal() end,
+		on_hover = function(inside: boolean) if inside then peekSoon(true, PEEK.INTENT) elseif not SB.peeking:peek() then peekSoon(false, 0) end end,
+	}
+end
+
+---------- Rows ----------
+local function tabPreview(id: number): any
+	local tb = M.tab(id)
+	if not tb or tb.kind ~= "web" then return nil end
+	local fav = "#" .. tb.fav
+	-- A page's picture stands in as blocks (no web engine here).
+	local lines = {}
+	for i, wf in { 0.6, 0.85, 0.75, 0.5 } do
+		lines[i] = ui.div { h = 10, w = `{math.floor(wf * 100)}%`, rounded = 3, bg = fav, opacity = 0.35 }
+	end
+	return ui.column { w = 288, p = 4, gap = 0, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line"),
+		shadow = K.SHADOW_RAISED,
+		ui.column { w_full = true, h = 160, rounded = R.md, bg = c("page"), p = 14, gap = 12, overflow = "hidden",
+			ui.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, bg = fav, opacity = 0.12 },
+			table.unpack(lines) },
+		ui.column { w_full = true, px = 8, pt = 10, pb = 8, gap = 4,
+			K.text(tb.title, "body", c("text"), { weight = 500, truncate = true }),
+			K.text(tb.host, "small", c("text_tertiary"), { truncate = true }) } }
+end
+SB.preview = tabPreview
+
+-- A tab's row (rows.luau): 28 high, px 7, gap 8; hover raised r 6; active a filled r 8 with its own edge.
+SB.TabRow = ui.component(function(p: any)
+	local id = p.id
+	local hot = ui.use_state(false)
+	local function tb(): any return M.tab(id) or { title = "", host = "", kind = "web", fav = "858379" } end
+	local function on(): boolean return M.active:get() == id end
+	local preview = tabPreview(id)
+	return ui.row(K.merge({
+		w_full = true, h = S.row, px = 7, gap = 8, items = "center", shrink = 0, relative = true,
+		rounded = function() return if on() then R.md else R.sm end,
+		bg = function() return if on() then c("active") elseif hot:get() then c("raised") else "#00000000" end,
+		border = 1, border_color = function() return if on() then c("line_active") else "#00000000" end,
+		on_hover = function(inside: boolean) hot:set(inside) end,
+		on_press = function() M.activate(id) end,
+		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
+		layout = "height", layout_enter = true, layout_duration = Tk.motion.medium, layout_clip = true,
+		ui.div { w = 18, h = 18, items = "center", justify = "center", shrink = 0,
+			ui.presence(function() local x = tb() return `{x.kind}{x.fav}{x.asleep}{x.title:sub(1, 1)}` end,
+				function() return B.favicon(tb(), 14) end, { w = 14, h = 14 }) },
+		ui.text { function() return tb().title end, text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true,
+			weight = function() return if on() then 500 else 400 end,
+			color = function() return if on() then c("text") elseif tb().asleep then c("text_asleep") else c("text_tab") end },
+		K.icon("moon", 12, c("text_asleep"), { hidden = function() return not tb().asleep or hot:get() or on() end }),
+		K.icon("volume-2", 12, c("audio"), { hidden = function() return not tb().audio or hot:get() or on() end }),
+		-- Inline actions pull in 3 points each side (18-point boxes, 12-point glyphs).
+		ui.button(K.tipProps({ w = 18, h = 18, px = 0, py = 0, mr = -3, rounded = 5, bg = "#00000000", color = c("text_muted"),
+			hover = { bg = c("selected"), color = c("text") }, focus = { border = 0 }, justify = "center", label = "Close tab",
+			hidden = function() return not (hot:get() or on()) end, on_click = function() M.close(id) end,
+			K.icon("x", 12) }, "Close tab", "Ctrl+W")),
+	}, if preview then { tooltip = preview, tooltip_delay = 800, tooltip_placement = { side = "right", align = "start", offset = 10 } } else {}))
+end)
+
+-- A folder (Rows.group): p 4, r 8, a tint of its colour; its header folds it (300 ms).
+local SWATCHES = { "A3A199", "E9A696", "E6B887", "E5CB89", "BDC9AB", "A8BFC4", "A7B0EF", "C9A6D3" }
+SB.GroupBlock = ui.component(function(p: any)
+	local gid = p.id
+	local function g(): any return M.group(gid) or { name = "", open = true, color = 1 } end
+	local function col(): string return "#" .. SWATCHES[g().color] or SWATCHES[1] end
+	local members = ui.computed(function()
+		local out = {}
+		for _, tb in M.listed() do
+			if tb.group == gid and (g().open or tb.id == M.active:get()) then table.insert(out, tb.id) end
+		end
+		return out
+	end)
+	local count = ui.computed(function()
+		local n = 0
+		for _, tb in M.listed() do if tb.group == gid then n += 1 end end
+		return n
+	end)
+	return ui.column {
+		w_full = true, p = 4, gap = 2, rounded = R.md, shrink = 0,
+		bg = function() return Tk.mix(ui.theme.get("ask.group"), col() .. "FF", 0.10) end,
+		ui.row {
+			w_full = true, h = 24, px = 4, gap = 7, rounded = R.sm, items = "center",
+			hover = { bg = c("hover_wash") }, on_click = function() M.toggleGroup(gid) end,
+			context_menu = K.context(function()
+				return { { header = g().name }, { label = if g().open then "Collapse" else "Expand", icon = "chevron-down", run = function() M.toggleGroup(gid) end },
+					{ label = "New tab", icon = "plus", run = function() M.newTab() end } }
+			end), context_menu_style = K.contextStyle,
+			K.icon("folder", 13, col),
+			ui.text { function() return g().name end, text_size = t("body"), weight = 500, grow = 1, truncate = true,
+				color = function() return Tk.mix(ui.theme.get("ask.text"), col() .. "FF", 0.35) end },
+			ui.text { function() return tostring(count:get()) end, text_size = t("section"), color = c("text_muted") },
+			K.icon("chevron-down", 12, c("text_muted"), { rotate = ui.tween(ui.computed(function() return if g().open then 0 else -90 end), { duration = 180 }) }),
+		},
+		ui.column { w_full = true, pl = 8, gap = ROW_GAP, layout = "height", layout_duration = 300, layout_clip = true,
+			ui.each(members, function(id: number) return SB.TabRow { id = id } end, { key = function(id) return id end }) },
+	}
+end)
+
+-- The list's blocks: loose tabs and folders, in order.
+local blocks = ui.computed(function()
+	local out, seen = {}, {}
+	for _, tb in M.listed() do
+		if tb.group then
+			if not seen[tb.group] and M.group(tb.group) then
+				seen[tb.group] = true
+				table.insert(out, { key = "g" .. tb.group, group = tb.group })
+			end
+		else
+			table.insert(out, { key = "t" .. tb.id, tab = tb.id })
+		end
+	end
+	return out
+end)
+
+local function newTabRow(): any
+	return ui.row(K.tipProps({
+		w_full = true, h = 30, pl = 9, pr = 8, gap = 9, rounded = R.md, items = "center", shrink = 0,
+		hover = { bg = c("raised") }, on_click = function() M.newTab() end,
+		K.icon("plus", 14, c("text_tertiary")),
+		K.text("New tab", "body", c("text_tertiary")),
+	}, "New tab", "Ctrl+T"))
+end
+
+local function sectionHead(name: string, key: string, action: any?): any
+	return ui.row { w_full = true, h = 24, pl = 7, gap = 6, items = "center", shrink = 0,
+		ui.row { gap = 4, items = "center", on_click = function() M.flip(key) end, hover = { color = c("text_secondary") },
+			color = c("text_tertiary"),
+			ui.text { name, text_size = t("small"), weight = 500, color = "currentColor" },
+			K.icon("chevron-down", 10, c("text_muted"), { rotate = ui.tween(ui.computed(function() return if M.get(key) then 0 else -90 end), { duration = 180 }) }) },
+		ui.div { grow = 1, h = 24, window_drag = true },
+		action }
+end
+
+---------- The header ----------
+local function header(): any
+	local function cap(kind: string, tip: string, action: string): any
+		local close = kind == "close"
+		return ui.button(K.tipProps({ w = 24, h = 28, px = 0, py = 0, rounded = R.control, bg = "#00000000", color = c("text_secondary"),
+			hover = if close then { bg = c("window_close"), color = c("on_window_close") } else { bg = c("raised"), color = c("text") },
+			focus = { border = 0 }, justify = "center", label = tip,
+			on_click = function() if close then M.askQuit() else ui.invoke(action) end end,
+			K.windowGlyph(kind) }, tip))
+	end
+	return ui.row {
+		w_full = true, h = 40, gap = 2, items = "center", shrink = 0, pl = 2,
+		direction = function() return if M.right() then "row_reverse" else "row" end,
+		-- Windows' controls lead the header (close, maximize, minimize) when the page card's bar doesn't have them.
+		-- perseus: 24 wide and closer than ask's (28, mr 8), so the header fits 240 with the page's window beside it.
+		ui.row { gap = 2, items = "center", mr = 4, hidden = function() return M.nested() end,
+			direction = function() return if M.right() then "row_reverse" else "row" end,
+			cap("close", "Close", "window_close"),
+			ui.switch(function() return if ui.window.maximized:get() then "restore" else "maximize" end, {
+				maximize = cap("maximize", "Maximize", "window_toggle_maximize"),
+				restore = cap("restore", "Restore", "window_toggle_maximize") }),
+			cap("minimize", "Minimize", "window_minimize") },
+		K.iconButton { size = 26, icon = function() return if M.right() then "panel-right" else "panel-left" end, tip = "Hide sidebar", keys = "Ctrl+S",
+			run = function() SB.peeking:set(false) M.flip("show_sidebar") end },
+		ui.div { grow = 1, h = 40, window_drag = true },
+		-- The space capsule, then history at the header's end.
+		Menus.spaceButton(false),
+		ui.row { gap = 0, items = "center", ml = 2, hidden = function() return M.nested() end,
+			direction = function() return if M.right() then "row_reverse" else "row" end,
+			-- perseus: the page's history (ask's were still).
+			K.iconButton { size = 26, icon = "arrow-left", tip = "Back", run = function() ui.invoke("page_back") end,
+				disabled = function() return not M.page:get().back end },
+			K.iconButton { size = 26, icon = "arrow-right", tip = "Forward", run = function() ui.invoke("page_forward") end,
+				disabled = function() return not M.page:get().forward end },
+			K.iconButton { size = 26, icon = "rotate-cw", glyph = 14, tip = "Reload", keys = "Ctrl+R", run = M.reload,
+				glyph_extra = { rotate = ui.tween(M.spin, { duration = 520, ease = Tk.ease.move }) } } },
+	}
+end
+
+---------- Pins (pinRowCounts: rows of at most four, shared evenly, each filling the width) ----------
+local pinRows = ui.computed(function()
+	local pins = M.pins()
+	local n = #pins
+	if n == 0 then return {} end
+	local rows = math.ceil(n / 4)
+	local out, i = {}, 1
+	for r = 1, rows do
+		local inRow = math.floor(n / rows) + (if r <= n % rows then 1 else 0)
+		local ids = {}
+		for _ = 1, inRow do
+			table.insert(ids, pins[i].id)
+			i += 1
+		end
+		table.insert(out, { key = "r" .. r, ids = ids })
+	end
+	return out
+end)
+local function pinTile(id: number): any
+	local function tb(): any return M.tab(id) or { kind = "web", fav = "858379", title = "" } end
+	local preview = tabPreview(id)
+	return ui.div(K.merge({
+		grow = 1, basis = 0, h = PIN_H, rounded = 9, items = "center", justify = "center",
+		bg = c("panel"), hover = { bg = c("raised") }, border = 1, border_over = true,
+		border_color = function() return if M.active:get() == id then c("line_focus") else "#00000000" end,
+		on_press = function() M.activate(id) end,
+		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
+		ui.presence(function() return tb().fav end, function() return B.favicon(tb(), 17) end, { w = 17, h = 17 }),
+	}, if preview then { tooltip = preview, tooltip_delay = 800, tooltip_placement = { side = "bottom", align = "start", offset = 8 } } else {}))
+end
+
+---------- The foot ----------
+local function foot(): any
+	local tile = 26
+	local pill = ui.computed(function() return (M.space:get() - 1) * (tile + 2) end)
+	return ui.row { w_full = true, h = 32, items = "center", shrink = 0,
+		B.panelButton { kind = "downloads", key = "foot", icon = "arrow-down-to-line", size = 28, tip = "Downloads", keys = "Ctrl+J", up = true, align = "start" },
+		ui.div { grow = 1, h = 32, window_drag = true },
+		-- Show spaces as › Row: each space's tile, the current one filled; the fill slides between them.
+		ui.row { gap = 2, items = "center", relative = true,
+			ui.div { absolute = true, top = 0, left = 0, w = tile, h = tile, rounded = R.control, bg = c("active"),
+				x = ui.tween(pill, { duration = Tk.motion.slide, ease = Tk.ease.out }) },
+			ui.each(M.spaces, function(sp: any, i: number)
+				return ui.div(K.tipProps({ w = tile, h = tile, rounded = R.control, items = "center", justify = "center", z = 1,
+					hover = { bg = c("hover_wash") }, on_click = function() M.switchSpace(i) end,
+					color = function() return if M.space:get() == i then c("text") else c("text_tertiary") end,
+					context_menu = K.context(function() return Menus.spaces() end), context_menu_style = K.contextStyle,
+					K.icon(sp.icon, 14) }, sp.name))
+			end) },
+		ui.div { grow = 1, h = 32, window_drag = true },
+		K.iconButton { icon = "plus", tip = "New space", run = function() M.spaceOpen:set(true) end },
+	}
+end
+
+---------- The panel ----------
+function SB.panel(): any
+	return ui.column {
+		w_full = true, h_full = true, pb = 10, gap = SECTION_GAP,
+		pl = function() return if not M.collapsed() and M.right() then 6 else 10 end,
+		pr = function() return if not M.collapsed() and not M.right() then 6 else 10 end,
+		window_drag = true,
+		context_menu = K.context(function() return Menus.section() end), context_menu_style = K.contextStyle,
+		ui.column { w_full = true, gap = 2, shrink = 0,
+			header(),
+			ui.show(function() return not M.nested() end, B.sidebarAddress()) },
+		ui.show(function() return #pinRows:get() > 0 end, ui.column { w_full = true, gap = PIN_GAP, shrink = 0,
+			ui.each(pinRows, function(row: any)
+				local tiles = { w_full = true, gap = PIN_GAP }
+				for _, id in row.ids do table.insert(tiles, pinTile(id)) end
+				return ui.row(tiles)
+			end, { key = function(r) return r.key end }) }),
+		ui.show(function() return M.get("show_bookmarks") end, ui.column { w_full = true, shrink = 0,
+			sectionHead("Bookmarks", "bookmarks_open"),
+			ui.show(function() return M.get("bookmarks_open") end, ui.row {
+				w_full = true, h = S.row, px = 7, gap = 8, rounded = R.sm, items = "center", hover = { bg = c("raised") },
+				on_click = function() for _, tb in M.tabs:peek() do if tb.host == "docs.example.com" then M.activate(tb.id) end end end,
+				K.icon("star", 13, c("text_tertiary")), K.text("Quarterly plan · Docs", "body", c("text_tab"), { truncate = true, grow = 1 }) }) }),
+		ui.show(function() return M.get("show_chats") end, ui.column { w_full = true, shrink = 0,
+			sectionHead("Chats", "chats_open", K.iconButton { icon = "square-pen", size = 22, glyph = 13, tip = "New chat",
+				run = function() M.toast("The assistant isn't part of this rebuild") end }),
+			ui.show(function() return M.get("chats_open") end, ui.row { h = 24, pl = 7, items = "center",
+				K.text("No chats yet", "small", c("text_muted")) }) }),
+		-- The divider and Tidy (a 20-point row, a faint hairline).
+		ui.row { w_full = true, h = 20, pl = 8, gap = 6, items = "center", shrink = 0,
+			ui.div { grow = 1, h = 1, bg = c("text"), opacity = 0.1 },
+			ui.row(K.tipProps({ h = 20, px = 6, gap = 4, rounded = R.sm, items = "center", hover = { bg = c("raised"), color = c("text") },
+				color = c("text_tertiary"), on_click = function() M.toast("Tidy needs the assistant") end,
+				K.icon("sparkles", 11), ui.text { "Tidy", text_size = t("small"), color = "currentColor" } }, "Group loose tabs by what they're for")) },
+		-- The list scrolls; a space switch swipes it.
+		ui.scroll { w_full = true, grow = 1, min_h = 0, gap = ROW_GAP, fade = { 0, 20 },
+			x = M.swipe, opacity = function() return 1 - math.min(math.abs(M.swipe:get()) / 28, 1) * 0.8 end,
+			newTabRow(),
+			ui.each(blocks, function(b: any)
+				if b.group then return SB.GroupBlock { id = b.group } end
+				return SB.TabRow { id = b.tab }
+			end, { key = function(b) return b.key end, animate = { duration = Tk.motion.medium } }),
+			ui.div { h = 20, w_full = true, shrink = 0, window_drag = true } },
+		Player.view(),
+		foot(),
+	}
+end
+
+-- The sidebar over the window: docked over its room, or a floating card while it peeks.
+function SB.layer(): any
+	local function floating(): boolean return M.collapsed() end
+	local press = { x = 0, w = 0 }
+	return ui.div {
+		absolute = true, z = 20,
+		hidden = function() return M.horizontal() end,
+		left = function() return if M.right() then nil else SB.x:get() end,
+		right = function() return if M.right() then SB.x:get() else nil end,
+		top = SB.y, bottom = SB.y,
+		w = function() return SB.width:get() + 12 end,
+		invisible = function() return floating() and not SB.peeking:get() and SB.x:get() < -SB.width:get() end,
+		on_hover = function(inside: boolean)
+			if floating() then
+				if inside then peekSoon(true, 0) else peekSoon(false, PEEK.LINGER) end
+			end
+		end,
+		-- The peek card: its outer corners 8 inside Windows' own (min 4), its inner ones 14.
+		rounded = 0,
+		corners = function()
+			if not floating() then return { 0, 0, 0, 0 } end
+			return if M.right() then { 14, 4, 4, 14 } else { 4, 14, 14, 4 }
+		end,
+		bg = function() return if floating() then c("window") else "#00000000" end,
+		border = function() return if floating() then 1 else 0 end, border_color = c("card_line"),
+		shadow = function() return if floating() then K.SHADOW_OVERLAY else false end,
+		SB.panel(),
+		-- The resize gutter on the page side (200 to 400).
+		ui.div {
+			absolute = true, top = 40, bottom = 40, w = 6,
+			left = function() return if M.right() then 0 else nil end, right = function() return if M.right() then nil else 0 end,
+			hidden = floating, hover = { bg = "#00000000" },
+			on_press = function(e) press.x, press.w = e.x, SB.width:peek() resizing:set(true) end,
+			on_pointer_move = function(e)
+				if resizing:peek() then
+					local d = (e.x - press.x) * (if M.right() then -1 else 1)
+					SB.width:set(math.clamp(press.w + d, 200, 400))
+				end
+			end,
+			on_release = function() resizing:set(false) end,
+			ui.div { absolute = true, top = "50%", left = 1, w = 4, h = 32, rounded = 2, bg = c("line_strong"), y = -16,
+				opacity = function() return if resizing:get() then 1 else 0 end },
+		},
+	}
+end
+
+return SB

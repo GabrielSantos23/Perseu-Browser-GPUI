@@ -11,19 +11,21 @@ use windows::Win32::{Foundation::*, UI::HiDpi::GetDpiForWindow, UI::WindowsAndMe
 use zgx_desktop::{Application, Titlebar, WindowOptions};
 use zgx_script::{ScriptHost, Value};
 
-/// The sidebar and the gap around the page's card, in points (ui/app.luau `SIDEBAR`, theme.rs `size::GUTTER`).
-const SIDEBAR: f32 = 248.0;
+/// The sidebar (ui/tokens.luau `size.sidebar` + 12) and the gap around the page's card, in points.
+const SIDEBAR: f32 = 252.0;
 const GUTTER: f32 = 4.0;
 /// The card's corner radius (theme.rs `radius::MD`).
-const CARD_RADIUS: f32 = 8.0;
+const CARD_RADIUS: f32 = 10.0;
 /// The zgx window, once found (`find_window`).
 static HWND_MAIN: AtomicIsize = AtomicIsize::new(0);
 /// Whether the tab is still loading, for `--screenshot` to wait on.
 static LOADING: AtomicBool = AtomicBool::new(true);
-/// Whether the sidebar shows (Ctrl+S): the card takes its place when it doesn't.
-static SIDEBAR_SHOWN: AtomicBool = AtomicBool::new(true);
-/// The hidden sidebar slid in over the page (ui/app.luau `peeking`): the page's window keeps off it.
-static PEEKING: AtomicBool = AtomicBool::new(false);
+thread_local! {
+    /// Where the card starts (ui/app.luau `card_left`: the sidebar's room), and the hidden sidebar's card while it
+    /// slides over the page (`sidebar_cover`), which the page's window keeps off.
+    static CARD_LEFT: std::cell::Cell<f32> = const { std::cell::Cell::new(SIDEBAR + GUTTER) };
+    static COVER: std::cell::Cell<Option<(f32, f32, f32)>> = const { std::cell::Cell::new(None) };
+}
 
 /// The scripts: `ui/` beside the program (a copied build), else the crate's own while it is developed.
 fn ui_dir() -> PathBuf {
@@ -53,13 +55,19 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             width: 1440.,
             height: 900.,
             min_size: Some((720., 480.)),
-            // zgx draws Windows' caption buttons, with snap layouts; ui/app.luau leaves them room (`ui.window.controls`).
-            titlebar: Titlebar::Inset,
+            // Borderless, keeping Windows 11's shadow, corners and resize bands: the scripts draw the buttons (ask's).
+            titlebar: Titlebar::Hidden,
             ..Default::default()
         })
         .run(move |cx| {
             let host = ScriptHost::new(&cx.ui.runtime, script.clone()).app_id("perseus");
             host.on_error(|m| eprintln!("ui: {m}"));
+            let window = cx.window.clone();
+            host.action("window_minimize", move |_| window.set_minimized(true));
+            let (window, maximized) = (cx.window.clone(), cx.maximized.clone());
+            host.action("window_toggle_maximize", move |_| window.set_maximized(!maximized.with_untracked(|m| *m)));
+            let window = cx.window.clone();
+            host.action("window_close", move |_| window.close());
             host.window_chrome(cx.window_info.titlebar_area.clone(), cx.window_info.controls.clone());
             host.window_state(&cx.ui);
             host.window_size(cx.viewport.clone());
@@ -141,14 +149,19 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     gone.iter().for_each(|g| w.close(*g));
                 }
             });
-            SIDEBAR_SHOWN.store(setting("show_sidebar") != "0", Ordering::Relaxed);
-            host.shared("show_sidebar", Value::Bool(SIDEBAR_SHOWN.load(Ordering::Relaxed)));
-            host.action("sidebar_set", |v| {
-                let on = matches!(v, Value::Bool(true));
-                SIDEBAR_SHOWN.store(on, Ordering::Relaxed);
-                save_setting("show_sidebar", if on { "1" } else { "0" });
+            host.shared("show_sidebar", Value::Bool(setting("show_sidebar") != "0"));
+            host.action("sidebar_set", |v| save_setting("show_sidebar", if matches!(v, Value::Bool(true)) { "1" } else { "0" }));
+            host.action("card_left", |v| if let Some(x) = v.as_f64() { CARD_LEFT.set(x as f32) });
+            host.action("sidebar_cover", |v| {
+                let cover = match &v {
+                    Value::Str(s) => {
+                        let n: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect();
+                        (n.len() == 3).then(|| (n[0], n[1], n[2]))
+                    }
+                    _ => None,
+                };
+                COVER.set(cover);
             });
-            host.action("sidebar_peek", |v| PEEKING.store(matches!(v, Value::Bool(true)), Ordering::Relaxed));
             // Close tabs above / below: the ids come from the model, the pages go with them.
             for (name, above) in [("tab_close_above", true), ("tab_close_below", false)] {
                 let (w, m) = (web.clone(), model.clone());
@@ -215,7 +228,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             std::mem::forget(zgx_run::serve_commands(&host, cx));
             cx.render(host.view());
 
-            let (window_for_shot, cx_tasks, controls) = (cx.window.clone(), cx.tasks.clone(), cx.window_info.controls.clone());
+            let (window_for_shot, cx_tasks) = (cx.window.clone(), cx.tasks.clone());
             cx.tasks.spawn(async move {
                 let parent = loop {
                     if let Some(h) = find_window() {
@@ -296,8 +309,11 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             w.open(tab, &url);
                         }
                     }
-                    for t in m.tabs.iter_mut().filter(|t| w.has(t.id)) {
-                        w.read(t.id, |s| (t.url, t.title, t.loading) = (s.url.clone(), s.title.clone(), s.loading));
+                    for t in m.tabs.iter_mut() {
+                        t.asleep = !w.has(t.id);
+                        if !t.asleep {
+                            w.read(t.id, |s| (t.url, t.title, t.loading) = (s.url.clone(), s.title.clone(), s.loading));
+                        }
                     }
                     let json = m.json();
                     if json != last_model {
@@ -310,13 +326,12 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let ppp = unsafe { GetDpiForWindow(parent) } as f32 / 96.0;
                     let mut rc = RECT::default();
                     unsafe { let _ = GetClientRect(parent, &mut rc); }
-                    // The card beside the sidebar, under zgx's caption buttons (CEF's window would cover them).
-                    let top = controls.with_untracked(|r| r.map(|r| r.y + r.height)).unwrap_or(0.0).max(GUTTER);
-                    let left = if SIDEBAR_SHOWN.load(Ordering::Relaxed) { SIDEBAR + GUTTER } else { GUTTER };
+                    // The card beside the sidebar's room (ui/app.luau), the gutter around it.
+                    let top = GUTTER;
+                    let left = CARD_LEFT.get().max(GUTTER);
                     let card = Rect::from_min_max(pos2(left, top), pos2(rc.right as f32 / ppp - GUTTER, rc.bottom as f32 / ppp - GUTTER));
                     let shown: Vec<_> = w.has(tab).then_some((tab, card, CARD_RADIUS, true)).into_iter().collect();
-                    let floating = !SIDEBAR_SHOWN.load(Ordering::Relaxed) && PEEKING.load(Ordering::Relaxed);
-                    let over: Vec<_> = floating.then(|| (Rect::from_min_max(pos2(0.0, 0.0), pos2(SIDEBAR, rc.bottom as f32 / ppp)), CARD_RADIUS)).into_iter().collect();
+                    let over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
                     w.place(ppp, false, &shown, &over);
                     LOADING.store(w.read(tab, |s| s.loading || s.url.is_empty()).unwrap_or(false), Ordering::Relaxed);
                     let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "back": s.back, "forward": s.forward}).to_string());

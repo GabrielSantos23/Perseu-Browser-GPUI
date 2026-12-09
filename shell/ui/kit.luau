@@ -1,0 +1,255 @@
+--!nocheck
+-- The pieces every surface uses (kit/*): glyphs, tooltips, icon buttons, menu rows and panels, switches, segmented
+-- controls and selects. Colours are palette tokens; sizes are the tokens' numbers.
+local Tk = require("./tokens")
+local ICONS = require("./icon_data")
+local K = {}
+local c, t, S, R = Tk.c, Tk.t, Tk.size, Tk.radius
+
+---------- Glyphs ----------
+local svgs: { [string]: string } = {}
+function K.svg(name: string): string
+	local hit = svgs[name]
+	if hit then
+		return hit
+	end
+	local body = ICONS[name] or ICONS["x"]
+	hit = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</svg>`
+	svgs[name] = hit
+	return hit
+end
+-- A Lucide glyph `size` points square, in `color` (a token, a colour, or "currentColor": its parent's text colour).
+function K.icon(name: string | (() -> string), size: number?, color: any?, extra: any?): any
+	local s = size or 15
+	local props: any = {
+		w = s, h = s, shrink = 0, pointer_events = false, tint = color or "currentColor",
+	}
+	if type(name) == "function" then
+		props.src = function() return "code:" .. K.svg(name()) end
+	else
+		props.code = K.svg(name)
+	end
+	if extra then
+		for k, v in extra do props[k] = v end
+	end
+	return ui.svg(props)
+end
+
+---------- Text ----------
+function K.text(content: any, role: string?, color: any?, extra: any?): any
+	local props: any = { content, text_size = t(role or "body"), color = color or c("text"), literal = type(content) == "string" }
+	if extra then
+		for k, v in extra do props[k] = v end
+	end
+	return ui.text(props)
+end
+
+---------- Tooltips (kit/tooltip: the ink pill, 26 high, 500 ms) ----------
+function K.tip(label: string, keys: string?): any
+	return ui.row {
+		h = S.tooltip, px = 8, gap = 8, rounded = R.sm, bg = c("ink"), items = "center",
+		K.text(label, "small", c("on_ink")),
+		keys and K.text(keys, "keys", c("on_ink"), { opacity = 0.6 }) or nil,
+	}
+end
+function K.tipProps(props: any, label: string?, keys: string?)
+	if label then
+		props.tooltip = K.tip(label, keys)
+		props.tooltip_delay = Tk.motion.tooltip
+		props.tooltip_placement = { side = "bottom", align = "center", offset = 6 }
+	end
+	return props
+end
+
+---------- Icon buttons (kit/button icon_button: 28, glyph 15, raised on hover, 0.94 press) ----------
+-- o: { id?, icon, size?, glyph?, tip?, keys?, run, disabled?, round?, color?, rounded?, extra? }
+function K.iconButton(o: any): any
+	local size = o.size or S.icon_button
+	local props: any = {
+		id = o.id, w = size, h = size, px = 0, py = 0, shrink = 0, justify = "center", items = "center",
+		rounded = if o.round then size / 2 else (o.rounded or R.control), bg = "#00000000",
+		color = o.color or c("text_secondary"), hover = { bg = c("raised"), color = c("text") },
+		focus = { border = 0 }, disabled = o.disabled, on_click = o.run,
+		label = o.tip or o.icon,
+		K.icon(o.icon, o.glyph or 15, "currentColor", o.glyph_extra),
+	}
+	if o.extra then
+		for k, v in o.extra do props[k] = v end
+	end
+	return ui.button(K.tipProps(props, o.tip, o.keys))
+end
+
+---------- Menus (kit/menu: r 10, elevated, strong edge, raised shadow, rows 30, a bar marks the chosen) ----------
+K.SHADOW_RAISED = { { x = 0, y = 12, blur = 28, spread = 0, color = "#00000066" }, { x = 0, y = 2, blur = 6, spread = 0, color = "#00000040" } }
+K.SHADOW_OVERLAY = { { x = 0, y = 16, blur = 40, spread = 0, color = "#00000080" }, { x = 0, y = 2, blur = 6, spread = 0, color = "#0000004D" } }
+function K.panelStyle(w: number?): any
+	return { w = w or S.menu_w, p = 4, gap = 0, bg = c("elevated"), rounded = R.lg, border = 1,
+		border_color = c("line_strong"), shadow = K.SHADOW_RAISED }
+end
+K.contextStyle = { p = 4, bg = c("elevated"), rounded = R.lg, border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED }
+
+local subCount = 0
+-- A menu's rows from a spec list: "sep", { header = text }, or { label, icon?, keys?, run?, danger?, checked?, current?,
+-- disabled?, note?, desc?, thumb? (a function giving a leading node), sub? (a spec list) }.
+function K.items(list: { any }): { any }
+	local out = {}
+	for _, it in list do
+		if it == "sep" then
+			table.insert(out, ui.div { h = 9, py = 4, px = 4, shrink = 0, ui.div { h = 1, w_full = true, bg = c("line") } })
+		elseif it.header then
+			table.insert(out, ui.row { h = S.menu_header, px = 8, pb = 5, items = "end", shrink = 0,
+				K.text(it.header, "small", c("text_tertiary"), { truncate = true }) })
+		else
+			local ink = if it.disabled then c("text_faint") elseif it.danger then c("error") else c("text")
+			local glyph = if it.disabled then c("text_faint") elseif it.danger then c("error") else c("text_secondary")
+			local tall = if it.thumb then 54 elseif it.desc then 46 else S.menu_row
+			local label = if it.desc then ui.column { grow = 1, shrink = 1, min_w = 0, gap = 2,
+					K.text(it.label, "body", ink, { weight = if it.checked then 500 else 400, truncate = true }),
+					K.text(it.desc, "small", if it.disabled then c("text_faint") else c("text_muted"), { wrap = true, lines = 2 }) }
+				else K.text(it.label, "body", ink, { weight = if it.checked then 500 else 400, truncate = true, shrink = 1, min_w = 0 })
+			local row = ui.row {
+				w_full = true, h = tall, px = 8, gap = if it.thumb then 10 else 9, items = "center", rounded = R.sm,
+				relative = true, bg = if it.current then c("active") else nil,
+				it.checked and ui.div { absolute = true, left = -3, top = (tall - 14) / 2, w = 2, h = 14, rounded = 1, bg = c("ink") } or nil,
+				it.thumb and it.thumb() or nil,
+				it.icon and K.icon(it.icon, 14, glyph) or nil,
+				label,
+				it.note and K.text(it.note, "section", c("text_tertiary"), { shrink = 0 }) or nil,
+				ui.div { grow = 1 },
+				it.keys and K.text(it.keys, "keys", c("text_muted"), { shrink = 0 }) or nil,
+				it.sub and K.icon("chevron-right", 12, c("text_muted")) or nil,
+			}
+			if it.sub then
+				subCount += 1
+				table.insert(out, ui.submenu(K.merge(K.panelStyle(it.sub_w or S.submenu_w), {
+					open = ui.state("submenu_" .. it.label .. subCount, false), label = it.label, disabled = it.disabled,
+					trigger = ui.menu_item { label = it.label, p = 0, row },
+					table.unpack(K.items(it.sub)),
+				})))
+			else
+				table.insert(out, ui.menu_item { label = it.label, p = 0, disabled = it.disabled, on_click = it.run, row })
+			end
+		end
+	end
+	return out
+end
+function K.merge(a: any, b: any): any
+	local out = table.clone(a)
+	for k, v in b do
+		if type(k) == "number" then table.insert(out, v) else out[k] = v end
+	end
+	return out
+end
+-- A context menu for a node: `build()` gives the spec list at the click.
+function K.context(build: () -> { any }?): any
+	return function()
+		local spec = build()
+		return if spec then K.items(spec) else nil
+	end
+end
+-- A menu hung from `anchor`, open while `open` (a state) says so.
+function K.menu(open: any, anchor: any, build: () -> { any }, opts: any?): any
+	opts = opts or {}
+	local props = K.panelStyle(opts.w)
+	props.open = open
+	props.anchor = anchor
+	props.placement = opts.placement or { side = "bottom", align = "start", offset = 6 }
+	props.build = function()
+		return ui.column(K.merge({ w_full = true, gap = 0 }, K.items(build())))
+	end
+	return ui.menu(props)
+end
+
+---------- Switch (kit/toggle: 32×18, the knob on springs) ----------
+function K.switch(value: any, on_change: (boolean) -> (), disabled: any?): any
+	local on = if type(value) == "function" then ui.computed(value) else value
+	return ui.div {
+		w = 32, h = 18, rounded = 9, shrink = 0, relative = true, role = "switch",
+		checked = function() return on:get() end, focusable = true, disabled = disabled,
+		bg = ui.tween(on, { from = c("active"), to = c("accent"), duration = Tk.motion.fast }),
+		on_click = function() on_change(not on:peek()) end,
+		ui.div {
+			absolute = true, left = 2, top = 2, w = 14, h = 14, rounded = 7, pointer_events = false,
+			x = ui.spring(on, { from = 0, to = 14, stiffness = 900, damping = 42 }),
+			bg = ui.tween(on, { from = c("text_muted"), to = c("on_accent"), duration = Tk.motion.fast }),
+		},
+	}
+end
+
+---------- Segmented (settings C.Segmented: 28, p 2, r 9; one pill r 7 slides) ----------
+K.Segmented = ui.component(function(p: any)
+	local options: { { string } } = p.options
+	local widths, xs, total = {}, {}, 4
+	for i, o in options do
+		widths[i] = p.option_w or math.max(48, #o[2] * 6.6 + 24)
+		xs[i] = total - 2
+		total += widths[i]
+	end
+	local function index(): number
+		local v = p.get()
+		for i, o in options do
+			if o[1] == v then return i end
+		end
+		return 1
+	end
+	local at = ui.use_state(xs[index()])
+	local w = ui.use_state(widths[index()])
+	ui.effect(function()
+		local i = index()
+		anime.animate(at, { value = xs[i], duration = Tk.motion.medium, ease = Tk.ease.out })
+		anime.animate(w, { value = widths[i], duration = Tk.motion.medium, ease = Tk.ease.out })
+	end)
+	local row: any = { h = 28, p = 2, rounded = 9, bg = c("set_control"), relative = true, shrink = 0, items = "center",
+		disabled = p.disabled, w = total,
+		ui.div { absolute = true, top = 2, left = function() return 2 + at:get() end, w = w, h = 24, rounded = 7,
+			bg = function() return if p.light and p.light() then c("elevated") else c("active") end,
+			shadow = { x = 0, y = 1, blur = 2, spread = 0, color = "#0000002E" }, pointer_events = false } }
+	for i, o in options do
+		table.insert(row, ui.div {
+			w = widths[i], h = 24, items = "center", justify = "center", rounded = 7, z = 1,
+			on_click = function() if p.get() ~= o[1] then p.set(o[1]) end end,
+			ui.text { o[2], literal = true, text_size = t("body"), pointer_events = false,
+				color = function() return if index() == i then c("text") else c("text_secondary") end },
+		})
+	end
+	return ui.row(row)
+end)
+
+---------- Select (settings C.Select: 28, pl 10, pr 8, r 7, the control wash; a menu under it) ----------
+K.Select = ui.component(function(p: any)
+	local open = ui.use_state(false)
+	local function label(): string
+		for _, o in p.options do
+			if o[1] == p.get() then return o[2] end
+		end
+		return tostring(p.get())
+	end
+	local trigger = ui.row {
+		h = 28, pl = 10, pr = 8, gap = 6, rounded = R.control, items = "center", shrink = 0, min_w = p.w or 120,
+		bg = function() return if open:get() then c("set_control_hover") else c("set_control") end,
+		hover = { bg = c("set_control_hover") }, on_click = ui.toggle(open),
+		ui.text { label, text_size = t("body"), color = c("text"), grow = 1, truncate = true },
+		K.icon("chevrons-up-down", 12, c("text_muted")),
+	}
+	return K.menu(open, trigger, function()
+		local items = {}
+		for _, o in p.options do
+			table.insert(items, { label = o[2], checked = o[1] == p.get(), run = function() p.set(o[1]) end })
+		end
+		return items
+	end, { w = math.max(p.w or 120, 180) })
+end)
+
+---------- Window glyphs (B.windowGlyph, 10 points) ----------
+local WINDOW = {
+	minimize = [[<path d="M0.5 5h9"/>]],
+	maximize = [[<rect x="0.5" y="0.5" width="9" height="9" rx="1"/>]],
+	restore = [[<rect x="0.5" y="2.5" width="7" height="7" rx="1"/><path d="M2.5 0.5h7v7"/>]],
+	close = [[<path d="M0.5 0.5l9 9M9.5 0.5l-9 9"/>]],
+}
+function K.windowGlyph(kind: string): any
+	return ui.svg { w = 10, h = 10, pointer_events = false, tint = "currentColor",
+		code = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10" fill="none" stroke="#fff" stroke-width="1">{WINDOW[kind]}</svg>` }
+end
+
+return K

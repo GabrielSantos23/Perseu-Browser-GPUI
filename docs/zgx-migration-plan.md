@@ -99,6 +99,13 @@ confirmar se o paliativo 3 ainda é necessário depois do ajuste 2.
   download. Faltam: omnibox com sugestões, busca na página, Ctrl+Tab com lista, tooltips, diálogos de extensão,
   editor de espaço e feedback.
 
+- **Interface do ask (09/12/2026):** `shell/ui/` agora é a do ask-browser (`tokens`, `kit`, `icon_data`, `menus`,
+  `sidebar`, `bar` copiados como estão; mudanças marcadas `perseus:`). `model.luau` mantém a API do ask, mas lê
+  abas/espaços do host (`ui.shared("model")`, todas as abas) e cada mudança vira uma ação do host. A janela é
+  `Titlebar::Hidden` como a do ask (os botões do Windows ficam no cabeçalho da sidebar); o Luau diz ao host onde o
+  cartão começa (`card_left`) e onde a sidebar flutua sobre a página (`sidebar_cover`). Pastas (grupos) ficam só no
+  Luau, sem salvar; o player é um vazio.
+
 ## Fases (cada uma termina com o app rodando)
 
 0. **Spike (1–2 dias)** — host zgx mínimo em `shell/` + uma aba CEF filha redimensionando com a janela + um menu
