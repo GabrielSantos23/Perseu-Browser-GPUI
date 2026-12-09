@@ -21,9 +21,9 @@ static HWND_MAIN: AtomicIsize = AtomicIsize::new(0);
 /// Whether the tab is still loading, for `--screenshot` to wait on.
 static LOADING: AtomicBool = AtomicBool::new(true);
 thread_local! {
-    /// Where the card starts (ui/app.luau `card_left`: the sidebar's room), and the hidden sidebar's card while it
+    /// The page's place in the window, as insets left, top, right (ui/app.luau `card`, by layout), and the hidden sidebar's card while it
     /// slides over the page (`sidebar_cover`), which the page's window keeps off.
-    static CARD_LEFT: std::cell::Cell<f32> = const { std::cell::Cell::new(SIDEBAR + GUTTER) };
+    static CARD: std::cell::Cell<(f32, f32, f32)> = const { std::cell::Cell::new((SIDEBAR + GUTTER, GUTTER, GUTTER)) };
     static COVER: std::cell::Cell<Option<(f32, f32, f32)>> = const { std::cell::Cell::new(None) };
 }
 
@@ -151,7 +151,20 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             host.shared("show_sidebar", Value::Bool(setting("show_sidebar") != "0"));
             host.action("sidebar_set", |v| save_setting("show_sidebar", if matches!(v, Value::Bool(true)) { "1" } else { "0" }));
-            host.action("card_left", |v| if let Some(x) = v.as_f64() { CARD_LEFT.set(x as f32) });
+            // The layout (ui/model.luau's placement, sidebar_bar, sidebar_side), kept in the profile's settings.
+            let layout = ["placement", "sidebar_bar", "sidebar_side"].map(setting).join(",");
+            host.shared("layout", Value::Str(layout.into()));
+            host.action("setting_set", |v| {
+                if let Value::Str(s) = &v {
+                    if let Some((k, val)) = s.split_once('=') { save_setting(k, val) }
+                }
+            });
+            host.action("card", |v| {
+                if let Value::Str(s) = &v {
+                    let n: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect();
+                    if n.len() == 3 { CARD.set((n[0], n[1], n[2])) }
+                }
+            });
             host.action("sidebar_cover", |v| {
                 let cover = match &v {
                     Value::Str(s) => {
@@ -327,9 +340,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let mut rc = RECT::default();
                     unsafe { let _ = GetClientRect(parent, &mut rc); }
                     // The card beside the sidebar's room (ui/app.luau), the gutter around it.
-                    let top = GUTTER;
-                    let left = CARD_LEFT.get().max(GUTTER);
-                    let card = Rect::from_min_max(pos2(left, top), pos2(rc.right as f32 / ppp - GUTTER, rc.bottom as f32 / ppp - GUTTER));
+                    let (left, top, right) = CARD.get();
+                    let card = Rect::from_min_max(pos2(left, top), pos2(rc.right as f32 / ppp - right, rc.bottom as f32 / ppp - GUTTER));
                     let shown: Vec<_> = w.has(tab).then_some((tab, card, CARD_RADIUS, true)).into_iter().collect();
                     let over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
                     w.place(ppp, false, &shown, &over);

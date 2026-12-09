@@ -6,6 +6,7 @@ local Tk = require("./tokens")
 local M = require("./model")
 local B = require("./bar")
 local SB = require("./sidebar")
+local St = require("./strip")
 local c, S, R = Tk.c, Tk.size, Tk.radius
 
 local page = ui.shared("page", { url = "", title = "", loading = false, back = false, forward = false })
@@ -16,13 +17,28 @@ local page_key = ui.shared("page_key", { n = 0, keys = "" })
 
 M.applyTheme(true)
 
--- The page's card starts where the sidebar's room ends; while the hidden sidebar peeks over it, the page keeps off.
+-- Where the page sits (insets left, top, right), by layout: beside the sidebar's room, under the strip and the
+-- docked bar, under the nested bar. While the hidden sidebar peeks over it, the page keeps off its card.
 ui.effect(function()
-	ui.invoke("card_left", SB.room:get())
+	local g, p = S.gutter, M.get("placement")
+	local l, top, r = g, g, g
+	if p == "docked" then
+		top = 36 + S.bar + 1
+	elseif p == "compact" then
+		top = 36
+	else
+		local room = math.max(SB.room:get(), g)
+		if M.right() then r = room else l = room end
+		if M.nested() then top = g + S.bar + 1 end
+	end
+	ui.invoke("card", `{l},{top},{r}`)
 end)
 ui.effect(function()
-	local over = M.collapsed() and (SB.peeking:get() or SB.x:get() > -SB.width:peek())
-	ui.invoke("sidebar_cover", if over then `{SB.x:get()},{SB.y:get()},{SB.width:get() + 12}` else "")
+	local over = M.collapsed() and not M.horizontal() and (SB.peeking:get() or SB.x:get() > -SB.width:peek())
+	if not over then ui.invoke("sidebar_cover", "") return end
+	local w = SB.width:get() + 12
+	local x = if M.right() then ui.window.size:get().width - SB.x:get() - w else SB.x:get()
+	ui.invoke("sidebar_cover", `{x},{SB.y:get()},{w}`)
 end)
 -- A press in the page closes the shell's popups: zgx never hears it.
 ui.effect(function()
@@ -92,17 +108,49 @@ ui.effect(function()
 	if k.n > 0 and KEYS[k.keys] then KEYS[k.keys]() end
 end)
 
--- Checks: `--open-omni` opens the address's omnibox after 3 s, for a screenshot with no one at the keyboard.
+-- Checks: `--layout <placement>[,<sidebar_bar>,<sidebar_side>]` starts in that layout; `--open-omni` opens the address's omnibox after 3 s, for a screenshot with no one at the keyboard.
+do
+	local args = ui.args or {}
+	local at = table.find(args, "--layout")
+	if at and args[at + 1] then
+		local v = string.split(args[at + 1], ",")
+		M.settings:set_key("placement", v[1])
+		if v[2] then M.settings:set_key("sidebar_bar", v[2]) end
+		if v[3] then M.settings:set_key("sidebar_side", v[3]) end
+	end
+end
 if table.find(ui.args or {}, "--open-omni") then ui.after(3000, function() B.openOmni("sb") end) end
 
-return ui.row { w_full = true, h_full = true, bg = c("window"), relative = true,
-	-- The sidebar's room in the row (it draws over it, as a layer).
+-- The page's card: CEF's window sits on it, under the bar that heads it in some layouts.
+local function card(head: any?): any
+	return ui.column { grow = 1, w_full = true, rounded = R.lg, bg = c("page"), border = 1, border_color = c("card_line"),
+		overflow = "hidden", head, ui.div { grow = 1, w_full = true } }
+end
+
+-- Sidebar: the room the sidebar's layer draws over, the card beside it (the nested bar heading it "In page").
+local beside = ui.row { w_full = true, h_full = true,
+	direction = function() return if M.right() then "row_reverse" else "row" end,
 	ui.div { w = SB.room, h_full = true, shrink = 0 },
-	-- The page's card: CEF's window sits on it.
-	ui.column { grow = 1, h_full = true, py = S.gutter, pr = S.gutter,
-		pl = function() return if M.collapsed() then S.gutter else 0 end,
-		ui.div { grow = 1, w_full = true, rounded = R.lg, bg = c("page"), border = 1, border_color = c("card_line") },
-	},
+	ui.column { grow = 1, h_full = true, py = S.gutter,
+		pl = function() return if M.collapsed() or M.right() then S.gutter else 0 end,
+		pr = function() return if M.right() and not M.collapsed() then 0 else S.gutter end,
+		ui.switch(function() return if M.nested() then "nested" else "plain" end, {
+			nested = function() return card(B.attached(true)) end,
+			plain = function() return card() end }) },
+}
+-- Tabs on top and Compact: the strip, then the card (headed by the docked bar in Tabs on top).
+local on_top = ui.column { w_full = true, h_full = true,
+	ui.switch(function() return M.get("placement") end, {
+		docked = function() return St.strip(false) end,
+		compact = function() return St.strip(true) end }),
+	ui.column { grow = 1, w_full = true, px = S.gutter, pb = S.gutter,
+		ui.switch(function() return M.get("placement") end, {
+			docked = function() return card(B.attached(false)) end,
+			compact = function() return card() end }) },
+}
+
+return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
+	ui.show(M.horizontal, on_top, beside),
 	SB.layer(),
 	SB.edge(),
 	bubble,

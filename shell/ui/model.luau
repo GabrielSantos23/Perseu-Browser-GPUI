@@ -17,6 +17,14 @@ M.DEFAULTS = {
 M.settings = ui.state("settings_v1", M.DEFAULTS)
 -- Show sidebar is the profile's (the host keeps it for both shells).
 M.settings:set_key("show_sidebar", ui.shared("show_sidebar", true):peek())
+-- So is the layout: "placement,sidebar_bar,sidebar_side", empty for the defaults.
+do
+	local saved = string.split(ui.shared("layout", ""):peek(), ",")
+	for i, key in { "placement", "sidebar_bar", "sidebar_side" } do
+		if saved[i] and saved[i] ~= "" then M.settings:set_key(key, saved[i]) end
+	end
+end
+local KEPT = { placement = true, sidebar_bar = true, sidebar_side = true }
 function M.get(key: string): any
 	return M.settings:get()[key]
 end
@@ -26,6 +34,7 @@ end
 function M.set(key: string, value: any)
 	M.settings:set_key(key, value)
 	if key == "show_sidebar" then ui.invoke("sidebar_set", value) end
+	if KEPT[key] then ui.invoke("setting_set", key .. "=" .. tostring(value)) end
 end
 function M.flip(key: string)
 	M.set(key, not M.peek(key))

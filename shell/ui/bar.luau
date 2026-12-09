@@ -399,8 +399,11 @@ end
 local function history(round: boolean, size: number?): { any }
 	local s = size or S.bar_button
 	return {
-		K.iconButton { icon = "arrow-left", size = s, round = round, tip = "Back" },
-		K.iconButton { icon = "arrow-right", size = s, round = round, tip = "Forward", disabled = true },
+		-- perseus: the page's history.
+		K.iconButton { icon = "arrow-left", size = s, round = round, tip = "Back", run = function() ui.invoke("page_back") end,
+			disabled = function() return not M.page:get().back end },
+		K.iconButton { icon = "arrow-right", size = s, round = round, tip = "Forward", run = function() ui.invoke("page_forward") end,
+			disabled = function() return not M.page:get().forward end },
 	}
 end
 B.history = history
@@ -453,7 +456,8 @@ function B.attached(nested: boolean): any
 		history(true)[1], history(true)[2],
 		ui.div { w = 6 },
 		B.Field { key = if nested then "nested" else "bar", reload = true, rest = c("panel"),
-			hover = function() return if M.light:get() then c("raised") else c("page") end, omni_w = 620 },
+			-- perseus: a plain hover (this zgx refuses a function there), the theme's at build.
+			hover = if M.light:peek() then c("raised") else c("page"), omni_w = 620 },
 		B.tools("bar", nested),
 		nested and B.captions(28, R.sm) or nil,
 	}
