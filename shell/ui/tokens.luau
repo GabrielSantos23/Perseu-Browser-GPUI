@@ -239,7 +239,7 @@ local function install(pal: { [string]: string })
 		hover = pal.hover_wash, pressed = pal.pressed_wash, ["scrollbar.thumb"] = pal.line_strong,
 		["scrollbar.thumb.active"] = pal.text_faint, ["menu.bg"] = pal.elevated, ["menu.hover"] = "#00000000", -- perseus: kit's sliding highlight instead
 		["popover.bg"] = pal.elevated, ["button.bg"] = pal.raised, ["button.hover"] = pal.selected,
-		["font.sans"] = "Geist", ["font.mono"] = "Geist",
+		["font.sans"] = "Inter", ["font.mono"] = "Inter",
 		ask = ask,
 	}
 	ui.theme.register { name = "ask", type = if light then "light" else "dark", extends = if light then "zgx-light" else "zgx-dark", tokens = tokens }

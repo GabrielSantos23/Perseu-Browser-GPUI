@@ -52,9 +52,12 @@ pub fn run(url: Option<String>, shot: Option<String>) {
     // zgx-desktop.patch: the window keeps the surface Windows gives it, or CEF's child windows show nothing.
     std::env::set_var("ZGX_REDIRECT", "1");
     let script = ui_dir().join("app.luau");
-    let font = zgx_gpu::text::FontData::new(include_bytes!("../assets/Geist-Regular.ttf").to_vec()).expect("Geist");
+    // Inter (rsms/inter 4.1, OFL: assets/Inter-OFL.txt), the weights the scripts use.
+    let inter = |bytes: &[u8]| zgx_gpu::text::FontData::new(bytes.to_vec()).expect("Inter");
     let result = Application::new()
-        .font(font)
+        .font(inter(include_bytes!("../assets/Inter-Regular.ttf")))
+        .font(inter(include_bytes!("../assets/Inter-Medium.ttf")))
+        .font(inter(include_bytes!("../assets/Inter-SemiBold.ttf")))
         .window(WindowOptions {
             title: if crate::store::private() { "Perseus — Private".into() } else { "Perseus".into() },
             width: 1440.,
@@ -111,10 +114,22 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             }
             // The new tab whose mark is drawn: ui/newtab.luau shows the pictures once they are there.
             let nt_ready = host.shared("nt_ready", 0.0);
-            for (name, go) in [("page_back", Web::back as fn(&Web, u32)), ("page_forward", Web::forward), ("page_reload", Web::reload), ("page_stop", Web::stop)] {
+            for (name, go) in [("page_back", Web::back as fn(&Web, u32)), ("page_forward", Web::forward), ("page_reload", Web::reload), ("page_stop", Web::stop),
+                ("page_print", Web::print), ("page_source", Web::view_source)] {
                 let (web, model) = (web.clone(), model.clone());
                 host.action(name, move |_| if let Some(w) = web.borrow().as_ref() { go(w, model.borrow().active) });
             }
+            // The page menu's (ui/pagemenu.luau): what was right-clicked, as the egui shell's shell.rs `page_menu` does.
+            for (name, go) in [("page_download", Web::download as fn(&Web, u32, &str)), ("page_copy_image", Web::copy_image)] {
+                let (web, model) = (web.clone(), model.clone());
+                host.action(name, move |v| if let (Value::Str(url), Some(w)) = (&v, web.borrow().as_ref()) { go(w, model.borrow().active, url) });
+            }
+            let (w, m) = (web.clone(), model.clone());
+            host.action("page_inspect", move |v| {
+                let Value::Str(at) = &v else { return };
+                let mut xy = at.split(',').map(|n| n.trim().parse::<i32>().unwrap_or(0));
+                if let Some(w) = w.borrow().as_ref() { w.inspect(m.borrow().active, xy.next().unwrap_or(0), xy.next().unwrap_or(0)) }
+            });
             let (w, m) = (web.clone(), model.clone());
             host.action("page_open", move |v| {
                 let Value::Str(typed) = &v else { return };
@@ -249,7 +264,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // The bookmarks bar's bookmarks and folders (store.rs, the egui shell's files) and how it shows; ui/bookmarks.luau
             // edits them and sends them back whole.
             let marks = host.shared("bookmarks", Value::from_json(&bookmarks_json(&host)).unwrap_or_default());
-            let marks_host = host.clone();
+            let (marks_import, marks_host) = (marks.clone(), host.clone());
             host.action("bookmarks_set", move |v| {
                 let Ok(j) = serde_json::from_str::<serde_json::Value>(&v.to_json()) else { return };
                 let s = |o: &serde_json::Value, k: &str| o.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -347,6 +362,65 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 });
             }
             let toast = host.shared("toast", Value::from_json(r#"{"n":0,"text":""}"#).unwrap_or_default());
+            // What Settings' buttons say back (main.rs's toasts), shown by the loop.
+            let notes: Rc<RefCell<Vec<String>>> = Rc::default();
+            // Settings' buttons (settings.rs's Acts, main.rs's handlers).
+            host.action("default_make", |_| { std::thread::spawn(crate::default_browser::make_default); });
+            host.action("private_window", |_| if let Ok(exe) = std::env::current_exe() { let _ = std::process::Command::new(exe).args(["--zgx", "--private"]).spawn(); });
+            let sources: Vec<_> = crate::import::sources().iter().map(|s| serde_json::json!({"id": s.id, "name": s.name})).collect();
+            host.shared("import_sources", Value::from_json(&serde_json::Value::Array(sources).to_string()).unwrap_or_default());
+            {
+                let (history, notes, marks, marks_host) = (history.clone(), notes.clone(), marks_import, host.clone());
+                host.action("import_from", move |v| {
+                    let Value::Str(id) = &v else { return };
+                    let Some(source) = crate::import::sources().into_iter().find(|s| s.id == &**id) else { return };
+                    let msg = match crate::import::read(&source) {
+                        Ok(found) => {
+                            let pages = history.borrow_mut().import(found.visits);
+                            history.borrow_mut().save();
+                            let mut saved = store::load_bookmarks();
+                            let had = saved.len();
+                            for b in found.bookmarks { if !saved.iter().any(|x| x.url == b.url) { saved.push(b) } }
+                            store::save_bookmarks(&saved);
+                            marks.set(Value::from_json(&bookmarks_json(&marks_host)).unwrap_or_default());
+                            format!("From {}: {pages} new pages in history, {} bookmarks", source.name, saved.len() - had)
+                        }
+                        Err(e) => format!("Couldn't import from {}: {e}", source.name),
+                    };
+                    notes.borrow_mut().push(msg);
+                });
+            }
+            {
+                let (history, notes, w) = (history.clone(), notes.clone(), web.clone());
+                host.action("data_clear", move |_| {
+                    let mut h = history.borrow_mut();
+                    h.clear();
+                    h.save();
+                    if let Some(w) = w.borrow().as_ref() { w.clear_cookies() }
+                    notes.borrow_mut().push("History and cookies cleared".into());
+                });
+            }
+            {
+                // Off this thread: the load waits on Chromium (main.rs Act::ExtFolder).
+                let jobs: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
+                let done = jobs.clone();
+                host.action("ext_folder", move |_| {
+                    let Some(dir) = crate::ext::pick_folder(Some(HWND_MAIN.load(Ordering::Relaxed))) else { return };
+                    let jobs = jobs.clone();
+                    std::thread::spawn(move || {
+                        let r = crate::ext::install_folder(&dir).and_then(|i| if crate::pipe::ready() { crate::pipe::load(&i.dir).map(|_| i.name) } else { Ok(i.name) });
+                        jobs.lock().unwrap().push(match r { Ok(name) => format!("Added {name}"), Err(e) => format!("Couldn't add it: {e}") });
+                    });
+                });
+                let notes = notes.clone();
+                cx.tasks.spawn(async move {
+                    loop {
+                        zgx::timer::sleep(Duration::from_millis(500)).await;
+                        notes.borrow_mut().extend(done.lock().unwrap().drain(..));
+                    }
+                });
+            }
+            let page_menu = host.shared("page_menu", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
             let page_key = host.shared("page_key", Value::from_json(r#"{"n":0,"keys":""}"#).unwrap_or_default());
             let _ = host.reload();
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));
@@ -429,6 +503,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                     let (page_key, v) = (page_key.clone(), Value::from_json(&serde_json::json!({"n": keys_n, "keys": keys}).to_string()).unwrap_or_default());
                                     later.push(Box::new(move || { page_key.set(v); }));
                                 }
+                            }
+                            // A right-click in the page in front: ui/pagemenu.luau opens its menu there.
+                            web::Event::ContextMenu(state, pm) if w.id_of(&state) == Some(m.active) => {
+                                keys_n += 1.0;
+                                let v = serde_json::json!({"n": keys_n, "link": pm.link, "src": pm.src, "selection": pm.selection, "title": pm.title,
+                                    "clean": web::clean_link(&pm.link), "x": pm.x, "y": pm.y});
+                                let (page_menu, v) = (page_menu.clone(), Value::from_json(&v.to_string()).unwrap_or_default());
+                                later.push(Box::new(move || { page_menu.set(v); }));
                             }
                             web::Event::DownloadStarted(name) => {
                                 toast_n += 1.0;
@@ -561,6 +643,11 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             page.set(Value::from_json(&json).unwrap_or_default());
                             last = json;
                         }
+                    }
+                    for text in notes.borrow_mut().drain(..) {
+                        toast_n += 1.0;
+                        let (toast, v) = (toast.clone(), Value::from_json(&serde_json::json!({"n": toast_n, "text": text}).to_string()).unwrap_or_default());
+                        later.push(Box::new(move || { toast.set(v); }));
                     }
                     // The suggestions for what was last asked, as they come.
                     let q = asked.borrow().clone();

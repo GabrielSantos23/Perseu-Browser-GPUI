@@ -42,7 +42,7 @@ local function field(): any
 		rounded = 23, items = "center", bg = c("panel"), hover = { bg = c("raised") },
 		border = 1, border_color = function() return if focused:get() then c("line_strong") else c("line") end,
 		shadow = { x = 0, y = 10, blur = 30, spread = 0, color = "#00000059" },
-		ui.input { value = query, grow = 1, min_w = 0, placeholder = "Search or type a URL", placeholder_color = c("text_muted"),
+		ui.input { id = "nt_field", value = query, grow = 1, min_w = 0, placeholder = "Search or type a URL", placeholder_color = c("text_muted"),
 			bg = "#00000000", border = 0, px = 0, text_size = t("field"), color = c("text"), focus = { border = 0 },
 			label = "Search or type a URL",
 			-- The keyboard comes back from the page (a page's window keeps it, so typing went there).

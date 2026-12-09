@@ -12,9 +12,18 @@ M.DEFAULTS = {
 	links_open = "tab", confirm_quit = true, warn_quit = false, language = "en", tab_size = "normal", scroll_tabs = true,
 	sticky_tab = true, sleep_after = "60", memory_saver = true, block_trackers = true, https_only = true,
 	save_passwords = true, dev_frames = false, show_chats = true, show_bookmarks = false, chats_open = false,
-	bookmarks_open = true,
+	bookmarks_open = true, new_tab_button = "top",
 }
 M.settings = ui.state("settings_v1", M.DEFAULTS)
+-- What the profile saved (settings.txt, the host's `prefs`), in each setting's own kind.
+for key, default in M.DEFAULTS do
+	local v = ui.shared("prefs", {}):peek()[key]
+	if v ~= nil and v ~= "" then
+		if type(default) == "boolean" then M.settings:set_key(key, v == "1")
+		elseif type(default) == "number" then M.settings:set_key(key, tonumber(v) or default)
+		else M.settings:set_key(key, v) end
+	end
+end
 -- Show sidebar is the profile's (the host keeps it for both shells).
 M.settings:set_key("show_sidebar", ui.shared("show_sidebar", true):peek())
 -- So is the layout: "placement,sidebar_bar,sidebar_side", empty for the defaults.

@@ -24,6 +24,13 @@ local function set(key: string, v: string)
 		return
 	end
 	if key == "bookmarks_bar" then require("./bookmarks").setMode(v) end
+	-- The colours (ask's theme engine, tokens.luau): eased into from what shows.
+	if key == "theme" or key == "tint" or key == "seed" or key == "text_size" then
+		M.setTheme(key, if key == "text_size" then tonumber(v) else v)
+		M.setPref(key, v)
+		if key == "tint" then M.setPref("seed", "") end
+		return
+	end
 	local live = M.settings:peek()[key]
 	if type(live) == "boolean" then M.set(key, v == "1") elseif live ~= nil then M.set(key, v) end
 	M.setPref(key, v)
@@ -53,6 +60,22 @@ local ENGINES = { { "google", "Google" }, { "duckduckgo", "DuckDuckGo" }, { "bra
 local SLEEP = { { "15", "15 minutes" }, { "60", "1 hour" }, { "240", "4 hours" }, { "never", "Never" } }
 local TAB_SIZE = { { "long", "Long" }, { "normal", "Normal" }, { "short", "Short" } }
 local function soon(what: string): () -> () return function() M.toast(`{what} isn't in this shell yet`) end end
+-- The browsers found on this PC (import.rs `sources`), for Import's menu.
+local importSources = ui.shared("import_sources", {})
+local function importItems(): { any }
+	local out = { { header = "Import history and bookmarks" } }
+	for _, s in importSources:peek() do
+		table.insert(out, { label = `From {s.name}`, icon = "download", run = function()
+			M.toast(`Importing from {s.name}…`)
+			ui.invoke("import_from", s.id)
+		end })
+	end
+	return out
+end
+local function clearData()
+	require("./dialog").ask { icon = "trash-2", title = "Clear browsing data?", text = "Your history and every site's cookies are deleted. Sites you're signed in to sign you out.",
+		confirm = "Clear", run = function() ui.invoke("data_clear") end }
+end
 
 -- A row: { sw = key | seg = key | sel = key, opts } | { btn = label, run } | { info = value } | { keys = "Ctrl+T" }
 -- | { layout = true } | { link = route }, with title, desc and off (shown but not changeable).
@@ -65,14 +88,15 @@ local function sections(id: string): { any }
 				{ sw = "suggestions", title = "Search suggestions", desc = "From your search engine. Addresses and bangs are never sent." },
 				{ seg = "ctrl_t", title = "Ctrl+T opens", desc = "The command menu searches, opens addresses and switches tabs; what you pick opens in a new tab.",
 					opts = { { "tab", "A new tab" }, { "command", "Command menu" } } } } },
-			{ "Default browser", { { btn = "Make default", title = "Default browser", desc = "Links you open in other apps open in another browser. Windows asks you to choose Perseus.", run = soon("Making Perseus the default") } } },
+			{ "Default browser", { { btn = "Make default", title = "Default browser", desc = "Links you open in other apps open in another browser. Windows asks you to choose Perseus.",
+				run = function() ui.invoke("default_make") M.toast("Choose Perseus in Windows' Default apps") end } } },
 			{ "Links from other apps", { { sel = "links_open", title = "Open in", desc = "A peek opens over the tab you're on.", opts = { { "tab", "New tab" }, { "space", "Current space" }, { "peek", "Peek" } } } } },
 			{ "Downloads", { { btn = "Open", title = "Save downloads to", desc = "Downloads folder", run = function() ui.invoke("downloads_open") end } } },
 			{ "Quitting", {
 				{ sw = "confirm_quit", title = "Confirm before quitting" },
 				{ sw = "warn_quit", title = "Warn before quitting", desc = "Off while Confirm before quitting is on: its dialog asks instead.", off = get("confirm_quit") == "1" } } },
 			{ "Language", { { sel = "language", title = "Language", desc = "Websites keep their own language.", opts = { { "en", "English" }, { "pt", "Português" } } } } },
-			{ "Import", { { btn = "Import…", title = "Import from another browser", desc = "History and bookmarks from Chrome, Edge, Brave, Arc, Helium, Opera, Firefox, Zen and more.", run = soon("Importing") } } },
+			{ "Import", { { btn = "Import…", title = "Import from another browser", desc = "History and bookmarks from Chrome, Edge, Brave, Arc, Helium, Opera, Firefox, Zen and more.", menu = importItems, run = function() if #importSources:peek() == 0 then M.toast("No other browser found on this PC") return false end return true end } } },
 		}
 	elseif id == "appearance" then
 		local first = { { layout = true, title = "Layout" } }
@@ -90,7 +114,9 @@ local function sections(id: string): { any }
 		return {
 			{ nil, first },
 			{ "Colour", {
-				{ seg = "theme", title = "Theme", desc = "Applies the next time Perseus starts.", opts = { { "dark", "Dark" }, { "light", "Light" }, { "system", "System" } } },
+				{ seg = "theme", title = "Theme", opts = { { "dark", "Dark" }, { "light", "Light" }, { "system", "System" } } },
+				{ tint = true, title = "Tint", desc = (function() for _, t in Tk.TINTS do if t[1] == get("tint") then return t[2] end end return "Stone" end)() },
+				{ seeds = true, title = "Accent colour", desc = "Over the tint: its page and window take this colour's hue." },
 				{ seg = "text_size", title = "Text size", opts = { { "1", "Small" }, { "2", "Default" }, { "3", "Large" }, { "4", "Larger" } } },
 				{ seg = "window", title = "Window", desc = "Off on Windows for now: the window stays solid.", opts = { { "solid", "Solid" }, { "blurred", "Blurred" } }, off = true } } },
 			{ "Address bar", {
@@ -134,20 +160,20 @@ local function sections(id: string): { any }
 	elseif id == "extensions" then
 		return {
 			{ nil, {
-				{ btn = "Open", title = "Manage extensions", desc = "Turn them on and off, pin them to the toolbar, add and remove them.", run = soon("The Extensions page") },
+				{ btn = "Open", title = "Manage extensions", desc = "Turn them on and off, pin them to the toolbar, add and remove them.", run = function() ui.invoke("tab_open", "chrome://extensions/") end },
 				{ sw = "private_extensions", title = "Allow in private windows", desc = "New private windows load your extensions. What they keep there is gone when the window closes." } } },
 			{ "Add", {
 				{ btn = "Open", title = "Chrome Web Store", desc = "Open an extension's page there, then press + in the toolbar.", run = function() ui.invoke("tab_open", "https://chromewebstore.google.com/") end },
-				{ btn = "Choose folder…", title = "Load unpacked", desc = "A folder with a manifest.json, for extensions in development.", run = soon("Loading unpacked extensions") } } },
+				{ btn = "Choose folder…", title = "Load unpacked", desc = "A folder with a manifest.json, for extensions in development.", run = function() ui.invoke("ext_folder") end } } },
 		}
 	elseif id == "privacy" then
 		return { { nil, {
 			{ sw = "block_trackers", title = "Block trackers and ads", desc = "Sites can still ask to be allowed." },
 			{ sw = "https_only", title = "Always use secure connections" },
-			{ btn = "Clear", title = "Clear browsing data", desc = "History and cookies.", run = soon("Clearing browsing data") } } } }
+			{ btn = "Clear", title = "Clear browsing data", desc = "History and cookies.", run = clearData } } } }
 	elseif id == "private_browsing" then
 		return {
-			{ nil, { { btn = "New private window", title = "Private windows", desc = "Nothing in them is saved: no history, no cookies, no cache, and the assistant can't see them.", run = soon("Private windows") } } },
+			{ nil, { { btn = "New private window", title = "Private windows", desc = "Nothing in them is saved: no history, no cookies, no cache, and the assistant can't see them.", run = function() ui.invoke("private_window") end } } },
 			{ nil, {
 				{ sw = "hide_location", title = "Hide My Location", desc = "Private windows never share your location, and report UTC time and US English. Your IP address stays visible." },
 				{ sw = "allow_screenshots", title = "Allow screenshots", desc = "Off: private windows are hidden from screenshots, recordings and screen sharing." },
@@ -179,17 +205,42 @@ local function sections(id: string): { any }
 end
 
 ---------- Rows ----------
+-- The tints' swatches (settings.rs `tint_swatches`: OKLab L .62, chroma .06 at each one's hue).
+local SWATCH = { stone = "#A3A199", slate = "#6E88AA", sage = "#6C9173", sand = "#99835C", rose = "#A7787A", iris = "#8680A8", ember = "#A47C66", mono = "#4A4A4A" }
+local function swatches(list: { any }, key: string): any
+	local out = { gap = 8, items = "center" }
+	for _, s in list do
+		local on = function() return get(key) == s.id end
+		table.insert(out, K.div { w = 26, h = 26, rounded = 13, items = "center", justify = "center", border = 1.5,
+			border_color = function() return if on() then c("text") else "#00000000" end, tooltip = K.tip(s.name),
+			on_click = function() set(key, s.id) end, label = s.name,
+			K.div { w = 20, h = 20, rounded = 10, bg = s.color, } })
+	end
+	return K.row(out)
+end
 local function control(r: any): any
-	if r.sw then
+	if r.tint then
+		local list = {}
+		for _, t in Tk.TINTS do table.insert(list, { id = t[1], name = t[2], color = SWATCH[t[1]] }) end
+		return swatches(list, "tint")
+	elseif r.seeds then
+		local list = {}
+		for _, h in Tk.SEEDS do table.insert(list, { id = h, name = "#" .. h, color = "#" .. h }) end
+		return swatches(list, "seed")
+	elseif r.sw then
 		return K.switch(function() return get(r.sw) == "1" end, function(on) set(r.sw, if on then "1" else "0") end, r.off)
 	elseif r.seg then
 		return K.Segmented { options = r.opts, get = function() return get(r.seg) end, set = function(v) set(r.seg, v) end, disabled = r.off }
 	elseif r.sel then
 		return K.Select { options = r.opts, get = function() return get(r.sel) end, set = function(v) set(r.sel, v) end, w = 120 }
 	elseif r.btn then
-		return K.button { h = 28, px = 12, rounded = R.control, bg = c("set_control"), hover = { bg = c("set_control_hover") },
-			color = c("text"), focus = { border = 0 }, label = r.btn, on_click = r.run,
+		local open = ui.state("settings_menu_" .. r.btn, false)
+		local b = K.button { h = 28, px = 12, rounded = R.control, bg = c("set_control"), hover = { bg = c("set_control_hover") },
+			color = c("text"), focus = { border = 0 }, label = r.btn,
+			-- With a menu (Import…), `run` says whether it opens.
+			on_click = function() if r.menu then if r.run() then open:set(true) end else r.run() end end,
 			ui.text { r.btn, literal = true, text_size = t("body"), weight = 500, color = "currentColor" } }
+		return if r.menu then K.menu(open, b, r.menu, { w = 260, placement = { side = "bottom", align = "end", offset = 6 } }) else b
 	elseif r.keys then
 		local out = { gap = 4, items = "center" }
 		for part in r.keys:gmatch("[^+]+") do
@@ -211,9 +262,10 @@ local function layoutPicker(): any
 		local id = l[1]
 		local on = function() return get("placement") == id end
 		table.insert(tiles, K.column { grow = 1, basis = 0, gap = 8, items = "center", on_click = function() set("placement", id) end,
-			K.div { w_full = true, h = 84, rounded = 10, p = 6, bg = c("page"), border = 1,
-				border_color = function() return if on() then c("line_focus") else c("line") end,
-				Menus.wire(id, on, 150, 70) },
+			-- The drawing fills its tile (a ring round it says which is on).
+			K.div { w_full = true, h = 96, rounded = 10, p = 3, border = 1.5,
+				border_color = function() return if on() then c("line_focus") else "#00000000" end,
+				Menus.wire(id, on, "100%", 87) },
 			K.text(l[2], "body", function() return if on() then c("text") else c("text_secondary") end) })
 	end
 	return K.row(tiles)

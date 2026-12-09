@@ -266,6 +266,8 @@ local function pinTile(id: number, n: number): any
 		bg = c("panel"), hover = { bg = c("raised") }, border = 1, border_over = true,
 		border_color = function() return if M.active:get() == id then c("line_focus") else "#00000000" end,
 		on_press = function() M.activate(id) end,
+		-- A middle click unloads it (it stays pinned and wakes when opened).
+		on_aux_click = function(e) if e.button == "middle" then M.sleep(id) M.toast("Tab unloaded", "moon") end end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
 		ui.presence(function() return `{tb().fav}{tb().icon}` end, function() return B.favicon(tb(), 17) end, { w = 17, h = 17 }),
 		-- Its sound, at the tile's corner when it plays or is muted: a click mutes it or gives it back.
@@ -343,7 +345,8 @@ function SB.panel(): any
 		ui.scroll(K.merge({ w_full = true, grow = 1, min_h = 0, gap = ROW_GAP, fade = { 0, 20 }, rounded = R.md,
 			bg = function() return if unpinOver:get() then c("raised") else "#00000000" end,
 			x = M.swipe, opacity = function() return 1 - math.min(math.abs(M.swipe:get()) / 28, 1) * 0.8 end,
-			newTabRow(),
+			-- Settings › Appearance › New tab button: above the tabs, or under the last.
+			ui.show(function() return M.get("new_tab_button") ~= "bottom" end, newTabRow()),
 			ui.each(blocks, function(b: any)
 				if b.group then return SB.GroupBlock { id = b.group } end
 				return SB.TabRow { id = b.tab }
@@ -353,6 +356,7 @@ function SB.panel(): any
 					local l = blocks:peek()
 					if l[from] and l[to] and l[from].tab and l[to].tab then M.place(l[from].tab, l[to].tab) end
 				end }),
+			ui.show(function() return M.get("new_tab_button") == "bottom" end, newTabRow()),
 			K.div { h = 20, w_full = true, shrink = 0, window_drag = true } }, M.unpinDrop(unpinOver))),
 		Player.view(),
 		foot(),

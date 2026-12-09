@@ -19,6 +19,7 @@ local permission = ui.shared("permission", { ticket = 0, origin = "", what = "" 
 local toast = ui.shared("toast", { n = 0, text = "" })
 local page_key = ui.shared("page_key", { n = 0, keys = "" })
 
+Tk.setTextScale(({ 0.92, 1, 1.08, 1.16 })[M.peek("text_size")] or 1)
 M.applyTheme(true)
 
 -- Where the page sits (insets left, top, right), by layout: beside the sidebar's room, under the strip and the
@@ -126,6 +127,8 @@ local KEYS = {
 	["ctrl+k"] = CM.open,
 	["ctrl+d"] = BM.toggle,
 	["ctrl+,"] = function() M.openSettings() end,
+	["ctrl+p"] = function() ui.invoke("page_print") end,
+	["ctrl+u"] = function() ui.invoke("page_source") end,
 	["ctrl+shift+b"] = function() BM.setMode(if BM.mode:peek() == "always" or (BM.mode:peek() == "" and BM.shown()) then "never" else "always") end,
 	["ctrl+r"] = M.reload,
 	["f5"] = M.reload,
@@ -169,6 +172,10 @@ if table.find(ui.args or {}, "--open-command") then ui.after(3000, CM.open) ui.a
 if table.find(ui.args or {}, "--open-folder") then ui.after(3000, function() BM.addFolder() end) end
 if table.find(ui.args or {}, "--open-archive") then ui.after(3000, M.archiveBelow) end
 if table.find(ui.args or {}, "--open-settings") then ui.after(1500, function() M.openSettings("general") end) end
+if table.find(ui.args or {}, "--open-appearance") then ui.after(1500, function() M.openSettings("appearance") end) end
+if table.find(ui.args or {}, "--open-page-menu") then
+	ui.after(3000, function() ui.shared("page_menu", { n = 0 }):set({ n = 1, link = "", src = "", selection = "GTA 6 - #62: O pior dia de trabalho", title = "", clean = "", x = 420, y = 220 }) end)
+end
 if table.find(ui.args or {}, "--new-tab") then ui.after(1500, function() M.newTab() end) end
 if table.find(ui.args or {}, "--open-site") then ui.after(3000, function() B.toggle("sitemenu:sb") end) end
 if table.find(ui.args or {}, "--open-omni") then ui.after(3000, function() B.openOmni("sb") end) end
@@ -176,7 +183,9 @@ if table.find(ui.args or {}, "--open-omni") then ui.after(3000, function() B.ope
 -- The page's card: CEF's window sits on it, under the bar that heads it in some layouts.
 local function card(head: any?): any
 	return ui.column { grow = 1, w_full = true, rounded = R.lg, bg = c("page"), border = 1, border_color = c("card_line"),
-		overflow = "hidden", head, ui.div { grow = 1, w_full = true,
+		overflow = "hidden", head, ui.div { grow = 1, w_full = true, relative = true,
+			-- The page's right-click menu hangs from where it was pressed (ui/pagemenu.luau).
+			require("./pagemenu").anchor(),
 			-- A new tab has no page: its own (ui/newtab.luau) shows on the card.
 			-- Settings is the shell's own page too (ui/settings.luau).
 			ui.switch(function() local tb = M.activeTab() return if tb == nil then "newtab" else tb.kind end, {

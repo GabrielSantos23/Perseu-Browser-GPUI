@@ -510,8 +510,8 @@ function B.attached(nested: boolean): any
 		w_full = true, h = S.bar, pl = 6, pr = if nested then 4 else 8, gap = 8, items = "center", shrink = 0,
 		bg = ground, border = 1, border_sides = { 0, 0, 1, 0 }, border_color = c("line"),
 		window_drag = nested,
-		history(true)[1], history(true)[2],
-		K.div { w = 6 },
+		-- Back and Forward side by side, the page's title close after them (the person's reference, picture 2).
+		K.row { gap = 0, items = "center", shrink = 0, history(true)[1], history(true)[2] },
 		-- perseus: the field takes the bar's width, the tools at its end (egui's docked bar).
 		K.row { grow = 1, min_w = 0, items = "center", B.Field { key = if nested then "nested" else "bar", reload = true, rest = c("panel"),
 			-- perseus: a plain hover (this zgx refuses a function there), the theme's at build.

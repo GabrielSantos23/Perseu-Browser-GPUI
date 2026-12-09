@@ -106,7 +106,10 @@ end
 
 ---------- Menus (shell.rs) ----------
 local function open(url: string, newTab: boolean)
-	if newTab then ui.invoke("tab_open", url) else M.navigate(url) end
+	if newTab then
+		ui.invoke("tab_open", url)
+		M.toast(`Opened {(url:gsub("^%a+://", ""):gsub("^www%.", ""):gsub("/.*$", ""))} in a new tab`, "arrow-up-right")
+	else M.navigate(url) end
 end
 -- The address without what follows trackers (utm_…, fbclid, gclid): web.rs `clean_link`'s common case.
 local function cleanLink(url: string): string
