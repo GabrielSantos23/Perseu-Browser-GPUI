@@ -85,6 +85,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let icon_host = host.clone();
             let shared_model = host.shared("model", Value::from_json(&model.borrow().json()).unwrap_or_default());
             let presses = host.shared("page_press", 0.0);
+            // The new tab whose mark is drawn: ui/newtab.luau shows the pictures once they are there.
+            let nt_ready = host.shared("nt_ready", 0.0);
             for (name, go) in [("page_back", Web::back as fn(&Web, u32)), ("page_forward", Web::forward), ("page_reload", Web::reload), ("page_stop", Web::stop)] {
                 let (web, model) = (web.clone(), model.clone());
                 host.action(name, move |_| if let Some(w) = web.borrow().as_ref() { go(w, model.borrow().active) });
@@ -183,6 +185,24 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 if let Value::Str(s) = &v {
                     if let Some((k, val)) = s.split_once('=') { save_setting(k, val) }
                 }
+            });
+            // The bookmarks bar's bookmarks and folders (store.rs, the egui shell's files) and how it shows; ui/bookmarks.luau
+            // edits them and sends them back whole.
+            let marks = host.shared("bookmarks", Value::from_json(&bookmarks_json(&host)).unwrap_or_default());
+            let marks_host = host.clone();
+            host.action("bookmarks_set", move |v| {
+                let Ok(j) = serde_json::from_str::<serde_json::Value>(&v.to_json()) else { return };
+                let s = |o: &serde_json::Value, k: &str| o.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                if let Some(list) = j.get("marks").and_then(|m| m.as_array()) {
+                    let list: Vec<store::Bookmark> = list.iter().filter(|b| !s(b, "url").is_empty()).map(|b| store::Bookmark {
+                        url: s(b, "url"), title: s(b, "title"), folder: s(b, "folder"), icon_only: b.get("icon_only").and_then(|x| x.as_bool()).unwrap_or(false),
+                    }).collect();
+                    store::save_bookmarks(&list);
+                }
+                if let Some(f) = j.get("folders").and_then(|m| m.as_array()) {
+                    store::save_folders(&f.iter().filter_map(|x| x.as_str().map(str::to_string)).collect::<Vec<_>>());
+                }
+                marks.set(Value::from_json(&bookmarks_json(&marks_host)).unwrap_or_default());
             });
             host.action("card", |v| {
                 if let Value::Str(s) = &v {
@@ -309,6 +329,11 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // The new tab in front (its id, when it came, when its mark was last drawn) and the light's clock.
                 let mut newtab: Option<(u32, std::time::Instant, std::time::Instant)> = None;
                 let clock = std::time::Instant::now();
+                let mut ready_tab = 0;
+                // Each page's pictures (main.rs's snapshots): when its load ended, when it was last taken, whether it
+                // was loading last turn and the snapshot file's time as last shown; and when the files were last looked at.
+                let mut snaps: std::collections::HashMap<u32, (Option<std::time::Instant>, Option<std::time::Instant>, bool, Option<std::time::SystemTime>)> = Default::default();
+                let mut snaps_seen = std::time::Instant::now();
                 loop {
                     zgx::timer::sleep(Duration::from_millis(16)).await;
                     let mut guard = web.borrow_mut();
@@ -357,7 +382,40 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             w.open(tab, &url);
                         }
                     }
+                    let now = std::time::Instant::now();
+                    let look = now.duration_since(snaps_seen) >= Duration::from_secs(1);
+                    if look {
+                        snaps_seen = now;
+                    }
+                    let active = m.active;
                     for t in m.tabs.iter_mut() {
+                        // Its snapshot: 1.2 s after a load ends and every 60 s while it shows (main.rs), and a new
+                        // picture on disk goes to the scripts as `host:snap<id>` (ui/sidebar.luau's preview).
+                        let sn = snaps.entry(t.id).or_default();
+                        if sn.2 && !t.loading {
+                            sn.0 = Some(now);
+                        }
+                        sn.2 = t.loading;
+                        if t.id == active && !t.loading && !store::private() && t.url.starts_with("http") {
+                            let after_load = sn.0.is_some_and(|d| now.duration_since(d) > Duration::from_millis(1200) && sn.1.is_none_or(|s| s < d));
+                            if after_load || sn.1.is_some_and(|s| now.duration_since(s) > Duration::from_secs(60)) {
+                                sn.1 = Some(now);
+                                w.snapshot(t.id, crate::snapshot_path(&t.url));
+                            }
+                        }
+                        if look && t.url.starts_with("http") {
+                            let path = crate::snapshot_path(&t.url);
+                            let time = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+                            if time.is_some() && time != sn.3 {
+                                sn.3 = time;
+                                if let Ok(img) = image::open(&path) {
+                                    let img = img.thumbnail(560, 320).into_rgba8();
+                                    let data = zgx::image::ImageData::new(img.width(), img.height(), img.into_raw()).ok();
+                                    icon_host.image(&format!("snap{}", t.id), data.map(std::sync::Arc::new));
+                                    t.snap += 1;
+                                }
+                            }
+                        }
                         t.asleep = !w.has(t.id);
                         if !t.asleep {
                             w.read(t.id, |s| {
@@ -365,6 +423,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 // A new icon goes to the scripts as `host:fav<id>` (ui/bar.luau `B.favicon`).
                                 if s.icon_gen != t.icon {
                                     if let Some(i) = &s.icon {
+                                        // Kept in the profile as the egui shell keeps it, for the bookmarks bar.
+                                        store::save_icon(&web::host(&s.url), i.size, &i.rgba);
                                         let img = zgx::image::ImageData::new(i.size[0] as u32, i.size[1] as u32, i.rgba.clone()).ok();
                                         icon_host.image(&format!("fav{}", t.id), img.map(std::sync::Arc::new));
                                     }
@@ -418,6 +478,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 zgx::image::ImageData::new(sw, sh, px).ok().map(std::sync::Arc::new)
                             }).flatten();
                             icon_host.image("nt_swoop", swoop);
+                            if ready_tab != tab {
+                                ready_tab = tab;
+                                nt_ready.set((tab as f64).into());
+                            }
                         }
                     }
                     LOADING.store(w.read(tab, |s| s.loading || s.url.is_empty()).unwrap_or(false), Ordering::Relaxed);
@@ -487,6 +551,20 @@ fn page_keys_are_named_as_the_commands() {
 }
 
 /// The egui shell's palette for the saved appearance, as `#rrggbbaa` by slot name (theme.rs).
+/// The bookmarks and the bar's folders, and when the bar shows (Settings › Appearance › Bookmarks bar).
+/// Each one's site icon as the egui shell kept it goes to the scripts as `host:site_<n>` (`icon`: n, or 0 for none).
+fn bookmarks_json(host: &ScriptHost) -> String {
+    let marks: Vec<_> = store::load_bookmarks().into_iter().enumerate().map(|(i, b)| {
+        let icon = store::load_icon(&web::host(&b.url)).and_then(|(size, rgba)| zgx::image::ImageData::new(size[0] as u32, size[1] as u32, rgba).ok());
+        let n = if icon.is_some() { i + 1 } else { 0 };
+        if let Some(img) = icon {
+            host.image(&format!("site_{n}"), Some(std::sync::Arc::new(img)));
+        }
+        serde_json::json!({"url": b.url, "title": b.title, "folder": b.folder, "icon_only": b.icon_only, "icon": n})
+    }).collect();
+    serde_json::json!({"marks": marks, "folders": store::load_folders(), "bar": setting("bookmarks_bar")}).to_string()
+}
+
 fn palette() -> crate::theme::Palette {
     use crate::theme::Palette;
     // shortcut: "system" reads as dark here; follow Windows' app mode when Settings comes over (phase 4).

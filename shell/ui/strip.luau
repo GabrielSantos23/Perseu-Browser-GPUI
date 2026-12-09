@@ -37,11 +37,16 @@ local function cardTop(): string
 	return c("page")
 end
 local FOOT = 12
--- A foot: the concave curve where the active tab meets the card, the window's colour rounded off the tab's.
+-- A foot: the concave curve where the active tab meets the card, the card's colour outside a quarter circle, drawn
+-- as a shape so whatever is under it (a neighbour's hover) shows through.
 local function foot(left: boolean): any
-	return K.div { absolute = true, bottom = 0, w = FOOT, h = FOOT, pointer_events = false,
-		left = if left then -FOOT else nil, right = if left then nil else -FOOT, bg = cardTop,
-		K.div { w = FOOT, h = FOOT, bg = c("window"), corners = if left then { 0, 0, FOOT, 0 } else { 0, 0, 0, FOOT } } }
+	return ui.canvas { absolute = true, bottom = 0, w = FOOT, h = FOOT, pointer_events = false,
+		left = if left then -FOOT else nil, right = if left then nil else -FOOT,
+		draw = function(cv, w, h)
+			local p = if left then ui.path():move(w, 0):line(w, h):line(0, h):arc(0, 0, w, 90, -90):close()
+				else ui.path():move(0, 0):line(0, h):line(w, h):arc(w, 0, w, 90, 90):close()
+			cv:fill(p, cardTop())
+		end }
 end
 
 local function tab(r: any, docked: boolean): any

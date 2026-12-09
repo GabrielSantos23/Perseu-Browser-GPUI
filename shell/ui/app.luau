@@ -4,11 +4,14 @@
 -- settings are the profile's, and CEF's page sits on the card, where the host puts it (`card_left`, `sidebar_cover`).
 local Tk = require("./tokens")
 local M = require("./model")
+local K = require("./kit")
 local B = require("./bar")
 local SB = require("./sidebar")
 local St = require("./strip")
 local NT = require("./newtab")
-local c, S, R = Tk.c, Tk.size, Tk.radius
+local BM = require("./bookmarks")
+local CM = require("./command")
+local c, S, R, t = Tk.c, Tk.size, Tk.radius, Tk.t
 
 local page = ui.shared("page", { url = "", title = "", loading = false, back = false, forward = false })
 local presses = ui.shared("page_press", 0)
@@ -24,15 +27,17 @@ M.applyTheme(true)
 local insets = ui.computed(function()
 	local g, p = S.gutter, M.get("placement")
 	local l, top, r = g, g, g
+	-- The bookmarks bar, when it shows, under the bar (in the card) or over the card.
+	local marks = if BM.shown() then S.bar else 0
 	if p == "docked" then
 		local tb = M.activeTab()
-		top = if tb and tb.kind == "web" then 36 + S.bar + 1 else 36
+		top = (if tb and tb.kind == "web" then 36 + S.bar + 1 else 36) + marks
 	elseif p == "compact" then
-		top = 36
+		top = 36 + marks
 	else
 		local room = math.max(SB.room:get(), g)
 		if M.right() then r = room else l = room end
-		if M.nested() then top = g + S.bar + 1 end
+		top = (if M.nested() then g + S.bar + 1 else g) + marks
 	end
 	return { l, top, r }
 end)
@@ -63,12 +68,28 @@ ui.effect(function()
 end)
 -- A press in the page closes the shell's popups: zgx never hears it.
 ui.effect(function()
-	if presses:get() > 0 then B.pop:set("") end
+	if presses:get() > 0 then B.pop:set("") K.closeMenus() CM.isOpen:set(false) end
 end)
 ui.effect(function()
 	local t = toast:get()
 	if t.n > 0 then M.toast(t.text) end
 end)
+
+-- The notice (M.toast): a popup, so it shows over the page, hung from the window's bottom middle.
+local noticeOpen = ui.computed(function() return M.notice:get().text ~= "" end)
+local notice = ui.popover {
+	open = noticeOpen, dismiss_on_backdrop = false, autofocus = false,
+	anchor = ui.div { absolute = true, left = "50%", bottom = 24, w = 1, h = 1 },
+	placement = { side = "top", align = "center", offset = 0 },
+	-- shortcut: its width is estimated from the text's length (no text measure here).
+	w = function() return 12 + 14 + 8 + #M.notice:get().text * 6.4 + 16 end, h = 32, p = 0,
+	rounded = 16, bg = c("elevated"), border = 1, border_color = c("line"), shadow = K.SHADOW_RAISED,
+	build = function()
+		return K.row { w_full = true, h_full = true, pl = 12, pr = 14, gap = 8, items = "center",
+			K.icon("check", 14, c("text_secondary")),
+			ui.text { function() return M.notice:get().text end, text_size = t("label"), weight = 500, color = c("text") } }
+	end,
+}
 
 -- A site's ask, under the sidebar's address as a browser's bubble: a zgx popup, so it shows over the page.
 local asking = ui.computed(function() return permission:get().ticket ~= 0 end)
@@ -100,8 +121,10 @@ local KEYS = {
 	["ctrl+t"] = function() M.newTab() address() end,
 	["ctrl+w"] = function() M.close(M.active:peek()) end,
 	["ctrl+shift+t"] = M.reopen,
-	["ctrl+l"] = address,
-	["ctrl+k"] = address,
+	["ctrl+l"] = CM.open,
+	["ctrl+k"] = CM.open,
+	["ctrl+d"] = BM.toggle,
+	["ctrl+shift+b"] = function() BM.setMode(if BM.mode:peek() == "always" or (BM.mode:peek() == "" and BM.shown()) then "never" else "always") end,
 	["ctrl+r"] = M.reload,
 	["f5"] = M.reload,
 	["ctrl+s"] = function() M.flip("show_sidebar") end,
@@ -140,6 +163,7 @@ do
 		if v[3] then M.settings:set_key("sidebar_side", v[3]) end
 	end
 end
+if table.find(ui.args or {}, "--open-command") then ui.after(3000, CM.open) ui.after(4500, function() M.toast("Saved to bookmarks") end) end
 if table.find(ui.args or {}, "--new-tab") then ui.after(1500, function() M.newTab() end) end
 if table.find(ui.args or {}, "--open-site") then ui.after(3000, function() B.toggle("sitemenu:sb") end) end
 if table.find(ui.args or {}, "--open-omni") then ui.after(3000, function() B.openOmni("sb") end) end
@@ -160,8 +184,8 @@ local beside = ui.row { w_full = true, h_full = true,
 		pl = function() return if M.collapsed() or M.right() then S.gutter else 0 end,
 		pr = function() return if M.right() and not M.collapsed() then 0 else S.gutter end,
 		ui.switch(function() return if M.nested() then "nested" else "plain" end, {
-			nested = function() return card(B.attached(true)) end,
-			plain = function() return card() end }) },
+			nested = function() return card(ui.column { w_full = true, gap = 0, B.attached(true), BM.bar(true) }) end,
+			plain = function() return ui.column { w_full = true, grow = 1, gap = 0, BM.bar(false), card() } end }) },
 }
 -- Tabs on top and Compact: the strip, then the card (headed by the docked bar in Tabs on top).
 local on_top = ui.column { w_full = true, h_full = true,
@@ -172,9 +196,11 @@ local on_top = ui.column { w_full = true, h_full = true,
 		ui.switch(function() return M.get("placement") end, {
 			-- Tabs on top: the docked bar heads a page; a new tab has its own search, as egui's.
 			docked = function()
-				return card(ui.show(function() local tb = M.activeTab() return tb ~= nil and tb.kind == "web" end, B.attached(false)))
+				return card(ui.column { w_full = true, gap = 0,
+					ui.show(function() local tb = M.activeTab() return tb ~= nil and tb.kind == "web" end, B.attached(false)),
+					BM.bar(true) })
 			end,
-			compact = function() return card() end }) },
+			compact = function() return ui.column { w_full = true, grow = 1, gap = 0, BM.bar(false), card() } end }) },
 }
 
 -- A layout change fades the chrome back in (ask's relayout, 320 ms; MECHANICS.md › Motion).
@@ -191,4 +217,7 @@ return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	SB.layer(),
 	SB.edge(),
 	bubble,
+	notice,
+	CM.view,
+	BM.prompt,
 }

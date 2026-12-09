@@ -74,9 +74,13 @@ local function tabPreview(id: number): any
 	end
 	return K.column { w = 288, p = 4, gap = 0, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line"),
 		shadow = K.SHADOW_RAISED,
-		K.column { w_full = true, h = 160, rounded = R.md, bg = c("page"), p = 14, gap = 12, overflow = "hidden",
-			K.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, bg = fav, opacity = 0.12 },
-			table.unpack(lines) },
+		-- The page's picture once the host has one (`host:snap<id>`, zgx_host.rs); blocks until then.
+		ui.show(function() local now = M.tab(id) return now ~= nil and (now.snap or 0) > 0 end,
+			K.div { w_full = true, h = 160, rounded = R.md, bg = c("page"), overflow = "hidden",
+				ui.image { src = `host:snap{id}`, w_full = true, h = 160, fit = "cover", object_position = { 0.5, 0 } } },
+			K.column { w_full = true, h = 160, rounded = R.md, bg = c("page"), p = 14, gap = 12, overflow = "hidden",
+				K.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, bg = fav, opacity = 0.12 },
+				table.unpack(lines) }),
 		K.column { w_full = true, px = 8, pt = 10, pb = 8, gap = 4,
 			K.text(tb.title, "body", c("text"), { weight = 500, truncate = true }),
 			K.text(tb.host, "small", c("text_tertiary"), { truncate = true }) } }

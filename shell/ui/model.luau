@@ -131,7 +131,7 @@ M.tabs = ui.computed(function()
 		local host = host_of(t.url or "")
 		table.insert(out, { id = t.id, title = if t.title ~= "" and t.url ~= "" then t.title else "New tab", host = host,
 			fav = fav_of(host), pinned = t.pinned, asleep = t.asleep, audio = false, muted = t.muted, loading = t.loading,
-			kind = if (t.url or "") == "" then "newtab" else "web", icon = t.icon or 0, space = t.space + 1, url = t.url,
+			kind = if (t.url or "") == "" then "newtab" else "web", icon = t.icon or 0, snap = t.snap or 0, space = t.space + 1, url = t.url,
 			group = groupOf:get()[t.id] })
 	end
 	return out
@@ -190,8 +190,12 @@ function M.update(id: number, fields: { [string]: any })
 end
 
 M.toastText = ui.state("toast_text", "")
+-- A short notice, a small pill at the window's bottom middle (ui/app.luau shows it, as Ask's toasts look).
+M.notice = ui.state("notice", { n = 0, text = "" })
 function M.toast(text: string)
-	ui.toast { title = text, duration = 2600 }
+	local n = M.notice:peek().n + 1
+	M.notice:set({ n = n, text = text })
+	ui.after(2600, function() if M.notice:peek().n == n then M.notice:set({ n = n, text = "" }) end end)
 end
 
 function M.activate(id: number) ui.invoke("tab_select", id) end

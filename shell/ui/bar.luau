@@ -355,7 +355,7 @@ B.Field = ui.component(function(p: any)
 		K.div { grow = 1 }, -- perseus: the field's buttons at its end (the overlay above doesn't grow here)
 		ui.show(function() return not empty() end, K.row { gap = 2, items = "center",
 			B.panelButton { kind = "sitemenu", key = key, icon = "sliders-horizontal", size = 24, glyph = 14, round = true, tip = "Site controls", align = "end" },
-			K.iconButton { icon = "star", size = 24, glyph = 14, round = true, tip = "Bookmark this page", keys = "Ctrl+D", run = function() M.toast("Saved to bookmarks") end } }),
+			K.iconButton { icon = "star", size = 24, glyph = 14, round = true, tip = "Bookmark this page", keys = "Ctrl+D", run = function() require("./bookmarks").toggle() end } }),
 		p.reload and K.iconButton { icon = "rotate-cw", size = 24, glyph = 14, round = true, tip = "Reload", keys = "Ctrl+R", run = M.reload,
 			glyph_extra = { rotate = ui.tween(M.spin, { duration = 520, ease = Tk.ease.move }) } } or nil,
 	}
@@ -380,7 +380,7 @@ function B.sidebarAddress(): any
 			color = function() return if empty() then c("text_muted") else c("text_body") end },
 		ui.show(function() return not empty() end, K.row { gap = 0, items = "center",
 			B.panelButton { kind = "sitemenu", key = key, icon = "sliders-horizontal", size = 24, glyph = 14, rounded = 6, tip = "Site controls", align = "start" },
-			K.iconButton { icon = "star", size = 24, glyph = 14, rounded = 12, tip = "Bookmark this page", keys = "Ctrl+D", run = function() M.toast("Saved to bookmarks") end } }),
+			K.iconButton { icon = "star", size = 24, glyph = 14, rounded = 12, tip = "Bookmark this page", keys = "Ctrl+D", run = function() require("./bookmarks").toggle() end } }),
 	}
 	return omniPopover(key, pill, 560)
 end
@@ -417,7 +417,7 @@ function B.compactAddress(): any
 				return if empty() or not tb then "" else "  /  " .. tb.title:lower():gsub(" ", "-")
 			end, text_size = t("label"), color = c("text_muted"), truncate = true, shrink = 1, min_w = 0 } },
 		ui.show(function() return not empty() end, K.row { gap = 0, items = "center",
-			K.iconButton { icon = "star", size = 26, rounded = R.sm, tip = "Bookmark this page", keys = "Ctrl+D", run = function() M.toast("Saved to bookmarks") end },
+			K.iconButton { icon = "star", size = 26, rounded = R.sm, tip = "Bookmark this page", keys = "Ctrl+D", run = function() require("./bookmarks").toggle() end },
 			B.panelButton { kind = "sitemenu", key = key, icon = "sliders-horizontal", size = 26, rounded = R.sm, tip = "Site controls", align = "end" } }),
 	}
 	return omniPopover(key, field, 560)

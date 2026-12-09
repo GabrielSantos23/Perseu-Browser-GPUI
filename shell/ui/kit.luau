@@ -211,8 +211,14 @@ function K.context(build: () -> { any }?): any
 	end
 end
 -- A menu hung from `anchor`, open while `open` (a state) says so.
+-- Every menu's open state, so a press in the page (which zgx never hears) closes them all (K.closeMenus).
+local menuStates = {}
+function K.closeMenus()
+	for _, st in menuStates do pcall(function() st:set(false) end) end
+end
 function K.menu(open: any, anchor: any, build: () -> { any }, opts: any?): any
 	opts = opts or {}
+	if type(open) ~= "function" and not table.find(menuStates, open) then table.insert(menuStates, open) end
 	local props = K.panelStyle(opts.w)
 	props.open = open
 	props.anchor = anchor

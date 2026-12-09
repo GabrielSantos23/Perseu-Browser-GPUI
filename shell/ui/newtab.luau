@@ -11,6 +11,8 @@ local c, t, R = Tk.c, Tk.t, Tk.radius
 local NT = {}
 
 local query = ui.state("nt_query", "")
+-- The tab whose pictures the host has drawn: an image made before its picture exists stays empty.
+local ready = ui.shared("nt_ready", 0)
 
 local function field(): any
 	local focused = ui.state("nt_focused", false)
@@ -52,9 +54,10 @@ end
 
 function NT.view(): any
 	return K.div { w_full = true, h_full = true, relative = true, overflow = "hidden",
-		ui.image { src = "host:nt_swoop", absolute = true, left = 0, top = 0, w_full = true, h_full = true, pointer_events = false },
-		ui.image { src = "host:nt_mark", absolute = true, top = "36%", left = "50%", y = -75, x = -75, w = 150, h = 150,
-			pointer_events = false },
+		ui.show(function() return ready:get() == M.active:get() end, K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, pointer_events = false,
+			ui.image { src = "host:nt_swoop", absolute = true, left = 0, top = 0, w_full = true, h_full = true, pointer_events = false },
+			ui.image { src = "host:nt_mark", absolute = true, top = "36%", left = "50%", y = -75, x = -75, w = 150, h = 150,
+				pointer_events = false } }),
 		field(),
 		-- With no bar over it, the toolbar's tools sit at the page's top right.
 		K.row { absolute = true, top = 10, right = 14, gap = 4, items = "center", B.tools("nt") },
