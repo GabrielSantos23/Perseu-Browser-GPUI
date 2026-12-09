@@ -7,7 +7,7 @@ local M = {}
 M.DEFAULTS = {
 	placement = "sidebar", sidebar_bar = "sidebar", sidebar_side = "left", show_sidebar = true, expand_on_hover = true,
 	theme = "dark", tint = "sage", seed = "", text_size = 2, window = "solid", omnibox_style = "docked",
-	show_full_url = false, bookmarks_bar = "never", assistant_button = true, downloads_button = true,
+	show_full_url = false, bookmarks_bar = "never", assistant_button = false, downloads_button = true,
 	extensions_button = true, zoom = "100", reduce_motion = false, search_engine = "google", suggestions = true,
 	links_open = "tab", confirm_quit = true, warn_quit = false, language = "en", tab_size = "normal", scroll_tabs = true,
 	sticky_tab = true, sleep_after = "60", memory_saver = true, block_trackers = true, https_only = true,
@@ -121,7 +121,7 @@ M.tabs = ui.computed(function()
 		local host = host_of(t.url or "")
 		table.insert(out, { id = t.id, title = if t.title ~= "" and t.url ~= "" then t.title else "New tab", host = host,
 			fav = fav_of(host), pinned = t.pinned, asleep = t.asleep, audio = false, muted = t.muted, loading = t.loading,
-			kind = if (t.url or "") == "" then "newtab" else "web", space = t.space + 1, url = t.url,
+			kind = if (t.url or "") == "" then "newtab" else "web", icon = t.icon or 0, space = t.space + 1, url = t.url,
 			group = groupOf:get()[t.id] })
 	end
 	return out
@@ -199,6 +199,8 @@ function M.pin(id: number, on: boolean)
 	local t = M.tab(id)
 	if t and t.pinned ~= on then ui.invoke("tab_pin", id) end
 end
+-- A drag in a list: `id` takes `target`'s place.
+function M.place(id: number, target: number) ui.invoke("tab_place", `{id},{target}`) end
 function M.mute(id: number) ui.invoke("tab_mute", id) end
 function M.sleep(id: number) ui.invoke("tab_sleep", id) end
 function M.sleepOthers(id: number) ui.invoke("tab_sleep_others", id) end

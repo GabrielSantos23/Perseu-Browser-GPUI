@@ -154,8 +154,17 @@ local on_top = ui.column { w_full = true, h_full = true,
 			compact = function() return card() end }) },
 }
 
+-- A layout change fades the chrome back in (ask's relayout, 320 ms; MECHANICS.md › Motion).
+local chrome = ui.state("relayout_fade", 1)
+ui.effect(function()
+	if M.relayout:get() == 0 then return end
+	chrome:set(0)
+	anime.animate(chrome, { value = 1, duration = 320, ease = Tk.ease.out })
+end)
+
 return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
-	ui.show(M.horizontal, on_top, beside),
+	ui.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, opacity = chrome,
+		ui.show(M.horizontal, on_top, beside) },
 	SB.layer(),
 	SB.edge(),
 	bubble,

@@ -11,7 +11,10 @@ local c, t, S, R = Tk.c, Tk.t, Tk.size, Tk.radius
 -- The one floating panel the shell has open, by key ("omni:sb", "siteinfo:bar", "dl:foot"…), or "".
 B.pop = ui.state("shell_pop", "")
 function B.toggle(key: string)
-	B.pop:set(if B.pop:peek() == key then "" else key)
+	if B.pop:peek() == key then B.pop:set("") return end
+	-- perseus: through "" first, so a panel that closed itself (Escape, without on_close) opens again.
+	B.pop:set("")
+	B.pop:set(key)
 end
 -- perseus: a computed state (this zgx's popover reads `open:get()`; a plain function failed as it opened).
 local function isOpen(key: string): any
@@ -35,6 +38,11 @@ function B.favicon(tab: any, size: number): any
 	elseif tab.kind == "settings" then
 		return K.icon("settings", size, c("text_secondary"))
 	end
+	-- perseus: the site's own icon once CEF has it (the host's `host:fav<id>`).
+	if (tab.icon or 0) > 0 then
+		return ui.image { src = `host:fav{tab.id}`, w = size, h = size, shrink = 0, pointer_events = false,
+			opacity = if tab.asleep then 0.55 else 1 }
+	end
 	return ui.div {
 		w = size, h = size, rounded = 4, shrink = 0, items = "center", justify = "center", pointer_events = false,
 		bg = "#" .. tab.fav, opacity = if tab.asleep then 0.55 else 1,
@@ -45,7 +53,7 @@ end
 function B.activeFavicon(size: number): any
 	return ui.presence(function()
 		local tb = M.activeTab()
-		return if tb then `{tb.kind}|{tb.fav}|{tb.title:sub(1, 1)}` else "none"
+		return if tb then `{tb.kind}|{tb.fav}|{tb.title:sub(1, 1)}|{tb.icon}` else "none"
 	end, function()
 		return B.favicon(M.activeTab(), size)
 	end, { w = size, h = size, shrink = 0 })
@@ -249,6 +257,8 @@ end
 function B.openOmni(key: string)
 	query:set("")
 	hl:set(1)
+	-- perseus: through "" first, so a click opens it even when it closed on its own (the omnibox's "sometimes nothing").
+	B.pop:set("")
 	B.pop:set("omni:" .. key)
 end
 
@@ -320,7 +330,7 @@ B.Field = ui.component(function(p: any)
 	local hot = ui.use_state(false)
 	local key = p.key
 	local field = ui.row {
-		w_full = true, h = S.bar_field, pl = 6, pr = 2, gap = 6, rounded = S.bar_field / 2, items = "center",
+		w_full = true, grow = 1, min_w = 0, h = S.bar_field, pl = 6, pr = 2, gap = 6, rounded = S.bar_field / 2, items = "center",
 		bg = p.rest or c("panel"), hover = { bg = p.hover or c("page") },
 		on_hover = function(inside: boolean) hot:set(inside) end,
 		on_click = function() B.openOmni(key) end,
@@ -328,13 +338,17 @@ B.Field = ui.component(function(p: any)
 		ui.show(function() return not empty() end, favButton(key, 14),
 			ui.div { w = 22, h = 22, items = "center", justify = "center", K.icon("search", 13, c("text_muted")) }),
 		titleOrUrl(hot),
+		ui.div { grow = 1 }, -- perseus: the field's buttons at its end (the overlay above doesn't grow here)
 		ui.show(function() return not empty() end, ui.row { gap = 2, items = "center",
 			B.panelButton { kind = "sitemenu", key = key, icon = "sliders-horizontal", size = 24, glyph = 14, round = true, tip = "Site controls", align = "end" },
 			K.iconButton { icon = "star", size = 24, glyph = 14, round = true, tip = "Bookmark this page", keys = "Ctrl+D", run = function() M.toast("Saved to bookmarks") end } }),
 		p.reload and K.iconButton { icon = "rotate-cw", size = 24, glyph = 14, round = true, tip = "Reload", keys = "Ctrl+R", run = M.reload,
 			glyph_extra = { rotate = ui.tween(M.spin, { duration = 520, ease = Tk.ease.move }) } } or nil,
 	}
-	return omniPopover(key, field, p.omni_w)
+	-- perseus: the omnibox hangs from a point at the field's foot, so the field can take the bar's width (a popover
+	-- around it keeps it to its content's).
+	return ui.row { grow = 1, min_w = 0, relative = true, items = "center", field,
+		omniPopover(key, ui.div { absolute = true, left = 0, bottom = 0, w = 1, h = 1 }, p.omni_w) }
 end)
 
 -- The sidebar's address (pen "Sidebar · Site chip"): a 32-point pill, chip at rest, raised under the pointer.
@@ -407,15 +421,34 @@ local function history(round: boolean, size: number?): { any }
 	}
 end
 B.history = history
+-- perseus: the extensions menu (egui's `extensions_menu`): the enabled ones, pinned first, then Manage and the store.
+local extensions = ui.shared("extensions", {})
+local extOpen = {}
+function B.extensionsButton(where: string): any
+	extOpen[where] = extOpen[where] or ui.state("ext_menu_" .. where, false)
+	local open = extOpen[where]
+	local anchor = K.iconButton { icon = "puzzle", size = S.bar_button, round = true, tip = "Extensions", run = function() open:set(not open:peek()) end }
+	return K.menu(open, anchor, function()
+		local items = { { header = "Extensions" } }
+		local list = extensions:peek()
+		if #list == 0 then table.insert(items, { label = "No extensions yet", icon = "puzzle", disabled = true }) end
+		for _, e in list do
+			table.insert(items, { label = e.name, icon = e.glyph, note = if e.pinned then "Pinned" else nil, run = function() ui.invoke("ext_open", e.id) end })
+		end
+		table.insert(items, "sep")
+		table.insert(items, { label = "Manage extensions", icon = "sliders-horizontal", run = function() M.openSettings("extensions") end })
+		table.insert(items, { label = "Chrome Web Store", icon = "arrow-up-right", run = function() ui.invoke("tab_open", "https://chromewebstore.google.com/") end })
+		return items
+	end, { w = Tk.size.menu_w, placement = { side = "bottom", align = "end", offset = 6 } })
+end
+
 -- The toolbar's tools (navbar/tools.luau), as Settings › Appearance › Toolbar has them.
 function B.tools(where: string, nested: boolean?): any
 	return ui.row { gap = 4, items = "center", shrink = 0,
-		ui.show(function() return M.get("extensions_button") end,
-			K.iconButton { icon = "puzzle", size = S.bar_button, round = true, tip = "Extensions", run = function() M.openSettings("extensions") end }),
+		ui.show(function() return M.get("extensions_button") end, B.extensionsButton(where)),
 		ui.show(function() return M.get("downloads_button") and not nested end,
 			B.panelButton { kind = "downloads", key = where, icon = "arrow-down-to-line", round = true, tip = "Downloads", keys = "Ctrl+J", align = "end" }),
-		ui.show(function() return M.get("assistant_button") and not nested end,
-			K.iconButton { icon = "sparkles", size = S.bar_button, round = true, tip = "Assistant", keys = "Ctrl+J", run = function() M.toast("The assistant isn't part of this rebuild") end }),
+
 	}
 end
 -- Windows' caption buttons (46 wide), close turning red.
@@ -455,9 +488,10 @@ function B.attached(nested: boolean): any
 		window_drag = nested,
 		history(true)[1], history(true)[2],
 		ui.div { w = 6 },
-		B.Field { key = if nested then "nested" else "bar", reload = true, rest = c("panel"),
+		-- perseus: the field takes the bar's width, the tools at its end (egui's docked bar).
+		ui.row { grow = 1, min_w = 0, items = "center", B.Field { key = if nested then "nested" else "bar", reload = true, rest = c("panel"),
 			-- perseus: a plain hover (this zgx refuses a function there), the theme's at build.
-			hover = if M.light:peek() then c("raised") else c("page"), omni_w = 620 },
+			hover = if M.light:peek() then c("raised") else c("page"), omni_w = 620 } },
 		B.tools("bar", nested),
 		nested and B.captions(28, R.sm) or nil,
 	}

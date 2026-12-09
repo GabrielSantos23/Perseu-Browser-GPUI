@@ -14,6 +14,8 @@ pub struct Tab {
     pub loading: bool,
     /// No page open for it (last run's, or put to sleep): the host says, each turn.
     pub asleep: bool,
+    /// The site's icon, as `host:fav<id>` shows it: its generation (0 for none yet).
+    pub icon: u64,
 }
 
 #[derive(Debug, PartialEq)]
@@ -67,7 +69,7 @@ impl Model {
         let id = self.next;
         self.next += 1;
         let space = space.min(self.spaces.len() - 1);
-        self.tabs.push(Tab { id, url: url.into(), title: title.into(), pinned: false, muted: false, space, loading: false, asleep: true });
+        self.tabs.push(Tab { id, url: url.into(), title: title.into(), pinned: false, muted: false, space, loading: false, asleep: true, icon: 0 });
         id
     }
 
@@ -149,6 +151,13 @@ impl Model {
         side.iter().filter(|t| !t.pinned).map(|t| t.id).collect()
     }
 
+    /// A drag in the list: `id` takes `target`'s place, the tabs between shifting one along.
+    pub fn place(&mut self, id: u32, target: u32) {
+        let (Some(from), Some(to)) = (self.tabs.iter().position(|t| t.id == id), self.tabs.iter().position(|t| t.id == target)) else { return };
+        let t = self.tabs.remove(from);
+        self.tabs.insert(to, t);
+    }
+
     /// `id` goes to space `space`, at its end; the tab in front stays where it is, or the next one comes.
     pub fn move_to(&mut self, id: u32, space: usize) {
         if space >= self.spaces.len() || self.tab(id).is_none_or(|t| t.space == space) {
@@ -206,7 +215,7 @@ impl Model {
 
     /// What the scripts read (`ui.shared("model")`).
     pub fn json(&self) -> String {
-        let tab = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep});
+        let tab = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep, "icon": t.icon});
         let spaces: Vec<_> = self.spaces.iter().map(|(n, i, c)| serde_json::json!({"name": n, "icon": i, "color": c})).collect();
         // Every space's tabs, in order: ui/model.luau lists a space's and the pins itself.
         serde_json::json!({"tabs": self.tabs.iter().map(tab).collect::<Vec<_>>(), "spaces": spaces, "space": self.space, "active": self.active}).to_string()
@@ -227,6 +236,15 @@ mod tests {
         assert_eq!(m.spaces.len(), 3);
         assert_eq!((m.active, m.space), (2, 1));
         assert_eq!(m.tab(3).unwrap().space, 2, "a space gone falls to the last one");
+    }
+
+    #[test]
+    fn a_dragged_tab_takes_the_place_it_lands_on() {
+        let mut m = Model::new(vec![], vec![saved("a", 0, true), saved("b", 0, false), saved("c", 0, false)]);
+        m.place(1, 3);
+        assert_eq!(m.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [2, 3, 1]);
+        m.place(1, 2);
+        assert_eq!(m.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2, 3]);
     }
 
     #[test]

@@ -100,7 +100,7 @@ SB.TabRow = ui.component(function(p: any)
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
 		layout = "height", layout_enter = true, layout_duration = Tk.motion.medium, layout_clip = true,
 		ui.div { w = 18, h = 18, items = "center", justify = "center", shrink = 0,
-			ui.presence(function() local x = tb() return `{x.kind}{x.fav}{x.asleep}{x.title:sub(1, 1)}` end,
+			ui.presence(function() local x = tb() return `{x.kind}{x.fav}{x.asleep}{x.title:sub(1, 1)}{x.icon}` end,
 				function() return B.favicon(tb(), 14) end, { w = 14, h = 14 }) },
 		ui.text { function() return tb().title end, text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true,
 			weight = function() return if on() then 500 else 400 end,
@@ -255,7 +255,7 @@ local function pinTile(id: number): any
 		border_color = function() return if M.active:get() == id then c("line_focus") else "#00000000" end,
 		on_press = function() M.activate(id) end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
-		ui.presence(function() return tb().fav end, function() return B.favicon(tb(), 17) end, { w = 17, h = 17 }),
+		ui.presence(function() return `{tb().fav}{tb().icon}` end, function() return B.favicon(tb(), 17) end, { w = 17, h = 17 }),
 	}, if preview then { tooltip = preview, tooltip_delay = 800, tooltip_placement = { side = "bottom", align = "start", offset = 8 } } else {}))
 end
 
@@ -323,7 +323,12 @@ function SB.panel(): any
 			ui.each(blocks, function(b: any)
 				if b.group then return SB.GroupBlock { id = b.group } end
 				return SB.TabRow { id = b.tab }
-			end, { key = function(b) return b.key end, animate = { duration = Tk.motion.medium } }),
+			end, { key = function(b) return b.key end, animate = { duration = Tk.motion.medium },
+				-- perseus: tabs drag into a new order (the host keeps it); a folder stays where it is.
+				reorder = function(from: number, to: number)
+					local l = blocks:peek()
+					if l[from] and l[to] and l[from].tab and l[to].tab then M.place(l[from].tab, l[to].tab) end
+				end }),
 			ui.div { h = 20, w_full = true, shrink = 0, window_drag = true } },
 		Player.view(),
 		foot(),

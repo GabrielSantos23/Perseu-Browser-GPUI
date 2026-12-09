@@ -82,6 +82,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let page = host.shared("page", Value::from_json(r#"{"url":"","title":"","loading":false,"back":false,"forward":false}"#).unwrap_or_default());
             host.shared("theme", Value::from_json(&theme_json()).unwrap_or_default());
             host.shared("icons", Value::from_json(&icons_json()).unwrap_or_default());
+            let icon_host = host.clone();
             let shared_model = host.shared("model", Value::from_json(&model.borrow().json()).unwrap_or_default());
             let presses = host.shared("page_press", 0.0);
             for (name, go) in [("page_back", Web::back as fn(&Web, u32)), ("page_forward", Web::forward), ("page_reload", Web::reload), ("page_stop", Web::stop)] {
@@ -103,6 +104,23 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             let m = model.clone();
             host.action("tab_new", move |_| { m.borrow_mut().open("", true); });
+            let m = model.clone();
+            host.action("tab_open", move |v| if let Value::Str(url) = &v { m.borrow_mut().open(url, true); });
+            // The extensions toolbar menu (egui's `extensions_menu`): the enabled ones, pinned first.
+            let pins = crate::ext::pinned();
+            let mut exts: Vec<_> = crate::ext::installed().into_iter().filter(|e| e.enabled).collect();
+            exts.sort_by_key(|e| !pins.contains(&e.id));
+            let list: Vec<_> = exts.iter().map(|e| serde_json::json!({"id": e.id, "name": e.name, "glyph": e.glyph(), "pinned": pins.contains(&e.id)})).collect();
+            host.shared("extensions", Value::from_json(&serde_json::Value::Array(list).to_string()).unwrap_or_default());
+            let m = model.clone();
+            // shortcut: the popup opens as a tab, not egui's fitted window by the button; give it that window when the host can place one.
+            host.action("ext_open", move |v| {
+                let Value::Str(id) = &v else { return };
+                let Some(e) = crate::ext::installed().into_iter().find(|e| e.id.as_str() == &**id) else { return };
+                if let Some(p) = e.popup.as_ref().or(e.options.as_ref()) {
+                    m.borrow_mut().open(&e.page(p), true);
+                }
+            });
             let m = model.clone();
             host.action("tab_select", move |v| if let Some(id) = v.as_f64() { m.borrow_mut().select(id as u32) });
             let (w, m) = (web.clone(), model.clone());
@@ -208,6 +226,13 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             // "id,space": Move to space.
             let m = model.clone();
+            let m2 = model.clone();
+            host.action("tab_place", move |v| {
+                let Value::Str(s) = &v else { return };
+                if let Some((id, target)) = s.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) {
+                    m2.borrow_mut().place(id, target);
+                }
+            });
             host.action("tab_move", move |v| {
                 let Value::Str(s) = &v else { return };
                 if let Some((id, space)) = s.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) {
@@ -325,7 +350,17 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     for t in m.tabs.iter_mut() {
                         t.asleep = !w.has(t.id);
                         if !t.asleep {
-                            w.read(t.id, |s| (t.url, t.title, t.loading) = (s.url.clone(), s.title.clone(), s.loading));
+                            w.read(t.id, |s| {
+                                (t.url, t.title, t.loading) = (s.url.clone(), s.title.clone(), s.loading);
+                                // A new icon goes to the scripts as `host:fav<id>` (ui/bar.luau `B.favicon`).
+                                if s.icon_gen != t.icon {
+                                    if let Some(i) = &s.icon {
+                                        let img = zgx::image::ImageData::new(i.size[0] as u32, i.size[1] as u32, i.rgba.clone()).ok();
+                                        icon_host.image(&format!("fav{}", t.id), img.map(std::sync::Arc::new));
+                                    }
+                                    t.icon = s.icon_gen;
+                                }
+                            });
                         }
                     }
                     let json = m.json();

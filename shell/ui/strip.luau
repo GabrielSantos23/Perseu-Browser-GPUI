@@ -14,18 +14,18 @@ local St = {}
 local rows = ui.computed(function()
 	local out = {}
 	for _, tb in M.listed() do
-		table.insert(out, { id = tb.id, title = tb.title, fav = tb.fav, kind = tb.kind, asleep = tb.asleep })
+		table.insert(out, { id = tb.id, title = tb.title, fav = tb.fav, kind = tb.kind, asleep = tb.asleep, icon = tb.icon })
 	end
 	return out
 end)
 local pins = ui.computed(function()
 	local out = {}
 	for _, tb in M.pins() do
-		table.insert(out, { id = tb.id, title = tb.title, fav = tb.fav, kind = tb.kind, asleep = tb.asleep })
+		table.insert(out, { id = tb.id, title = tb.title, fav = tb.fav, kind = tb.kind, asleep = tb.asleep, icon = tb.icon })
 	end
 	return out
 end)
-local function key(r: any): string return `{r.id}|{r.title}|{r.fav}|{r.kind}|{r.asleep}` end
+local function key(r: any): string return `{r.id}|{r.title}|{r.fav}|{r.kind}|{r.asleep}|{r.icon}` end
 
 local function tab(r: any): any
 	local id = r.id
@@ -76,7 +76,11 @@ function St.strip(compact: boolean): any
 		ui.div { w = 8, shrink = 0 },
 		ui.row { gap = 3, items = "center", shrink = 0, ui.each(pins, function(r) return pin(r) end, { key = key }) },
 		ui.row { shrink = 1, min_w = 0, gap = 3, items = "center", overflow = "hidden",
-			ui.each(rows, function(r) return tab(r) end, { key = key }) },
+			ui.each(rows, function(r) return tab(r) end, { key = key, animate = { duration = Tk.motion.medium },
+				reorder = function(from: number, to: number)
+					local l = rows:peek()
+					if l[from] and l[to] then M.place(l[from].id, l[to].id) end
+				end }) },
 		K.iconButton { icon = "plus", size = 30, glyph = 15, tip = "New tab", keys = "Ctrl+T", run = function() M.newTab() end },
 		ui.div { grow = 1, h = 36, window_drag = true },
 		B.captions(36, 0, true),

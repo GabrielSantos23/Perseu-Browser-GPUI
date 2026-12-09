@@ -2,6 +2,7 @@
 -- The pieces every surface uses (kit/*): glyphs, tooltips, icon buttons, menu rows and panels, switches, segmented
 -- controls and selects. Colours are palette tokens; sizes are the tokens' numbers.
 local Tk = require("./tokens")
+local T = Tk
 local ICONS = require("./icon_data")
 local K = {}
 local c, t, S, R = Tk.c, Tk.t, Tk.size, Tk.radius
@@ -89,6 +90,7 @@ end
 K.contextStyle = { p = 4, bg = c("elevated"), rounded = R.lg, border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED }
 
 local subCount = 0
+local rowCount = 0
 -- A menu's rows from a spec list: "sep", { header = text }, or { label, icon?, keys?, run?, danger?, checked?, current?,
 -- disabled?, note?, desc?, thumb? (a function giving a leading node), sub? (a spec list) }.
 function K.items(list: { any }): { any }
@@ -107,9 +109,18 @@ function K.items(list: { any }): { any }
 					K.text(it.label, "body", ink, { weight = if it.checked then 500 else 400, truncate = true }),
 					K.text(it.desc, "small", if it.disabled then c("text_faint") else c("text_muted"), { wrap = true, lines = 2 }) }
 				else K.text(it.label, "body", ink, { weight = if it.checked then 500 else 400, truncate = true, shrink = 1, min_w = 0 })
+			-- perseus: the hover fill eases in 90 ms (MECHANICS.md › Motion), the row's own, not the menu item's instant one.
+			rowCount += 1
+			local hot = ui.state("menu_hot_" .. rowCount, 0)
+			local rest = if it.current then ui.theme.get("ask.active") else "#00000000"
+			local lit = ui.theme.get("ask.selected")
 			local row = ui.row {
 				w_full = true, h = tall, px = 8, gap = if it.thumb then 10 else 9, items = "center", rounded = R.sm,
-				relative = true, bg = if it.current then c("active") else nil,
+				relative = true, bg = function() return T.mix(rest, lit, hot:get()) end,
+				on_hover = function(inside: boolean)
+					if it.disabled then return end
+					anime.animate(hot, { value = if inside then 1 else 0, duration = Tk.motion.fast, ease = Tk.ease.out })
+				end,
 				it.checked and ui.div { absolute = true, left = -3, top = (tall - 14) / 2, w = 2, h = 14, rounded = 1, bg = c("ink") } or nil,
 				it.thumb and it.thumb() or nil,
 				it.icon and K.icon(it.icon, 14, glyph) or nil,
@@ -123,11 +134,11 @@ function K.items(list: { any }): { any }
 				subCount += 1
 				table.insert(out, ui.submenu(K.merge(K.panelStyle(it.sub_w or S.submenu_w), {
 					open = ui.state("submenu_" .. it.label .. subCount, false), label = it.label, disabled = it.disabled,
-					trigger = ui.menu_item { label = it.label, p = 0, row },
+					trigger = ui.menu_item { label = it.label, p = 0, hover = { bg = "#00000000" }, row },
 					table.unpack(K.items(it.sub)),
 				})))
 			else
-				table.insert(out, ui.menu_item { label = it.label, p = 0, disabled = it.disabled, on_click = it.run, row })
+				table.insert(out, ui.menu_item { label = it.label, p = 0, hover = { bg = "#00000000" }, disabled = it.disabled, on_click = it.run, row })
 			end
 		end
 	end
