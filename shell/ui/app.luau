@@ -18,12 +18,12 @@ local page_key = ui.shared("page_key", { n = 0, keys = "" })
 M.applyTheme(true)
 
 -- Where the page sits (insets left, top, right), by layout: beside the sidebar's room, under the strip and the
--- docked bar, under the nested bar. While the hidden sidebar peeks over it, the page keeps off its card.
-ui.effect(function()
+-- docked bar, under the nested bar. A layout change moves it over 420 ms (relayout.rs MOVE_MS); otherwise it follows
+-- at once (the sidebar's room has its own easing).
+local insets = ui.computed(function()
 	local g, p = S.gutter, M.get("placement")
 	local l, top, r = g, g, g
 	if p == "docked" then
-		-- The docked bar heads a page; a new tab (its own search) goes without, as egui's.
 		local tb = M.activeTab()
 		top = if tb and tb.kind == "web" then 36 + S.bar + 1 else 36
 	elseif p == "compact" then
@@ -33,7 +33,25 @@ ui.effect(function()
 		if M.right() then r = room else l = room end
 		if M.nested() then top = g + S.bar + 1 end
 	end
-	ui.invoke("card", `{l},{top},{r}`)
+	return { l, top, r }
+end)
+local cl, ct, cr = ui.state("card_l", 0), ui.state("card_t", 0), ui.state("card_r", 0)
+local moved, moving = 0, false
+ui.effect(function()
+	local i = insets:get()
+	local n = M.relayout:get()
+	if n ~= moved then
+		moved, moving = n, true
+		ui.after(420, function() moving = false end)
+	end
+	if moving then
+		for k, st in { cl, ct, cr } do anime.animate(st, { value = i[k], duration = 420, ease = Tk.ease.move }) end
+	else
+		cl:set(i[1]) ct:set(i[2]) cr:set(i[3])
+	end
+end)
+ui.effect(function()
+	ui.invoke("card", `{cl:get()},{ct:get()},{cr:get()}`)
 end)
 ui.effect(function()
 	local over = M.collapsed() and not M.horizontal() and (SB.peeking:get() or SB.x:get() > -SB.width:peek())
@@ -155,11 +173,11 @@ local on_top = ui.column { w_full = true, h_full = true,
 }
 
 -- A layout change fades the chrome back in (ask's relayout, 320 ms; MECHANICS.md › Motion).
-local chrome = ui.state("relayout_fade", 1)
+-- shortcut: the chrome comes back in one fade, not relayout.rs's row-by-row stagger; stagger it when it matters.
+local chrome = M.chrome
 ui.effect(function()
 	if M.relayout:get() == 0 then return end
-	chrome:set(0)
-	anime.animate(chrome, { value = 1, duration = 320, ease = Tk.ease.out })
+	anime.animate(chrome, { value = 1, duration = 640, delay = 100, ease = Tk.ease.out })
 end)
 
 return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,

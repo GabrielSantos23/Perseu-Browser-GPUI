@@ -90,12 +90,37 @@ end
 K.contextStyle = { p = 4, bg = c("elevated"), rounded = R.lg, border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED }
 
 local subCount = 0
-local rowCount = 0
+local menuCount = 0
 -- A menu's rows from a spec list: "sep", { header = text }, or { label, icon?, keys?, run?, danger?, checked?, current?,
 -- disabled?, note?, desc?, thumb? (a function giving a leading node), sub? (a spec list) }.
 function K.items(list: { any }): { any }
-	local out = {}
+	-- perseus: the egui shell's one highlight (overlay.rs): it slides between rows in 70 ms and fades in and out in
+	-- 90, under the rows; row places come from their known heights (the panel's pad 4 first).
+	menuCount += 1
+	local hy = ui.state("menu_hy_" .. menuCount, -1)
+	local hh = ui.state("menu_hh_" .. menuCount, S.menu_row)
+	local ha = ui.state("menu_ha_" .. menuCount, 0)
+	local function slide(top: number, tall: number, inside: boolean)
+		if not inside then
+			anime.animate(ha, { value = 0, duration = Tk.motion.fast, ease = Tk.ease.out })
+			return
+		end
+		if ha:peek() < 0.01 then
+			hy:set(top)
+			hh:set(tall)
+		else
+			anime.animate(hy, { value = top, duration = 70, ease = Tk.ease.out })
+			anime.animate(hh, { value = tall, duration = 70, ease = Tk.ease.out })
+		end
+		anime.animate(ha, { value = 1, duration = Tk.motion.fast, ease = Tk.ease.out })
+	end
+	local out = { ui.div { absolute = true, left = 4, right = 4, top = hy, h = hh, rounded = R.sm, bg = c("selected"),
+		opacity = ha, pointer_events = false } }
+	local y = 4
 	for _, it in list do
+		local top = y
+		y += if it == "sep" then 9 elseif type(it) == "table" and it.header then S.menu_header
+			elseif type(it) == "table" and it.thumb then 54 elseif type(it) == "table" and it.desc then 46 else S.menu_row
 		if it == "sep" then
 			table.insert(out, ui.div { h = 9, py = 4, px = 4, shrink = 0, ui.div { h = 1, w_full = true, bg = c("line") } })
 		elseif it.header then
@@ -109,21 +134,15 @@ function K.items(list: { any }): { any }
 					K.text(it.label, "body", ink, { weight = if it.checked then 500 else 400, truncate = true }),
 					K.text(it.desc, "small", if it.disabled then c("text_faint") else c("text_muted"), { wrap = true, lines = 2 }) }
 				else K.text(it.label, "body", ink, { weight = if it.checked then 500 else 400, truncate = true, shrink = 1, min_w = 0 })
-			-- perseus: the hover fill eases in 90 ms (MECHANICS.md › Motion), the row's own, not the menu item's instant one.
-			rowCount += 1
-			local hot = ui.state("menu_hot_" .. rowCount, 0)
-			local rest = if it.current then ui.theme.get("ask.active") else "#00000000"
-			local lit = ui.theme.get("ask.selected")
 			local row = ui.row {
 				w_full = true, h = tall, px = 8, gap = if it.thumb then 10 else 9, items = "center", rounded = R.sm,
-				relative = true, bg = function() return T.mix(rest, lit, hot:get()) end,
-				on_hover = function(inside: boolean)
-					if it.disabled then return end
-					anime.animate(hot, { value = if inside then 1 else 0, duration = Tk.motion.fast, ease = Tk.ease.out })
-				end,
+				relative = true, bg = if it.current then c("active") else nil,
+				on_hover = function(inside: boolean) if not it.disabled then slide(top, tall, inside) end end,
 				it.checked and ui.div { absolute = true, left = -3, top = (tall - 14) / 2, w = 2, h = 14, rounded = 1, bg = c("ink") } or nil,
 				it.thumb and it.thumb() or nil,
 				it.icon and K.icon(it.icon, 14, glyph) or nil,
+				-- perseus: an image of its own (an extension's icon, `host:…`).
+				it.image and ui.image { src = it.image, w = 14, h = 14, shrink = 0, pointer_events = false } or nil,
 				label,
 				it.note and K.text(it.note, "section", c("text_tertiary"), { shrink = 0 }) or nil,
 				ui.div { grow = 1 },
@@ -134,11 +153,11 @@ function K.items(list: { any }): { any }
 				subCount += 1
 				table.insert(out, ui.submenu(K.merge(K.panelStyle(it.sub_w or S.submenu_w), {
 					open = ui.state("submenu_" .. it.label .. subCount, false), label = it.label, disabled = it.disabled,
-					trigger = ui.menu_item { label = it.label, p = 0, hover = { bg = "#00000000" }, row },
+					trigger = ui.menu_item { label = it.label, p = 0, row },
 					table.unpack(K.items(it.sub)),
 				})))
 			else
-				table.insert(out, ui.menu_item { label = it.label, p = 0, hover = { bg = "#00000000" }, disabled = it.disabled, on_click = it.run, row })
+				table.insert(out, ui.menu_item { label = it.label, p = 0, disabled = it.disabled, on_click = it.run, row })
 			end
 		end
 	end

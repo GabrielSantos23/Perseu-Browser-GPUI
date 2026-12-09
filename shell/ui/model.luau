@@ -88,13 +88,23 @@ function M.right(): boolean
 	return M.get("placement") == "sidebar" and M.get("sidebar_side") == "right"
 end
 -- A layout change fades the window's chrome back in (features/launch relayout; estimated 320 ms).
+-- perseus: as the egui shell's relayout.rs: the chrome fades out (200 ms), then the layout changes and app.luau moves
+-- the page's card (420 ms) and brings the chrome back.
 M.relayout = ui.state("relayout", 0)
+M.chrome = ui.state("relayout_chrome", 1)
 function M.setPlacement(key: string, value: any)
 	if M.peek(key) == value then
 		return
 	end
-	M.set(key, value)
-	M.relayout:set(M.relayout:peek() + 1)
+	if M.get("reduce_motion") then
+		M.set(key, value)
+		return
+	end
+	anime.animate(M.chrome, { value = 0, duration = 200, ease = Tk.ease.exit })
+	ui.after(200, function()
+		M.set(key, value)
+		M.relayout:set(M.relayout:peek() + 1)
+	end)
 end
 
 ---------- Tabs ----------
@@ -198,6 +208,31 @@ function M.duplicate(id: number) ui.invoke("tab_duplicate", id) end
 function M.pin(id: number, on: boolean)
 	local t = M.tab(id)
 	if t and t.pinned ~= on then ui.invoke("tab_pin", id) end
+end
+-- What a drag carries, as a tab's id: a list row's (ui.each reorder: `{ key = "t12" }` in the sidebar, "12|…" in
+-- the strip) or a pin's (`{ pin = 12 }`).
+function M.dragged(p: any): number?
+	if type(p) ~= "table" then return nil end
+	if p.pin then return p.pin end
+	if type(p.key) == "string" then return tonumber(p.key:match("^t?(%d+)")) end
+	return nil
+end
+-- perseus: the egui shell's drags: a tab dropped among the pins pins it, a pin dropped in the list unpins it.
+function M.pinDrop(over: any): any
+	return {
+		drop_when = function(p) local id = M.dragged(p) return id ~= nil and not p.pin end,
+		on_drag_over = function() over:set(true) end,
+		on_drag_leave = function() over:set(false) end,
+		on_drop = function(p) over:set(false) local id = M.dragged(p) if id then M.pin(id, true) end end,
+	}
+end
+function M.unpinDrop(over: any): any
+	return {
+		drop_when = function(p) return type(p) == "table" and p.pin ~= nil end,
+		on_drag_over = function() over:set(true) end,
+		on_drag_leave = function() over:set(false) end,
+		on_drop = function(p) over:set(false) M.pin(p.pin, false) end,
+	}
 end
 -- A drag in a list: `id` takes `target`'s place.
 function M.place(id: number, target: number) ui.invoke("tab_place", `{id},{target}`) end

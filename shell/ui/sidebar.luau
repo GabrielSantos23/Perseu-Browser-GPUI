@@ -246,11 +246,14 @@ local pinRows = ui.computed(function()
 	end
 	return out
 end)
-local function pinTile(id: number): any
+local function pinTile(id: number, n: number): any
 	local function tb(): any return M.tab(id) or { kind = "web", fav = "858379", title = "" } end
 	local preview = tabPreview(id)
 	return ui.div(K.merge({
-		grow = 1, basis = 0, h = PIN_H, rounded = 9, items = "center", justify = "center",
+		-- perseus: an even share of the row, worked out (grow doesn't share this row here): the panel's inner width
+		-- is the list's less its padding's 4 past the room's 12.
+		w = function() return (SB.width:get() - 4 - PIN_GAP * (n - 1)) / n end, shrink = 0, h = PIN_H, rounded = 9, items = "center", justify = "center",
+		on_drag = function() return { pin = id } end, -- perseus: dropped in the list, it unpins
 		bg = c("panel"), hover = { bg = c("raised") }, border = 1, border_over = true,
 		border_color = function() return if M.active:get() == id then c("line_focus") else "#00000000" end,
 		on_press = function() M.activate(id) end,
@@ -283,6 +286,8 @@ local function foot(): any
 end
 
 ---------- The panel ----------
+local pinOver = ui.state("pin_drop_over", false)
+local unpinOver = ui.state("unpin_drop_over", false)
 function SB.panel(): any
 	return ui.column {
 		w_full = true, h_full = true, pb = 10, gap = SECTION_GAP,
@@ -290,15 +295,17 @@ function SB.panel(): any
 		pr = function() return if not M.collapsed() and not M.right() then 6 else 10 end,
 		window_drag = true,
 		context_menu = K.context(function() return Menus.section() end), context_menu_style = K.contextStyle,
-		ui.column { w_full = true, gap = 2, shrink = 0,
+		ui.column(K.merge({ w_full = true, gap = 2, shrink = 0, rounded = R.md,
+			bg = function() return if pinOver:get() then c("raised") else "#00000000" end,
 			header(),
-			ui.show(function() return not M.nested() end, B.sidebarAddress()) },
+			ui.show(function() return not M.nested() end, B.sidebarAddress()) }, M.pinDrop(pinOver))),
 		ui.show(function() return #pinRows:get() > 0 end, ui.column { w_full = true, gap = PIN_GAP, shrink = 0,
 			ui.each(pinRows, function(row: any)
 				local tiles = { w_full = true, gap = PIN_GAP }
-				for _, id in row.ids do table.insert(tiles, pinTile(id)) end
+				for _, id in row.ids do table.insert(tiles, pinTile(id, #row.ids)) end
 				return ui.row(tiles)
-			end, { key = function(r) return r.key end }) }),
+			-- perseus: a row's key names its tabs, so a row whose pins change is built again (tiles stayed narrow).
+			end, { key = function(r) return r.key .. ":" .. table.concat(r.ids, ",") end }) }),
 		ui.show(function() return M.get("show_bookmarks") end, ui.column { w_full = true, shrink = 0,
 			sectionHead("Bookmarks", "bookmarks_open"),
 			ui.show(function() return M.get("bookmarks_open") end, ui.row {
@@ -317,7 +324,8 @@ function SB.panel(): any
 				color = c("text_tertiary"), on_click = function() M.toast("Tidy needs the assistant") end,
 				K.icon("sparkles", 11), ui.text { "Tidy", text_size = t("small"), color = "currentColor" } }, "Group loose tabs by what they're for")) },
 		-- The list scrolls; a space switch swipes it.
-		ui.scroll { w_full = true, grow = 1, min_h = 0, gap = ROW_GAP, fade = { 0, 20 },
+		ui.scroll(K.merge({ w_full = true, grow = 1, min_h = 0, gap = ROW_GAP, fade = { 0, 20 }, rounded = R.md,
+			bg = function() return if unpinOver:get() then c("raised") else "#00000000" end,
 			x = M.swipe, opacity = function() return 1 - math.min(math.abs(M.swipe:get()) / 28, 1) * 0.8 end,
 			newTabRow(),
 			ui.each(blocks, function(b: any)
@@ -329,7 +337,7 @@ function SB.panel(): any
 					local l = blocks:peek()
 					if l[from] and l[to] and l[from].tab and l[to].tab then M.place(l[from].tab, l[to].tab) end
 				end }),
-			ui.div { h = 20, w_full = true, shrink = 0, window_drag = true } },
+			ui.div { h = 20, w_full = true, shrink = 0, window_drag = true } }, M.unpinDrop(unpinOver))),
 		Player.view(),
 		foot(),
 	}

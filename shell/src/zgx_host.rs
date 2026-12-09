@@ -110,7 +110,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let pins = crate::ext::pinned();
             let mut exts: Vec<_> = crate::ext::installed().into_iter().filter(|e| e.enabled).collect();
             exts.sort_by_key(|e| !pins.contains(&e.id));
-            let list: Vec<_> = exts.iter().map(|e| serde_json::json!({"id": e.id, "name": e.name, "glyph": e.glyph(), "pinned": pins.contains(&e.id)})).collect();
+            // Each one's icon goes to the scripts as `host:ext<id>`.
+            let list: Vec<_> = exts.iter().map(|e| {
+                let img = e.icon.as_ref().and_then(|p| image::open(p).ok()).map(|i| i.into_rgba8())
+                    .and_then(|i| zgx::image::ImageData::new(i.width(), i.height(), i.into_raw()).ok());
+                let has = img.is_some();
+                host.image(&format!("ext{}", e.id), img.map(std::sync::Arc::new));
+                serde_json::json!({"id": e.id, "name": e.name, "image": has, "pinned": pins.contains(&e.id)})
+            }).collect();
             host.shared("extensions", Value::from_json(&serde_json::Value::Array(list).to_string()).unwrap_or_default());
             let m = model.clone();
             // shortcut: the popup opens as a tab, not egui's fitted window by the button; give it that window when the host can place one.

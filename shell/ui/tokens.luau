@@ -237,7 +237,7 @@ local function install(pal: { [string]: string })
 		["accent.hover"] = pal.ink_hover, ["accent.text"] = pal.on_accent, danger = pal.error, success = pal.done,
 		selection = pal.selection, ["selection.item"] = pal.selected, ["focus.ring"] = pal.line_focus,
 		hover = pal.hover_wash, pressed = pal.pressed_wash, ["scrollbar.thumb"] = pal.line_strong,
-		["scrollbar.thumb.active"] = pal.text_faint, ["menu.bg"] = pal.elevated, ["menu.hover"] = pal.selected,
+		["scrollbar.thumb.active"] = pal.text_faint, ["menu.bg"] = pal.elevated, ["menu.hover"] = "#00000000", -- perseus: kit's sliding highlight instead
 		["popover.bg"] = pal.elevated, ["button.bg"] = pal.raised, ["button.hover"] = pal.selected,
 		["font.sans"] = "Geist", ["font.mono"] = "Geist",
 		ask = ask,

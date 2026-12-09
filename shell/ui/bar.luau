@@ -432,9 +432,19 @@ function B.extensionsButton(where: string): any
 		local items = { { header = "Extensions" } }
 		local list = extensions:peek()
 		if #list == 0 then table.insert(items, { label = "No extensions yet", icon = "puzzle", disabled = true }) end
-		for _, e in list do
-			table.insert(items, { label = e.name, icon = e.glyph, note = if e.pinned then "Pinned" else nil, run = function() ui.invoke("ext_open", e.id) end })
+		local function row(e: any): any
+			return { label = e.name, icon = if e.image then nil else "puzzle", image = if e.image then `host:ext{e.id}` else nil,
+				run = function() ui.invoke("ext_open", e.id) end }
 		end
+		-- Pinned first under their own header, a line, then the rest (egui's `extensions_menu`).
+		local pinned, rest = {}, {}
+		for _, e in list do table.insert(if e.pinned then pinned else rest, e) end
+		if #pinned > 0 then
+			table.insert(items, { header = "Pinned" })
+			for _, e in pinned do table.insert(items, row(e)) end
+			if #rest > 0 then table.insert(items, "sep") end
+		end
+		for _, e in rest do table.insert(items, row(e)) end
 		table.insert(items, "sep")
 		table.insert(items, { label = "Manage extensions", icon = "sliders-horizontal", run = function() M.openSettings("extensions") end })
 		table.insert(items, { label = "Chrome Web Store", icon = "arrow-up-right", run = function() ui.invoke("tab_open", "https://chromewebstore.google.com/") end })

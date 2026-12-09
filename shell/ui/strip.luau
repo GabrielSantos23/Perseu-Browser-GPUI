@@ -9,6 +9,8 @@ local B = require("./bar")
 local Menus = require("./menus")
 local c, t, S, R = Tk.c, Tk.t, Tk.size, Tk.radius
 local St = {}
+local pinOver = ui.state("strip_pin_over", false)
+local unpinOver = ui.state("strip_unpin_over", false)
 
 -- Rows as data, rebuilt when what they show changes (a state can't hold functions here).
 local rows = ui.computed(function()
@@ -27,13 +29,34 @@ local pins = ui.computed(function()
 end)
 local function key(r: any): string return `{r.id}|{r.title}|{r.fav}|{r.kind}|{r.asleep}|{r.icon}` end
 
-local function tab(r: any): any
+-- Tabs on top's card top (the docked bar heading a page, the page itself for a new tab): the active tab is that
+-- colour, running up into the strip (tabstrip `flatH` 34, top corners and feet of 12).
+local function cardTop(): string
+	local tb = M.activeTab()
+	if tb and tb.kind == "web" then return if M.light:get() then c("window") else c("elevated") end
+	return c("page")
+end
+local FOOT = 12
+-- A foot: the concave curve where the active tab meets the card, the window's colour rounded off the tab's.
+local function foot(left: boolean): any
+	return ui.div { absolute = true, bottom = 0, w = FOOT, h = FOOT, pointer_events = false,
+		left = if left then -FOOT else nil, right = if left then nil else -FOOT, bg = cardTop,
+		ui.div { w = FOOT, h = FOOT, bg = c("window"), corners = if left then { 0, 0, FOOT, 0 } else { 0, 0, 0, FOOT } } }
+end
+
+local function tab(r: any, docked: boolean): any
 	local id = r.id
 	local function on(): boolean return M.active:get() == id end
 	local hot = ui.state(`strip_hot_{id}`, false)
 	return ui.row {
-		w = 148, min_w = 72, shrink = 1, h = 28, pl = 8, pr = 4, gap = 6, rounded = R.sm, items = "center",
-		bg = function() return if on() then c("raised") else "#00000000" end, hover = { bg = c("chip") },
+		w = 148, min_w = 72, shrink = 1, h = if docked then 34 else 28, pl = 8, pr = 4, gap = 6, items = "center",
+		relative = true, rounded = if docked then 0 else R.sm,
+		corners = if docked then { FOOT, FOOT, 0, 0 } else nil,
+		mt = if docked then 2 else 0,
+		bg = function() return if not on() then "#00000000" elseif docked then cardTop() else c("raised") end,
+		hover = { bg = c("chip") },
+		docked and ui.show(on, foot(true)) or nil,
+		docked and ui.show(on, foot(false)) or nil,
 		on_hover = function(inside: boolean) hot:set(inside) end,
 		on_click = function() M.activate(id) end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
@@ -52,6 +75,7 @@ local function pin(r: any): any
 	local id = r.id
 	return ui.div {
 		w = 28, h = 28, rounded = R.sm, items = "center", justify = "center", shrink = 0,
+		on_drag = function() return { pin = id } end,
 		bg = function() return if M.active:get() == id then c("raised") else "#00000000" end, hover = { bg = c("chip") },
 		on_click = function() M.activate(id) end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
@@ -74,13 +98,19 @@ function St.strip(compact: boolean): any
 		compact and ui.div { w = 4, shrink = 0 } or nil,
 		compact and B.compactAddress() or nil,
 		ui.div { w = 8, shrink = 0 },
-		ui.row { gap = 3, items = "center", shrink = 0, ui.each(pins, function(r) return pin(r) end, { key = key }) },
-		ui.row { shrink = 1, min_w = 0, gap = 3, items = "center", overflow = "hidden",
-			ui.each(rows, function(r) return tab(r) end, { key = key, animate = { duration = Tk.motion.medium },
+		-- perseus: a tab dropped here pins it (an empty pins row keeps 20 to drop on).
+		ui.row(K.merge({ gap = 3, items = "center", shrink = 0, min_w = 20, h = 30, rounded = R.sm,
+			bg = function() return if pinOver:get() then c("raised") else "#00000000" end,
+			ui.each(pins, function(r) return pin(r) end, { key = key }) }, M.pinDrop(pinOver))),
+		-- Tabs on top: the tabs stand on the strip's foot, room each side for the active one's feet.
+		ui.row(K.merge({ shrink = 1, min_w = 0, gap = 3, items = if compact then "center" else "end", overflow = "hidden", rounded = R.sm,
+			h = 36, px = if compact then 0 else FOOT,
+			bg = function() return if unpinOver:get() then c("raised") else "#00000000" end,
+			ui.each(rows, function(r) return tab(r, not compact) end, { key = key, animate = { duration = Tk.motion.medium },
 				reorder = function(from: number, to: number)
 					local l = rows:peek()
 					if l[from] and l[to] then M.place(l[from].id, l[to].id) end
-				end }) },
+				end }) }, M.unpinDrop(unpinOver))),
 		K.iconButton { icon = "plus", size = 30, glyph = 15, tip = "New tab", keys = "Ctrl+T", run = function() M.newTab() end },
 		ui.div { grow = 1, h = 36, window_drag = true },
 		B.captions(36, 0, true),
