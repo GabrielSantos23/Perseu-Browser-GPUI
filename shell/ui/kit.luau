@@ -250,7 +250,7 @@ K.Segmented = ui.component(function(p: any)
 	local options: { { string } } = p.options
 	local widths, xs, total = {}, {}, 4
 	for i, o in options do
-		widths[i] = p.option_w or math.max(48, #o[2] * 6.6 + 24)
+		widths[i] = p.option_w or math.max(48, #o[2] * 7.2 + 24)
 		xs[i] = total - 2
 		total += widths[i]
 	end

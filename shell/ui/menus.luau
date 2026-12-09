@@ -125,6 +125,8 @@ function Menus.section(): { any }
 		table.insert(out, { label = if M.peek("show_sidebar") then "Hide sidebar" else "Show sidebar", icon = "panel-left", keys = "Ctrl+S",
 			run = function() M.flip("show_sidebar") end })
 	end
+	table.insert(out, "sep")
+	table.insert(out, { label = "Settings", icon = "settings", keys = "Ctrl+,", run = function() M.openSettings() end })
 	return out
 end
 

@@ -1,0 +1,336 @@
+--!nocheck
+-- Settings (the egui shell's settings.rs): the nav down the left (Settings, its search, the pages in four groups,
+-- Privacy & security's pages under a rule), the page's title and its sections, each a card of rows: a title, a line
+-- under it, and its control at the right (a switch, a segmented choice, a select, a button). Values are the profile's
+-- settings (the host's `prefs`); a change is saved at once, and the ones the shell shows now (the layout, the
+-- bookmarks bar, the toolbar's buttons…) take effect at once.
+local Tk = require("./tokens")
+local K = require("./kit")
+local M = require("./model")
+local Menus = require("./menus")
+local c, t, R = Tk.c, Tk.t, Tk.radius
+local ST = {}
+
+---------- Values ----------
+local function get(key: string): string
+	local live = M.settings:get()[key]
+	if type(live) == "boolean" then return if live then "1" else "0" end
+	if live ~= nil then return tostring(live) end
+	return M.pref(key)
+end
+local function set(key: string, v: string)
+	if key == "placement" or key == "sidebar_bar" or key == "sidebar_side" then
+		M.setPlacement(key, v)
+		return
+	end
+	if key == "bookmarks_bar" then require("./bookmarks").setMode(v) end
+	local live = M.settings:peek()[key]
+	if type(live) == "boolean" then M.set(key, v == "1") elseif live ~= nil then M.set(key, v) end
+	M.setPref(key, v)
+end
+
+---------- Pages (settings.rs ROUTES and `sections`) ----------
+local ROUTES = {
+	{ "account", "Your account", "circle-user", 1 },
+	{ "general", "General", "sliders-horizontal", 2 }, { "appearance", "Appearance", "palette", 2 },
+	{ "tidy_tabs", "Tabs", "panels-top-left", 2 }, { "spaces", "Spaces", "layout-grid", 2 },
+	{ "shortcuts", "Keyboard shortcuts", "keyboard", 2 }, { "performance", "Performance", "gauge", 2 },
+	{ "extensions", "Extensions", "puzzle", 2 },
+	{ "assistant", "Assistant", "sparkles", 3 }, { "providers", "Providers", "plug", 3 }, { "models", "Models", "layers", 3 },
+	{ "permissions", "Permissions", "list-checks", 3 }, { "skills", "Skills", "graduation-cap", 3 },
+	{ "mcp", "MCP servers", "server", 3 }, { "memory", "Memory", "notebook-pen", 3 },
+	{ "privacy", "Privacy & security", "shield", 4, { { "privacy", "Privacy" }, { "private_browsing", "Private browsing" }, { "passwords", "Passwords" } } },
+	{ "developer", "Developer", "square-terminal", 4 }, { "about", "About", "info", 4 },
+}
+local TITLES = { privacy = "Privacy", private_browsing = "Private browsing", passwords = "Passwords" }
+local function title(id: string): string
+	if TITLES[id] then return TITLES[id] end
+	for _, r in ROUTES do if r[1] == id then return if id == "account" then "Account" else r[2] end end
+	return "Settings"
+end
+
+local ENGINES = { { "google", "Google" }, { "duckduckgo", "DuckDuckGo" }, { "brave", "Brave Search" }, { "bing", "Bing" }, { "kagi", "Kagi" }, { "startpage", "Startpage" } }
+local SLEEP = { { "15", "15 minutes" }, { "60", "1 hour" }, { "240", "4 hours" }, { "never", "Never" } }
+local TAB_SIZE = { { "long", "Long" }, { "normal", "Normal" }, { "short", "Short" } }
+local function soon(what: string): () -> () return function() M.toast(`{what} isn't in this shell yet`) end end
+
+-- A row: { sw = key | seg = key | sel = key, opts } | { btn = label, run } | { info = value } | { keys = "Ctrl+T" }
+-- | { layout = true } | { link = route }, with title, desc and off (shown but not changeable).
+local function sections(id: string): { any }
+	local p = get("placement")
+	if id == "general" then
+		return {
+			{ "Search", {
+				{ sel = "search_engine", title = "Search engine", opts = ENGINES },
+				{ sw = "suggestions", title = "Search suggestions", desc = "From your search engine. Addresses and bangs are never sent." },
+				{ seg = "ctrl_t", title = "Ctrl+T opens", desc = "The command menu searches, opens addresses and switches tabs; what you pick opens in a new tab.",
+					opts = { { "tab", "A new tab" }, { "command", "Command menu" } } } } },
+			{ "Default browser", { { btn = "Make default", title = "Default browser", desc = "Links you open in other apps open in another browser. Windows asks you to choose Perseus.", run = soon("Making Perseus the default") } } },
+			{ "Links from other apps", { { sel = "links_open", title = "Open in", desc = "A peek opens over the tab you're on.", opts = { { "tab", "New tab" }, { "space", "Current space" }, { "peek", "Peek" } } } } },
+			{ "Downloads", { { btn = "Open", title = "Save downloads to", desc = "Downloads folder", run = function() ui.invoke("downloads_open") end } } },
+			{ "Quitting", {
+				{ sw = "confirm_quit", title = "Confirm before quitting" },
+				{ sw = "warn_quit", title = "Warn before quitting", desc = "Off while Confirm before quitting is on: its dialog asks instead.", off = get("confirm_quit") == "1" } } },
+			{ "Language", { { sel = "language", title = "Language", desc = "Websites keep their own language.", opts = { { "en", "English" }, { "pt", "Português" } } } } },
+			{ "Import", { { btn = "Import…", title = "Import from another browser", desc = "History and bookmarks from Chrome, Edge, Brave, Arc, Helium, Opera, Firefox, Zen and more.", run = soon("Importing") } } },
+		}
+	elseif id == "appearance" then
+		local first = { { layout = true, title = "Layout" } }
+		if p == "sidebar" then
+			table.insert(first, { seg = "sidebar_bar", title = "Navigation bar", opts = { { "sidebar", "In sidebar" }, { "page", "In page" } } })
+			table.insert(first, { seg = "sidebar_side", title = "Sidebar side", opts = { { "left", "Left" }, { "right", "Right" } } })
+			table.insert(first, { seg = "new_tab_button", title = "New tab button", opts = { { "top", "Above the tabs" }, { "bottom", "Below the tabs" } } })
+			table.insert(first, { sw = "show_sidebar", title = "Show sidebar", desc = "Off, it hides and slides in when you point at the window's edge." })
+		end
+		if p == "compact" or p == "docked" or (p == "sidebar" and get("sidebar_bar") == "page") then
+			table.insert(first, { sw = "auto_hide_top", title = "Hide the top bar", desc = "It slides out of the way and comes back when you point at the window's top." })
+		end
+		if p == "compact" then table.insert(first, { sw = "expand_on_hover", title = "Expand on hover", desc = "Hovering the address shows the full bar over the page." }) end
+		if p == "compact" or p == "docked" then table.insert(first, { seg = "tab_size", title = "Tab size", opts = TAB_SIZE }) end
+		return {
+			{ nil, first },
+			{ "Colour", {
+				{ seg = "theme", title = "Theme", desc = "Applies the next time Perseus starts.", opts = { { "dark", "Dark" }, { "light", "Light" }, { "system", "System" } } },
+				{ seg = "text_size", title = "Text size", opts = { { "1", "Small" }, { "2", "Default" }, { "3", "Large" }, { "4", "Larger" } } },
+				{ seg = "window", title = "Window", desc = "Off on Windows for now: the window stays solid.", opts = { { "solid", "Solid" }, { "blurred", "Blurred" } }, off = true } } },
+			{ "Address bar", {
+				{ seg = "omnibox_style", title = "Search box", opts = { { "docked", "In the bar" }, { "floating", "Centred" } } },
+				{ sw = "show_full_url", title = "Show full address" },
+				{ seg = "bookmarks_bar", title = "Bookmarks bar", opts = { { "always", "Always" }, { "newtab", "New tab" }, { "never", "Never" } } } } },
+			{ "Toolbar", {
+				{ sw = "assistant_button", title = "Assistant button", desc = "Ctrl+J opens the assistant either way." },
+				{ sw = "downloads_button", title = "Downloads button" },
+				{ sw = "extensions_button", title = "Extensions button" } } },
+			{ "Size and motion", {
+				{ sel = "zoom", title = "Zoom", desc = "Ctrl+Plus and Ctrl+Minus change it on the browser's own pages. Web pages keep their own zoom.", opts = { { "90", "90%" }, { "100", "100%" }, { "110", "110%" }, { "125", "125%" } } },
+				{ sw = "reduce_motion", title = "Reduce motion", desc = "Keeps dither still and shortens transitions." } } },
+		}
+	elseif id == "tidy_tabs" then
+		return {
+			{ nil, {
+				{ sw = "scroll_tabs", title = "Scrolling tabs", desc = "With tabs along the top, they keep a readable width and the strip scrolls." },
+				{ sw = "sticky_tab", title = "Keep active tab in view" },
+				{ seg = "tab_size", title = "Tab size", opts = TAB_SIZE } } },
+			{ "Chats", { { sw = "show_chats", title = "Chats folder", desc = "Keeps every conversation you open with an AI (ChatGPT, Claude, Gemini and others) in the sidebar." } } },
+			{ "Sleeping tabs", { { sel = "sleep_after", title = "Put tabs to sleep after", desc = "A sleeping tab wakes as you open it.", opts = SLEEP } } },
+		}
+	elseif id == "spaces" then
+		local rows = {}
+		for _, sp in M.spaces:get() do table.insert(rows, { info = "", title = sp.name, icon = sp.icon }) end
+		table.insert(rows, { btn = "New space", title = "New space", desc = "Spaces keep their own tabs, pins and look.", run = function() M.addSpace("New space") end })
+		return { { nil, rows } }
+	elseif id == "shortcuts" then
+		local function keys(list) local out = {} for _, k in list do table.insert(out, { keys = k[2], title = k[1] }) end return out end
+		return {
+			{ "Tabs", keys { { "New tab", "Ctrl+T" }, { "Close tab", "Ctrl+W" }, { "Reopen closed tab", "Ctrl+Shift+T" }, { "Next tab", "Ctrl+Tab" }, { "Reload", "Ctrl+R" }, { "Bookmark this tab", "Ctrl+D" }, { "Copy page link", "Ctrl+Shift+S" }, { "Show bookmarks bar", "Ctrl+Shift+B" } } },
+			{ "Page", keys { { "Find in page", "Ctrl+F" }, { "Zoom in", "Ctrl+Plus" }, { "Zoom out", "Ctrl+Minus" }, { "Actual size", "Ctrl+0" }, { "Developer tools", "F12" } } },
+			{ "Window", keys { { "Toggle sidebar", "Ctrl+S" }, { "Open the address", "Ctrl+L" }, { "Settings", "Ctrl+," }, { "New private window", "Ctrl+Shift+N" } } },
+		}
+	elseif id == "performance" then
+		return { { nil, {
+			{ sw = "memory_saver", title = "Memory saver", desc = "Tabs you haven't used in a while give back their memory." },
+			{ sel = "sleep_after", title = "Sleep tabs after", opts = SLEEP },
+			{ sw = "dev_frames", title = "Show frame counter" } } } }
+	elseif id == "extensions" then
+		return {
+			{ nil, {
+				{ btn = "Open", title = "Manage extensions", desc = "Turn them on and off, pin them to the toolbar, add and remove them.", run = soon("The Extensions page") },
+				{ sw = "private_extensions", title = "Allow in private windows", desc = "New private windows load your extensions. What they keep there is gone when the window closes." } } },
+			{ "Add", {
+				{ btn = "Open", title = "Chrome Web Store", desc = "Open an extension's page there, then press + in the toolbar.", run = function() ui.invoke("tab_open", "https://chromewebstore.google.com/") end },
+				{ btn = "Choose folder…", title = "Load unpacked", desc = "A folder with a manifest.json, for extensions in development.", run = soon("Loading unpacked extensions") } } },
+		}
+	elseif id == "privacy" then
+		return { { nil, {
+			{ sw = "block_trackers", title = "Block trackers and ads", desc = "Sites can still ask to be allowed." },
+			{ sw = "https_only", title = "Always use secure connections" },
+			{ btn = "Clear", title = "Clear browsing data", desc = "History and cookies.", run = soon("Clearing browsing data") } } } }
+	elseif id == "private_browsing" then
+		return {
+			{ nil, { { btn = "New private window", title = "Private windows", desc = "Nothing in them is saved: no history, no cookies, no cache, and the assistant can't see them.", run = soon("Private windows") } } },
+			{ nil, {
+				{ sw = "hide_location", title = "Hide My Location", desc = "Private windows never share your location, and report UTC time and US English. Your IP address stays visible." },
+				{ sw = "allow_screenshots", title = "Allow screenshots", desc = "Off: private windows are hidden from screenshots, recordings and screen sharing." },
+				{ sw = "private_extensions", title = "Allow extensions", desc = "New private windows load your extensions." } } },
+			{ "Shortcuts", { { keys = "Ctrl+Shift+N", title = "New private window" } } },
+		}
+	elseif id == "passwords" then
+		-- shortcut: the vault, its manager menu and mailboxes come with the Passwords port; these are its switches.
+		return {
+			{ "Perseus Passwords", {
+				{ link = "passwords_saved", title = "Saved passwords", desc = "Sign in on a site and Perseus offers to save it." },
+				{ sw = "confirm_fill", title = "Confirm before filling", desc = "Before filling, Perseus asks for Windows Hello. Showing or copying a password always asks." } } },
+			{ "Sign-in codes", {
+				{ sw = "email_codes", title = "Fill sign-in codes from email", desc = "Perseus finds the newest code in your inbox and offers it under the code field. You choose to fill it." },
+				{ sel = "code_mail_action", title = "After filling a code", desc = "What happens to a code's email after Perseus fills the code.", opts = { { "leave", "Leave as it is" }, { "read", "Mark as read" }, { "archive", "Archive" }, { "trash", "Move to trash" } } } } },
+			{ "Offering", { { sw = "save_passwords", title = "Offer to save passwords", desc = "After you sign in on a site. Passwords are kept on this computer, sealed to your Windows account." } } },
+		}
+	elseif id == "about" then
+		return { { nil, {
+			{ info = "Perseus", title = "Version" },
+			{ btn = "Check now", title = "Check for updates", desc = "Checks every 6 hours. Updates install when you quit.", run = soon("Updates") },
+			{ btn = "Send…", title = "Send feedback", run = soon("Feedback") } } } }
+	elseif id == "account" then
+		return { { nil, {
+			{ info = "", title = "Signed out", desc = "Sign in to sync spaces and settings." },
+			{ btn = "Sign in", title = "Sign in", run = soon("Accounts") } } } }
+	end
+	return { { nil, { { info = "", title = title(id), desc = "This page's assistant settings aren't part of this rebuild." } } } }
+end
+
+---------- Rows ----------
+local function control(r: any): any
+	if r.sw then
+		return K.switch(function() return get(r.sw) == "1" end, function(on) set(r.sw, if on then "1" else "0") end, r.off)
+	elseif r.seg then
+		return K.Segmented { options = r.opts, get = function() return get(r.seg) end, set = function(v) set(r.seg, v) end, disabled = r.off }
+	elseif r.sel then
+		return K.Select { options = r.opts, get = function() return get(r.sel) end, set = function(v) set(r.sel, v) end, w = 120 }
+	elseif r.btn then
+		return K.button { h = 28, px = 12, rounded = R.control, bg = c("set_control"), hover = { bg = c("set_control_hover") },
+			color = c("text"), focus = { border = 0 }, label = r.btn, on_click = r.run,
+			ui.text { r.btn, literal = true, text_size = t("body"), weight = 500, color = "currentColor" } }
+	elseif r.keys then
+		local out = { gap = 4, items = "center" }
+		for part in r.keys:gmatch("[^+]+") do
+			table.insert(out, K.div { h = 22, min_w = 22, px = 6, rounded = 5, items = "center", justify = "center", bg = c("set_control"),
+				K.text(part, "small", c("text_secondary")) })
+		end
+		return K.row(out)
+	elseif r.link then
+		return K.icon("chevron-right", 14, c("text_muted"))
+	elseif r.info and r.info ~= "" then
+		return K.text(r.info, "body", c("text_secondary"))
+	end
+	return nil
+end
+
+local function layoutPicker(): any
+	local tiles = { gap = 10, w_full = true }
+	for _, l in { { "sidebar", "Sidebar" }, { "docked", "Tabs on top" }, { "compact", "Compact" } } do
+		local id = l[1]
+		local on = function() return get("placement") == id end
+		table.insert(tiles, K.column { grow = 1, basis = 0, gap = 8, items = "center", on_click = function() set("placement", id) end,
+			K.div { w_full = true, h = 84, rounded = 10, p = 6, bg = c("page"), border = 1,
+				border_color = function() return if on() then c("line_focus") else c("line") end,
+				Menus.wire(id, on, 150, 70) },
+			K.text(l[2], "body", function() return if on() then c("text") else c("text_secondary") end) })
+	end
+	return K.row(tiles)
+end
+
+local function row(r: any, last: boolean): any
+	if r.layout then
+		return K.column { w_full = true, px = 16, py = 14, gap = 10, border_sides = if last then { 0, 0, 0, 0 } else { 0, 0, 1, 0 }, border_color = c("line"),
+			K.text("Layout", "body", c("text"), { weight = 500 }), layoutPicker() }
+	end
+	return K.row {
+		w_full = true, min_h = 48, px = 16, py = 10, gap = 16, items = "center",
+		border_sides = if last then { 0, 0, 0, 0 } else { 0, 0, 1, 0 }, border_color = c("line"),
+		opacity = if r.off then 0.5 else 1,
+		on_click = if r.link then function() M.toast("Saved passwords come with the Passwords port") end else nil,
+		r.icon and K.icon(r.icon, 15, c("text_secondary")) or nil,
+		K.column { grow = 1, min_w = 0, gap = 3,
+			K.text(r.title, "body", c("text"), { weight = 500 }),
+			r.desc and K.text(r.desc, "small", c("text_tertiary"), { wrap = true, w_full = true }) or nil },
+		control(r),
+	}
+end
+
+---------- The page ----------
+local search = ui.state("settings_search", "")
+
+-- Every row whose title or line holds what's searched, under its page's name.
+local function results(q: string): { any }
+	local out = {}
+	local lq = q:lower()
+	local function scan(id: string)
+		for _, s in sections(id) do
+			for _, r in s[2] do
+				if (r.title or ""):lower():find(lq, 1, true) or (r.desc or ""):lower():find(lq, 1, true) then
+					table.insert(out, { title(id), r })
+				end
+			end
+		end
+	end
+	for _, r in ROUTES do
+		if r[5] then for _, sub in r[5] do scan(sub[1]) end else scan(r[1]) end
+	end
+	return out
+end
+
+local function page(): any
+	return K.column { w_full = true, gap = 0,
+		-- One page at a time, rebuilt when the route or the search changes.
+		ui.each(ui.computed(function()
+			local q = search:get():gsub("^%s+", ""):gsub("%s+$", "")
+			-- The layout's rows depend on it (Navigation bar only with the sidebar…).
+			return { (if q ~= "" then "search:" .. q else M.settingsRoute:get()) .. "|" .. get("placement") .. get("sidebar_bar") }
+		end), function(full: string)
+			local key = full:match("^(.-)|")
+			local blocks = { w_full = true, gap = 0 }
+			if key:sub(1, 7) == "search:" then
+				local found = results(key:sub(8))
+				table.insert(blocks, K.text("Results", "page_title", c("text"), { weight = 500, mb = 18 }))
+				local card = { w_full = true, gap = 0, rounded = 12, bg = c("panel"), border = 1, border_color = c("line"), overflow = "hidden" }
+				for i, f in found do table.insert(card, row(K.merge(table.clone(f[2]), { desc = f[1] .. (if f[2].desc then " · " .. f[2].desc else "") }), i == #found)) end
+				if #found == 0 then table.insert(card, row({ info = "", title = "Nothing matches" }, true)) end
+				table.insert(blocks, K.column(card))
+				return K.column(blocks)
+			end
+			table.insert(blocks, K.text(title(key), "page_title", c("text"), { weight = 500, mb = 18 }))
+			for _, s in sections(key) do
+				if s[1] then table.insert(blocks, K.text(s[1], "label", c("text_secondary"), { weight = 500, mt = 8, mb = 8 })) end
+				local card = { w_full = true, gap = 0, rounded = 12, bg = c("panel"), border = 1, border_color = c("line"), overflow = "hidden", mb = 18 }
+				for i, r in s[2] do table.insert(card, row(r, i == #s[2])) end
+				table.insert(blocks, K.column(card))
+			end
+			return K.column(blocks)
+		end, { key = function(k) return k end }) }
+end
+
+local function navItem(id: string, label: string, icon: string?, sub: boolean): any
+	local on = function() return M.settingsRoute:get() == id and search:get() == "" end
+	return K.row {
+		w_full = true, h = 32, pl = if sub then 27 else 10, gap = 10, rounded = 8, items = "center",
+		bg = function() return if on() then c("selected") else "#00000000" end, hover = { bg = c("raised") },
+		on_click = function() search:set("") M.settingsRoute:set(id) end,
+		icon and K.icon(icon, 15, function() return if on() then c("text") else c("text_secondary") end) or nil,
+		K.text(label, "body", function() return if on() then c("text") else c("text_secondary") end, { weight = function() return if on() then 500 else 400 end }),
+	}
+end
+
+local function nav(): any
+	local items = { w = 220, shrink = 0, gap = 2,
+		K.text("Settings", "page_title", c("text"), { weight = 500, mb = 14 }),
+		K.row { w_full = true, h = 32, px = 10, gap = 8, rounded = 8, items = "center", bg = c("raised"), mb = 14,
+			K.icon("search", 13, c("text_muted")),
+			ui.input { value = search, grow = 1, min_w = 0, placeholder = "Search settings", placeholder_color = c("text_muted"),
+				bg = "#00000000", border = 0, px = 0, text_size = t("body"), color = c("text"), focus = { border = 0 },
+				label = "Search settings", on_press = function() ui.invoke("window_focus") end } } }
+	local group = 1
+	for _, r in ROUTES do
+		if r[4] ~= group then
+			group = r[4]
+			table.insert(items, K.div { h = 14 })
+		end
+		table.insert(items, navItem(r[1], r[2], r[3], false))
+		if r[5] then
+			local subs = { w_full = true, gap = 2, relative = true,
+				K.div { absolute = true, left = 17, top = 2, bottom = 2, w = 1, bg = c("line") } }
+			for _, s in r[5] do table.insert(subs, navItem(s[1], s[2], nil, true)) end
+			table.insert(items, K.column(subs))
+		end
+	end
+	return K.column(items)
+end
+
+function ST.view(): any
+	return ui.scroll { w_full = true, h_full = true, bg = c("page"),
+		K.row { w_full = true, justify = "center", pt = 80, pb = 80, px = 24,
+			K.row { w = 1040, max_w = "100%", gap = 56, items = "start",
+				nav(),
+				K.column { grow = 1, min_w = 0, max_w = 764, page() } } } }
+end
+
+return ST

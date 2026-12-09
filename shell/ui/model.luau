@@ -36,6 +36,20 @@ function M.set(key: string, value: any)
 	if key == "show_sidebar" then ui.invoke("sidebar_set", value) end
 	if KEPT[key] then ui.invoke("setting_set", key .. "=" .. tostring(value)) end
 end
+-- Every saved setting (the host's `prefs`, settings.rs's keys), with what was set since.
+local prefs = ui.shared("prefs", {})
+local prefSet = ui.state("prefs_set", {})
+function M.pref(key: string): string
+	local v = prefSet:get()[key]
+	if v ~= nil then return v end
+	return prefs:get()[key] or ""
+end
+function M.setPref(key: string, value: string)
+	local t = table.clone(prefSet:peek())
+	t[key] = value
+	prefSet:set(t)
+	ui.invoke("setting_set", key .. "=" .. value)
+end
 function M.flip(key: string)
 	M.set(key, not M.peek(key))
 end
@@ -129,9 +143,10 @@ M.tabs = ui.computed(function()
 	local out = {}
 	for _, t in host_model:get().tabs do
 		local host = host_of(t.url or "")
-		table.insert(out, { id = t.id, title = if t.title ~= "" and t.url ~= "" then t.title else "New tab", host = host,
+		local own = (t.url or ""):find("^perseus://settings") ~= nil
+		table.insert(out, { id = t.id, title = if own then "Settings" elseif t.title ~= "" and t.url ~= "" then t.title else "New tab", host = host,
 			fav = fav_of(host), pinned = t.pinned, asleep = t.asleep, audio = t.audio or false, muted = t.muted, loading = t.loading,
-			kind = if (t.url or "") == "" then "newtab" else "web", icon = t.icon or 0, snap = t.snap or 0, space = t.space + 1, url = t.url,
+			kind = if (t.url or "") == "" then "newtab" elseif (t.url or ""):find("^perseus://settings") then "settings" else "web", icon = t.icon or 0, snap = t.snap or 0, space = t.space + 1, url = t.url,
 			group = groupOf:get()[t.id] })
 	end
 	return out
@@ -320,8 +335,11 @@ end
 function M.addSpace(name: string)
 	ui.invoke("space_new")
 end
-function M.openSettings(route: string)
-	M.toast("Settings aren't in this shell yet")
+-- The Settings page (ui/settings.luau) on `route` ("general", "appearance"…), in its own tab.
+M.settingsRoute = ui.state("settings_route", "general")
+function M.openSettings(route: string?)
+	if route then M.settingsRoute:set(route) end
+	ui.invoke("settings_open")
 end
 function M.navigate(q: string)
 	q = q:gsub("^%s+", ""):gsub("%s+$", "")

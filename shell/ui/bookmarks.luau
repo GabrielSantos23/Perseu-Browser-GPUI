@@ -228,7 +228,7 @@ function BM.bar(in_card: boolean): any
 	return ui.show(BM.shown, K.row {
 		w_full = true, h = S.bar, shrink = 0, px = 6, gap = 2, items = "center",
 		bg = if in_card then c("raised") else "#00000000",
-		border = if in_card then 1 else 0, border_sides = { 0, 0, 1, 0 }, border_color = c("line"),
+		border_sides = if in_card then { 0, 0, 1, 0 } else { 0, 0, 0, 0 }, border_color = c("line"),
 		on_resize = function(r) width:set(r.w) end,
 		context_menu = K.context(barMenu), context_menu_style = K.contextStyle,
 		K.row { shrink = 0, gap = 2, items = "center",
@@ -247,8 +247,10 @@ function BM.bar(in_card: boolean): any
 				function(e) if e.button == "middle" then open(b.url, true) end end,
 				siteIcon(b),
 				if bare then nil else K.text(b.title, "body", c("text_secondary"), { truncate = true, max_w = 180 }),
-				-- Its address in the notice pill while the pointer is on it.
-				{ on_hover = function(inside: boolean) M.hint(if inside then b.url else nil) end })
+				-- Its address under it while the pointer is on it (a tooltip: a popup, so it shows over the page).
+				{ tooltip = K.div { h = 28, px = 10, rounded = 8, items = "center", bg = c("ink"),
+					ui.text { b.url, literal = true, text_size = t("label"), color = c("on_ink"), truncate = true, max_w = 420 } },
+					tooltip_delay = 350, tooltip_placement = { side = "bottom", align = "start", offset = 4 } })
 		end, { key = function(b) return b.url end, animate = { duration = Tk.motion.medium },
 			-- Dragged among the others, it takes the place it lands on (the bar's order is the saved one).
 			reorder = function(from: number, to: number)

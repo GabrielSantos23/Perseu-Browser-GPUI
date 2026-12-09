@@ -6,6 +6,7 @@ local Tk = require("./tokens")
 local K = require("./kit")
 local M = require("./model")
 local B = require("./bar")
+local SG = require("./suggest")
 local c, t, R = Tk.c, Tk.t, Tk.radius
 local CM = {}
 
@@ -15,8 +16,9 @@ local hl = ui.state("command_hl", 1)
 -- The address it opened with: rows for the page show until it's changed.
 local pageUrl = ui.state("command_page", "")
 ui.effect(function()
-	query:get()
+	local q = query:get()
 	hl:set(1)
+	if open:peek() and q ~= pageUrl:peek() then SG.ask(q) end
 end)
 
 local function rows(): { any }
@@ -40,27 +42,16 @@ local function rows(): { any }
 		end
 		return out
 	end
-	local bang = q:match("^!(%S+)")
-	if q:find("%.") and not q:find(" ") and not bang then
-		table.insert(out, { icon = "globe", label = q, meta = "Open", go = q })
-	end
-	table.insert(out, { icon = "search", label = q, second = if bang then "" else "Search with Google", go = q })
-	local lq = q:lower()
-	local first = true
-	for _, tb in M.tabs:get() do
-		if #out >= 12 then break end
-		if tb.kind == "web" and (tb.title:lower():find(lq, 1, true) or (tb.url or ""):lower():find(lq, 1, true)) then
-			tabRow(tb, first)
-			first = false
-		end
-	end
-	return out
+	return SG.rows(q)
 end
 
-function CM.open()
+-- `newTab`: Ctrl+T's (Settings › General): what's picked opens in a new tab, and it opens empty.
+local inNewTab = false
+function CM.open(newTab: boolean?)
 	ui.invoke("window_focus")
+	inNewTab = newTab == true
 	local tb = M.activeTab()
-	local url = if tb and tb.kind == "web" then M.page:peek().url or "" else ""
+	local url = if tb and tb.kind == "web" and not inNewTab then M.page:peek().url or "" else ""
 	pageUrl:set(url)
 	query:set(url)
 	hl:set(1)
@@ -73,11 +64,11 @@ local function take(i: number)
 	local r = rows()[i]
 	open:set(false)
 	if not r then
-		if query:peek() ~= "" then M.navigate(query:peek()) end
+		if query:peek() ~= "" then if inNewTab then ui.invoke("tab_open", query:peek()) else M.navigate(query:peek()) end end
 	elseif r.tab then M.activate(r.tab)
 	elseif r.act == "copy" then ui.clipboard.write(pageUrl:peek()) M.toast("Link copied")
 	elseif r.act == "ask" then M.toast("The assistant isn't part of this rebuild")
-	elseif r.go then M.navigate(r.go) end
+	elseif r.go then if inNewTab then ui.invoke("tab_open", r.go) else M.navigate(r.go) end end
 	query:set("")
 end
 

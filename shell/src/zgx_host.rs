@@ -39,6 +39,9 @@ fn ui_dir() -> PathBuf {
 }
 
 /// A setting as Settings saved it, else its default (settings.rs `DEFAULTS`).
+/// The shell's own Settings page, as its tab keeps it.
+const SETTINGS_URL: &str = "perseus://settings";
+
 fn setting(key: &str) -> String {
     let saved = store::load_settings().into_iter().find(|(k, _)| k == key).map(|(_, v)| v);
     saved.or_else(|| crate::settings::DEFAULTS.iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_string())).unwrap_or_default()
@@ -87,6 +90,25 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let icon_host = host.clone();
             let shared_model = host.shared("model", Value::from_json(&model.borrow().json()).unwrap_or_default());
             let presses = host.shared("page_press", 0.0);
+            // What the command menu and the new tab's field are asked (ui/suggest.luau `ask`): the pages visited that
+            // match, most visited and recent first (store.rs History, the egui shell's history.txt), and the search
+            // engine's suggestions, fetched off this thread (search.rs Suggester).
+            let history = Rc::new(RefCell::new(store::History::load()));
+            let suggester = crate::search::Suggester::default();
+            let asked = Rc::new(RefCell::new(String::new()));
+            let suggestions = host.shared("suggestions", Value::from_json(r#"{"q":"","history":[],"searches":[]}"#).unwrap_or_default());
+            {
+                let (asked, suggester) = (asked.clone(), suggester.clone());
+                host.action("suggest", move |v| {
+                    let Value::Str(q) = &v else { return };
+                    let q = q.trim().to_string();
+                    let asks = setting("suggestions") != "0" && !q.is_empty() && !crate::search::is_address(&q)
+                        && crate::search::bang_search(&q).is_none() && crate::search::find_bang(&q).is_none();
+                    let url = asks.then(|| crate::search::fill_template(crate::search::engine(&setting("search_engine")).3, &q));
+                    suggester.ask(&q, url, || {});
+                    *asked.borrow_mut() = q;
+                });
+            }
             // The new tab whose mark is drawn: ui/newtab.luau shows the pictures once they are there.
             let nt_ready = host.shared("nt_ready", 0.0);
             for (name, go) in [("page_back", Web::back as fn(&Web, u32)), ("page_forward", Web::forward), ("page_reload", Web::reload), ("page_stop", Web::stop)] {
@@ -109,7 +131,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let m = model.clone();
             host.action("tab_new", move |_| { m.borrow_mut().open("", true); });
             let m = model.clone();
-            host.action("tab_open", move |v| if let Value::Str(url) = &v { m.borrow_mut().open(url, true); });
+            // What's typed or an address: a search becomes its engine's address.
+            host.action("tab_open", move |v| if let Value::Str(url) = &v { m.borrow_mut().open(&crate::search::to_url(url, &setting("search_engine")), true); });
             // The extensions toolbar menu (egui's `extensions_menu`): the enabled ones, pinned first.
             let pins = crate::ext::pinned();
             let mut exts: Vec<_> = crate::ext::installed().into_iter().filter(|e| e.enabled).collect();
@@ -134,6 +157,15 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             let m = model.clone();
             host.action("tab_select", move |v| if let Some(id) = v.as_f64() { m.borrow_mut().select(id as u32) });
+            // Settings (ui/settings.luau): its tab in front, or a new one. A `perseus://` tab is the shell's own page.
+            let m = model.clone();
+            host.action("settings_open", move |_| {
+                let mut m = m.borrow_mut();
+                match m.tabs.iter().find(|t| t.url.starts_with(SETTINGS_URL)).map(|t| t.id) {
+                    Some(id) => m.select(id),
+                    None => { m.open(SETTINGS_URL, true); }
+                }
+            });
             let (w, m) = (web.clone(), model.clone());
             host.action("tab_close", move |v| {
                 let Some(id) = v.as_f64().map(|id| id as u32) else { return };
@@ -206,6 +238,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // The layout (ui/model.luau's placement, sidebar_bar, sidebar_side), kept in the profile's settings.
             let layout = ["placement", "sidebar_bar", "sidebar_side"].map(setting).join(",");
             host.shared("layout", Value::Str(layout.into()));
+            // Every setting the egui shell keeps (settings.rs DEFAULTS), as saved: ui/settings.luau shows and sets them.
+            let prefs: serde_json::Map<_, _> = crate::settings::DEFAULTS.iter().map(|(k, _)| (k.to_string(), serde_json::Value::from(setting(k)))).collect();
+            host.shared("prefs", Value::from_json(&serde_json::Value::Object(prefs).to_string()).unwrap_or_default());
             host.action("setting_set", |v| {
                 if let Value::Str(s) = &v {
                     if let Some((k, val)) = s.split_once('=') { save_setting(k, val) }
@@ -358,6 +393,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let mut ready_tab = 0;
                 // New tabs that have had their entrance: coming back to one, it is already there (page.rs keeps it per tab).
                 let mut entered: std::collections::HashSet<u32> = Default::default();
+                let (mut last_suggested, mut history_saved) = (String::new(), std::time::Instant::now());
                 // Each page's pictures (main.rs's snapshots): when its load ended, when it was last taken, whether it
                 // was loading last turn and the snapshot file's time as last shown; and when the files were last looked at.
                 let mut snaps: std::collections::HashMap<u32, (Option<std::time::Instant>, Option<std::time::Instant>, bool, Option<std::time::SystemTime>)> = Default::default();
@@ -405,7 +441,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     }
                     // The tab in front has its page (a tab from last run sleeps until then); a new tab has none.
                     let tab = m.active;
-                    if let Some(url) = m.tab(tab).map(|t| t.url.clone()).filter(|u| !u.is_empty()) {
+                    if let Some(url) = m.tab(tab).map(|t| t.url.clone()).filter(|u| !u.is_empty() && !u.starts_with("perseus:")) {
                         if !w.has(tab) {
                             w.open(tab, &url);
                         }
@@ -447,6 +483,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         t.asleep = !w.has(t.id);
                         if !t.asleep {
                             w.read(t.id, |s| {
+                                // A page opened (or its title came) goes to the history, as main.rs records it.
+                                if !s.url.is_empty() && (s.url != t.url || s.title != t.title) {
+                                    history.borrow_mut().record(&s.url, &s.title, s.url != t.url);
+                                }
                                 (t.url, t.title, t.loading) = (s.url.clone(), s.title.clone(), s.loading);
                                 t.audio = s.media.as_ref().is_some_and(|m| m.playing);
                                 // A new icon goes to the scripts as `host:fav<id>` (ui/bar.luau `B.favicon`).
@@ -521,6 +561,22 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             page.set(Value::from_json(&json).unwrap_or_default());
                             last = json;
                         }
+                    }
+                    // The suggestions for what was last asked, as they come.
+                    let q = asked.borrow().clone();
+                    if !q.is_empty() {
+                        let h = history.borrow();
+                        // shortcut: what was visited in the last 30 s before quitting isn't saved; save on close when the window says so.
+                        let pages: Vec<_> = h.memo("zgx", &q, |h| h.matches(&q, 4)).into_iter().map(|v| serde_json::json!({"url": v.url, "title": v.title})).collect();
+                        let json = serde_json::json!({"q": q, "history": pages, "searches": suggester.for_query(&q)}).to_string();
+                        if json != last_suggested {
+                            suggestions.set(Value::from_json(&json).unwrap_or_default());
+                            last_suggested = json;
+                        }
+                    }
+                    if history_saved.elapsed() > Duration::from_secs(30) {
+                        history.borrow_mut().save();
+                        history_saved = std::time::Instant::now();
                     }
                     // A press in the page (web.rs hooks CEF's thread: zgx never hears it) closes the shell's menus.
                     if web::take_page_press().is_some() {

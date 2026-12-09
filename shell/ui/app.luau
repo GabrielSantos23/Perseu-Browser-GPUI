@@ -82,7 +82,8 @@ end)
 local noticeOpen = ui.computed(function() return M.notice:get().text ~= "" end)
 local notice = ui.layer {
 	-- A layer, not a popover: the pointer passes through it (a popover's backdrop held every click while it showed).
-	open = noticeOpen, absolute = true, left = 0, right = 0, bottom = 24, h = 32, direction = "row", justify = "center",
+	open = noticeOpen, placement = { x = "center", y = "end", inset = 24 }, label = "Notice",
+	p = 0, bg = "#00000000", border = 0, shadow = false,
 	K.row { h = 32, pl = 12, pr = 14, gap = 8, items = "center", rounded = 16, bg = c("elevated"),
 		border = 1, border_color = c("line"), shadow = K.SHADOW_RAISED,
 		K.icon(function() return if M.notice:get().icon ~= nil then M.notice:get().icon else "check" end, 14, c("text_secondary"),
@@ -117,12 +118,14 @@ local function address()
 	B.openOmni("sb")
 end
 local KEYS = {
-	["ctrl+t"] = function() M.newTab() address() end,
+	-- Settings › General › Ctrl+T opens: a new tab, or the command menu (what's picked opens in a new tab).
+	["ctrl+t"] = function() if M.pref("ctrl_t") == "command" then CM.open(true) else M.newTab() end end,
 	["ctrl+w"] = function() M.close(M.active:peek()) end,
 	["ctrl+shift+t"] = M.reopen,
 	["ctrl+l"] = CM.open,
 	["ctrl+k"] = CM.open,
 	["ctrl+d"] = BM.toggle,
+	["ctrl+,"] = function() M.openSettings() end,
 	["ctrl+shift+b"] = function() BM.setMode(if BM.mode:peek() == "always" or (BM.mode:peek() == "" and BM.shown()) then "never" else "always") end,
 	["ctrl+r"] = M.reload,
 	["f5"] = M.reload,
@@ -165,6 +168,7 @@ end
 if table.find(ui.args or {}, "--open-command") then ui.after(3000, CM.open) ui.after(4500, function() M.toast("Saved to bookmarks") end) end
 if table.find(ui.args or {}, "--open-folder") then ui.after(3000, function() BM.addFolder() end) end
 if table.find(ui.args or {}, "--open-archive") then ui.after(3000, M.archiveBelow) end
+if table.find(ui.args or {}, "--open-settings") then ui.after(1500, function() M.openSettings("general") end) end
 if table.find(ui.args or {}, "--new-tab") then ui.after(1500, function() M.newTab() end) end
 if table.find(ui.args or {}, "--open-site") then ui.after(3000, function() B.toggle("sitemenu:sb") end) end
 if table.find(ui.args or {}, "--open-omni") then ui.after(3000, function() B.openOmni("sb") end) end
@@ -174,7 +178,11 @@ local function card(head: any?): any
 	return ui.column { grow = 1, w_full = true, rounded = R.lg, bg = c("page"), border = 1, border_color = c("card_line"),
 		overflow = "hidden", head, ui.div { grow = 1, w_full = true,
 			-- A new tab has no page: its own (ui/newtab.luau) shows on the card.
-			ui.show(function() local tb = M.activeTab() return tb == nil or tb.kind == "newtab" end, NT.view()) } }
+			-- Settings is the shell's own page too (ui/settings.luau).
+			ui.switch(function() local tb = M.activeTab() return if tb == nil then "newtab" else tb.kind end, {
+				newtab = function() return NT.view() end,
+				settings = function() return require("./settings").view() end,
+				web = function() return ui.div {} end }) } }
 end
 
 -- Sidebar: the room the sidebar's layer draws over, the card beside it (the nested bar heading it "In page").
