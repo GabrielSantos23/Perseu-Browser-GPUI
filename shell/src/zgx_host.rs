@@ -60,7 +60,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             ..Default::default()
         })
         .run(move |cx| {
-            let host = ScriptHost::new(&cx.ui.runtime, script.clone()).app_id("perseus");
+            let host = ScriptHost::new(&cx.ui.runtime, script.clone()).app_id("perseus").args(std::env::args().skip(1).collect::<Vec<String>>());
             host.on_error(|m| eprintln!("ui: {m}"));
             let window = cx.window.clone();
             host.action("window_minimize", move |_| window.set_minimized(true));

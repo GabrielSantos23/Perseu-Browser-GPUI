@@ -92,6 +92,9 @@ ui.effect(function()
 	if k.n > 0 and KEYS[k.keys] then KEYS[k.keys]() end
 end)
 
+-- Checks: `--open-omni` opens the address's omnibox after 3 s, for a screenshot with no one at the keyboard.
+if table.find(ui.args or {}, "--open-omni") then ui.after(3000, function() B.openOmni("sb") end) end
+
 return ui.row { w_full = true, h_full = true, bg = c("window"), relative = true,
 	-- The sidebar's room in the row (it draws over it, as a layer).
 	ui.div { w = SB.room, h_full = true, shrink = 0 },

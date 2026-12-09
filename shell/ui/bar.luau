@@ -13,8 +13,9 @@ B.pop = ui.state("shell_pop", "")
 function B.toggle(key: string)
 	B.pop:set(if B.pop:peek() == key then "" else key)
 end
-local function isOpen(key: string): () -> boolean
-	return function() return B.pop:get() == key end
+-- perseus: a computed state (this zgx's popover reads `open:get()`; a plain function failed as it opened).
+local function isOpen(key: string): any
+	return ui.computed(function() return B.pop:get() == key end)
 end
 local function closer(key: string): () -> ()
 	return function() if B.pop:peek() == key then B.pop:set("") end end
@@ -192,9 +193,9 @@ local function omniRows(): { any }
 	local q = query:get():gsub("^%s+", ""):gsub("%s+$", "")
 	local rows = {}
 	if q ~= "" then
-		table.insert(rows, { icon = "search", label = q, meta = "Search", run = function() M.navigate(q) end })
+		table.insert(rows, { icon = "search", label = q, meta = "Search" })
 		if q:find("%.") and not q:find(" ") then
-			table.insert(rows, { icon = "globe", label = q, meta = "Open", run = function() M.navigate(q) end })
+			table.insert(rows, { icon = "globe", label = q, meta = "Open" })
 		end
 	end
 	local lq = q:lower()
@@ -202,7 +203,7 @@ local function omniRows(): { any }
 		if #rows >= 6 then break end
 		if tb.kind == "web" and (lq == "" or tb.title:lower():find(lq, 1, true) or tb.host:find(lq, 1, true)) then
 			table.insert(rows, { icon = "panels-top-left", label = `{tb.title}  ·  {tb.host}`, meta = "Switch to tab",
-				run = function() M.activate(tb.id) end })
+				tab = tb.id })
 		end
 	end
 	return rows
@@ -212,7 +213,8 @@ local function omnibox(key: string): any
 		local rows = omniRows()
 		local r = rows[i]
 		B.pop:set("")
-		if r then r.run() elseif query:peek() ~= "" then M.navigate(query:peek()) end
+		-- perseus: rows are data (a state can't hold functions here): a tab's switches to it, the rest go.
+		if r and r.tab then M.activate(r.tab) elseif r then M.navigate(r.label) elseif query:peek() ~= "" then M.navigate(query:peek()) end
 		query:set("")
 	end
 	return ui.column {
