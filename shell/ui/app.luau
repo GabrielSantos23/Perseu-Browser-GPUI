@@ -137,8 +137,10 @@ local sidebar = ui.column { w = SIDEBAR, h_full = true, shrink = 0, px = 10, pb 
 		},
 		ui.each(ui.computed(function() return model:get().tabs end), tab_row, { key = function(t) return t.id end }),
 	},
-	-- The spaces.
-	ui.row { h = BUTTON, items = "center", justify = "center", gap = 0, shrink = 0,
+	-- Downloads, the spaces, a new space.
+	ui.row { h = BUTTON, items = "center", gap = 0, shrink = 0,
+		icon_button("download", "Open downloads folder", function() ui.invoke("downloads_open") end),
+		ui.div { grow = 1 },
 		ui.each(ui.computed(function() return model:get().spaces end), function(sp, i)
 			local here = function() return model:get().space == i - 1 end
 			return ui.button {
@@ -148,7 +150,9 @@ local sidebar = ui.column { w = SIDEBAR, h_full = true, shrink = 0, px = 10, pb 
 				on_click = function() ui.invoke("space_select", i - 1) end,
 				icon(sp.icon, 16, function() return if here() then theme:get().text else theme:get().text_tertiary end),
 			}
-		end, { key = function(sp) return sp.name end }),
+		end, { key = function(sp, i) return i end }),
+		ui.div { grow = 1 },
+		icon_button("plus", "New space", function() ui.invoke("space_new") end),
 	},
 }
 

@@ -102,6 +102,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
             });
             let m = model.clone();
+            host.action("space_new", move |_| m.borrow_mut().new_space());
+            host.action("downloads_open", |_| { let _ = std::process::Command::new("explorer").arg(web::download_dir()).spawn(); });
+            let m = model.clone();
             host.action("space_select", move |v| if let Some(i) = v.as_f64() { m.borrow_mut().select_space(i as usize) });
             let _ = host.reload();
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));

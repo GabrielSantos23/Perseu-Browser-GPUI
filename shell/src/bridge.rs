@@ -110,6 +110,14 @@ impl Model {
         }
     }
 
+    /// A new space, in front with a new tab, as egui's New space dialog left empty (overlay.rs `DKind::NewSpace`).
+    pub fn new_space(&mut self) {
+        let color = self.spaces.len() % crate::theme::SPACE_COLORS.len();
+        self.spaces.push(("New space".into(), "sparkle".into(), color));
+        self.space = self.spaces.len() - 1;
+        self.open("", true);
+    }
+
     /// What the scripts read (`ui.shared("model")`).
     pub fn json(&self) -> String {
         let tab = |t: &&Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "loading": t.loading});
@@ -155,5 +163,7 @@ mod tests {
         m.select(1);
         assert_eq!((m.space, m.active), (0, 1));
         assert!(m.json().contains(r#""active":1"#));
+        m.new_space();
+        assert_eq!((m.spaces.len(), m.space, m.listed().len()), (4, 3, 1));
     }
 }
