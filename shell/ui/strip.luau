@@ -64,6 +64,8 @@ end
 function St.strip(compact: boolean): any
 	return ui.row {
 		w_full = true, h = 36, pl = 8, gap = 3, items = "center", shrink = 0, window_drag = true,
+		-- A right click on its empty part: the window's menu, as the sidebar's.
+		context_menu = K.context(function() return Menus.section() end), context_menu_style = K.contextStyle,
 		Menus.spaceButton(true),
 		compact and ui.row { gap = 2, items = "center", ml = 6, shrink = 0,
 			B.history(false)[1], B.history(false)[2],

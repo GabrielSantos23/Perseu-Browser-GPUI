@@ -23,7 +23,9 @@ ui.effect(function()
 	local g, p = S.gutter, M.get("placement")
 	local l, top, r = g, g, g
 	if p == "docked" then
-		top = 36
+		-- The docked bar heads a page; a new tab (its own search) goes without, as egui's.
+		local tb = M.activeTab()
+		top = if tb and tb.kind == "web" then 36 + S.bar + 1 else 36
 	elseif p == "compact" then
 		top = 36
 	else
@@ -145,8 +147,10 @@ local on_top = ui.column { w_full = true, h_full = true,
 		compact = function() return St.strip(true) end }),
 	ui.column { grow = 1, w_full = true, px = S.gutter, pb = S.gutter,
 		ui.switch(function() return M.get("placement") end, {
-			-- The egui shell's Tabs on top: the strip alone over the page (no bar under it).
-			docked = function() return card() end,
+			-- Tabs on top: the docked bar heads a page; a new tab has its own search, as egui's.
+			docked = function()
+				return card(ui.show(function() local tb = M.activeTab() return tb ~= nil and tb.kind == "web" end, B.attached(false)))
+			end,
 			compact = function() return card() end }) },
 }
 
