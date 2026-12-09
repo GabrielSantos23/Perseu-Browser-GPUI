@@ -23,7 +23,7 @@ ui.effect(function()
 	local g, p = S.gutter, M.get("placement")
 	local l, top, r = g, g, g
 	if p == "docked" then
-		top = 36 + S.bar + 1
+		top = 36
 	elseif p == "compact" then
 		top = 36
 	else
@@ -145,7 +145,8 @@ local on_top = ui.column { w_full = true, h_full = true,
 		compact = function() return St.strip(true) end }),
 	ui.column { grow = 1, w_full = true, px = S.gutter, pb = S.gutter,
 		ui.switch(function() return M.get("placement") end, {
-			docked = function() return card(B.attached(false)) end,
+			-- The egui shell's Tabs on top: the strip alone over the page (no bar under it).
+			docked = function() return card() end,
 			compact = function() return card() end }) },
 }
 

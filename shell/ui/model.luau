@@ -271,11 +271,8 @@ M.quitOpen = ui.state("quit_open", false)
 M.spaceOpen = ui.state("space_dialog_open", false)
 M.omniOpen = ui.state("omni_open", false)
 function M.askQuit()
-	if M.peek("confirm_quit") then
-		M.quitOpen:set(true)
-	else
-		ui.invoke("window_close")
-	end
+	-- perseus: closes at once (ask's confirmation isn't drawn here yet; the session is saved as it goes).
+	ui.invoke("window_close")
 end
 
 ---------- The player (new: not in the original) ----------
