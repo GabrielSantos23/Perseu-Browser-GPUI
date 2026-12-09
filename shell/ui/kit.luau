@@ -64,6 +64,37 @@ end
 
 ---------- Icon buttons (kit/button icon_button: 28, glyph 15, raised on hover, 0.94 press) ----------
 -- o: { id?, icon, size?, glyph?, tip?, keys?, run, disabled?, round?, color?, rounded?, extra? }
+-- perseus: the egui shell's hover fill, 90 ms in and out (MECHANICS.md › Motion: "Hover fills 90 ms"). zgx's
+-- `hover.bg` is instant, so `props.hover.bg` becomes a layer under the content whose opacity tweens.
+local fadeCount = 0
+function K.fade(props: any): any
+	local lit = props.hover and props.hover.bg
+	if not lit then return props end
+	fadeCount += 1
+	local hot = ui.state("hover_fade_" .. fadeCount, false)
+	local hover = table.clone(props.hover)
+	hover.bg = nil
+	props.hover = if next(hover) then hover else nil
+	props.relative = true
+	local inner = props.on_hover
+	props.on_hover = function(inside: boolean)
+		hot:set(inside)
+		if inner then inner(inside) end
+	end
+	table.insert(props, 1, ui.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, bg = lit, pointer_events = false,
+		rounded = props.rounded, corners = props.corners, opacity = ui.tween(hot, { duration = Tk.motion.fast, ease = Tk.ease.out }) })
+	return props
+end
+
+-- Every hover fill in the shell eases: the screens build through these, which take their props through K.fade.
+for _, name in { "row", "div", "column", "button" } do
+	local build = ui[name]
+	K[name] = function(props: any, ...)
+		if type(props) == "table" and type(props.hover) == "table" and props.hover.bg ~= nil then K.fade(props) end
+		return build(props, ...)
+	end
+end
+
 function K.iconButton(o: any): any
 	local size = o.size or S.icon_button
 	local props: any = {
@@ -77,7 +108,7 @@ function K.iconButton(o: any): any
 	if o.extra then
 		for k, v in o.extra do props[k] = v end
 	end
-	return ui.button(K.tipProps(props, o.tip, o.keys))
+	return ui.button(K.tipProps(K.fade(props), o.tip, o.keys))
 end
 
 ---------- Menus (kit/menu: r 10, elevated, strong edge, raised shadow, rows 30, a bar marks the chosen) ----------
@@ -87,7 +118,7 @@ function K.panelStyle(w: number?): any
 	return { w = w or S.menu_w, p = 4, gap = 0, bg = c("elevated"), rounded = R.lg, border = 1,
 		border_color = c("line_strong"), shadow = K.SHADOW_RAISED }
 end
-K.contextStyle = { p = 4, bg = c("elevated"), rounded = R.lg, border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED }
+K.contextStyle = { p = 4, gap = 0, bg = c("elevated"), rounded = R.lg, border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED }
 
 local subCount = 0
 local menuCount = 0
@@ -97,30 +128,30 @@ function K.items(list: { any }): { any }
 	-- perseus: the egui shell's one highlight (overlay.rs): it slides between rows in 70 ms and fades in and out in
 	-- 90, under the rows; row places come from their known heights (the panel's pad 4 first).
 	menuCount += 1
-	local hy = ui.state("menu_hy_" .. menuCount, -1)
+	local hy = ui.state("menu_hy_" .. menuCount, 0)
 	local hh = ui.state("menu_hh_" .. menuCount, S.menu_row)
 	local ha = ui.state("menu_ha_" .. menuCount, 0)
-	local function slide(top: number, tall: number, inside: boolean)
+	-- Places are read from the rows themselves as the pointer comes (a zgx menu item is taller than its row).
+	local hlEl: any = nil
+	local function slide(rowEl: any, inside: boolean)
 		if not inside then
 			anime.animate(ha, { value = 0, duration = Tk.motion.fast, ease = Tk.ease.out })
 			return
 		end
+		if not (hlEl and rowEl) then return end
+		local top = rowEl.y - (hlEl.y - hy:peek())
 		if ha:peek() < 0.01 then
 			hy:set(top)
-			hh:set(tall)
+			hh:set(rowEl.height)
 		else
 			anime.animate(hy, { value = top, duration = 70, ease = Tk.ease.out })
-			anime.animate(hh, { value = tall, duration = 70, ease = Tk.ease.out })
+			anime.animate(hh, { value = rowEl.height, duration = 70, ease = Tk.ease.out })
 		end
 		anime.animate(ha, { value = 1, duration = Tk.motion.fast, ease = Tk.ease.out })
 	end
 	local out = { ui.div { absolute = true, left = 4, right = 4, top = hy, h = hh, rounded = R.sm, bg = c("selected"),
-		opacity = ha, pointer_events = false } }
-	local y = 4
+		opacity = ha, pointer_events = false, on_mount = function(el) hlEl = el end } }
 	for _, it in list do
-		local top = y
-		y += if it == "sep" then 9 elseif type(it) == "table" and it.header then S.menu_header
-			elseif type(it) == "table" and it.thumb then 54 elseif type(it) == "table" and it.desc then 46 else S.menu_row
 		if it == "sep" then
 			table.insert(out, ui.div { h = 9, py = 4, px = 4, shrink = 0, ui.div { h = 1, w_full = true, bg = c("line") } })
 		elseif it.header then
@@ -134,10 +165,12 @@ function K.items(list: { any }): { any }
 					K.text(it.label, "body", ink, { weight = if it.checked then 500 else 400, truncate = true }),
 					K.text(it.desc, "small", if it.disabled then c("text_faint") else c("text_muted"), { wrap = true, lines = 2 }) }
 				else K.text(it.label, "body", ink, { weight = if it.checked then 500 else 400, truncate = true, shrink = 1, min_w = 0 })
+			local rowEl: any = nil
 			local row = ui.row {
 				w_full = true, h = tall, px = 8, gap = if it.thumb then 10 else 9, items = "center", rounded = R.sm,
 				relative = true, bg = if it.current then c("active") else nil,
-				on_hover = function(inside: boolean) if not it.disabled then slide(top, tall, inside) end end,
+				on_mount = function(el) rowEl = el end,
+				on_hover = function(inside: boolean) if not it.disabled then slide(rowEl, inside) end end,
 				it.checked and ui.div { absolute = true, left = -3, top = (tall - 14) / 2, w = 2, h = 14, rounded = 1, bg = c("ink") } or nil,
 				it.thumb and it.thumb() or nil,
 				it.icon and K.icon(it.icon, 14, glyph) or nil,

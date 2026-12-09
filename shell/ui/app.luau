@@ -139,6 +139,7 @@ do
 		if v[3] then M.settings:set_key("sidebar_side", v[3]) end
 	end
 end
+if table.find(ui.args or {}, "--open-site") then ui.after(3000, function() B.toggle("sitemenu:sb") end) end
 if table.find(ui.args or {}, "--open-omni") then ui.after(3000, function() B.openOmni("sb") end) end
 
 -- The page's card: CEF's window sits on it, under the bar that heads it in some layouts.

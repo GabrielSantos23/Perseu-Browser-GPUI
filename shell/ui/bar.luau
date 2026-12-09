@@ -43,7 +43,7 @@ function B.favicon(tab: any, size: number): any
 		return ui.image { src = `host:fav{tab.id}`, w = size, h = size, shrink = 0, pointer_events = false,
 			opacity = if tab.asleep then 0.55 else 1 }
 	end
-	return ui.div {
+	return K.div {
 		w = size, h = size, rounded = 4, shrink = 0, items = "center", justify = "center", pointer_events = false,
 		bg = "#" .. tab.fav, opacity = if tab.asleep then 0.55 else 1,
 		ui.text { (tab.title:sub(1, 1)):upper(), literal = true, text_size = size * 0.62, weight = 600, color = "#1A1A18" },
@@ -97,11 +97,11 @@ end
 
 ---------- The site's information (navbar/site.luau; picture 6) ----------
 local function infoRow(icon: string, ink: any, title: string, sub: any?, trail: string, run: () -> ()): any
-	return ui.row {
+	return K.row {
 		w_full = true, h = if sub then 46 else 34, px = 10, gap = 12, rounded = R.lg, items = "center",
 		hover = { bg = c("raised") }, on_click = run,
 		K.icon(icon, 15, ink),
-		ui.column { grow = 1, shrink = 1, min_w = 0, gap = 2,
+		K.column { grow = 1, shrink = 1, min_w = 0, gap = 2,
 			K.text(title, "field", c("text"), { weight = 500, truncate = true }),
 			sub and ui.text { sub, text_size = t("small"), color = c("text_muted"), truncate = true } or nil },
 		K.icon(trail, 13, c("text_muted")),
@@ -111,10 +111,10 @@ local function siteInfo(key: string): any
 	local function done(f: () -> ()): () -> ()
 		return function() f() B.pop:set("") end
 	end
-	return ui.column {
+	return K.column {
 		w_full = true, p = 6, pt = 12, gap = 0,
-		ui.row { w_full = true, px = 6, pb = 10, gap = 12, items = "center",
-			ui.div { w = 32, h = 32, rounded = R.md, bg = c("raised"), border = 1, border_color = c("line"), items = "center",
+		K.row { w_full = true, px = 6, pb = 10, gap = 12, items = "center",
+			K.div { w = 32, h = 32, rounded = R.md, bg = c("raised"), border = 1, border_color = c("line"), items = "center",
 				justify = "center", B.activeFavicon(16) },
 			ui.text { function() return host():gsub("^www%.", "") end, text_size = t("heading"), weight = 600, color = c("text"), grow = 1, truncate = true },
 			K.iconButton { icon = "x", size = 26, glyph = 14, tip = "Close", run = function() B.pop:set("") end },
@@ -135,58 +135,72 @@ end
 
 ---------- The site menu (sidebar/site_menu.luau; picture 8) ----------
 local function head(name: any, link: string, run: () -> ()): any
-	return ui.row { w_full = true, h = 26, px = 2, items = "center",
+	return K.row { w_full = true, h = 26, px = 2, items = "center",
 		ui.text { name, text_size = t("small"), weight = 500, color = c("text_tertiary"), grow = 1, truncate = true },
 		ui.text { link, text_size = t("small"), color = c("text_secondary"), hover = { color = c("text") }, on_click = run } }
 end
 local function siteMenu(key: string): any
 	local function quick(icon: string, tip: string, run: () -> ()): any
-		return ui.button(K.tipProps({ grow = 1, basis = 0, h = 40, px = 0, py = 0, rounded = R.lg, bg = c("raised"),
+		-- perseus: a quarter of the row each (site.rs `tw`), worked out: grow doesn't share in a panel here.
+		return K.button(K.tipProps({ w = (300 - 20 - 3 * 6) / 4, shrink = 0, h = 40, px = 0, py = 0, rounded = R.lg, bg = c("raised"),
 			hover = { bg = c("selected"), color = c("text") }, color = c("text_secondary"), justify = "center",
 			focus = { border = 0 }, label = tip, on_click = run, K.icon(icon, 16) }, tip))
 	end
-	local function ext(icon: string, color: string, name: string): any
-		return ui.div(K.tipProps({ w = 44, h = 34, rounded = R.md, bg = c("raised"), hover = { bg = c("selected") },
-			items = "center", justify = "center", on_click = function() M.toast(`{name} has nothing to do on this page`) end,
-			ui.div { w = 18, h = 18, rounded = 4, bg = "#" .. color, items = "center", justify = "center", K.icon(icon, 11, "#1A1A18") } }, name))
+	-- perseus: the first three extensions that are on (site.rs), each its icon (a letter without one); a click opens it.
+	local function ext(e: any): any
+		return K.div(K.tipProps({ w = 44, h = 34, rounded = R.md, bg = c("raised"), hover = { bg = c("selected") }, shrink = 0,
+			items = "center", justify = "center", on_click = function() B.pop:set("") ui.invoke("ext_open", e.id) end,
+			if e.image then ui.image { src = `host:ext{e.id}`, w = 18, h = 18, pointer_events = false }
+			else K.div { w = 18, h = 18, rounded = 4, bg = c("text_secondary"), items = "center", justify = "center",
+				ui.text { (e.name:sub(1, 1)):upper(), literal = true, text_size = t("small"), weight = 500, color = "#1A1A18" } } }, e.name))
 	end
+	local exts = {}
+	for i, e in ui.shared("extensions", {}):peek() do
+		if i <= 3 then table.insert(exts, ext(e)) end
+	end
+	local more = ui.state("site_more_" .. key, false)
 	local function row(icon: string, title: string, sub: any, run: () -> (), lit: (() -> boolean)?): any
-		return ui.row { w_full = true, h = 44, px = 4, gap = 12, rounded = R.lg, items = "center", hover = { bg = c("raised") },
+		return K.row { w_full = true, h = 44, px = 4, gap = 12, rounded = R.lg, items = "center", hover = { bg = c("raised") },
 			on_click = run,
-			ui.div { w = 28, h = 28, rounded = 14, bg = c("raised"), items = "center", justify = "center",
+			K.div { w = 28, h = 28, rounded = 14, bg = c("raised"), items = "center", justify = "center",
 				K.icon(icon, 15, function() return if lit and lit() then c("text") else c("text_secondary") end) },
-			ui.column { grow = 1, min_w = 0, gap = 2,
+			K.column { grow = 1, min_w = 0, gap = 2,
 				K.text(title, "field", c("text"), { weight = 500 }),
 				ui.text { sub, text_size = t("small"), color = c("text_muted"), truncate = true } } }
 	end
-	return ui.column {
+	return K.column {
 		w_full = true, p = 10, gap = 6,
-		ui.row { w_full = true, gap = 6,
+		K.row { w_full = true, gap = 6,
 			quick("link", "Copy link", function() ui.clipboard.write(`https://{host()}/`) M.toast("Copied") end),
 			quick("share", "Share", function() M.toast("Sharing isn't in this rebuild yet") end),
 			quick("camera", "Screenshot", function() M.toast("Screenshots aren't in this rebuild yet") end),
 			quick("book-open", "Reader view", function() M.toast("Reader view needs the web engine") end) },
-		ui.div { h = 4 },
+		K.div { h = 4 },
 		head("Extensions", "Manage", function() B.pop:set("") M.openSettings("extensions") end),
-		ui.row { gap = 6,
-			ext("globe", "7FB07A", "Translator"), ext("lock", "6E93F1", "Password manager"), ext("shield", "E3655B", "Ad blocker"),
+		K.row { gap = 6, table.unpack(exts),
 			K.iconButton { icon = "plus", size = 34, tip = "Add extensions", run = function() B.pop:set("") M.openSettings("extensions") end } },
-		ui.div { h = 4 },
+		K.div { h = 4 },
 		head(function() return if web() then host() else "This page" end, "Show all", function() B.pop:set("") M.openSettings("privacy") end),
 		row("shield-check", "Ad blocking", function() return if M.get("block_trackers") then "On" else "Off for this site" end,
 			function() M.flip("block_trackers") end, function() return M.get("block_trackers") end),
 		row("zap", "Boost", "Your own CSS and JavaScript", function() M.toast("Boost isn't part of this rebuild") end),
-		row("code", "Developer tools", "Closed", function() M.toast("Developer tools need the web engine") end),
-		ui.row { w_full = true, pt = 4, items = "center",
-			ui.row { h = 28, pl = 10, pr = 12, gap = 6, rounded = 14, bg = c("raised"), items = "center", hover = { bg = c("selected") },
+		-- perseus: Passwords, as site.rs (the vault's count isn't the scripts' yet: Settings › Passwords has it).
+		row("key-round", "Passwords", "Saved in Settings", function() B.pop:set("") M.openSettings("passwords") end),
+		K.row { w_full = true, pt = 4, items = "center",
+			K.row { h = 28, pl = 10, pr = 12, gap = 6, rounded = 14, bg = c("raised"), items = "center", hover = { bg = c("selected") },
 				on_click = function() M.toast(if web() then `Connection to {host()} is secure` else "This page is part of the browser") end,
 				K.icon("lock", 13, c("text_secondary")),
 				ui.text { function() return if web() then "Secure" else "Not secure" end, text_size = t("body"), weight = 500, color = c("text") } },
-			ui.div { grow = 1 },
-			K.iconButton { icon = "ellipsis", tip = "More", run = function()
-				ui.clipboard.write(`https://{host()}/`)
-				M.toast("Address copied")
-			end } },
+			K.div { grow = 1 },
+			-- perseus: More is site.rs's menu.
+			K.menu(more, K.iconButton { icon = "ellipsis", tip = "More", run = function() more:set(not more:peek()) end }, function()
+				return {
+					{ label = "Copy address", icon = "link", run = function() ui.clipboard.write(M.activeTab() and M.activeTab().url or "") M.toast("Address copied") end },
+					{ label = "Move to a new window", icon = "app-window", run = function() M.toast("One window in this rebuild") end },
+					"sep",
+					{ label = "All site settings…", icon = "settings", run = function() B.pop:set("") M.openSettings("privacy") end },
+				}
+			end, { placement = { side = "bottom", align = "end", offset = 6 } }) },
 	}
 end
 
@@ -225,9 +239,9 @@ local function omnibox(key: string): any
 		if r and r.tab then M.activate(r.tab) elseif r then M.navigate(r.label) elseif query:peek() ~= "" then M.navigate(query:peek()) end
 		query:set("")
 	end
-	return ui.column {
+	return K.column {
 		w_full = true, gap = 0,
-		ui.row { w_full = true, h = 44, pl = 14, pr = 14, gap = 10, items = "center",
+		K.row { w_full = true, h = 44, pl = 14, pr = 14, gap = 10, items = "center",
 			K.icon("search", 15, c("text_tertiary")),
 			ui.input { value = query, grow = 1, placeholder = "Search or enter address", placeholder_color = c("text_muted"),
 				bg = "#00000000", border = 0, px = 0, text_size = t("lead"), color = c("text"), focus = { border = 0 },
@@ -239,10 +253,10 @@ local function omnibox(key: string): any
 					elseif e.key == "Enter" then take(hl:peek()) return true end
 					return false
 				end } },
-		ui.show(function() return #omniRows() > 0 end, ui.div { h = 1, w_full = true, bg = c("line") }),
-		ui.column { w_full = true, p = 6, gap = 0,
+		ui.show(function() return #omniRows() > 0 end, K.div { h = 1, w_full = true, bg = c("line") }),
+		K.column { w_full = true, p = 6, gap = 0,
 			ui.each(ui.computed(omniRows), function(r: any, i: number)
-				return ui.row {
+				return K.row {
 					w_full = true, h = 34, px = 10, gap = 10, rounded = R.md, items = "center",
 					bg = function() return if hl:get() == i then c("selected") else "#00000000" end,
 					on_hover = function(inside: boolean) if inside then hl:set(i) end end,
@@ -264,18 +278,18 @@ end
 
 ---------- Downloads (navbar/downloads.luau: 380 wide, r 18) ----------
 local function downloads(): any
-	return ui.column {
+	return K.column {
 		w_full = true, h = 460, p = 6, gap = 0,
-		ui.row { w_full = true, h = 36, pl = 10, pr = 2, items = "center",
+		K.row { w_full = true, h = 36, pl = 10, pr = 2, items = "center",
 			K.text("Downloads", "body", c("text"), { weight = 500, grow = 1 }),
 			K.iconButton { icon = "folder", size = 26, round = true, glyph = 14, tip = "Show in folder", run = function() M.toast("No downloads folder in this rebuild") end } },
-		ui.column { w_full = true, grow = 1, items = "center", pt = 40, gap = 14,
-			ui.div { w = 36, h = 36, rounded = 18, bg = c("raised"), items = "center", justify = "center", K.icon("arrow-down-to-line", 14, c("text_tertiary")) },
+		K.column { w_full = true, grow = 1, items = "center", pt = 40, gap = 14,
+			K.div { w = 36, h = 36, rounded = 18, bg = c("raised"), items = "center", justify = "center", K.icon("arrow-down-to-line", 14, c("text_tertiary")) },
 			K.text("No downloads", "body", c("text_tertiary")) },
-		ui.row { w_full = true, h = 36, pl = 10, pr = 8, rounded = 12, items = "center", hover = { bg = c("raised") },
+		K.row { w_full = true, h = 36, pl = 10, pr = 8, rounded = 12, items = "center", hover = { bg = c("raised") },
 			on_click = function() B.pop:set("") M.toast("The downloads page isn't part of this rebuild") end,
 			K.text("All downloads", "body", c("text_secondary"), { grow = 1 }),
-			ui.div { h = 18, px = 6, rounded = 4, border = 1, border_color = c("line_strong"), items = "center",
+			K.div { h = 18, px = 6, rounded = 4, border = 1, border_color = c("line_strong"), items = "center",
 				K.text("Ctrl+Alt+L", "keys", c("text_muted")) } },
 	}
 end
@@ -312,7 +326,7 @@ local function titleOrUrl(hot: any): any
 end
 local function favButton(key: string, size: number): any
 	return B.panelButton { kind = "siteinfo", key = key, tip = "View site information",
-		anchor = ui.div(K.tipProps({ w = 22, h = 22, rounded = R.sm, shrink = 0, items = "center", justify = "center",
+		anchor = K.div(K.tipProps({ w = 22, h = 22, rounded = R.sm, shrink = 0, items = "center", justify = "center",
 			hover = { bg = c("selected") }, on_click = function() if web() then B.toggle("siteinfo:" .. key) end end,
 			B.activeFavicon(size) }, "View site information")) }
 end
@@ -329,17 +343,17 @@ end
 B.Field = ui.component(function(p: any)
 	local hot = ui.use_state(false)
 	local key = p.key
-	local field = ui.row {
+	local field = K.row {
 		w_full = true, grow = 1, min_w = 0, h = S.bar_field, pl = 6, pr = 2, gap = 6, rounded = S.bar_field / 2, items = "center",
 		bg = p.rest or c("panel"), hover = { bg = p.hover or c("page") },
 		on_hover = function(inside: boolean) hot:set(inside) end,
 		on_click = function() B.openOmni(key) end,
 		context_menu = K.context(function() return addressMenu(key) end), context_menu_style = K.contextStyle,
 		ui.show(function() return not empty() end, favButton(key, 14),
-			ui.div { w = 22, h = 22, items = "center", justify = "center", K.icon("search", 13, c("text_muted")) }),
+			K.div { w = 22, h = 22, items = "center", justify = "center", K.icon("search", 13, c("text_muted")) }),
 		titleOrUrl(hot),
-		ui.div { grow = 1 }, -- perseus: the field's buttons at its end (the overlay above doesn't grow here)
-		ui.show(function() return not empty() end, ui.row { gap = 2, items = "center",
+		K.div { grow = 1 }, -- perseus: the field's buttons at its end (the overlay above doesn't grow here)
+		ui.show(function() return not empty() end, K.row { gap = 2, items = "center",
 			B.panelButton { kind = "sitemenu", key = key, icon = "sliders-horizontal", size = 24, glyph = 14, round = true, tip = "Site controls", align = "end" },
 			K.iconButton { icon = "star", size = 24, glyph = 14, round = true, tip = "Bookmark this page", keys = "Ctrl+D", run = function() M.toast("Saved to bookmarks") end } }),
 		p.reload and K.iconButton { icon = "rotate-cw", size = 24, glyph = 14, round = true, tip = "Reload", keys = "Ctrl+R", run = M.reload,
@@ -347,24 +361,24 @@ B.Field = ui.component(function(p: any)
 	}
 	-- perseus: the omnibox hangs from a point at the field's foot, so the field can take the bar's width (a popover
 	-- around it keeps it to its content's).
-	return ui.row { grow = 1, min_w = 0, relative = true, items = "center", field,
-		omniPopover(key, ui.div { absolute = true, left = 0, bottom = 0, w = 1, h = 1 }, p.omni_w) }
+	return K.row { grow = 1, min_w = 0, relative = true, items = "center", field,
+		omniPopover(key, K.div { absolute = true, left = 0, bottom = 0, w = 1, h = 1 }, p.omni_w) }
 end)
 
 -- The sidebar's address (pen "Sidebar · Site chip"): a 32-point pill, chip at rest, raised under the pointer.
 function B.sidebarAddress(): any
 	local key = "sb"
-	local pill = ui.row {
+	local pill = K.row {
 		w_full = true, h = 32, pl = 5, pr = 4, gap = 6, rounded = 16, items = "center", shrink = 0,
 		bg = function() return if B.pop:get() == "omni:sb" then c("selected") else c("chip") end, hover = { bg = c("raised") },
 		on_click = function() B.openOmni(key) end,
 		context_menu = K.context(function() return addressMenu(key) end), context_menu_style = K.contextStyle,
 		ui.show(function() return not empty() end, favButton(key, 14),
-			ui.div { w = 22, h = 22, items = "center", justify = "center", K.icon("search", 13, c("text_muted")) }),
+			K.div { w = 22, h = 22, items = "center", justify = "center", K.icon("search", 13, c("text_muted")) }),
 		ui.text { function() return if empty() then "Search or type a URL" elseif host() == "settings" then "Settings" else host() end,
 			text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true,
 			color = function() return if empty() then c("text_muted") else c("text_body") end },
-		ui.show(function() return not empty() end, ui.row { gap = 0, items = "center",
+		ui.show(function() return not empty() end, K.row { gap = 0, items = "center",
 			B.panelButton { kind = "sitemenu", key = key, icon = "sliders-horizontal", size = 24, glyph = 14, rounded = 6, tip = "Site controls", align = "start" },
 			K.iconButton { icon = "star", size = 24, glyph = 14, rounded = 12, tip = "Bookmark this page", keys = "Ctrl+D", run = function() M.toast("Saved to bookmarks") end } }),
 	}
@@ -387,22 +401,22 @@ function B.revealHover(inside: boolean)
 end
 function B.compactAddress(): any
 	local key = "compact"
-	local field = ui.row {
+	local field = K.row {
 		w = 320, h = S.bar_field, pl = 4, pr = 2, gap = 6, rounded = R.md, items = "center", shrink = 0,
 		bg = function() return if B.reveal:get() or B.pop:get() == "omni:compact" then c("raised") else c("chip") end,
 		hover = { bg = c("raised") }, on_hover = B.revealHover,
 		on_click = function() B.openOmni(key) end,
 		context_menu = K.context(function() return addressMenu(key) end), context_menu_style = K.contextStyle,
 		ui.show(function() return not empty() end, favButton(key, 14),
-			ui.div { w = 22, h = 22, items = "center", justify = "center", K.icon("search", 13, c("text_muted")) }),
-		ui.row { grow = 1, shrink = 1, min_w = 0, gap = 0, items = "center", overflow = "hidden",
+			K.div { w = 22, h = 22, items = "center", justify = "center", K.icon("search", 13, c("text_muted")) }),
+		K.row { grow = 1, shrink = 1, min_w = 0, gap = 0, items = "center", overflow = "hidden",
 			ui.text { function() return if empty() then "Search or enter address" else host() end, text_size = t("label"), weight = 500,
 				shrink = 0, color = function() return if empty() then c("text_muted") else c("text") end },
 			ui.text { function()
 				local tb = M.activeTab()
 				return if empty() or not tb then "" else "  /  " .. tb.title:lower():gsub(" ", "-")
 			end, text_size = t("label"), color = c("text_muted"), truncate = true, shrink = 1, min_w = 0 } },
-		ui.show(function() return not empty() end, ui.row { gap = 0, items = "center",
+		ui.show(function() return not empty() end, K.row { gap = 0, items = "center",
 			K.iconButton { icon = "star", size = 26, rounded = R.sm, tip = "Bookmark this page", keys = "Ctrl+D", run = function() M.toast("Saved to bookmarks") end },
 			B.panelButton { kind = "sitemenu", key = key, icon = "sliders-horizontal", size = 26, rounded = R.sm, tip = "Site controls", align = "end" } }),
 	}
@@ -454,7 +468,7 @@ end
 
 -- The toolbar's tools (navbar/tools.luau), as Settings › Appearance › Toolbar has them.
 function B.tools(where: string, nested: boolean?): any
-	return ui.row { gap = 4, items = "center", shrink = 0,
+	return K.row { gap = 4, items = "center", shrink = 0,
 		ui.show(function() return M.get("extensions_button") end, B.extensionsButton(where)),
 		ui.show(function() return M.get("downloads_button") and not nested end,
 			B.panelButton { kind = "downloads", key = where, icon = "arrow-down-to-line", round = true, tip = "Downloads", keys = "Ctrl+J", align = "end" }),
@@ -465,7 +479,7 @@ end
 function B.captions(h: number, rounded: number?, corner: boolean?): any
 	local function cap(kind: string, tip: string, action: string): any
 		local close = kind == "close"
-		return ui.button(K.tipProps({
+		return K.button(K.tipProps({
 			w = S.control_w, h = h, px = 0, py = 0, rounded = rounded or 0, bg = "#00000000", color = c("text_secondary"),
 			corners = if close and corner then function() return if ui.window.maximized:get() then { 0, 0, 0, 0 } else { 0, 8, 0, 0 } end else nil,
 			hover = if close then { bg = c("window_close"), color = c("on_window_close") } else { bg = c("raised"), color = c("text") },
@@ -475,7 +489,7 @@ function B.captions(h: number, rounded: number?, corner: boolean?): any
 			K.windowGlyph(kind),
 		}, tip))
 	end
-	return ui.row { gap = 0, items = "center", shrink = 0,
+	return K.row { gap = 0, items = "center", shrink = 0,
 		cap("minimize", "Minimize", "window_minimize"),
 		ui.switch(function() return if ui.window.maximized:get() then "restore" else "maximize" end, {
 			maximize = cap("maximize", "Maximize", "window_toggle_maximize"),
@@ -492,14 +506,14 @@ function B.attached(nested: boolean): any
 		if tb and tb.kind ~= "web" then return c("page") end
 		return if M.light:get() then c("window") else c("elevated")
 	end
-	return ui.row {
+	return K.row {
 		w_full = true, h = S.bar, pl = 6, pr = if nested then 4 else 8, gap = 8, items = "center", shrink = 0,
 		bg = ground, border = 1, border_sides = { 0, 0, 1, 0 }, border_color = c("line"),
 		window_drag = nested,
 		history(true)[1], history(true)[2],
-		ui.div { w = 6 },
+		K.div { w = 6 },
 		-- perseus: the field takes the bar's width, the tools at its end (egui's docked bar).
-		ui.row { grow = 1, min_w = 0, items = "center", B.Field { key = if nested then "nested" else "bar", reload = true, rest = c("panel"),
+		K.row { grow = 1, min_w = 0, items = "center", B.Field { key = if nested then "nested" else "bar", reload = true, rest = c("panel"),
 			-- perseus: a plain hover (this zgx refuses a function there), the theme's at build.
 			hover = if M.light:peek() then c("raised") else c("page"), omni_w = 620 } },
 		B.tools("bar", nested),
@@ -509,8 +523,8 @@ end
 
 -- The floating full bar (pen HOmy8): 40 high, glass, r 12, history | address | tools.
 function B.floating(): any
-	local function divider(): any return ui.div { w = 1, h = 16, bg = c("bar_divider"), shrink = 0 } end
-	return ui.row {
+	local function divider(): any return K.div { w = 1, h = 16, bg = c("bar_divider"), shrink = 0 } end
+	return K.row {
 		w_full = true, h = S.float_bar, px = 6, gap = 6, items = "center", rounded = 12, bg = c("glass"),
 		shadow = { x = 0, y = 10, blur = 28, spread = 0, color = "#00000073" },
 		on_hover = B.revealHover,

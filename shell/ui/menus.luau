@@ -48,7 +48,7 @@ function Menus.wire(id: string, on: () -> boolean, w: number, h: number): any
 	local function pill(pw: any, ph: number, col: any, extra: any?): any
 		local p = { w = pw, h = ph, rounded = ph / 2, bg = col, shrink = 0 }
 		if extra then for k, v in extra do p[k] = v end end
-		return ui.div(p)
+		return K.div(p)
 	end
 	local card = { grow = 1, w_full = true, rounded = 4, bg = c("page"), border = 1, border_color = c("line"), overflow = "hidden" }
 	local body
@@ -56,17 +56,17 @@ function Menus.wire(id: string, on: () -> boolean, w: number, h: number): any
 		local rows = { w = "26%", h_full = true, gap = 4 * s, pt = 8 * s, px = 4 * s }
 		table.insert(rows, pill("100%", 7 * s, soft))
 		for i = 1, 6 do table.insert(rows, pill(if i % 3 == 0 then "60%" else "85%", 5 * s, if i == 2 then line else soft)) end
-		body = ui.row { w_full = true, h_full = true, gap = 0, ui.column(rows), ui.column(K.merge(card, { m = 3 * s, ml = 0 })) }
+		body = K.row { w_full = true, h_full = true, gap = 0, K.column(rows), K.column(K.merge(card, { m = 3 * s, ml = 0 })) }
 	else
 		local strip = { w_full = true, h = 14 * s, px = 4 * s, gap = 3 * s, items = "center" }
 		if id == "compact" then table.insert(strip, pill("28%", 7 * s, line)) end
 		for i = 1, 3 do table.insert(strip, pill("13%", 7 * s, if i == 1 and id ~= "compact" then line else soft)) end
 		local inner = K.merge(card, { mx = 3 * s, mb = 3 * s })
-		if id == "docked" then table.insert(inner, ui.row { w_full = true, h = 10 * s, bg = c("elevated"), px = 4 * s, items = "center", pill("60%", 5 * s, soft) }) end
-		if id == "floating" then table.insert(inner, ui.row { w_full = true, pt = 4 * s, justify = "center", pill("64%", 8 * s, line) }) end
-		body = ui.column { w_full = true, h_full = true, gap = 0, ui.row(strip), ui.column(inner) }
+		if id == "docked" then table.insert(inner, K.row { w_full = true, h = 10 * s, bg = c("elevated"), px = 4 * s, items = "center", pill("60%", 5 * s, soft) }) end
+		if id == "floating" then table.insert(inner, K.row { w_full = true, pt = 4 * s, justify = "center", pill("64%", 8 * s, line) }) end
+		body = K.column { w_full = true, h_full = true, gap = 0, K.row(strip), K.column(inner) }
 	end
-	return ui.div { w = w, h = h, rounded = 6, bg = c("window"), border = 1, border_color = c("line"), overflow = "hidden", shrink = 0,
+	return K.div { w = w, h = h, rounded = 6, bg = c("window"), border = 1, border_color = c("line"), overflow = "hidden", shrink = 0,
 		pointer_events = false, body }
 end
 
@@ -171,13 +171,13 @@ function Menus.spaceButton(named: boolean): any
 	local open = if named then spacesOpen else spacesOpen2
 	local anchor
 	if named then
-		anchor = ui.row(K.tipProps({ h = 26, pl = 6, pr = 4, gap = 4, rounded = R.sm, items = "center", shrink = 0,
+		anchor = K.row(K.tipProps({ h = 26, pl = 6, pr = 4, gap = 4, rounded = R.sm, items = "center", shrink = 0,
 			bg = function() return if open:get() then c("raised") else "#00000000" end, hover = { bg = c("raised") },
 			on_click = ui.toggle(open),
 			ui.text { function() return sp().name end, text_size = t("body"), weight = 600, color = c("text") },
 			K.icon("chevron-down", 12, c("text_secondary")) }, "Spaces and menu"))
 	else
-		anchor = ui.div(K.tipProps({ w = 28, h = 28, rounded = R.control, items = "center", justify = "center", shrink = 0,
+		anchor = K.div(K.tipProps({ label = "Spaces and menu", role = "button", w = 28, h = 28, rounded = R.control, items = "center", justify = "center", shrink = 0,
 			bg = function() return Tk.mix(ui.theme.get("ask.raised"), "#A7B0EFFF", if open:get() then 0.38 else 0.28) end,
 			on_click = ui.toggle(open),
 			K.icon(function() return sp().icon end, 14, c("text")) }, "Spaces and menu"))

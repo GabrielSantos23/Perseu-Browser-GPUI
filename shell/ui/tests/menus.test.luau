@@ -1,7 +1,7 @@
 test("menu highlight slides", function()
 	local app = mount()
 	app:frames(5)
-	app:click("@27")
+	app:click("\"Spaces and menu\"")
 	app:frames(20)
 	app:hover("\"History\"")
 	app:frames(3)

@@ -39,16 +39,16 @@ end
 local FOOT = 12
 -- A foot: the concave curve where the active tab meets the card, the window's colour rounded off the tab's.
 local function foot(left: boolean): any
-	return ui.div { absolute = true, bottom = 0, w = FOOT, h = FOOT, pointer_events = false,
+	return K.div { absolute = true, bottom = 0, w = FOOT, h = FOOT, pointer_events = false,
 		left = if left then -FOOT else nil, right = if left then nil else -FOOT, bg = cardTop,
-		ui.div { w = FOOT, h = FOOT, bg = c("window"), corners = if left then { 0, 0, FOOT, 0 } else { 0, 0, 0, FOOT } } }
+		K.div { w = FOOT, h = FOOT, bg = c("window"), corners = if left then { 0, 0, FOOT, 0 } else { 0, 0, 0, FOOT } } }
 end
 
 local function tab(r: any, docked: boolean): any
 	local id = r.id
 	local function on(): boolean return M.active:get() == id end
 	local hot = ui.state(`strip_hot_{id}`, false)
-	return ui.row {
+	return K.row {
 		w = 148, min_w = 72, shrink = 1, h = if docked then 34 else 28, pl = 8, pr = 4, gap = 6, items = "center",
 		relative = true, rounded = if docked then 0 else R.sm,
 		corners = if docked then { FOOT, FOOT, 0, 0 } else nil,
@@ -64,7 +64,7 @@ local function tab(r: any, docked: boolean): any
 		ui.text { r.title, literal = true, text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true,
 			weight = function() return if on() then 500 else 400 end,
 			color = function() return if on() then c("text") else c("text_tab") end },
-		ui.div { w = 18, h = 18, rounded = R.xs, items = "center", justify = "center", shrink = 0,
+		K.div { w = 18, h = 18, rounded = R.xs, items = "center", justify = "center", shrink = 0,
 			hover = { bg = c("selected") }, opacity = function() return if on() or hot:get() then 1 else 0 end,
 			on_click = function() M.close(id) return true end,
 			K.icon("x", 12, c("text_tertiary")) },
@@ -73,7 +73,7 @@ end
 
 local function pin(r: any): any
 	local id = r.id
-	return ui.div {
+	return K.div {
 		w = 28, h = 28, rounded = R.sm, items = "center", justify = "center", shrink = 0,
 		on_drag = function() return { pin = id } end,
 		bg = function() return if M.active:get() == id then c("raised") else "#00000000" end, hover = { bg = c("chip") },
@@ -86,24 +86,24 @@ end
 -- The strip across the window's top: the space, (compact: history, reload and the address), pins, tabs, new tab,
 -- the window's buttons.
 function St.strip(compact: boolean): any
-	return ui.row {
+	return K.row {
 		w_full = true, h = 36, pl = 8, gap = 3, items = "center", shrink = 0, window_drag = true,
 		-- A right click on its empty part: the window's menu, as the sidebar's.
 		context_menu = K.context(function() return Menus.section() end), context_menu_style = K.contextStyle,
 		Menus.spaceButton(true),
-		compact and ui.row { gap = 2, items = "center", ml = 6, shrink = 0,
+		compact and K.row { gap = 2, items = "center", ml = 6, shrink = 0,
 			B.history(false)[1], B.history(false)[2],
 			K.iconButton { icon = "rotate-cw", size = S.bar_button, glyph = 14, tip = "Reload", keys = "Ctrl+R", run = M.reload,
 				glyph_extra = { rotate = ui.tween(M.spin, { duration = 520, ease = Tk.ease.move }) } } } or nil,
-		compact and ui.div { w = 4, shrink = 0 } or nil,
+		compact and K.div { w = 4, shrink = 0 } or nil,
 		compact and B.compactAddress() or nil,
-		ui.div { w = 8, shrink = 0 },
+		K.div { w = 8, shrink = 0 },
 		-- perseus: a tab dropped here pins it (an empty pins row keeps 20 to drop on).
-		ui.row(K.merge({ gap = 3, items = "center", shrink = 0, min_w = 20, h = 30, rounded = R.sm,
+		K.row(K.merge({ gap = 3, items = "center", shrink = 0, min_w = 20, h = 30, rounded = R.sm,
 			bg = function() return if pinOver:get() then c("raised") else "#00000000" end,
 			ui.each(pins, function(r) return pin(r) end, { key = key }) }, M.pinDrop(pinOver))),
 		-- Tabs on top: the tabs stand on the strip's foot, room each side for the active one's feet.
-		ui.row(K.merge({ shrink = 1, min_w = 0, gap = 3, items = if compact then "center" else "end", overflow = "hidden", rounded = R.sm,
+		K.row(K.merge({ shrink = 1, min_w = 0, gap = 3, items = if compact then "center" else "end", overflow = "hidden", rounded = R.sm,
 			h = 36, px = if compact then 0 else FOOT,
 			bg = function() return if unpinOver:get() then c("raised") else "#00000000" end,
 			ui.each(rows, function(r) return tab(r, not compact) end, { key = key, animate = { duration = Tk.motion.medium },
@@ -112,7 +112,7 @@ function St.strip(compact: boolean): any
 					if l[from] and l[to] then M.place(l[from].id, l[to].id) end
 				end }) }, M.unpinDrop(unpinOver))),
 		K.iconButton { icon = "plus", size = 30, glyph = 15, tip = "New tab", keys = "Ctrl+T", run = function() M.newTab() end },
-		ui.div { grow = 1, h = 36, window_drag = true },
+		K.div { grow = 1, h = 36, window_drag = true },
 		B.captions(36, 0, true),
 	}
 end
