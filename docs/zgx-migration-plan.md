@@ -87,6 +87,12 @@ confirmar se o paliativo 3 ainda é necessário depois do ajuste 2.
   fechar, nova aba), troca de espaço, abas da sessão dormindo até ficarem na frente, links de nova aba e popups
   (`Event::Popup` → `Web::adopt`). Testes manuais: use `LOCALAPPDATA=<pasta>` para não mexer no perfil real.
 
+- **Fase 3 (09/12/2026):** o layout do egui (sidebar de 248 pt com navegação, endereço, abas e espaços; a página num
+  cartão arredondado). O host publica a paleta do `theme.rs` (`theme`, pelo tint/seed salvos) e os glifos Lucide do
+  `icons_data.rs` (`icons`), então cores e ícones são os mesmos. Diferenças que ficam: o cartão começa abaixo dos
+  botões do Windows (a janela do CEF os cobriria); favicons, Chats/Arquivo, mostrar/ocultar sidebar, favoritos e
+  downloads entram com a fase 4.
+
 ## Fases (cada uma termina com o app rodando)
 
 0. **Spike (1–2 dias)** — host zgx mínimo em `shell/` + uma aba CEF filha redimensionando com a janela + um menu

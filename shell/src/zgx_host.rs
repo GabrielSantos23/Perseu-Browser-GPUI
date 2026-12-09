@@ -11,8 +11,11 @@ use windows::Win32::{Foundation::*, UI::HiDpi::GetDpiForWindow, UI::WindowsAndMe
 use zgx_desktop::{Application, Titlebar, WindowOptions};
 use zgx_script::{ScriptHost, Value};
 
-/// The tab strip and the bar over the page, in points (ui/app.luau: 36 + 40).
-const BAR: f32 = 76.0;
+/// The sidebar and the gap around the page's card, in points (ui/app.luau `SIDEBAR`, theme.rs `size::GUTTER`).
+const SIDEBAR: f32 = 248.0;
+const GUTTER: f32 = 4.0;
+/// The card's corner radius (theme.rs `radius::MD`).
+const CARD_RADIUS: f32 = 8.0;
 /// The zgx window, once found (`find_window`).
 static HWND_MAIN: AtomicIsize = AtomicIsize::new(0);
 /// Whether the tab is still loading, for `--screenshot` to wait on.
@@ -65,6 +68,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             }
             let web: Rc<RefCell<Option<Web>>> = Rc::new(RefCell::new(None));
             let page = host.shared("page", Value::from_json(r#"{"url":"","title":"","loading":false,"back":false,"forward":false}"#).unwrap_or_default());
+            host.shared("theme", Value::from_json(&theme_json()).unwrap_or_default());
+            host.shared("icons", Value::from_json(&icons_json()).unwrap_or_default());
             let shared_model = host.shared("model", Value::from_json(&model.borrow().json()).unwrap_or_default());
             let presses = host.shared("page_press", 0.0);
             for (name, go) in [("page_back", Web::back as fn(&Web, u32)), ("page_forward", Web::forward), ("page_reload", Web::reload), ("page_stop", Web::stop)] {
@@ -102,7 +107,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));
             cx.render(host.view());
 
-            let (window_for_shot, cx_tasks) = (cx.window.clone(), cx.tasks.clone());
+            let (window_for_shot, cx_tasks, controls) = (cx.window.clone(), cx.tasks.clone(), cx.window_info.controls.clone());
             cx.tasks.spawn(async move {
                 let parent = loop {
                     if let Some(h) = find_window() {
@@ -175,8 +180,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let ppp = unsafe { GetDpiForWindow(parent) } as f32 / 96.0;
                     let mut rc = RECT::default();
                     unsafe { let _ = GetClientRect(parent, &mut rc); }
-                    let card = Rect::from_min_max(pos2(0.0, BAR), pos2(rc.right as f32 / ppp, rc.bottom as f32 / ppp));
-                    let shown: Vec<_> = w.has(tab).then_some((tab, card, 0.0, false)).into_iter().collect();
+                    // The card beside the sidebar, under zgx's caption buttons (CEF's window would cover them).
+                    let top = controls.with_untracked(|r| r.map(|r| r.y + r.height)).unwrap_or(0.0).max(GUTTER);
+                    let card = Rect::from_min_max(pos2(SIDEBAR + GUTTER, top), pos2(rc.right as f32 / ppp - GUTTER, rc.bottom as f32 / ppp - GUTTER));
+                    let shown: Vec<_> = w.has(tab).then_some((tab, card, CARD_RADIUS, true)).into_iter().collect();
                     w.place(ppp, false, &shown, &[]);
                     LOADING.store(w.read(tab, |s| s.loading || s.url.is_empty()).unwrap_or(false), Ordering::Relaxed);
                     let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "back": s.back, "forward": s.forward}).to_string());
@@ -197,6 +204,26 @@ pub fn run(url: Option<String>, shot: Option<String>) {
     if let Err(e) = result {
         eprintln!("{e}");
     }
+}
+
+/// The egui shell's palette for the saved appearance, as `#rrggbbaa` by slot name (theme.rs).
+fn theme_json() -> String {
+    use crate::theme::{Palette, NAMES};
+    // shortcut: "system" reads as dark here; follow Windows' app mode when Settings comes over (phase 4).
+    let light = setting("theme") == "light" && !store::private();
+    let seed = Some(setting("seed")).filter(|s| s.len() == 6).map(|s| crate::theme::hex(&s));
+    let pal = if store::private() { Palette::private() } else { Palette::build(light, &setting("tint"), seed) };
+    let map: serde_json::Map<_, _> = NAMES.iter().zip(&pal.0).map(|(n, c)| {
+        let [r, g, b, a] = c.to_srgba_unmultiplied();
+        (n.to_string(), serde_json::Value::from(format!("#{r:02x}{g:02x}{b:02x}{a:02x}")))
+    }).collect();
+    serde_json::Value::Object(map).to_string()
+}
+
+/// Every Lucide glyph as SVG, white for `tint` to colour (draw.rs `svg`).
+fn icons_json() -> String {
+    let map: serde_json::Map<_, _> = crate::icons_data::ICONS.iter().filter_map(|(n, _)| Some((n.to_string(), serde_json::Value::from(crate::draw::svg(n)?)))).collect();
+    serde_json::Value::Object(map).to_string()
 }
 
 /// This process's zgx window: its only visible top-level window of winit's class.

@@ -8,6 +8,9 @@ macro_rules! palette {
         #[repr(usize)]
         pub enum C { $($name),* , _Count }
         pub const DARK: &[&str] = &[$($hex),*];
+        /// The slots' names, for the zgx shell's scripts (zgx_host.rs `theme_json`).
+        #[allow(dead_code)]
+        pub const NAMES: &[&str] = &[$(stringify!($name)),*];
     };
 }
 
