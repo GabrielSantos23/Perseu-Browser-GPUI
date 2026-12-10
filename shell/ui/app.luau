@@ -64,8 +64,15 @@ end)
 
 -- The sidebar holding the bar, on the left: Windows' buttons alone at the window's top right, hidden until the
 -- pointer rests at that corner (a popup, so they show over the page).
+local function onNewTab(): boolean
+	local tb = M.activeTab()
+	return tb == nil or tb.kind == "newtab"
+end
+-- The window's buttons wait in the corner, shown on hover, where no bar has them: beside a left sidebar, and over a
+-- new tab, which has no bar (the Ask reference).
 local function cornerCaps(): boolean
-	return M.get("placement") == "sidebar" and not M.nested() and not M.right()
+	if M.get("placement") ~= "sidebar" then return false end
+	return if M.nested() then onNewTab() else not M.right()
 end
 local capsOpen = ui.state("caps_open", false)
 local capsA = ui.state("caps_a", 0)
@@ -370,7 +377,8 @@ local beside = ui.row { w_full = true, h_full = true,
 		pr = function() return if M.right() and not M.collapsed() then 0 else S.gutter end,
 		ui.switch(function() return if topHidden() then "hidden" elseif M.nested() then "nested" else "plain" end, {
 			hidden = function() return card() end,
-			nested = function() return card(ui.column { w_full = true, gap = 0, B.attached(true), BM.bar(true) }) end,
+			nested = function() return card(ui.column { w_full = true, gap = 0,
+				ui.show(function() return not onNewTab() end, B.attached(true)), BM.bar(true) }) end,
 			plain = function() return ui.column { w_full = true, grow = 1, gap = 0, BM.bar(false), card() } end }) },
 }
 -- Tabs on top and Compact: the strip, then the card (headed by the docked bar in Tabs on top).

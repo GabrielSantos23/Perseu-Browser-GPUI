@@ -97,6 +97,8 @@ function NT.view(): any
 			ui.image { src = "host:nt_swoop", absolute = true, left = 0, top = 0, w_full = true, h_full = true, pointer_events = false },
 			ui.image { src = "host:nt_mark", absolute = true, top = "36%", left = "50%", y = -75, x = -75, w = 150, h = 150,
 				pointer_events = false } }),
+		-- No bar over a new tab: its top edge moves the window.
+		K.div { absolute = true, left = 0, top = 0, w_full = true, h = 36, window_drag = true },
 		field(),
 		list(),
 		-- With no bar over it, the toolbar's tools sit at the page's top right.
