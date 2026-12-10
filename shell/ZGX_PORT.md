@@ -16,7 +16,7 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 - [x] Ctrl+Tab switcher with cards (switcher.rs): held Ctrl shows the space's tabs from the last used.
 
 ## Pages' sign-ins
-- [ ] Passwords on pages: offer to save after a sign-in, fill a saved one (web.rs fill_script, passwords.rs).
+- [x] Passwords on pages: offer to save after a sign-in, fill a saved one (web.rs fill_script, passwords.rs).
 - [ ] Sign-in codes from email (mailcodes.rs).
 - [ ] Extension windows (extwin.rs): an extension's popup over the page, not a tab.
 

@@ -279,6 +279,12 @@ if table.find(ui.args or {}, "--feedback") then ui.after(2500, function() M.feed
 if table.find(ui.args or {}, "--switcher") then
 	ui.after(3000, function() local sw = require("./switcher") sw.unwatched = true sw.step(false) end)
 end
+-- `--login-offer`: Save password? as a sign-in on the tab in front would bring it (nothing is kept: the host has no offer).
+if table.find(ui.args or {}, "--login-offer") then
+	ui.after(3000, function()
+		ui.shared("login_offer", {}):set({ n = 1, tab = M.active:peek(), site = "web.whatsapp.com", user = "", pass = "1234", update = false })
+	end)
+end
 if table.find(ui.args or {}, "--grab") then ui.after(5000, function() require("./grab").start() end) end
 if table.find(ui.args or {}, "--open-tray") then ui.after(2500, function() require("./tray").open:set(true) end) end
 if table.find(ui.args or {}, "--swipe") then ui.after(3000, function() M.setTheme("theme", if M.peek("theme") == "light" then "dark" else "light") end) end
@@ -376,6 +382,7 @@ return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	require("./dialog").view,
 	require("./switcher").view,
 	require("./feedback").view,
+	require("./logins").view,
 	-- A new download's flight to its button (ui/flight.luau).
 	require("./flight").view(),
 	-- A theme change's wave, over everything (ui/swipe.luau).

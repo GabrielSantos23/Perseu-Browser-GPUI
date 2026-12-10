@@ -745,6 +745,39 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let copied: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
             let pw_shared = host.shared("passwords", Value::from_json(r#"{"logins":[],"never":[],"check":{}}"#).unwrap_or_default());
             let pw_copied = host.shared("pw_copied", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
+            // A sign-in on a page (web::LOGIN_SCRIPT, main.rs's `login_offer`): Save password? (Update?) over the tab that
+            // signed in, shared as `login_offer`; its answer comes as `login_answer` ("save\nuser", "later", "never").
+            // The site in front's saved accounts, for its key and filling, are `site_logins`.
+            let offer: Rc<RefCell<Option<(u32, String, String, String, bool)>>> = Rc::default();
+            let login_offer = host.shared("login_offer", Value::from_json(r#"{"n":0,"tab":0}"#).unwrap_or_default());
+            let site_logins = host.shared("site_logins", Value::from_json(r#"{"site":"","logins":[]}"#).unwrap_or_default());
+            {
+                let (vault, offer, login_offer, notes) = (vault.clone(), offer.clone(), login_offer.clone(), notes.clone());
+                host.action("login_answer", move |v| {
+                    let Value::Str(s) = &v else { return };
+                    let Some((_, origin, _, pass, update)) = offer.borrow_mut().take() else { return };
+                    login_offer.set(Value::from_json(r#"{"n":0,"tab":0}"#).unwrap_or_default());
+                    let (answer, user) = s.split_once('\n').unwrap_or((s, ""));
+                    let mut vt = vault.borrow_mut();
+                    match answer {
+                        "save" => { vt.keep(&origin, user.trim(), &pass); notes.borrow_mut().push(if update { "Password updated" } else { "Password saved" }.into()); }
+                        "never" => { vt.never.push(origin); vt.save(); }
+                        _ => {}
+                    }
+                });
+            }
+            {
+                // A saved account filled into the page in front, only on its own site.
+                let (vault, model, web) = (vault.clone(), model.clone(), web.clone());
+                host.action("login_fill", move |v| {
+                    let i = v.as_f64().unwrap_or(-1.0) as usize;
+                    let m = model.borrow();
+                    let here = m.tab(m.active).and_then(|t| crate::passwords::origin(&t.url));
+                    let vt = vault.borrow();
+                    let Some(l) = vt.logins.get(i).filter(|l| Some(&l.origin) == here.as_ref()) else { return };
+                    if let Some(w) = web.borrow().as_ref() { w.fill_login(m.active, &l.user, &l.pass) }
+                });
+            }
             {
                 let vault = vault.clone();
                 host.action("pw_delete", move |v| {
@@ -953,7 +986,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // icon before its page loads, asleep or not.
                 let mut stored_icon: std::collections::HashSet<(u32, String)> = Default::default();
                 let (mut last_suggested, mut history_saved) = (String::new(), std::time::Instant::now());
-                let (mut last_install, mut last_pw, mut last_dl) = (String::new(), String::new(), String::new());
+                let (mut last_install, mut last_pw, mut last_dl, mut last_sl) = (String::new(), String::new(), String::new(), String::new());
                 let mut grab_n = 0.0;
                 // Each page's pictures (main.rs's snapshots): when its load ended, when it was last taken, whether it
                 // was loading last turn and the snapshot file's time as last shown; and when the files were last looked at.
@@ -1012,7 +1045,20 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 let (sh, v) = (download_started.clone(), Value::from_json(&serde_json::json!({"n": toast_n, "name": name}).to_string()).unwrap_or_default());
                                 later.push(Box::new(move || { sh.set(v); }));
                             }
-                            // shortcut: the page's own menu, sign-ins, codes and the store wait for their screens (phase 5).
+                            web::Event::Login(state, user, pass) => {
+                                let Some(id) = w.id_of(&state) else { continue };
+                                let url = state.lock().unwrap().url.clone();
+                                let builtin = matches!(setting("password_manager").as_str(), "" | "builtin");
+                                let origin = crate::passwords::origin(&url).filter(|_| !store::private() && setting("save_passwords") != "0" && builtin);
+                                let Some(origin) = origin else { continue };
+                                let Some(update) = vault.borrow().offer(&origin, &user, &pass) else { continue };
+                                toast_n += 1.0;
+                                let v = serde_json::json!({"n": toast_n, "tab": id, "site": crate::passwords::site(&origin), "user": user, "pass": pass, "update": update});
+                                *offer.borrow_mut() = Some((id, origin, user, pass, update));
+                                let (sh, v) = (login_offer.clone(), Value::from_json(&v.to_string()).unwrap_or_default());
+                                later.push(Box::new(move || { sh.set(v); }));
+                            }
+                            // shortcut: the page's own menu, codes and the store wait for their screens (phase 5).
                             _ => {}
                         }
                     }
@@ -1174,6 +1220,27 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             "breached": c.breached.contains(&crate::passwords::sha1(&l.pass))})).collect();
                         serde_json::json!({"logins": logins, "never": vt.never, "check": {"at": c.at, "running": c.running, "failed": c.failed}}).to_string()
                     };
+                    // The site in front's accounts (never a password), and a waiting offer whose tab closed goes.
+                    let (here, offer_gone) = {
+                        let m = model.borrow();
+                        (m.tab(m.active).and_then(|t| crate::passwords::origin(&t.url)).unwrap_or_default(),
+                            offer.borrow().as_ref().is_some_and(|o| m.tab(o.0).is_none()))
+                    };
+                    let sl_json = {
+                        let vt = vault.borrow();
+                        let logins: Vec<_> = vt.for_origin(&here).into_iter().map(|(i, l)| serde_json::json!({"i": i, "user": l.user})).collect();
+                        serde_json::json!({"site": crate::passwords::site(&here), "logins": logins}).to_string()
+                    };
+                    if sl_json != last_sl {
+                        let (sh, v) = (site_logins.clone(), Value::from_json(&sl_json).unwrap_or_default());
+                        later.push(Box::new(move || { sh.set(v); }));
+                        last_sl = sl_json;
+                    }
+                    if offer_gone {
+                        *offer.borrow_mut() = None;
+                        let sh = login_offer.clone();
+                        later.push(Box::new(move || { sh.set(Value::from_json(r#"{"n":0,"tab":0}"#).unwrap_or_default()); }));
+                    }
                     if pw_json != last_pw {
                         let (sh, v) = (pw_shared.clone(), Value::from_json(&pw_json).unwrap_or_default());
                         later.push(Box::new(move || { sh.set(v); }));
