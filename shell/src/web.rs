@@ -1459,7 +1459,7 @@ fn is_shell_shortcut(vk: i32, ctrl: bool, shift: bool) -> bool {
     let vk = vk as u8;
     match (ctrl, shift) {
         // T, W, L, K, R, S, F, J, Tab, comma, = + - 0 (main row and keypad), 1…9 for the tabs
-        (true, _) => matches!(vk, b'T' | b'W' | b'L' | b'K' | b'R' | b'S' | b'F' | b'J' | b'D' | b'H' | b'Y' | 0x09 | 0xBC | 0xBB | 0xBD | b'0' | 0x6B | 0x6D | 0x60) || shift && matches!(vk, b'I' | b'N' | b'C') || !shift && matches!(vk, b'1'..=b'9' | 0x61..=0x69),
+        (true, _) => matches!(vk, b'T' | b'W' | b'L' | b'K' | b'R' | b'S' | b'F' | b'U' | b'J' | b'D' | b'H' | b'Y' | 0x09 | 0xBC | 0xBB | 0xBD | b'0' | 0x6B | 0x6D | 0x60) || shift && matches!(vk, b'I' | b'N' | b'C') || !shift && matches!(vk, b'1'..=b'9' | 0x61..=0x69),
         // F5, F12, Escape (find bar), Alt is the page's
         (false, _) => matches!(vk, 0x74 | 0x7B),
     }

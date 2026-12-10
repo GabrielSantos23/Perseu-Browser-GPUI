@@ -481,6 +481,16 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             let (w, m) = (web.clone(), model.clone());
             host.action("page_zoom", move |v| if let (Some(step), Some(w)) = (v.as_f64(), w.borrow().as_ref()) { w.zoom(m.borrow().active, step as i32) });
+            // Find in page (ui/find.luau, overlay.rs `draw_find`): "f" or "b" and the text, the next match either way (a
+            // new text starts over); empty, or `page_find_stop`, clears the marks. The count is the page's `found`.
+            let (w, m) = (web.clone(), model.clone());
+            host.action("page_find", move |v| {
+                let Value::Str(s) = &v else { return };
+                let (dir, text) = s.split_once('\n').unwrap_or(("f", s));
+                if let Some(w) = w.borrow().as_ref() { w.find(m.borrow().active, text, dir != "b") }
+            });
+            let (w, m) = (web.clone(), model.clone());
+            host.action("page_find_stop", move |_| if let Some(w) = w.borrow().as_ref() { w.stop_finding(m.borrow().active) });
             // The page's source in a new tab (Ctrl+U), as egui's Act::ViewSource.
             let m = model.clone();
             host.action("page_source", move |_| {
@@ -1457,7 +1467,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         }
                     }
                     LOADING.store(w.read(tab, |s| s.loading || s.url.is_empty()).unwrap_or(false), Ordering::Relaxed);
-                    let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "back": s.back, "forward": s.forward}).to_string());
+                    let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "back": s.back, "forward": s.forward, "found": [s.found.0, s.found.1]}).to_string());
                     if let Some(json) = json.or_else(|| Some(r#"{"url":"","title":"","loading":false,"back":false,"forward":false}"#.into())) {
                         if json != last {
                             page.set(Value::from_json(&json).unwrap_or_default());

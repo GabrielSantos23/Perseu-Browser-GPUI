@@ -2059,6 +2059,7 @@ impl App {
             (b'R', true) | (0x74, false) => Act::Reload,
             (b'S', true) => Act::ToggleSidebar,
             (b'F', true) => Act::Find,
+            (b'U', true) => Act::ViewSource,
             (b'I', true) | (0x7B, false) => Act::DevTools,
             (0xBB | 0x6B, true) => Act::Zoom(1),
             (0xBD | 0x6D, true) => Act::Zoom(-1),

@@ -225,6 +225,7 @@ local KEYS = {
 	["ctrl+t"] = function() if M.pref("ctrl_t") == "command" then CM.open(true) else M.newTab() end end,
 	["ctrl+w"] = function() M.close(M.active:peek()) end,
 	["ctrl+shift+t"] = M.reopen,
+	["ctrl+f"] = function() require("./find").toggle() end,
 	["ctrl+shift+n"] = function() ui.invoke("private_window") end,
 	["ctrl+l"] = CM.open,
 	["ctrl+k"] = CM.open,
@@ -390,6 +391,8 @@ local function card(head: any?): any
 			require("./pagemenu").anchor(),
 			-- Adding from the Chrome Web Store (ui/install.luau), under the address.
 			require("./install").anchor(),
+			-- Find in page (ui/find.luau), at the page's top right.
+			require("./find").anchor(),
 			-- A screenshot frozen over the page while an area is dragged out (ui/grab.luau).
 			require("./grab").view(),
 			-- A new tab has no page: its own (ui/newtab.luau) shows on the card.
