@@ -38,6 +38,7 @@ mod bridge;
 mod zgx_codes;
 mod zgx_extwin;
 mod zgx_host;
+mod zgx_onboarding;
 mod win;
 
 use anim::{Anims, Ease, OUT};

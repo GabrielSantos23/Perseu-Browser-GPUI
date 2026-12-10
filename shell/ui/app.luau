@@ -386,7 +386,7 @@ ui.effect(function()
 	anime.animate(chrome, { value = 1, duration = 640, delay = 100, ease = Tk.ease.out })
 end)
 
-return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true, on_mount = require("./swipe").root, on_pointer_move = require("./swipe").track,
+local main = ui.div { w_full = true, h_full = true, bg = c("window"), relative = true, on_mount = require("./swipe").root, on_pointer_move = require("./swipe").track,
 	-- A press in the shell closes an extension's popup (before a click on its button opens it again).
 	on_press = function() ui.invoke("ext_popup_close") end,
 	ui.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, opacity = chrome,
@@ -424,4 +424,10 @@ return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	require("./flight").view(),
 	-- A theme change's wave, over everything (ui/swipe.luau).
 	require("./swipe").view(),
+}
+-- The first run has the whole window (ui/onboarding.luau); the browser comes in once it's done.
+local OB = require("./onboarding")
+return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
+	ui.show(function() return not OB.on:get() end, main),
+	OB.view(),
 }

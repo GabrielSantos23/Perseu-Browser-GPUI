@@ -25,8 +25,8 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 - [x] Name the song playing (song_id).
 
 ## First run and language
-- [ ] Onboarding (onboarding.rs, sky.rs): language, theme, layout, import, features.
-- [ ] Import history and bookmarks from another browser (import.rs) from Settings too.
+- [x] Onboarding (onboarding.rs, sky.rs): language, theme, layout, import, features.
+- [x] Import history and bookmarks from another browser (import.rs) from Settings too.
 - [ ] Portuguese (l10n.rs, l10n_pt.json).
 
 ## Smaller gaps

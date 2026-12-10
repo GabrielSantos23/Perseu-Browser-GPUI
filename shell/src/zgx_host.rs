@@ -18,6 +18,8 @@ const GUTTER: f32 = 4.0;
 const CARD_RADIUS: f32 = 10.0;
 /// The zgx window, once found (`find_window`).
 static HWND_MAIN: AtomicIsize = AtomicIsize::new(0);
+/// Setup is showing (ui/onboarding.luau): it has the whole window, no page shows.
+static ONBOARDING: AtomicBool = AtomicBool::new(false);
 /// Whether the tab is still loading, for `--screenshot` to wait on.
 static LOADING: AtomicBool = AtomicBool::new(true);
 thread_local! {
@@ -117,6 +119,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
     std::env::set_var("ZGX_REDIRECT", "1");
     let script = ui_dir().join("app.luau");
     // Inter (rsms/inter 4.1, OFL: assets/Inter-OFL.txt), the weights the scripts use.
+    let first_run = crate::zgx_onboarding::due();
+    ONBOARDING.store(first_run, Ordering::Relaxed);
+    // Someone who has used the browser before has had their first run (main.rs), before a default `onboarded=0` is
+    // written with the next setting.
+    if !first_run && !store::private() && !store::load_settings().iter().any(|(k, _)| k == "onboarded") {
+        save_setting("onboarded", "1");
+    }
+    let (win_w, win_h) = if first_run { crate::zgx_onboarding::WINDOW } else { (1440., 900.) };
     let inter = |bytes: &[u8]| zgx_gpu::text::FontData::new(bytes.to_vec()).expect("Inter");
     let result = Application::new()
         .font(inter(include_bytes!("../assets/Inter-Regular.ttf")))
@@ -124,8 +134,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
         .font(inter(include_bytes!("../assets/Inter-SemiBold.ttf")))
         .window(WindowOptions {
             title: if crate::store::private() { "Perseus — Private".into() } else { "Perseus".into() },
-            width: 1440.,
-            height: 900.,
+            width: win_w as f64,
+            height: win_h as f64,
             min_size: Some((720., 480.)),
             // Borderless, keeping Windows 11's shadow, corners and resize bands: the scripts draw the buttons (ask's).
             titlebar: Titlebar::Hidden,
@@ -428,7 +438,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // The bookmarks bar's bookmarks and folders (store.rs, the egui shell's files) and how it shows; ui/bookmarks.luau
             // edits them and sends them back whole.
             let marks = host.shared("bookmarks", Value::from_json(&bookmarks_json(&host)).unwrap_or_default());
-            let (marks_import, marks_host) = (marks.clone(), host.clone());
+            let (marks_loop, marks_loop_host, marks_host) = (marks.clone(), host.clone(), host.clone());
             host.action("bookmarks_set", move |v| {
                 let Ok(j) = serde_json::from_str::<serde_json::Value>(&v.to_json()) else { return };
                 let s = |o: &serde_json::Value, k: &str| o.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -595,27 +605,60 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // Settings' buttons (settings.rs's Acts, main.rs's handlers).
             host.action("default_make", |_| { std::thread::spawn(crate::default_browser::make_default); });
             host.action("private_window", |_| if let Ok(exe) = std::env::current_exe() { let _ = std::process::Command::new(exe).args(["--zgx", "--private"]).spawn(); });
+            // Setup (ui/onboarding.luau): the browsers here with their marks, the sky's frames as they're painted, the
+            // import's rows.
+            let onb_sources = crate::import::sources();
+            let mut onb_marked: Vec<&'static str> = vec![];
+            for s in &onb_sources {
+                if let Some((w, h, px)) = first_run.then(|| crate::zgx_onboarding::mark(s.id)).flatten() {
+                    host.image(&format!("brw_{}", s.id), zgx::image::ImageData::new(w, h, px).ok().map(std::sync::Arc::new));
+                    onb_marked.push(s.id);
+                }
+            }
+            let onb_page = crate::zgx_onboarding::start_page();
+            // `--onboarding=importing`: rows as an import shows them, nothing read.
+            let onb_jobs: Rc<RefCell<Vec<crate::zgx_onboarding::Job>>> = Rc::new(RefCell::new(if onb_page == "importing" { crate::zgx_onboarding::demo_jobs(&onb_sources) } else { vec![] }));
+            let mut last_onb = crate::zgx_onboarding::json(first_run, &onb_page, &onb_sources, &onb_marked, &[], 0);
+            let onb_shared = host.shared("onboarding", Value::from_json(&last_onb).unwrap_or_default());
+            let sky_rx = first_run.then(crate::zgx_onboarding::paint_sky);
+            let mut sky_n = 0usize;
+            let (import_tx, import_rx) = std::sync::mpsc::channel::<crate::zgx_onboarding::Heard>();
             let sources: Vec<_> = crate::import::sources().iter().map(|s| serde_json::json!({"id": s.id, "name": s.name})).collect();
             host.shared("import_sources", Value::from_json(&serde_json::Value::Array(sources).to_string()).unwrap_or_default());
             {
-                let (history, notes, marks, marks_host) = (history.clone(), notes.clone(), marks_import, host.clone());
+                // Read off the UI thread (a big history takes a while); taken in the loop (`take_found`).
+                let tx = import_tx.clone();
                 host.action("import_from", move |v| {
                     let Value::Str(id) = &v else { return };
-                    let Some(source) = crate::import::sources().into_iter().find(|s| s.id == &**id) else { return };
-                    let msg = match crate::import::read(&source) {
-                        Ok(found) => {
-                            let pages = history.borrow_mut().import(found.visits);
-                            history.borrow_mut().save();
-                            let mut saved = store::load_bookmarks();
-                            let had = saved.len();
-                            for b in found.bookmarks { if !saved.iter().any(|x| x.url == b.url) { saved.push(b) } }
-                            store::save_bookmarks(&saved);
-                            marks.set(Value::from_json(&bookmarks_json(&marks_host)).unwrap_or_default());
-                            format!("From {}: {pages} new pages in history, {} bookmarks", source.name, saved.len() - had)
-                        }
-                        Err(e) => format!("Couldn't import from {}: {e}", source.name),
-                    };
-                    notes.borrow_mut().push(msg);
+                    let picked: Vec<_> = crate::import::sources().into_iter().filter(|s| s.id == &**id).collect();
+                    crate::zgx_onboarding::read(picked, false, tx.clone());
+                });
+                // Setup's import: the browsers ticked, "chrome,edge", a row each.
+                let (tx, jobs) = (import_tx.clone(), onb_jobs.clone());
+                host.action("onb_import", move |v| {
+                    let Value::Str(ids) = &v else { return };
+                    let picked: Vec<_> = crate::import::sources().into_iter().filter(|s| ids.split(',').any(|i| i == s.id)).collect();
+                    *jobs.borrow_mut() = picked.iter().map(|s| crate::zgx_onboarding::Job { id: s.id, name: s.name, state: "queued", pages: 0, marks: 0, error: String::new() }).collect();
+                    crate::zgx_onboarding::read(picked, true, tx.clone());
+                });
+                // Open Perseus: setup is done for this profile, and the window grows to a browser's round its centre.
+                host.action("onb_finish", move |_| {
+                    ONBOARDING.store(false, Ordering::Relaxed);
+                    if !std::env::args().any(|a| a.starts_with("--onboarding")) { save_setting("onboarded", "1"); }
+                    let hwnd = HWND(HWND_MAIN.load(Ordering::Relaxed) as _);
+                    if hwnd.0.is_null() { return }
+                    unsafe {
+                        let k = GetDpiForWindow(hwnd) as f32 / 96.0;
+                        let (w, h) = ((crate::zgx_onboarding::BROWSER.0 * k) as i32, (crate::zgx_onboarding::BROWSER.1 * k) as i32);
+                        let mut r = RECT::default();
+                        let _ = GetWindowRect(hwnd, &mut r);
+                        let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+                        let mut work = RECT::default();
+                        let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut work as *mut _ as _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
+                        let x = (cx - w / 2).clamp(work.left, (work.right - w).max(work.left));
+                        let y = (cy - h / 2).clamp(work.top, (work.bottom - h).max(work.top));
+                        let _ = SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+                    }
                 });
             }
             {
@@ -1312,7 +1355,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let (left, top, right) = CARD.get();
                     let card = Rect::from_min_max(pos2(left, top), pos2(rc.right as f32 / ppp - right, rc.bottom as f32 / ppp - GUTTER));
                     // A screenshot frozen in the card stands where the page was.
-                    let mut shown: Vec<_> = (w.has(tab) && !GRAB_SHOWN.load(Ordering::Relaxed)).then_some((tab, card, CARD_RADIUS, CARD_TOP.get())).into_iter().collect();
+                    let mut shown: Vec<_> = (w.has(tab) && !GRAB_SHOWN.load(Ordering::Relaxed) && !ONBOARDING.load(Ordering::Relaxed)).then_some((tab, card, CARD_RADIUS, CARD_TOP.get())).into_iter().collect();
                     let mut over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
                     // An extension's popup at the card's top right, as big as its page asks.
                     // Esc closes it, focus in the shell or in its page: the key's state, as the page eats the press.
@@ -1516,6 +1559,47 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         let (sh, v) = (install_shared.clone(), Value::from_json(&json).unwrap_or_default());
                         later.push(Box::new(move || { sh.set(v); }));
                         last_install = json;
+                    }
+                    // Setup: the sky's frames as they come, the imports as they go.
+                    if let Some(rx) = &sky_rx {
+                        while let Ok((i, sw, sh, px)) = rx.try_recv() {
+                            icon_host.image(&format!("sky{i}"), zgx::image::ImageData::new(sw, sh, px).ok().map(std::sync::Arc::new));
+                            sky_n += 1;
+                        }
+                    }
+                    while let Ok(heard) = import_rx.try_recv() {
+                        let state = match heard.got {
+                            None => ("active", 0, 0, String::new()),
+                            Some(Ok(found)) => {
+                                let pages = history.borrow_mut().import(found.visits);
+                                history.borrow_mut().save();
+                                let mut saved = store::load_bookmarks();
+                                let had = saved.len();
+                                for b in found.bookmarks { if !saved.iter().any(|x| x.url == b.url) { saved.push(b) } }
+                                store::save_bookmarks(&saved);
+                                let (marks, v) = (marks_loop.clone(), Value::from_json(&bookmarks_json(&marks_loop_host)).unwrap_or_default());
+                                later.push(Box::new(move || { marks.set(v); }));
+                                let added = saved.len() - had;
+                                if heard.job.is_none() { notes.borrow_mut().push(format!("From {}: {pages} new pages in history, {added} bookmarks", heard.name)); }
+                                ("done", pages, added, String::new())
+                            }
+                            Some(Err(e)) => {
+                                if heard.job.is_none() { notes.borrow_mut().push(format!("Couldn't import from {}: {e}", heard.name)); }
+                                ("failed", 0, 0, e)
+                            }
+                        };
+                        if let Some(j) = heard.job.and_then(|i| onb_jobs.borrow_mut().get_mut(i).map(|_| i)) {
+                            let mut jobs = onb_jobs.borrow_mut();
+                            (jobs[j].state, jobs[j].pages, jobs[j].marks, jobs[j].error) = state;
+                        }
+                    }
+                    if ONBOARDING.load(Ordering::Relaxed) || last_onb.contains("\"on\":true") {
+                        let json = crate::zgx_onboarding::json(ONBOARDING.load(Ordering::Relaxed), &onb_page, &onb_sources, &onb_marked, &onb_jobs.borrow(), sky_n);
+                        if json != last_onb {
+                            let (sh, v) = (onb_shared.clone(), Value::from_json(&json).unwrap_or_default());
+                            later.push(Box::new(move || { sh.set(v); }));
+                            last_onb = json;
+                        }
                     }
                     for text in notes.borrow_mut().drain(..) {
                         toast_n += 1.0;
