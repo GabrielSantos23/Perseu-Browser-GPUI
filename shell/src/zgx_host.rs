@@ -127,6 +127,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let web: Rc<RefCell<Option<Web>>> = Rc::new(RefCell::new(None));
             let page = host.shared("page", Value::from_json(r#"{"url":"","title":"","loading":false,"back":false,"forward":false}"#).unwrap_or_default());
             host.shared("theme", Value::from_json(&theme_json()).unwrap_or_default());
+            // A private window (`--private`): its own violet palette whatever the appearance, its own new tab.
+            host.shared("private", Value::Bool(store::private()));
             host.shared("icons", Value::from_json(&icons_json()).unwrap_or_default());
             // The interface's Portuguese (ui/l10n.luau): the egui shell's catalog, and Windows' language until one's picked.
             host.shared("l10n", Value::from_json(&format!(r#"{{"system":"{}","pt":{}}}"#, crate::l10n::system(), include_str!("l10n_pt.json"))).unwrap_or_default());

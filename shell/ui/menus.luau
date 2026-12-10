@@ -154,7 +154,7 @@ function Menus.spaces(): { any }
 		"sep",
 		{ label = "New tab", icon = "plus", keys = "Ctrl+T", run = function() M.newTab() end },
 		{ label = "New window", icon = "app-window", keys = "Ctrl+N", run = function() M.toast("One window in this rebuild") end },
-		{ label = "New private window", icon = "venetian-mask", keys = "Ctrl+Shift+N", run = function() M.toast("Private windows need the web engine") end },
+		{ label = "New private window", icon = "venetian-mask", keys = "Ctrl+Shift+N", run = function() ui.invoke("private_window") end },
 		"sep",
 		{ label = "History", icon = "history", keys = "Ctrl+Y", run = function() M.openOwn("history") end },
 		{ label = "Archived tabs", icon = "archive", sub = M.archivedItems() },

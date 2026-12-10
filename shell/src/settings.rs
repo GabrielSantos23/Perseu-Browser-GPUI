@@ -49,6 +49,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("confirm_fill", "0"),
     ("dev_frames", "0"),
     ("private_extensions", "0"),
+    ("allow_screenshots", "0"),
+    ("hide_location", "0"),
     ("show_chats", "1"),
     ("seed", ""),
     ("text_size", "2"),

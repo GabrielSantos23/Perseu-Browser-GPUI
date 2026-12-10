@@ -660,6 +660,11 @@ end
 -- The toolbar's tools (navbar/tools.luau), as Settings › Appearance › Toolbar has them.
 function B.tools(where: string, nested: boolean?): any
 	return K.row { gap = 4, items = "center", shrink = 0,
+		-- A private window says so (shell.rs `toolbar`'s bar_private).
+		M.private and K.div(K.tipProps({ w = 26, h = 26, items = "center", justify = "center", shrink = 0,
+			label = "Private window: nothing you do here is kept after it closes",
+			K.icon("venetian-mask", 15, function() return ui.theme.get("ask.accent") end) },
+			"Private window: nothing you do here is kept after it closes")) or nil,
 		ui.show(function() return M.get("extensions_button") end, B.extensionsButton(where)),
 		ui.show(function() return M.get("downloads_button") and not nested end,
 			B.panelButton { kind = "downloads", key = where, icon = "arrow-down-to-line", round = true, tip = "Downloads", keys = "Ctrl+J", align = "end" }),

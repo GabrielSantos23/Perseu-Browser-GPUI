@@ -204,6 +204,7 @@ local KEYS = {
 	["ctrl+t"] = function() if M.pref("ctrl_t") == "command" then CM.open(true) else M.newTab() end end,
 	["ctrl+w"] = function() M.close(M.active:peek()) end,
 	["ctrl+shift+t"] = M.reopen,
+	["ctrl+shift+n"] = function() ui.invoke("private_window") end,
 	["ctrl+l"] = CM.open,
 	["ctrl+k"] = CM.open,
 	["ctrl+d"] = BM.toggle,

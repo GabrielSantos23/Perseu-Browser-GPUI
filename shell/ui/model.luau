@@ -70,7 +70,15 @@ end
 
 ---------- Theme ----------
 local systemLight = false
+-- A private window (`--private`, the host's): nothing it does is kept.
+M.private = ui.shared("private", false):peek() == true
 function M.applyTheme(instant: boolean?)
+	-- Its own dark violet whatever the appearance (theme.rs `Palette::private`, as the host builds it).
+	if M.private then
+		Tk.apply(ui.shared("theme", {}):peek(), true)
+		M.light:set(false)
+		return
+	end
 	local s = M.settings:peek()
 	local light = s.theme == "light" or (s.theme == "system" and systemLight)
 	local seed = if type(s.seed) == "string" and #s.seed == 6 then s.seed else nil

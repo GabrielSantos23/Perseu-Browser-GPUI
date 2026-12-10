@@ -29,7 +29,7 @@ end
 -- The tab whose pictures the host has drawn: an image made before its picture exists stays empty.
 local ready = ui.shared("nt_ready", 0)
 
-local function field(): any
+local function field(placeholder: string?): any
 	local focused = ui.state("nt_focused", false)
 	local function typing(): boolean return query:get():match("%S") ~= nil end
 	local function go() take(hl:peek()) end
@@ -42,7 +42,7 @@ local function field(): any
 		rounded = 23, items = "center", bg = c("panel"), hover = { bg = c("raised") },
 		border = 1, border_color = function() return if focused:get() then c("line_strong") else c("line") end,
 		shadow = { x = 0, y = 10, blur = 30, spread = 0, color = "#00000059" },
-		ui.input { id = "nt_field", value = query, grow = 1, min_w = 0, placeholder = require("./l10n").wrap("Search or type a URL"), placeholder_color = c("text_muted"),
+		ui.input { id = "nt_field", value = query, grow = 1, min_w = 0, placeholder = require("./l10n").wrap(placeholder or "Search or type a URL"), placeholder_color = c("text_muted"),
 			bg = "#00000000", border = 0, px = 0, text_size = t("field"), color = c("text"), focus = { border = 0 },
 			label = "Search or type a URL",
 			-- Opening a new tab puts the keyboard here (it comes back from a page's window first).
@@ -91,15 +91,87 @@ local function list(): any
 		end) })
 end
 
+-- A private window's new tab (page.rs `private_new_tab`): the mask in its violet circle, "Private window" and what it
+-- promises where the mark would be, the field, then Hide My Location and what this window does. It arrives out of
+-- nothing over 900 ms, 120 ms in, rising 10 points; the panel follows from a fifth of the way.
+local arrive = ui.state("nt_private_in", 0)
+local function privateFeatures(): { { string } }
+	local v = {
+		{ "history", "Forgets everything", "No history, cookies, logins or cache" },
+		if M.pref("private_extensions") == "1" then { "puzzle", "Extensions run", "As Settings › Extensions allows" }
+			else { "puzzle", "No extensions", "None of them run in this window" },
+		{ "video", "Camera and microphone ask", "Every time, site by site" },
+	}
+	if M.pref("allow_screenshots") ~= "1" then
+		table.insert(v, { "eye-off", "No screen capture", "Hidden from screenshots and screen sharing" })
+	end
+	return v
+end
+local function privateView(): any
+	local L = require("./l10n").wrap
+	local W = 634
+	local function k(): number return arrive:get() end
+	local function panelK(): number return math.clamp((arrive:get() - 0.2) / 0.8, 0, 1) end
+	local function accentA(a: number): string
+		return string.sub(ui.theme.get("ask.accent"), 1, 7) .. string.format("%02x", math.floor(a * 255))
+	end
+	local colW = (W - 8 - 24) / 2
+	-- Two columns, a row a pair.
+	local grid = { w = W - 8, ml = 4, gap = 14 }
+	local pair
+	for i, f in privateFeatures() do
+		if i % 2 == 1 then pair = { gap = 24, items = "start" } table.insert(grid, pair) end
+		table.insert(pair, K.row { w = colW, gap = 10, items = "start",
+			K.div { w = 26, h = 26, rounded = R.md, bg = c("raised"), items = "center", justify = "center", shrink = 0, K.icon(f[1], 13, c("text_secondary")) },
+			K.column { gap = 2, min_w = 0, grow = 1,
+				ui.text { L(f[2]), text_size = t("body"), weight = 500, color = c("text_body") },
+				ui.text { L(f[3]), text_size = t("label"), color = c("text_tertiary") } } })
+	end
+	for i, r in grid do if type(i) == "number" then grid[i] = K.row(r) end end
+	return K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, pointer_events = false,
+		-- The mark and its words, over the field.
+		K.column { absolute = true, top = "36%", left = "50%", x = -W / 2, w = W, items = "center", gap = 0,
+			y = function() return -17 + 10 * (1 - k()) end, opacity = k,
+			K.div { w = 44, h = 44, rounded = 22, items = "center", justify = "center", bg = function() return accentA(0.16) end,
+				scale = function() return 0.92 + 0.08 * k() end,
+				K.icon("venetian-mask", 20, function() return ui.theme.get("ask.accent") end) },
+			ui.text { L("Private window"), mt = 12, text_size = t("display"), weight = 500, color = c("text") },
+			ui.text { L("Nothing here is saved. Close the window and it's all gone."), mt = 6, text_size = t("body"), color = c("text_tertiary") } },
+		-- Under the field: Hide My Location in its card, then what this window does.
+		K.column { absolute = true, top = "36%", left = "50%", x = -W / 2, w = W, gap = 0, pointer_events = true,
+			y = function() return 133 + 46 + 32 + 8 * (1 - panelK()) end, opacity = panelK,
+			K.row { w_full = true, h = 56, px = 14, gap = 12, items = "center", rounded = R.lg, bg = c("elevated"),
+				border = 1, border_color = c("line_subtle"), hover = { bg = c("raised") },
+				on_click = function() M.setPref("hide_location", if M.pref("hide_location") == "1" then "0" else "1") end,
+				K.div { w = 30, h = 30, rounded = R.md, bg = c("raised"), items = "center", justify = "center", shrink = 0,
+					K.icon("map-pin-off", 15, c("text_secondary")) },
+				K.column { grow = 1, min_w = 0, gap = 2,
+					ui.text { L("Hide My Location"), text_size = t("body"), weight = 500, color = c("text") },
+					ui.text { L("No location, and every tab reports UTC time and US English. Your IP address stays visible."),
+						text_size = t("label"), color = c("text_tertiary") } },
+				K.switch(function() return M.pref("hide_location") == "1" end,
+					function(on) M.setPref("hide_location", if on then "1" else "0") end) },
+			ui.text { L("THIS WINDOW"), mt = 18, ml = 4, mb = 12, text_size = t("section"), weight = 500, color = c("text_muted") },
+			K.column(grid) },
+	}
+end
+
 function NT.view(): any
+	if M.private then
+		arrive:set(0)
+		if M.get("reduce_motion") then arrive:set(1) else
+			anime.animate(arrive, { value = 1, duration = 900, delay = 120, ease = Tk.ease.out })
+		end
+	end
 	return K.div { w_full = true, h_full = true, relative = true, overflow = "hidden",
 		ui.show(function() return ready:get() == M.active:get() end, K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, pointer_events = false,
 			ui.image { src = "host:nt_swoop", absolute = true, left = 0, top = 0, w_full = true, h_full = true, pointer_events = false },
-			ui.image { src = "host:nt_mark", absolute = true, top = "36%", left = "50%", y = -75, x = -75, w = 150, h = 150,
-				pointer_events = false } }),
+			not M.private and ui.image { src = "host:nt_mark", absolute = true, top = "36%", left = "50%", y = -75, x = -75, w = 150, h = 150,
+				pointer_events = false } or nil }),
+		M.private and privateView() or nil,
 		-- No bar over a new tab: its top edge moves the window.
 		K.div { absolute = true, left = 0, top = 0, w_full = true, h = 36, window_drag = true },
-		field(),
+		field(if M.private then "Search privately or type a URL" else nil),
 		list(),
 		-- With no bar over it, the toolbar's tools sit at the page's top right.
 		K.row { absolute = true, top = 10, right = 14, gap = 4, items = "center", B.tools("nt") },
