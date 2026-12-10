@@ -15,17 +15,19 @@ local query = ui.state("nt_query", "")
 local hl = ui.state("nt_hl", 1)
 -- Asking (ui/ask.luau): no suggestions, and nothing typed goes to the search engine.
 local asking = require("./ask").mode
-local rows = ui.computed(function() if asking:get() then return {} end return SG.rows(query:get()) end)
+local pill = SG.pill(query, "nt")
+local rows = ui.computed(function() if asking:get() then return {} end return SG.rows(query:get(), pill:get() or nil) end)
 ui.effect(function()
 	local q = query:get()
 	hl:set(1)
-	if q:match("%S") and not asking:peek() then SG.ask(q) end
+	if q:match("%S") and not asking:peek() and not pill:peek() then SG.ask(q) end
 end)
 -- Takes row `i` (the lit one; the search when there are none yet).
 local function take(i: number)
 	local r = rows:peek()[i]
 	local q = query:peek()
 	query:set("")
+	pill:set(false)
 	if r and r.tab then M.activate(r.tab) elseif r and r.go then M.navigate(r.go) elseif q:match("%S") then M.navigate(q) end
 end
 -- The tab whose pictures the host has drawn: an image made before its picture exists stays empty.
@@ -40,7 +42,8 @@ local function field(placeholder: string?): any
 		rounded = 23, items = "center", bg = c("panel"), hover = { bg = c("raised") },
 		border = 1, border_color = function() return if focused:get() then c("line_strong") else c("line") end,
 		shadow = { x = 0, y = 10, blur = 30, spread = 0, color = "#00000059" },
-		ui.input { id = "nt_field", value = query, grow = 1, min_w = 0, placeholder = require("./l10n").wrap(require("./ask").placeholder(placeholder or "Search or type a URL")), placeholder_color = c("text_muted"),
+		SG.pillView(pill),
+		ui.input { id = "nt_field", value = query, grow = 1, min_w = 0, placeholder = require("./l10n").wrap(SG.pillPlaceholder(pill, require("./ask").placeholder(placeholder or "Search or type a URL"))), placeholder_color = c("text_muted"),
 			bg = "#00000000", border = 0, px = 0, text_size = t("field"), color = c("text"), focus = { border = 0 },
 			label = "Search or type a URL",
 			-- Opening a new tab puts the keyboard here (it comes back from a page's window first).
@@ -50,6 +53,7 @@ local function field(placeholder: string?): any
 			on_focus = function(on: boolean) if on then ui.invoke("window_focus") end focused:set(on) end,
 			on_key = function(e)
 				local AK = require("./ask")
+				if SG.pillKey(e, query, pill) then return true end
 				if AK.key(e) then return true end
 				if AK.mode:peek() then
 					if e.key == "Enter" then local q = query:peek() query:set("") AK.send(q, true) return true end
@@ -60,7 +64,7 @@ local function field(placeholder: string?): any
 				if e.key == "ArrowDown" and n > 0 then hl:set(hl:peek() % n + 1) return true end
 				if e.key == "ArrowUp" and n > 0 then hl:set((hl:peek() - 2) % n + 1) return true end
 				if e.key == "Enter" then go() return true end
-				if e.key == "Escape" then query:set("") return true end
+				if e.key == "Escape" then query:set("") pill:set(false) return true end
 				return false
 			end },
 		K.icon("mic", 14, c("text_tertiary")),
@@ -189,6 +193,24 @@ function NT.view(): any
 		-- The Appearance tray (ui/tray.luau), rising from the palette button.
 		K.div { absolute = true, right = 14, bottom = 14, require("./tray").button() },
 	}
+end
+
+-- `--nt-type <text>` (_ for a space; ~ for a step that lets the field react): typed into the new tab's field 3 s in;
+-- `--nt-go` then takes the lit row, as Enter does.
+do
+	local at = table.find(ui.args or {}, "--nt-type")
+	if at and ui.args[at + 1] then
+		local steps = string.split(ui.args[at + 1]:gsub("_", " "), "~")
+		local function step(i: number)
+			if i > #steps then
+				if table.find(ui.args, "--nt-go") then ui.after(500, function() take(hl:peek()) end) end
+				return
+			end
+			query:set(query:peek() .. steps[i])
+			ui.after(400, function() step(i + 1) end)
+		end
+		ui.after(3000, function() step(1) end)
+	end
 end
 
 return NT

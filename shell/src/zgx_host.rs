@@ -178,6 +178,17 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     *asked.borrow_mut() = q;
                 });
             }
+            // A Space after a leading "!bang" in a field (ui/suggest.luau `pill`): which site it is, if it's one.
+            {
+                let hit = host.shared("bang_hit", Value::from_json(r#"{"word":"","name":"","n":0}"#).unwrap_or_default());
+                let n = std::cell::Cell::new(0u64);
+                host.action("bang_check", move |v| {
+                    let Value::Str(w) = &v else { return };
+                    n.set(n.get() + 1);
+                    let name = crate::search::find_bang(w).map(|b| b.name).unwrap_or("");
+                    hit.set(Value::from_json(&serde_json::json!({"word": w.to_string(), "name": name, "n": n.get()}).to_string()).unwrap_or_default());
+                });
+            }
             // The new tab whose mark is drawn: ui/newtab.luau shows the pictures once they are there.
             let nt_ready = host.shared("nt_ready", 0.0);
             // Settings › Appearance › Theme › System: Windows' app mode, looked at every 2 s (ui/model.luau `followSystem`).

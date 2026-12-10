@@ -20,16 +20,18 @@ local hl = ui.state("command_hl", 1)
 -- The address it opened with: rows for the page show until it's changed.
 local pageUrl = ui.state("command_page", "")
 local asking = require("./ask").mode
+local pill = SG.pill(query, "command")
 ui.effect(function()
 	local q = query:get()
 	hl:set(1)
-	if open:peek() and q ~= pageUrl:peek() and not asking:peek() then SG.ask(q) end
+	if open:peek() and q ~= pageUrl:peek() and not asking:peek() and not pill:peek() then SG.ask(q) end
 end)
 
 local function rows(): { any }
 	-- Asking (ui/ask.luau): Enter sends what's typed, nothing else is offered.
 	if asking:get() then return {} end
 	local q = query:get():gsub("^%s+", ""):gsub("%s+$", "")
+	if pill:get() then return SG.rows(q, pill:get()) end
 	local out = {}
 	local function tabRow(tb: any, sep: boolean)
 		table.insert(out, { tab = tb.id, label = tb.title, meta = "Go to tab", sep = sep })
@@ -60,6 +62,7 @@ function CM.open(newTab: boolean?)
 	local tb = M.activeTab()
 	require("./ask").fieldOpened()
 	local url = if tb and tb.kind == "web" and not inNewTab and not asking:peek() then M.page:peek().url or "" else ""
+	pill:set(false)
 	pageUrl:set(url)
 	query:set(url)
 	hl:set(1)
@@ -82,6 +85,7 @@ local function take(i: number)
 	end
 	local r = rows()[i]
 	open:set(false)
+	pill:set(false)
 	if not r then
 		if query:peek() ~= "" then if inNewTab then ui.invoke("tab_open", query:peek()) else M.navigate(query:peek()) end end
 	elseif r.tab then M.activate(r.tab)
@@ -96,11 +100,13 @@ local function panel(): any
 	return K.column { w_full = true, gap = 0,
 		K.row { w_full = true, h = 46, pl = 14, pr = 8, gap = 10, items = "center",
 			K.icon(function() return if asking:get() then "sparkles" else "search" end, 15, c("text_tertiary")),
-			ui.input { value = query, grow = 1, min_w = 0, placeholder = require("./l10n").wrap(require("./ask").placeholder("Search, enter an address or type !bang")),
+			SG.pillView(pill),
+			ui.input { value = query, grow = 1, min_w = 0, placeholder = require("./l10n").wrap(SG.pillPlaceholder(pill, require("./ask").placeholder("Search, enter an address or type !bang"))),
 				placeholder_color = c("text_muted"), bg = "#00000000", border = 0, px = 0, text_size = t("field"), color = c("text"),
 				focus = { border = 0 }, select_on_focus = true, label = "Search or enter address",
 				on_mount = function(el) el:focus() end,
 				on_key = function(e)
+					if SG.pillKey(e, query, pill) then return true end
 					if require("./ask").key(e) then return true end
 					local n = #rows()
 					if e.key == "ArrowDown" then hl:set(hl:peek() % math.max(n, 1) + 1) return true
