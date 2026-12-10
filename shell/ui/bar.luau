@@ -658,17 +658,42 @@ function B.extensionsButton(where: string): any
 end
 
 -- The toolbar's tools (navbar/tools.luau), as Settings › Appearance › Toolbar has them.
+-- Extensions pinned to the bar (egui's `toolbar` bar_pin), each opening its popup under it.
+local pinnedExts = ui.computed(function()
+	local out = {}
+	for _, e in extensions:get() do
+		if e.enabled and e.pinned then table.insert(out, { id = e.id, name = e.name, image = e.image }) end
+	end
+	return out
+end)
+local function pinnedExt(e: any, where: string): any
+	local key = `{where}:{e.id}`
+	return K.div { on_mount = function(el) extAnchors[key] = el end, shrink = 0,
+		K.button(K.tipProps({ w = S.bar_button, h = S.bar_button, px = 0, py = 0, rounded = S.bar_button / 2, bg = "#00000000",
+			hover = { bg = c("raised") }, focus = { border = 0 }, items = "center", justify = "center", label = e.name,
+			on_click = function() openExt(e.id, key) end,
+			if e.image then ui.image { src = `host:ext{e.id}`, w = 16, h = 16, pointer_events = false }
+			else K.div { w = 16, h = 16, rounded = 4, bg = c("text_secondary"), items = "center", justify = "center", pointer_events = false,
+				ui.text { (e.name:sub(1, 1)):upper(), literal = true, text_size = t("note"), weight = 600, color = "#1A1A18" } } }, e.name)) }
+end
+
+-- The bar's tools: pinned extensions, Extensions and Downloads together on a pill a step off the bar's colour.
 function B.tools(where: string, nested: boolean?): any
+	local function any(): boolean
+		return #pinnedExts:get() > 0 or M.get("extensions_button") or (M.get("downloads_button") and not nested)
+	end
 	return K.row { gap = 4, items = "center", shrink = 0,
 		-- A private window says so (shell.rs `toolbar`'s bar_private).
 		M.private and K.div(K.tipProps({ w = 26, h = 26, items = "center", justify = "center", shrink = 0,
 			label = "Private window: nothing you do here is kept after it closes",
 			K.icon("venetian-mask", 15, function() return ui.theme.get("ask.accent") end) },
 			"Private window: nothing you do here is kept after it closes")) or nil,
-		ui.show(function() return M.get("extensions_button") end, B.extensionsButton(where)),
-		ui.show(function() return M.get("downloads_button") and not nested end,
-			B.panelButton { kind = "downloads", key = where, icon = "arrow-down-to-line", round = true, tip = "Downloads", keys = "Ctrl+J", align = "end" }),
-
+		K.row { gap = 1, p = 2, items = "center", shrink = 0, rounded = (S.bar_button + 4) / 2, bg = c("panel"),
+			border = 1, border_color = c("line"), hidden = function() return not any() end,
+			ui.each(pinnedExts, function(e) return pinnedExt(e, where) end, { key = function(e) return `{e.id}|{e.name}|{e.image}` end }),
+			ui.show(function() return M.get("extensions_button") end, B.extensionsButton(where)),
+			ui.show(function() return M.get("downloads_button") and not nested end,
+				B.panelButton { kind = "downloads", key = where, icon = "arrow-down-to-line", round = true, tip = "Downloads", keys = "Ctrl+J", align = "end" }) },
 	}
 end
 -- Windows' caption buttons (46 wide), close turning red.
