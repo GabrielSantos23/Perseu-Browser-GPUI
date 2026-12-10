@@ -262,15 +262,6 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 web::wake_ui();
             });
             let m = model.clone();
-            // shortcut: the popup opens as a tab, not egui's fitted window by the button; give it that window when the host can place one.
-            host.action("ext_open", move |v| {
-                let Value::Str(id) = &v else { return };
-                let Some(e) = crate::ext::installed().into_iter().find(|e| e.id.as_str() == &**id) else { return };
-                if let Some(p) = e.popup.as_ref().or(e.options.as_ref()) {
-                    m.borrow_mut().open(&e.page(p), true);
-                }
-            });
-            let m = model.clone();
             // The Extensions page's Options: the extension's own settings page, in a tab.
             host.action("ext_options", move |v| {
                 let Value::Str(id) = &v else { return };
@@ -541,6 +532,25 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let toast = host.shared("toast", Value::from_json(r#"{"n":0,"text":""}"#).unwrap_or_default());
             // What Settings' buttons say back (main.rs's toasts), shown by the loop.
             let notes: Rc<RefCell<Vec<String>>> = Rc::default();
+            let ext_pop: Rc<std::cell::Cell<Option<Rect>>> = Rc::default();
+            // An extension's popup (main.rs Act::ExtOpen): its page fitted to what it shows, over the page's top right;
+            // a press anywhere else, or it closing itself, closes it. Without a popup, its options in a tab.
+            let (m, wb, pop, nt) = (model.clone(), web.clone(), ext_pop.clone(), notes.clone());
+            host.action("ext_open", move |v| {
+                let Value::Str(id) = &v else { return };
+                let Some(e) = crate::ext::installed().into_iter().find(|e| e.id.as_str() == &**id) else { return };
+                match (&e.popup, &e.options) {
+                    (Some(p), _) => if let Some(w) = wb.borrow_mut().as_mut() {
+                        w.close(crate::EXT_POPUP);
+                        w.open_fitted(crate::EXT_POPUP, &e.page(p));
+                        pop.set(Some(Rect::NOTHING));
+                    },
+                    (None, Some(o)) => { m.borrow_mut().open(&e.page(o), true); }
+                    (None, None) => nt.borrow_mut().push(format!("{} works on its own: it has no popup", e.name)),
+                }
+            });
+            let (wb, pop) = (web.clone(), ext_pop.clone());
+            host.action("ext_popup_close", move |_| if pop.take().is_some() { if let Some(w) = wb.borrow_mut().as_mut() { w.close(crate::EXT_POPUP) } });
             // Updates (updates.rs): looked up a minute in and every six hours; Settings › About checks now and says
             // what it found; an update waiting installs on quit, or now with Restart. Shared as `update`.
             {
@@ -796,7 +806,13 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     if let Some(e) = crate::ext::installed().into_iter().find(|e| e.id == id) {
                         return notes.borrow_mut().push(format!("{} is already added", e.name));
                     }
-                    if install.borrow().is_some() { return }
+                    // One at a time; one that ended (added or failed) and was never closed doesn't stand in the way.
+                    let busy = install.borrow().as_ref().map(|j| j.lock().unwrap().stage.clone());
+                    match busy {
+                        Some(crate::ext::Stage::Installed | crate::ext::Stage::Failed) => { install.borrow_mut().take(); }
+                        Some(_) => return notes.borrow_mut().push("Another extension is being added. Try again once it's done".into()),
+                        None => {}
+                    }
                     let job: Job = std::sync::Arc::new(std::sync::Mutex::new(crate::ext::Progress::new(&id, &name)));
                     *install.borrow_mut() = Some(job.clone());
                     std::thread::spawn(move || {
@@ -1292,6 +1308,18 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     // A screenshot frozen in the card stands where the page was.
                     let mut shown: Vec<_> = (w.has(tab) && !GRAB_SHOWN.load(Ordering::Relaxed)).then_some((tab, card, CARD_RADIUS, CARD_TOP.get())).into_iter().collect();
                     let mut over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
+                    // An extension's popup at the card's top right, as big as its page asks.
+                    if ext_pop.get().is_some() {
+                        if w.read(crate::EXT_POPUP, |s| s.closed) == Some(true) {
+                            ext_pop.set(None);
+                            w.close(crate::EXT_POPUP);
+                        } else {
+                            let (pw, ph) = w.read(crate::EXT_POPUP, |s| s.fitted).flatten().unwrap_or((320.0, 120.0));
+                            let r = Rect::from_min_size(pos2((card.right() - pw - 8.0).max(card.left() + 8.0), card.top() + 8.0), eframe::egui::vec2(pw, ph));
+                            ext_pop.set(Some(r));
+                            shown.push((crate::EXT_POPUP, r, 10.0, true));
+                        }
+                    }
                     // An extension's window over the page: its page in the frame, the frame and its buttons cut from the tab's.
                     let screen = Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, rc.bottom as f32 / ppp));
                     let ew_json = match extwin.borrow().frame(screen) {
@@ -1496,9 +1524,15 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         history_saved = std::time::Instant::now();
                     }
                     // A press in the page (web.rs hooks CEF's thread: zgx never hears it) closes the shell's menus.
-                    if web::take_page_press().is_some() {
+                    if let Some((x, y)) = web::take_page_press() {
                         n += 1.0;
                         presses.set(n.into());
+                        // In the extension's popup itself, only the rest closes.
+                        let ppp = unsafe { GetDpiForWindow(parent) } as f32 / 96.0;
+                        if ext_pop.get().is_some_and(|r| !r.contains(pos2(x as f32 / ppp, y as f32 / ppp))) {
+                            ext_pop.set(None);
+                            w.close(crate::EXT_POPUP);
+                        }
                     }
                     drop(guard);
                     later.into_iter().for_each(|tell| tell());

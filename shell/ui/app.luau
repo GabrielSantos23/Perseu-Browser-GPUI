@@ -312,6 +312,11 @@ if table.find(ui.args or {}, "--player") or table.find(ui.args or {}, "--player-
 		end
 	end)
 end
+-- `--ext-popup <id>`: that extension's popup, as its button would open it.
+do
+	local at = table.find(ui.args or {}, "--ext-popup")
+	if at then ui.after(4000, function() ui.invoke("ext_open", (ui.args or {})[at + 1]) end) end
+end
 if table.find(ui.args or {}, "--grab") then ui.after(5000, function() require("./grab").start() end) end
 if table.find(ui.args or {}, "--open-tray") then ui.after(2500, function() require("./tray").open:set(true) end) end
 if table.find(ui.args or {}, "--swipe") then ui.after(3000, function() M.setTheme("theme", if M.peek("theme") == "light" then "dark" else "light") end) end
@@ -382,6 +387,8 @@ ui.effect(function()
 end)
 
 return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true, on_mount = require("./swipe").root, on_pointer_move = require("./swipe").track,
+	-- A press in the shell closes an extension's popup (before a click on its button opens it again).
+	on_press = function() ui.invoke("ext_popup_close") end,
 	ui.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, opacity = chrome,
 		ui.show(M.horizontal, on_top, beside) },
 	SB.layer(),
