@@ -430,6 +430,7 @@ end
 function SB.layer(): any
 	local function floating(): boolean return M.collapsed() end
 	local press = { x = 0, w = 0 }
+	local gutterHot = ui.state("sidebar_gutter_hot", false)
 	return K.div {
 		absolute = true, z = 20,
 		hidden = function() return M.horizontal() end,
@@ -457,17 +458,19 @@ function SB.layer(): any
 		K.div {
 			absolute = true, top = 40, bottom = 40, w = 6,
 			left = function() return if M.right() then 0 else nil end, right = function() return if M.right() then nil else 0 end,
-			hidden = floating, hover = { bg = "#00000000" },
-			on_press = function(e) press.x, press.w = e.x, SB.width:peek() resizing:set(true) end,
+			hidden = floating, cursor = "ew_resize",
+			on_hover = function(inside: boolean) gutterHot:set(inside) end,
+			-- By the moves' `dx`: the gutter rides the edge it drags, so the pointer's place says nothing of the width.
+			on_press = function() press.x, press.w = 0, SB.width:peek() resizing:set(true) end,
 			on_pointer_move = function(e)
 				if resizing:peek() then
-					local d = (e.x - press.x) * (if M.right() then -1 else 1)
-					SB.width:set(math.clamp(press.w + d, 200, 400))
+					press.x += (e.dx or 0) * (if M.right() then -1 else 1)
+					SB.width:set(math.clamp(press.w + press.x, 200, 400))
 				end
 			end,
 			on_release = function() resizing:set(false) end,
-			K.div { absolute = true, top = "50%", left = 1, w = 4, h = 32, rounded = 2, bg = c("line_strong"), y = -16,
-				opacity = function() return if resizing:get() then 1 else 0 end },
+			K.div { absolute = true, top = "50%", left = 1, w = 4, h = 32, rounded = 2, bg = c("line_strong"), y = -16, pointer_events = false,
+				opacity = ui.tween(ui.computed(function() return resizing:get() or gutterHot:get() end), { duration = 140, ease = Tk.ease.out }) },
 		},
 	}
 end
