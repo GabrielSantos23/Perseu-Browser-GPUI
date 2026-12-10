@@ -35,6 +35,7 @@ local function items(): { any }
 		if text == "" then text = m.clean end
 		text = text:gsub("[%[%]]", "")
 		table.insert(out, { label = "Open Link in New Tab", icon = "plus", run = opened(m.link) })
+		table.insert(out, { label = "Open Link in Split View", icon = "columns-2", run = function() require("./split").openLink(m.link) end })
 		table.insert(out, "sep")
 		table.insert(out, { label = "Download Linked File", icon = "arrow-down-to-line", run = function() ui.invoke("page_download", m.link) end })
 		table.insert(out, { label = "Copy Link Address", icon = "link", run = copy(m.link) })
@@ -60,6 +61,8 @@ local function items(): { any }
 		table.insert(out, { label = "Back", icon = "arrow-left", keys = "Alt+Left", disabled = not M.page:peek().back, run = function() ui.invoke("page_back") end })
 		table.insert(out, { label = "Forward", icon = "arrow-right", keys = "Alt+Right", disabled = not M.page:peek().forward, run = function() ui.invoke("page_forward") end })
 		table.insert(out, { label = "Reload", icon = "rotate-cw", keys = "Ctrl+R", run = M.reload })
+		table.insert(out, "sep")
+		for _, it in require("./split").menuItems() do table.insert(out, it) end
 		table.insert(out, "sep")
 		table.insert(out, { label = "Print…", icon = "printer", keys = "Ctrl+P", run = function() ui.invoke("page_print") end })
 		table.insert(out, { label = "View Page Source", icon = "code", keys = "Ctrl+U", run = function() ui.invoke("page_source") end })

@@ -13,10 +13,24 @@ local pinOver = ui.state("strip_pin_over", false)
 local unpinOver = ui.state("strip_unpin_over", false)
 
 -- Rows as data, rebuilt when what they show changes (a state can't hold functions here).
+local function rec(tb: any): any
+	return { id = tb.id, title = tb.title, fav = tb.fav, kind = tb.kind, asleep = tb.asleep, icon = tb.icon }
+end
 local rows = ui.computed(function()
 	local out = {}
-	for _, tb in M.listed() do
-		table.insert(out, { id = tb.id, title = tb.title, fav = tb.fav, kind = tb.kind, asleep = tb.asleep, icon = tb.icon })
+	local list = M.listed()
+	-- Split view's two tabs stand together where the first is, in a frame (ui/split.luau `pair`).
+	local a, b = require("./split").pair(list)
+	local second
+	for _, tb in list do if tb.id == b then second = rec(tb) end end
+	for _, tb in list do
+		if tb.id == a then
+			local r = rec(tb)
+			r.pair = second
+			table.insert(out, r)
+		elseif tb.id ~= b then
+			table.insert(out, rec(tb))
+		end
 	end
 	return out
 end)
@@ -27,7 +41,11 @@ local pins = ui.computed(function()
 	end
 	return out
 end)
-local function key(r: any): string return `{r.id}|{r.title}|{r.fav}|{r.kind}|{r.asleep}|{r.icon}` end
+local function key(r: any): string
+	local k = `{r.id}|{r.title}|{r.fav}|{r.kind}|{r.asleep}|{r.icon}`
+	if r.pair then k = "p" .. k .. "+" .. `{r.pair.id}|{r.pair.title}|{r.pair.fav}|{r.pair.kind}|{r.pair.asleep}|{r.pair.icon}` end
+	return k
+end
 
 -- Tabs on top's card top (the docked bar heading a page, the page itself for a new tab): the active tab is that
 -- colour, running up into the strip (tabstrip `flatH` 34, top corners and feet of 12).
@@ -50,7 +68,18 @@ local function foot(left: boolean): any
 end
 
 local plusEl: any = nil
-local function tab(r: any, docked: boolean): any
+local tab
+-- Split view's pair: its two tabs, narrower, in one frame.
+local function pairOf(r: any, docked: boolean): any
+	local first = table.clone(r)
+	first.pair = nil
+	return K.row { gap = 2, items = "end", shrink = 1, min_w = 0, rounded = R.sm, label = "Split view",
+		border = 1, border_color = c("line"), px = 1,
+		tab(first, docked, true), tab(r.pair, docked, true) }
+end
+
+function tab(r: any, docked: boolean, half: boolean?): any
+	if r.pair then return pairOf(r, docked) end
 	local id = r.id
 	local function on(): boolean return M.active:get() == id end
 	local hot = ui.state(`strip_hot_{id}`, false)
@@ -69,7 +98,7 @@ local function tab(r: any, docked: boolean): any
 		on_mount = function(e) el = e if on() then reveal(false) end end,
 		-- The page's picture on a pause, as the sidebar's rows show it.
 		tooltip = require("./sidebar").preview(id), tooltip_delay = 800, tooltip_placement = { side = "bottom", align = "start", offset = 6 },
-		w = 148, min_w = 72, shrink = 1, h = if docked then 34 else 28, pl = 8, pr = 4, gap = 6, items = "center",
+		w = if half then 120 else 148, min_w = 72, shrink = 1, h = if docked then 34 else 28, pl = 8, pr = 4, gap = 6, items = "center",
 		opacity = M.revealed("strip", function() return el end),
 		relative = true, rounded = if docked then 0 else R.sm,
 		corners = if docked then { FOOT, FOOT, 0, 0 } else nil,

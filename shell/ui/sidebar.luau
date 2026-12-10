@@ -125,6 +125,14 @@ SB.TabRow = ui.component(function(p: any)
 	}, if preview then { tooltip = preview, tooltip_delay = 800, tooltip_placement = { side = "right", align = "start", offset = 10 } } else {}))
 end)
 
+-- Split view's two tabs, side by side in a frame of their own (egui's shell.rs, the pair's one row).
+SB.SplitRow = ui.component(function(p: any)
+	return K.row { w_full = true, p = 2, gap = 2, rounded = R.md, shrink = 0, items = "center",
+		border = 1, border_color = c("line"), label = "Split view",
+		-- Each half in a box that takes half the row (a component's own box is as wide as what it holds).
+		K.div { w = 0, grow = 1, min_w = 0, SB.TabRow { id = p.a } }, K.div { w = 0, grow = 1, min_w = 0, SB.TabRow { id = p.b } } }
+end)
+
 -- A folder (Rows.group): p 4, r 8, a tint of its colour; its header folds it (300 ms).
 local SWATCHES = { "A3A199", "E9A696", "E6B887", "E5CB89", "BDC9AB", "A8BFC4", "A7B0EF", "C9A6D3" }
 SB.GroupBlock = ui.component(function(p: any)
@@ -220,8 +228,15 @@ end
 -- The list's blocks: loose tabs and folders, in order.
 local blocks = ui.computed(function()
 	local out, seen = {}, {}
-	for _, tb in M.listed() do
-		if tb.group then
+	local list = M.listed()
+	-- Split view's two tabs share one row where the first is (egui's shell.rs `split_pair`).
+	local a, b = require("./split").pair(list)
+	for _, tb in list do
+		if tb.id == a then
+			table.insert(out, { key = `s{a}_{b}`, pair = { a, b } })
+		elseif tb.id == b then
+			-- in the row above
+		elseif tb.group then
 			if not seen[tb.group] and M.group(tb.group) then
 				seen[tb.group] = true
 				table.insert(out, { key = "g" .. tb.group, group = tb.group })
@@ -412,6 +427,7 @@ function SB.panel(): any
 			ui.show(function() return M.get("new_tab_button") ~= "bottom" end, M.revealRow(newTabRow())),
 			ui.each(blocks, function(b: any)
 				if b.group then return M.revealRow(SB.GroupBlock { id = b.group }) end
+				if b.pair then return M.revealRow(SB.SplitRow { a = b.pair[1], b = b.pair[2] }) end
 				return M.revealRow(SB.TabRow { id = b.tab })
 			end, { key = function(b) return b.key end, animate = { duration = Tk.motion.medium },
 				-- perseus: tabs drag into a new order (the host keeps it); a folder stays where it is.

@@ -5,6 +5,8 @@
 local Tk = require("./tokens")
 local M = require("./model")
 local K = require("./kit")
+-- Loaded here, outside any computation: the sidebar and the strip read it from theirs, which would own its timers.
+require("./split")
 local B = require("./bar")
 local SB = require("./sidebar")
 local St = require("./strip")

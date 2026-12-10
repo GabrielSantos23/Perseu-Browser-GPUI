@@ -33,6 +33,9 @@ thread_local! {
     static TOP_COVER: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
     /// Split view (egui's `App::split`): the two tabs, left then right, and the left one's share of the card.
     static SPLIT: std::cell::Cell<Option<(u32, u32, f32)>> = const { std::cell::Cell::new(None) };
+    /// A tab dragged over the page's right half (ui/split.luau): the page in front shows in the left half, as it would
+    /// split, the drop's place beside it.
+    static SPLIT_PREVIEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// The gap between a split's two pages, where its handle is (page.rs `web`).
@@ -444,6 +447,16 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             host.action("split_share", |v| if let (Some((a, b, _)), Some(x)) = (SPLIT.get(), v.as_f64()) { SPLIT.set(Some((a, b, (x as f32).clamp(0.2, 0.8)))) });
             host.action("unsplit", |_| SPLIT.set(None));
+            host.action("split_preview", |v| SPLIT_PREVIEW.set(matches!(v, Value::Bool(true))));
+            // The page menu's "Open Link in Split View": the link in a tab beside the page it's on.
+            let m = model.clone();
+            host.action("split_link", move |v| {
+                let Value::Str(url) = &v else { return };
+                let mut m = m.borrow_mut();
+                let front = m.active;
+                let id = m.open(&secure(url.to_string()), false);
+                SPLIT.set(Some((front, id, 0.5)));
+            });
             host.action("sidebar_cover", |v| {
                 let cover = match &v {
                     Value::Str(s) => {
@@ -1440,6 +1453,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     // A screenshot frozen in the card stands where the page was.
                     let sides = match split {
                         Some((a, b, share)) => { let (l, r) = split_halves(card, share); vec![(a, l), (b, r)] }
+                        None if SPLIT_PREVIEW.get() => vec![(tab, split_halves(card, 0.5).0)],
                         None => vec![(tab, card)],
                     };
                     let mut shown: Vec<_> = sides.into_iter().filter(|&(id, _)| w.has(id) && !GRAB_SHOWN.load(Ordering::Relaxed) && !ONBOARDING.load(Ordering::Relaxed))

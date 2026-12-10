@@ -24,6 +24,37 @@ function S.can(id: number): boolean
 	return id ~= M.active:peek() and other ~= nil and other.kind == "web" and front ~= nil and front.kind == "web"
 end
 function S.open(id: number) ui.invoke("split", id) end
+-- The page menu's: a link in a tab beside this page.
+function S.openLink(url: string) ui.invoke("split_link", url) end
+
+-- The split's two tabs in list order when both are in `list` (M.listed's) and in no folder (egui's `split_pair`),
+-- for the sidebar and the strip to show side by side.
+function S.pair(list: { any }): (number?, number?)
+	local s = S.state:get()
+	if s.a == 0 then return nil, nil end
+	local first, second
+	for _, tb in list do
+		if (tb.id == s.a or tb.id == s.b) and not tb.group then
+			if first then second = tb.id else first = tb.id end
+		end
+	end
+	if first and second then return first, second end
+	return nil, nil
+end
+
+-- The page menu's other half: close it, or split with one of this space's other web pages.
+function S.menuItems(): { any }
+	if S.has(M.active:peek()) then
+		return { { label = "Close Split View", icon = "columns-2", run = S.close } }
+	end
+	local sub = {}
+	for _, tb in M.listed() do
+		if #sub >= 8 then break end
+		if S.can(tb.id) then table.insert(sub, { label = tb.title, run = function() S.open(tb.id) end }) end
+	end
+	if #sub == 0 then return {} end
+	return { { label = "Split View With", icon = "columns-2", sub = sub } }
+end
 function S.close() ui.invoke("unsplit") end
 
 local width = ui.state("split_width", 1)
@@ -33,10 +64,49 @@ local press = { x = 0, share = 0.5 }
 
 local function x(): number return width:get() * S.state:get().share end
 
--- Over the web case of the card: the handle in the gap and the ring around the tab in front.
+-- A tab dragged from the sidebar or the strip over the page's right half: the page in front moves to the left half
+-- (the host's `split_preview`) and this shows where the dragged one goes; dropped, they split.
+local dropHot = ui.state("split_drop_hot", false)
+-- Pressing a tab to drag it brings it to the front: the tab in front before that is the one it goes beside.
+local before, current = 0, M.active:peek()
+ui.effect(function()
+	local id = M.active:get()
+	if id ~= current then before, current = current, id end
+end)
+local function web(id: number): boolean
+	local tb = M.tab(id)
+	return tb ~= nil and tb.kind == "web"
+end
+-- The tab the dragged `id` would split with, if the two can.
+local function partner(id: number): number?
+	local other = if id == M.active:peek() then before else M.active:peek()
+	if other ~= 0 and other ~= id and web(id) and web(other) then return other end
+	return nil
+end
+local function dropZone(): any
+	local function set(on: boolean) dropHot:set(on) ui.invoke("split_preview", on) end
+	return K.div { absolute = true, top = 0, bottom = 0, right = 0, w = function() return width:get() / 2 end,
+		drop_when = function(p) local id = M.dragged(p) return id ~= nil and not S.has(M.active:peek()) and partner(id) ~= nil end,
+		on_drag_over = function() set(true) end,
+		on_drag_leave = function() set(false) end,
+		on_drop = function(p)
+			set(false)
+			local id = M.dragged(p)
+			local other = id and partner(id)
+			if other then M.activate(other) S.open(id) end
+		end,
+		ui.show(dropHot, K.column { absolute = true, top = 0, bottom = 0, left = GAP / 2, right = 0, rounded = Tk.radius.lg,
+			items = "center", justify = "center", gap = 8, pointer_events = false,
+			bg = function() return Tk.mix(ui.theme.get("ask.page"), ui.theme.get("ask.accent"), 0.12) end, border = 1.5, border_color = c("line_focus"),
+			K.icon("columns-2", 22, c("text_secondary")),
+			K.text("Drop to open side by side", "label", c("text_secondary"), { weight = 500 }) }) }
+end
+
+-- Over the web case of the card: the handle in the gap and the ring around the tab in front; a tab's drop.
 function S.view(): any
 	return K.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, pointer_events = false,
 		on_resize = function(r) width:set(math.max(r.w, 1)) end,
+		dropZone(),
 		ui.show(function() return S.has(M.active:get()) end, K.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0,
 			pointer_events = false,
 			-- The handle: the gap, dragged by the pointer's place in the window against where it was pressed (`dx`
