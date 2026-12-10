@@ -236,19 +236,42 @@ local asking = ui.computed(function() return permission:get().ticket ~= 0 end)
 local function site(origin: string): string
 	return (origin:gsub("^%a+://", ""):gsub("/.*$", ""))
 end
+-- What's asked, as a glyph for its tile.
+local function askIcon(what: string): string
+	for _, k in { { "camera", "camera" }, { "microphone", "mic" }, { "location", "map-pin" }, { "notifications", "bell" },
+		{ "clipboard", "clipboard" }, { "download", "arrow-down-to-line" }, { "pointer", "mouse-pointer" }, { "windows", "app-window" } } do
+		if what:find(k[1], 1, true) then return k[2] end
+	end
+	return "shield"
+end
+local function askButton(label: string, primary: boolean, run: () -> ()): any
+	return ui.button { h = 26, px = 12, rounded = 13, label = label, focus = { border = 0 },
+		bg = if primary then c("ink") else c("raised"), color = if primary then c("on_ink") else c("text"),
+		hover = { bg = if primary then c("ink_hover") else c("selected") }, on_click = run,
+		ui.text { label, text_size = Tk.t("label"), weight = 600, color = "currentColor" } }
+end
+-- The site, what it asks under it, its glyph in a tile; Block and Allow at the end.
 local bubble = ui.menu {
 	open = asking, anchor = ui.div { absolute = true, left = 12, top = 76, w = 1, h = 1 },
 	placement = { side = "bottom", align = "start", offset = 4 },
-	w = 300, p = 12, gap = 10, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line_strong"),
-	ui.text { require("./l10n").wrap(function() local p = permission:get() return site(p.origin) .. " wants to " .. p.what end),
-		text_size = Tk.t("body"), color = c("text"), wrap = true },
-	ui.row { gap = 8, justify = "end",
-		ui.button { h = 28, px = 12, rounded = R.control, bg = c("set_control"), color = c("text"), label = "Block",
-			hover = { bg = c("set_control_hover") }, on_click = function() ui.invoke("permission_block") end, ui.text("Block") },
-		ui.button { h = 28, px = 12, rounded = R.control, bg = c("accent"), color = c("on_accent"), label = "Allow",
-			on_click = function() ui.invoke("permission_allow") end, ui.text("Allow") },
-	},
+	w = 264, p = 10, gap = 10, rounded = 14, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED,
+	ui.row { gap = 10, items = "center",
+		ui.div { w = 30, h = 30, rounded = 9, shrink = 0, items = "center", justify = "center", bg = c("raised"),
+			K.icon(function() return askIcon(permission:get().what) end, 15, c("text_secondary")) },
+		ui.column { grow = 1, min_w = 0, gap = 1,
+			ui.text { function() return site(permission:get().origin) end, literal = true, text_size = Tk.t("body"), weight = 600,
+				color = c("text"), truncate = true },
+			ui.text { require("./l10n").wrap(function() return "Wants to " .. permission:get().what end),
+				text_size = Tk.t("small"), color = c("text_secondary"), wrap = true } } },
+	ui.row { gap = 6, justify = "end",
+		askButton("Block", false, function() ui.invoke("permission_block") end),
+		askButton("Allow", true, function() ui.invoke("permission_allow") end) },
 }
+
+-- `--permission`: a site's ask 3 s in, to look at.
+if table.find(ui.args or {}, "--permission") then
+	ui.after(3000, function() permission:set({ ticket = 1, origin = "https://gemini.google.com", what = "show notifications" }) end)
+end
 
 -- The shell's keys (egui's `key_act`): zgx serves them while our window has the keyboard, the host forwards those
 -- pressed in a page (`page_key`).

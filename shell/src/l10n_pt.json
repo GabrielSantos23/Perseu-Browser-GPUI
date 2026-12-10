@@ -827,5 +827,14 @@
  "Split view": "Tela dividida",
  "Search or Ask": "Buscar ou perguntar",
  "Make Perseus your default browser": "Definir o Perseus como navegador padrão",
- "Don't show again": "Não mostrar de novo"
+ "Don't show again": "Não mostrar de novo",
+ "Wants to use your camera": "Quer usar sua câmera",
+ "Wants to use your microphone": "Quer usar seu microfone",
+ "Wants to know your location": "Quer saber sua localização",
+ "Wants to show notifications": "Quer mostrar notificações",
+ "Wants to read the clipboard": "Quer ler a área de transferência",
+ "Wants to use MIDI devices": "Quer usar dispositivos MIDI",
+ "Wants to download several files": "Quer baixar vários arquivos",
+ "Wants to lock your pointer": "Quer travar seu ponteiro",
+ "Wants to place windows on your screens": "Quer posicionar janelas nas suas telas"
 }
