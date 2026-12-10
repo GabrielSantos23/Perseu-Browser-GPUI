@@ -301,11 +301,15 @@ if table.find(ui.args or {}, "--ext-window") then
 	end)
 end
 -- `--player` / `--player-open`: the sidebar's player for what a page plays (the host plays nothing: it holds still).
-if table.find(ui.args or {}, "--player") or table.find(ui.args or {}, "--player-open") then
+if table.find(ui.args or {}, "--player") or table.find(ui.args or {}, "--player-open") or table.find(ui.args or {}, "--player-listen") then
 	ui.after(3000, function()
 		local P = require("./player")
 		P.demo()
 		if table.find(ui.args or {}, "--player-open") then P.demoOpen() end
+		-- `--player-listen`: as Identify Song listens (nothing is recorded).
+		if table.find(ui.args or {}, "--player-listen") then
+			ui.after(2500, function() ui.shared("song", {}):set({ tab = M.active:peek(), state = "listening" }) end)
+		end
 	end)
 end
 if table.find(ui.args or {}, "--grab") then ui.after(5000, function() require("./grab").start() end) end

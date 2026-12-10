@@ -13,6 +13,14 @@ local Player = {}
 local player = ui.shared("player", { tab = 0 })
 local song = ui.shared("song", { tab = 0 })
 local hot = ui.state("player_hot", false)
+-- The pointer over it right now; `hot` follows it at once in, and out only after a moment away, so a flicker of
+-- leave and enter (a tooltip, a control turning disabled, the card changing size) doesn't fold it and open it again.
+local inside = false
+local function hover(now: boolean)
+	inside = now
+	if now then hot:set(true) return end
+	ui.after(350, function() if not inside then hot:set(false) end end)
+end
 
 local function p(): any return player:get() end
 local function act(what: string) ui.invoke("player_do", `{what}:{player:peek().tab}`) end
@@ -99,9 +107,13 @@ function Player.view(): any
 		K.column {
 			w_full = true, rounded = 10, bg = c("wash"), border = 1, border_color = c("wash_line"), overflow = "hidden",
 			shadow = { x = 0, y = 2, blur = 6, spread = 0, color = "#0000001F" },
-			on_hover = function(inside: boolean) hot:set(inside) end,
+			on_hover = hover,
 			layout = "height", layout_duration = Tk.motion.medium, layout_clip = true,
-			ui.each(ui.computed(function() return { hot:get() } end), function(o: boolean) return if o then open() else rest() end,
+			-- Open while it listens for the song, too: it says what it heard there.
+			ui.each(ui.computed(function()
+				local s = said()
+				return { hot:get() or (s ~= nil and s.state == "listening") }
+			end), function(o: boolean) return if o then open() else rest() end,
 				{ key = function(o) return tostring(o) end }) } }
 end
 
