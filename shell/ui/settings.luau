@@ -139,7 +139,7 @@ local function updatesRow(): any
 		end,
 		-- The download's bar, while there is one.
 		under = K.div { w_full = true, h = 4, mt = 6, rounded = 2, bg = c("raised"), overflow = "hidden",
-			display = function() return if busy() and (update:get().total or 0) > 0 then "flex" else "none" end,
+			hidden = function() return not (busy() and (update:get().total or 0) > 0) end,
 			K.div { h = 4, rounded = 2, bg = c("accent"), w = function() return string.format("%.2f%%", frac() * 100) end } },
 		node = K.button { h = 28, px = 12, rounded = R.control, bg = c("set_control"), hover = { bg = c("set_control_hover") },
 			color = c("text"), focus = { border = 0 }, label = "Check for updates", disabled = busy,

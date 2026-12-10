@@ -19,16 +19,16 @@ pub const MAILS: [(u32, &str, &str); 4] = [
 /// Where Settings sends someone to sign in to each.
 pub const SIGN_IN: [&str; 4] = ["https://mail.google.com/", "https://outlook.live.com/mail/", "https://mail.proton.me/", "https://mail.yahoo.com/"];
 /// How long a code field waits for mail, how often the lists are read meanwhile, and how far back a code counts.
-const WAIT: f64 = 75.0;
-const EVERY: f64 = 4.0;
-const SINCE_MIN: f64 = 10.0;
+pub(crate) const WAIT: f64 = 75.0;
+pub(crate) const EVERY: f64 = 4.0;
+pub(crate) const SINCE_MIN: f64 = 10.0;
 /// How long Settings' check of the mailboxes may take.
 const PROBE: f64 = 30.0;
 
 /// Ask's code reading (email_codes.rs `extract`, codes.js), as its integrations run it in the mail's page: candidates
 /// (4 to 8 digits, 3+3, letter-and-digit codes), each scored by what's around it, never a year, price, phone, date,
 /// time, link or order number, and only from mail that talks about a code. `codeWhen` reads a row's time.
-const CODE_LIB: &str = r##"
+pub(crate) const CODE_LIB: &str = r##"
 const CODE_KEYWORD = /\b(codes?|passcode|otp|verification|verify|one-time|one time|2fa|two-factor|pin|authentication|c[oó]digo|verifica[cç][aã]o|acesso|senha)\b/i;
 const CODE_STRONG_BEFORE = /\b(code|passcode|otp|pin|c[oó]digo)( is| [eé])?\s*[:#-]?\s*$/;
 const CODE_STRONG_AFTER = /^\s*(is|was|[eé])\s+(your|the|o seu|seu)\b/;
@@ -161,7 +161,7 @@ const codeWhen = (stamp, clock) => {
 /// Read in a mailbox's page (`SINCE` ms since the epoch, `N` the read's count, `PREFIX` the console prefix): says
 /// `out` when it's signed out, `wait` while its list loads, or `ready` with the codes that arrived since then. Each
 /// mailbox's list as Ask's *_recent_codes integrations read it.
-const SCRAPER: &str = r##"(() => { try {
+pub(crate) const SCRAPER: &str = r##"(() => { try {
 const log = (window.__perseusLog ||= (() => { const f = document.createElement('iframe'); f.style.display = 'none'; document.documentElement.appendChild(f); return f.contentWindow.console.log.bind(f.contentWindow.console); })()), since = __SINCE__, n = __N__, probe = __PROBE__;
 __LIB__
 const say = (o) => log('__PREFIX__' + JSON.stringify(o));
@@ -277,7 +277,7 @@ say({ state: 'wait' });
 /// After a code was filled (`ID` its message, `OP` read, archive or trash): opens that one message in its mailbox and
 /// presses the toolbar's button, as Ask's *_code_message integrations do. Opening it marks it read. Says `wait` until
 /// it has, then `done`, or `missing` when the button isn't there.
-const TIDY: &str = r##"(() => { try {
+pub(crate) const TIDY: &str = r##"(() => { try {
 const log = (window.__perseusLog ||= (() => { const f = document.createElement('iframe'); f.style.display = 'none'; document.documentElement.appendChild(f); return f.contentWindow.console.log.bind(f.contentWindow.console); })()), id = __ID__, op = __OP__;
 const say = (s) => log('__PREFIX__' + JSON.stringify({ tidy: s }));
 const names = {
@@ -454,7 +454,7 @@ fn remember(app: &mut App) {
     }
 }
 
-fn epoch_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0) }
+pub(crate) fn epoch_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0) }
 
 /// A code field took the focus in tab `tab`: the search starts (again).
 pub fn start(app: &mut App, tab: u32, field: Rect) {
@@ -589,7 +589,7 @@ pub fn tick(app: &mut App, ctx: &egui::Context) {
 }
 
 /// "903063" → "903 063", "81723109" → "8172 3109".
-fn grouped(code: &str) -> String {
+pub(crate) fn grouped(code: &str) -> String {
     match code.len() {
         6 if code.chars().all(|c| c.is_ascii_digit()) => format!("{} {}", &code[..3], &code[3..]),
         8 if code.chars().all(|c| c.is_ascii_digit()) => format!("{} {}", &code[..4], &code[4..]),
@@ -598,7 +598,7 @@ fn grouped(code: &str) -> String {
 }
 
 /// "Gmail", "Gmail and Outlook", "Gmail, Outlook and Proton Mail".
-fn names(slots: &[usize]) -> String {
+pub(crate) fn names(slots: &[usize]) -> String {
     let n: Vec<&str> = slots.iter().map(|&s| MAILS[s].2).collect();
     match n.len() {
         0 => String::new(),
@@ -608,7 +608,7 @@ fn names(slots: &[usize]) -> String {
 }
 
 /// "40 s ago", "3 min ago".
-fn ago(when: Option<f64>) -> String {
+pub(crate) fn ago(when: Option<f64>) -> String {
     let Some(w) = when else { return String::new() };
     let s = ((epoch_ms() - w) / 1000.0).max(0.0) as u64;
     if s < 60 { crate::l10n::f("{} s ago", &[&s]) } else { crate::l10n::f("{} min ago", &[&(s / 60)]) }

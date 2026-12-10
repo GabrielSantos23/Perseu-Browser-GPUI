@@ -712,6 +712,18 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             }
             let download_started = host.shared("download_started", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
             let page_menu = host.shared("page_menu", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
+            // Sign-in codes from email (zgx_codes.rs): the offer under a code field, shared as `code_offer`.
+            let codes: Rc<RefCell<crate::zgx_codes::Codes>> = Rc::default();
+            let code_offer = host.shared("code_offer", Value::from_json(r#"{"tab":0}"#).unwrap_or_default());
+            {
+                let (c, web, model) = (codes.clone(), web.clone(), model.clone());
+                host.action("code_fill", move |_| {
+                    let active = model.borrow().active;
+                    if let Some(w) = web.borrow().as_ref() { c.borrow_mut().fill(w, active, &setting("code_mail_action")) }
+                });
+                let codes = codes.clone();
+                host.action("code_dismiss", move |_| codes.borrow_mut().dismiss());
+            }
             // Adding from the Chrome Web Store (main.rs Act::InstallExt and its answers): the job, and whether it is
             // to be pinned; ui/install.luau shows it from `install`.
             type Job = std::sync::Arc<std::sync::Mutex<crate::ext::Progress>>;
@@ -986,7 +998,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // icon before its page loads, asleep or not.
                 let mut stored_icon: std::collections::HashSet<(u32, String)> = Default::default();
                 let (mut last_suggested, mut history_saved) = (String::new(), std::time::Instant::now());
-                let (mut last_install, mut last_pw, mut last_dl, mut last_sl) = (String::new(), String::new(), String::new(), String::new());
+                let (mut last_install, mut last_pw, mut last_dl, mut last_sl, mut last_code) = (String::new(), String::new(), String::new(), String::new(), String::new());
                 let mut grab_n = 0.0;
                 // Each page's pictures (main.rs's snapshots): when its load ended, when it was last taken, whether it
                 // was loading last turn and the snapshot file's time as last shown; and when the files were last looked at.
@@ -1058,7 +1070,17 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 let (sh, v) = (login_offer.clone(), Value::from_json(&v.to_string()).unwrap_or_default());
                                 later.push(Box::new(move || { sh.set(v); }));
                             }
-                            // shortcut: the page's own menu, codes and the store wait for their screens (phase 5).
+                            web::Event::CodeField(state, field) => {
+                                if let Some(id) = w.id_of(&state).filter(|_| !store::private() && setting("email_codes") != "0") {
+                                    codes.borrow_mut().start(id, m.active, field, &setting("mail_signed_in"));
+                                }
+                            }
+                            web::Event::Mail(state, json) => {
+                                if let Some(id) = w.id_of(&state) {
+                                    if let Some(kept) = codes.borrow_mut().answered(id, &json, &setting("mail_signed_in")) { save_setting("mail_signed_in", &kept) }
+                                }
+                            }
+                            // shortcut: the page's own menu and the store wait for their screens (phase 5).
                             _ => {}
                         }
                     }
@@ -1231,6 +1253,17 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         let logins: Vec<_> = vt.for_origin(&here).into_iter().map(|(i, l)| serde_json::json!({"i": i, "user": l.user})).collect();
                         serde_json::json!({"site": crate::passwords::site(&here), "logins": logins}).to_string()
                     };
+                    {
+                        let m = model.borrow();
+                        let mut c = codes.borrow_mut();
+                        c.tick(m.active, |id| m.tab(id).is_some(), w);
+                        let json = c.json();
+                        if json != last_code {
+                            let (sh, v) = (code_offer.clone(), Value::from_json(&json).unwrap_or_default());
+                            later.push(Box::new(move || { sh.set(v); }));
+                            last_code = json;
+                        }
+                    }
                     if sl_json != last_sl {
                         let (sh, v) = (site_logins.clone(), Value::from_json(&sl_json).unwrap_or_default());
                         later.push(Box::new(move || { sh.set(v); }));

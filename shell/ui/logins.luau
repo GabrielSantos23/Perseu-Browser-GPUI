@@ -76,14 +76,14 @@ local function accountsCard(): any
 	for n, l in s.logins do
 		if n > 4 then break end
 		local name = if (l.user or "") == "" then "No username" else l.user
-		table.insert(col, K.row { w_full = true, h = 46, px = 6, gap = 10, rounded = 10, items = "center", hover = { bg = c("raised") },
-			on_click = function() listing:set(false) ui.invoke("login_fill", l.i) end, tip = "Fill in this page",
+		table.insert(col, K.row(K.tipProps({ w_full = true, h = 46, px = 6, gap = 10, rounded = 10, items = "center", hover = { bg = c("raised") },
+			on_click = function() listing:set(false) ui.invoke("login_fill", l.i) end,
 			K.div { w = 28, h = 28, rounded = 8, shrink = 0, items = "center", justify = "center", bg = c("selected"),
 				K.text(name:sub(1, 1):upper(), "body", c("text"), { weight = 600 }) },
 			K.column { grow = 1, min_w = 0, gap = 2,
 				K.text(name, "body", c("text"), { weight = 500, truncate = true }),
 				K.text("••••••••", "small", c("text_muted")) },
-			K.iconButton { icon = "copy", size = 28, glyph = 14, tip = "Copy password", run = function() ui.invoke("pw_copy", l.i) end } })
+			K.iconButton { icon = "copy", size = 28, glyph = 14, tip = "Copy password", run = function() ui.invoke("pw_copy", l.i) end } }, "Fill in this page")))
 	end
 	table.insert(col, K.row { w_full = true, justify = "end", mt = 10,
 		pill("Manage passwords", false, function() listing:set(false) M.openSettings("passwords") end) })
@@ -111,7 +111,7 @@ L.view = ui.popover {
 -- The address's key: shown where the site has saved accounts, or a sign-in waits to be saved.
 function L.key(size: number, glyph: number, rounded: number?, round: boolean?): any
 	return K.div { shrink = 0,
-		display = function() return if #logins:get().logins > 0 or waiting() then "flex" else "none" end,
+		hidden = function() return not (#logins:get().logins > 0 or waiting()) end,
 		K.iconButton { icon = "key-round", size = size, glyph = glyph, rounded = rounded, round = round, tip = "Passwords",
 			run = function() if not waiting() then listing:set(not listing:peek()) end end } }
 end

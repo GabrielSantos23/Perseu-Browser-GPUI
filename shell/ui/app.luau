@@ -113,6 +113,8 @@ local insets = ui.computed(function()
 	return { l, top, r, headed }
 end)
 local cl, ct, cr = ui.state("card_l", 0), ui.state("card_t", 0), ui.state("card_r", 0)
+-- Where the page starts in the window, for what's drawn over a spot in it (ui/codes.luau).
+M.pageAt = { cl, ct }
 local moved, moving = 0, false
 ui.effect(function()
 	local i = insets:get()
@@ -285,6 +287,13 @@ if table.find(ui.args or {}, "--login-offer") then
 		ui.shared("login_offer", {}):set({ n = 1, tab = M.active:peek(), site = "web.whatsapp.com", user = "", pass = "1234", update = false })
 	end)
 end
+-- `--code-offer`: a found code under a spot in the page in front, as a code field's search would offer it.
+if table.find(ui.args or {}, "--code-offer") then
+	ui.after(3000, function()
+		ui.shared("code_offer", {}):set({ tab = M.active:peek(), x = 280, y = 220, w = 240, h = 40, state = "found", title = "903 063",
+			detail = "GitHub", head = "Code from Gmail · 40 s ago", host = "mail.google.com" })
+	end)
+end
 if table.find(ui.args or {}, "--grab") then ui.after(5000, function() require("./grab").start() end) end
 if table.find(ui.args or {}, "--open-tray") then ui.after(2500, function() require("./tray").open:set(true) end) end
 if table.find(ui.args or {}, "--swipe") then ui.after(3000, function() M.setTheme("theme", if M.peek("theme") == "light" then "dark" else "light") end) end
@@ -383,6 +392,7 @@ return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	require("./switcher").view,
 	require("./feedback").view,
 	require("./logins").view,
+	require("./codes").view,
 	-- A new download's flight to its button (ui/flight.luau).
 	require("./flight").view(),
 	-- A theme change's wave, over everything (ui/swipe.luau).

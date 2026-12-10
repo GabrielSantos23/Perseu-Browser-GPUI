@@ -35,6 +35,7 @@ mod swipe;
 mod switcher;
 mod web;
 mod bridge;
+mod zgx_codes;
 mod zgx_host;
 mod win;
 
