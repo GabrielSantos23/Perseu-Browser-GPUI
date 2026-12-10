@@ -403,7 +403,8 @@ local function card(head: any?): any
 				settings = function() return require("./settings").view() end,
 				history = function() return require("./history").view() end,
 				extensions = function() return require("./extpage").view() end,
-				web = function() return ui.div {} end }) } }
+				-- Split view's handle and ring (ui/split.luau).
+				web = function() return require("./split").view() end }) } }
 end
 
 -- Sidebar: the room the sidebar's layer draws over, the card beside it (the nested bar heading it "In page").

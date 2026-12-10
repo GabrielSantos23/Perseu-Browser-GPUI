@@ -45,4 +45,4 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 - [x] Find in page (Ctrl+F): egui's find bar (web.rs `find`), next, previous, matches.
 - [x] The main menu's placeholders: Developer tools, Downloads (opens the folder) and Check for updates do what
       egui's do.
-- [ ] Split view (main.rs `Act::Split`): two web pages side by side, a divider between them, Unsplit.
+- [x] Split view (main.rs `Act::Split`): two web pages side by side, a divider between them, Unsplit.

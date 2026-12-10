@@ -31,6 +31,17 @@ thread_local! {
     static COVER: std::cell::Cell<Option<(f32, f32, f32)>> = const { std::cell::Cell::new(None) };
     /// The hidden top bar's height while it slides over the page (`top_cover`), which the page's window keeps off.
     static TOP_COVER: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
+    /// Split view (egui's `App::split`): the two tabs, left then right, and the left one's share of the card.
+    static SPLIT: std::cell::Cell<Option<(u32, u32, f32)>> = const { std::cell::Cell::new(None) };
+}
+
+/// The gap between a split's two pages, where its handle is (page.rs `web`).
+const SPLIT_GAP: f32 = 8.0;
+
+/// The card's `page` rect as a split's two halves, the gap between them.
+fn split_halves(page: Rect, share: f32) -> (Rect, Rect) {
+    let x = page.left() + page.width() * share;
+    (Rect::from_min_max(page.min, pos2(x - SPLIT_GAP / 2.0, page.bottom())), Rect::from_min_max(pos2(x + SPLIT_GAP / 2.0, page.top()), page.max))
 }
 
 /// The scripts: `ui/` beside the program (a copied build), else the crate's own while it is developed.
@@ -420,6 +431,19 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
             });
             host.action("top_cover", |v| TOP_COVER.set(v.as_f64().unwrap_or(0.0) as f32));
+            // Split view (main.rs `Act::Split`): the tab in front beside tab `v`, both web pages; `split_share` drags the
+            // handle; `unsplit` goes back to one page.
+            let m = model.clone();
+            host.action("split", move |v| {
+                let m = m.borrow();
+                let web = |id: u32| m.tab(id).is_some_and(|t| t.url.starts_with("http") || t.url.starts_with("file:"));
+                // ui/menus.luau says so when it isn't two web pages.
+                if let Some(id) = v.as_f64().map(|id| id as u32).filter(|&id| id != m.active && web(id) && web(m.active)) {
+                    SPLIT.set(Some((m.active, id, 0.5)));
+                }
+            });
+            host.action("split_share", |v| if let (Some((a, b, _)), Some(x)) = (SPLIT.get(), v.as_f64()) { SPLIT.set(Some((a, b, (x as f32).clamp(0.2, 0.8)))) });
+            host.action("unsplit", |_| SPLIT.set(None));
             host.action("sidebar_cover", |v| {
                 let cover = match &v {
                     Value::Str(s) => {
@@ -793,6 +817,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // seconds (for good once paused from the player), shared as `player`; Identify Song (song_id) as `song`.
             let player: Rc<std::cell::Cell<Option<(u32, Option<std::time::Instant>)>>> = Rc::default();
             let player_shared = host.shared("player", Value::from_json(r#"{"tab":0}"#).unwrap_or_default());
+            // Split view for ui/split.luau: its two tabs (0 for none) and the left one's share.
+            let split_shared = host.shared("split", Value::from_json(r#"{"a":0,"b":0,"share":0.5}"#).unwrap_or_default());
             let song: std::sync::Arc<std::sync::Mutex<Option<(u32, String, String, String, Option<std::time::Instant>)>>> = Default::default();
             let song_shared = host.shared("song", Value::from_json(r#"{"tab":0}"#).unwrap_or_default());
             {
@@ -1148,7 +1174,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let mut stored_icon: std::collections::HashSet<(u32, String)> = Default::default();
                 let (mut last_suggested, mut history_saved) = (String::new(), std::time::Instant::now());
                 let (mut last_install, mut last_pw, mut last_dl, mut last_sl, mut last_code, mut last_ew) = (String::new(), String::new(), String::new(), String::new(), String::new(), String::new());
-                let (mut last_player, mut last_song) = (String::new(), String::new());
+                let (mut last_player, mut last_song, mut last_split) = (String::new(), String::new(), String::new());
                 let mut grab_n = 0.0;
                 // Each page's pictures (main.rs's snapshots): when its load ended, when it was last taken, whether it
                 // was loading last turn and the snapshot file's time as last shown; and when the files were last looked at.
@@ -1164,6 +1190,12 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let mut later: Vec<Box<dyn FnOnce()>> = vec![];
                     for event in w.events() {
                         match event {
+                            // A click in the other half of a split makes it the tab in front.
+                            web::Event::Focused(state) => {
+                                if let (Some(id), Some((a, b, _))) = (w.id_of(&state), SPLIT.get()) {
+                                    if (id == a || id == b) && m.active != id { m.select(id) }
+                                }
+                            }
                             web::Event::OpenTab(u) => { m.open(&u, true); }
                             web::Event::OpenTabBehind(u) => { m.open(&u, false); }
                             web::Event::Popup(state) => {
@@ -1244,11 +1276,24 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             _ => {}
                         }
                     }
-                    // The tab in front has its page (a tab from last run sleeps until then); a new tab has none.
+                    // The tab in front has its page (a tab from last run sleeps until then); a new tab has none. A split
+                    // whose tab closed or left the web ends; while one of its two is in front, both show.
                     let tab = m.active;
-                    if let Some(url) = m.tab(tab).map(|t| t.url.clone()).filter(|u| !u.is_empty() && !u.starts_with("perseus:")) {
-                        if !w.has(tab) {
-                            w.open(tab, &url);
+                    let web_tab = |id: u32| m.tab(id).is_some_and(|t| t.url.starts_with("http") || t.url.starts_with("file:"));
+                    if SPLIT.get().is_some_and(|(a, b, _)| !web_tab(a) || !web_tab(b)) { SPLIT.set(None) }
+                    let split = SPLIT.get().filter(|&(a, b, _)| tab == a || tab == b);
+                    let (a, b, share) = SPLIT.get().unwrap_or((0, 0, 0.5));
+                    let sj = serde_json::json!({"a": a, "b": b, "share": share}).to_string();
+                    if sj != last_split {
+                        let (sh, v) = (split_shared.clone(), Value::from_json(&sj).unwrap_or_default());
+                        later.push(Box::new(move || { sh.set(v); }));
+                        last_split = sj;
+                    }
+                    for id in split.map_or(vec![tab], |(a, b, _)| vec![a, b]) {
+                        if let Some(url) = m.tab(id).map(|t| t.url.clone()).filter(|u| !u.is_empty() && !u.starts_with("perseus:")) {
+                            if !w.has(id) {
+                                w.open(id, &url);
+                            }
                         }
                     }
                     let now = std::time::Instant::now();
@@ -1387,7 +1432,12 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let (left, top, right) = CARD.get();
                     let card = Rect::from_min_max(pos2(left, top), pos2(rc.right as f32 / ppp - right, rc.bottom as f32 / ppp - GUTTER));
                     // A screenshot frozen in the card stands where the page was.
-                    let mut shown: Vec<_> = (w.has(tab) && !GRAB_SHOWN.load(Ordering::Relaxed) && !ONBOARDING.load(Ordering::Relaxed)).then_some((tab, card, CARD_RADIUS, CARD_TOP.get())).into_iter().collect();
+                    let sides = match split {
+                        Some((a, b, share)) => { let (l, r) = split_halves(card, share); vec![(a, l), (b, r)] }
+                        None => vec![(tab, card)],
+                    };
+                    let mut shown: Vec<_> = sides.into_iter().filter(|&(id, _)| w.has(id) && !GRAB_SHOWN.load(Ordering::Relaxed) && !ONBOARDING.load(Ordering::Relaxed))
+                        .map(|(id, r)| (id, r, CARD_RADIUS, CARD_TOP.get())).collect();
                     let mut over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
                     // An extension's popup at the card's top right, as big as its page asks.
                     // Esc closes it, focus in the shell or in its page: the key's state, as the page eats the press.

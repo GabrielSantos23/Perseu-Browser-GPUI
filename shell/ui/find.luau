@@ -67,9 +67,9 @@ function F.anchor(): any
 				ui.show(function() return not empty() end, ui.text {
 					function() local n, at = found() return `{at}/{n}` end,
 					text_size = t("small"), color = c("text_muted"), shrink = 0, mr = 4 }),
-				K.iconButton { icon = "chevron-up", size = 24, glyph = 13, tip = "Previous", keys = "Shift+Enter",
+				K.iconButton { icon = "chevron-up", size = 24, glyph = 13, tip = "Previous match", keys = "Shift+Enter",
 					disabled = empty, run = function() find("b") end },
-				K.iconButton { icon = "chevron-down", size = 24, glyph = 13, tip = "Next", keys = "Enter",
+				K.iconButton { icon = "chevron-down", size = 24, glyph = 13, tip = "Next match", keys = "Enter",
 					disabled = empty, run = function() find("f") end },
 				K.iconButton { icon = "x", size = 24, glyph = 13, tip = "Close", keys = "Esc", run = F.close },
 			}

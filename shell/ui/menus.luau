@@ -23,6 +23,9 @@ function Menus.tab(id: number): { any }
 			else { label = "Pin as tile", icon = "pin", run = function() M.pin(id, true) end },
 		{ label = "Add to new group", icon = "folder", run = function() M.newGroup(id) end },
 		{ label = "Move to space", icon = "layout-grid", sub = spaces },
+		if require("./split").has(id) then { label = "Close split view", icon = "columns-2", run = require("./split").close }
+			else { label = "Open in split view", icon = "columns-2", disabled = not require("./split").can(id),
+				run = function() require("./split").open(id) end },
 		{ label = if tb.muted then "Unmute tab" else "Mute tab", icon = if tb.muted then "volume-2" else "volume-x", run = function() M.mute(id) end },
 		{ label = "Put tab to sleep", icon = "moon", run = function() M.sleep(id) end },
 		{ label = "Sleep other tabs", icon = "moon", run = function() M.sleepOthers(id) end },
