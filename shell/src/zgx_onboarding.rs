@@ -31,7 +31,12 @@ fn rgba(img: &eframe::egui::ColorImage) -> (u32, u32, Vec<u8>) {
 
 /// Each browser's mark: Ask's picture of it, else its own program's icon (onboarding.rs `logo`).
 pub fn mark(id: &str) -> Option<(u32, u32, Vec<u8>)> {
-    let bundled: Option<&[u8]> = match id {
+    // A channel (Chrome Beta, Edge Dev, Brave Nightly…) wears its browser's mark.
+    let base = match id.split('_').next() {
+        Some(b @ ("chrome" | "edge" | "brave")) => b,
+        _ => id,
+    };
+    let bundled: Option<&[u8]> = match base {
         "chrome" => Some(include_bytes!("../assets/onboarding/chrome.png")),
         "edge" => Some(include_bytes!("../assets/onboarding/edge.png")),
         "brave" => Some(include_bytes!("../assets/onboarding/brave.png")),

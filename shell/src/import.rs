@@ -32,18 +32,35 @@ pub fn sources() -> Vec<Source> {
         .and_then(|d| d.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("TheBrowserCompany.Arc_"))))
         .map(|p| p.join(r"LocalCache\Local\Arc\User Data\Default")).unwrap_or_default();
     // shortcut: only each browser's first profile ("Default"); others need a profile picker.
+    let ud = |rel: &str| chromium_profile(&local.join(rel));
+    // shortcut: one profile a browser; the others need a profile picker.
     let chromium = [
-        ("chrome", "Chrome", local.join(r"Google\Chrome\User Data\Default")),
-        ("edge", "Edge", local.join(r"Microsoft\Edge\User Data\Default")),
-        ("brave", "Brave", local.join(r"BraveSoftware\Brave-Browser\User Data\Default")),
+        ("chrome", "Chrome", ud(r"Google\Chrome\User Data")),
+        ("chrome_beta", "Chrome Beta", ud(r"Google\Chrome Beta\User Data")),
+        ("chrome_dev", "Chrome Dev", ud(r"Google\Chrome Dev\User Data")),
+        ("chrome_canary", "Chrome Canary", ud(r"Google\Chrome SxS\User Data")),
+        ("edge", "Edge", ud(r"Microsoft\Edge\User Data")),
+        ("edge_beta", "Edge Beta", ud(r"Microsoft\Edge Beta\User Data")),
+        ("edge_dev", "Edge Dev", ud(r"Microsoft\Edge Dev\User Data")),
+        ("edge_canary", "Edge Canary", ud(r"Microsoft\Edge SxS\User Data")),
+        ("brave", "Brave", ud(r"BraveSoftware\Brave-Browser\User Data")),
+        ("brave_beta", "Brave Beta", ud(r"BraveSoftware\Brave-Browser-Beta\User Data")),
+        ("brave_nightly", "Brave Nightly", ud(r"BraveSoftware\Brave-Browser-Nightly\User Data")),
         ("arc", "Arc", arc),
-        ("helium", "Helium", local.join(r"imput\Helium\User Data\Default")),
-        ("comet", "Comet", local.join(r"Perplexity\Comet\User Data\Default")),
-        ("vivaldi", "Vivaldi", local.join(r"Vivaldi\User Data\Default")),
+        ("helium", "Helium", ud(r"imput\Helium\User Data")),
+        ("comet", "Comet", ud(r"Perplexity\Comet\User Data")),
+        ("vivaldi", "Vivaldi", ud(r"Vivaldi\User Data")),
         ("opera", "Opera", roaming.join(r"Opera Software\Opera Stable\Default")),
         ("opera_gx", "Opera GX", roaming.join(r"Opera Software\Opera GX Stable\Default")),
-        ("chromium", "Chromium", local.join(r"Chromium\User Data\Default")),
-        ("thorium", "Thorium", local.join(r"Thorium\User Data\Default")),
+        ("opera_air", "Opera Air", roaming.join(r"Opera Software\Opera Air Stable\Default")),
+        ("yandex", "Yandex", ud(r"Yandex\YandexBrowser\User Data")),
+        ("whale", "Naver Whale", ud(r"Naver\Naver Whale\User Data")),
+        ("cent", "Cent Browser", ud(r"CentBrowser\User Data")),
+        ("epic", "Epic", ud(r"Epic Privacy Browser\User Data")),
+        ("sidekick", "Sidekick", ud(r"Sidekick\User Data")),
+        ("wavebox", "Wavebox", ud(r"WaveboxApp\User Data")),
+        ("chromium", "Chromium", ud(r"Chromium\User Data")),
+        ("thorium", "Thorium", ud(r"Thorium\User Data")),
     ];
     let mut found: Vec<Source> = chromium.into_iter().filter(|(_, _, d)| d.join("History").is_file() || d.join("Bookmarks").is_file())
         .map(|(id, name, dir)| Source { id, name, dir, firefox: false }).collect();
@@ -53,6 +70,10 @@ pub fn sources() -> Vec<Source> {
         ("librewolf", "LibreWolf", roaming.join(r"librewolf\Profiles")),
         ("floorp", "Floorp", roaming.join(r"Floorp\Profiles")),
         ("waterfox", "Waterfox", roaming.join(r"Waterfox\Profiles")),
+        ("palemoon", "Pale Moon", roaming.join(r"Moonchild Productions\Pale Moon\Profiles")),
+        ("seamonkey", "SeaMonkey", roaming.join(r"Mozilla\SeaMonkey\Profiles")),
+        ("mercury", "Mercury", roaming.join(r"mercury\Profiles")),
+        ("ghostery", "Ghostery", roaming.join(r"Ghostery Browser\Profiles")),
     ];
     for (id, name, profiles) in firefoxes {
         if let Some(dir) = firefox_profile(&profiles) {
@@ -60,6 +81,20 @@ pub fn sources() -> Vec<Source> {
         }
     }
     found
+}
+
+/// A Chromium User Data folder's profile: "Default", else its first other one ("Profile 1"…) with history or
+/// bookmarks.
+fn chromium_profile(user_data: &Path) -> PathBuf {
+    let has = |d: &Path| d.join("History").is_file() || d.join("Bookmarks").is_file();
+    let default = user_data.join("Default");
+    if has(&default) {
+        return default;
+    }
+    let mut others: Vec<PathBuf> = std::fs::read_dir(user_data).into_iter().flatten().flatten().map(|e| e.path())
+        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Profile ")) && has(p)).collect();
+    others.sort();
+    others.into_iter().next().unwrap_or(default)
 }
 
 /// Where a browser's program usually is, for the icon of one Ask has no picture of.
@@ -73,6 +108,17 @@ pub fn exe(id: &str) -> Option<PathBuf> {
         "librewolf" => vec![files.join(r"LibreWolf\librewolf.exe")],
         "floorp" => vec![files.join(r"Ablaze Floorp\floorp.exe"), files.join(r"Floorp\floorp.exe")],
         "waterfox" => vec![files.join(r"Waterfox\waterfox.exe")],
+        "opera_air" => vec![local.join(r"Programs\Opera Air\opera.exe")],
+        "yandex" => vec![local.join(r"Yandex\YandexBrowser\Application\browser.exe")],
+        "whale" => vec![files.join(r"Naver\Naver Whale\Application\whale.exe")],
+        "cent" => vec![local.join(r"CentBrowser\Application\chrome.exe")],
+        "epic" => vec![local.join(r"Epic Privacy Browser\Application\epic.exe")],
+        "sidekick" => vec![local.join(r"Sidekick\Application\sidekick.exe")],
+        "wavebox" => vec![local.join(r"WaveboxApp\Application\wavebox.exe")],
+        "palemoon" => vec![files.join(r"Pale Moon\palemoon.exe")],
+        "seamonkey" => vec![files.join(r"SeaMonkey\seamonkey.exe")],
+        "mercury" => vec![files.join(r"Mercury\mercury.exe")],
+        "ghostery" => vec![files.join(r"Ghostery Browser\Ghostery.exe")],
         _ => vec![],
     };
     tries.into_iter().find(|p| p.is_file())
@@ -173,6 +219,18 @@ mod tests {
         for s in sources() {
             println!("{} {}", s.id, s.dir.display());
         }
+    }
+
+    #[test]
+    fn a_chromium_profile_other_than_default_is_found() {
+        let ud = std::env::temp_dir().join(format!("perseus-import-ud-{}", std::process::id()));
+        std::fs::create_dir_all(ud.join("Default")).unwrap();
+        std::fs::create_dir_all(ud.join("Profile 2")).unwrap();
+        std::fs::write(ud.join("Profile 2").join("History"), "").unwrap();
+        assert_eq!(chromium_profile(&ud), ud.join("Profile 2"), "an empty Default gives way");
+        std::fs::write(ud.join("Default").join("Bookmarks"), "").unwrap();
+        assert_eq!(chromium_profile(&ud), ud.join("Default"));
+        let _ = std::fs::remove_dir_all(&ud);
     }
 
     #[test]
