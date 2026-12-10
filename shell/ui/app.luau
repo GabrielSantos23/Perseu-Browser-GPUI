@@ -244,6 +244,7 @@ local KEYS = {
 	["ctrl+0"] = function() ui.invoke("page_zoom", 0) end,
 	["ctrl+i"] = function() ui.invoke("page_devtools") end,
 	["ctrl+shift+i"] = function() ui.invoke("page_devtools") end,
+	["ctrl+shift+y"] = function() ui.invoke("downloads_open") end,
 	["f12"] = function() ui.invoke("page_devtools") end,
 	["ctrl+y"] = function() M.openOwn("history") end,
 	["ctrl+shift+s"] = function()

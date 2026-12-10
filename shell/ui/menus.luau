@@ -30,7 +30,7 @@ function Menus.tab(id: number): { any }
 		{ label = "Copy link", icon = "link", run = function() ui.clipboard.write(`https://{tb.host}/`) M.toast("Link copied") end },
 		{ label = "Copy as Markdown", icon = "link", run = function() ui.clipboard.write(`[{tb.title}](https://{tb.host}/)`) M.toast("Copied as Markdown") end },
 		"sep",
-		{ label = "Developer tools", icon = "code", keys = "Ctrl+Shift+I", run = function() M.toast("Developer tools need the web engine") end },
+		{ label = "Developer tools", icon = "code", keys = "Ctrl+Shift+I", run = function() M.activate(id) ui.invoke("page_devtools") end },
 		"sep",
 		{ label = "Close tab", icon = "x", keys = "Ctrl+W", run = function() M.close(id) end },
 		{ label = "Close other tabs", run = function() M.closeWhere(id, "others") end },
@@ -144,6 +144,7 @@ end
 -- The window's one menu under the space switcher (the person's reference picture 1).
 function Menus.spaces(): { any }
 	local profiles = ui.shared("profiles", { current = "Default", list = { "Default" } }):peek()
+	local update = ui.shared("update", { ready = "" }):peek()
 	local out = { { header = "Spaces" } }
 	for i, sp in M.spaces:peek() do
 		table.insert(out, { label = sp.name, icon = sp.icon, keys = `Alt+{i}`, current = i == M.space:peek(), run = function() M.switchSpace(i) end })
@@ -159,14 +160,17 @@ function Menus.spaces(): { any }
 		{ label = "History", icon = "history", keys = "Ctrl+Y", run = function() M.openOwn("history") end },
 		{ label = "Archived tabs", icon = "archive", sub = M.archivedItems() },
 		{ label = "Extensions", icon = "puzzle", run = function() M.openSettings("extensions") end },
-		{ label = "Downloads", icon = "arrow-down-to-line", keys = "Ctrl+Shift+Y", run = function() M.toast("Downloads open from the toolbar") end },
+		{ label = "Downloads", icon = "arrow-down-to-line", keys = "Ctrl+Shift+Y", run = function() ui.invoke("downloads_open") end },
 		{ label = "Bookmarks", icon = "bookmark", sub = {
-			{ label = "Bookmark this tab", icon = "star", keys = "Ctrl+D", run = function() M.toast("Saved to bookmarks") end },
+			{ label = "Bookmark this tab", icon = "star", keys = "Ctrl+D", run = function() require("./bookmarks").toggle() end },
 			"sep",
 			{ label = "Show bookmarks", icon = "bookmark", run = function() M.flip("show_bookmarks") end } } },
 		{ label = "Settings", icon = "settings", keys = "Ctrl+,", run = function() M.openSettings("general") end },
 		{ label = "Send feedback", icon = "message-square", run = function() M.feedback() end },
-		{ label = "Check for updates", icon = "circle-arrow-down", run = function() M.toast("You're up to date") end },
+		-- egui's: an update waiting to be installed, with its version, else a check for one (Settings › About shows it run).
+		if (update.ready or "") ~= "" then
+			{ label = "Restart to update", icon = "circle-arrow-down", keys = update.ready, run = function() ui.invoke("update_restart") end }
+		else { label = "Check for updates", icon = "circle-arrow-down", run = function() ui.invoke("update_check") end },
 		"sep",
 		{ label = "Quit", icon = "power", keys = "Ctrl+Shift+Q", danger = true, run = M.askQuit },
 	} do
