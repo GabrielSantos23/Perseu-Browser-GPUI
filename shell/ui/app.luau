@@ -197,7 +197,8 @@ for keys, run in KEYS do
 end
 ui.effect(function()
 	local k = page_key:get()
-	if k.n > 0 and KEYS[k.keys] then KEYS[k.keys]() end
+	-- Run outside the effect: what a key reads (the tabs, the settings) mustn't make it run again on a tab switch.
+	if k.n > 0 and KEYS[k.keys] then ui.after(0, KEYS[k.keys]) end
 end)
 
 -- Checks: `--layout <placement>[,<sidebar_bar>,<sidebar_side>]` starts in that layout; `--open-omni` opens the address's omnibox after 3 s, for a screenshot with no one at the keyboard.
@@ -218,6 +219,27 @@ if table.find(ui.args or {}, "--open-settings") then ui.after(1500, function() M
 if table.find(ui.args or {}, "--install-demo") then
 	ui.after(3000, function() ui.shared("install", { stage = "" }):set({ stage = "asking", name = "uBlock Origin Lite", received = 0, total = 0,
 		abilities = { "Read and change all your data on all websites", "Block content on any page" }, sites = {}, error = "", ready = true }) end)
+end
+if table.find(ui.args or {}, "--fly") then ui.after(3500, function() ui.shared("download_started", { n = 0 }):set({ n = 1, name = "report.pdf" }) end) end
+-- `--store <id>`: opens the extension's Web Store page, adds it once the page is in, and says yes when asked.
+do
+	local args = ui.args or {}
+	local at = table.find(args, "--store")
+	if at and args[at + 1] then
+		local id = args[at + 1]
+		ui.after(1500, function() ui.invoke("tab_open", "https://chromewebstore.google.com/detail/" .. id) end)
+		ui.after(9000, function() ui.invoke("ext_install") end)
+		local job = ui.shared("install", { stage = "" })
+		ui.effect(function()
+			local s = job:get().stage
+			if s == "asking" then ui.after(1500, function() ui.invoke("install_answer", true) end) end
+		end)
+	end
+end
+do
+	local args = ui.args or {}
+	local at = table.find(args, "--settings")
+	if at and args[at + 1] then ui.after(1500, function() M.openSettings(args[at + 1]) end) end
 end
 if table.find(ui.args or {}, "--open-tray") then ui.after(2500, function() require("./tray").open:set(true) end) end
 if table.find(ui.args or {}, "--swipe") then ui.after(3000, function() M.setTheme("theme", if M.peek("theme") == "light" then "dark" else "light") end) end
@@ -283,7 +305,7 @@ ui.effect(function()
 	anime.animate(chrome, { value = 1, duration = 640, delay = 100, ease = Tk.ease.out })
 end)
 
-return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true, on_mount = require("./swipe").root,
+return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true, on_mount = require("./swipe").root, on_pointer_move = require("./swipe").track,
 	ui.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, opacity = chrome,
 		ui.show(M.horizontal, on_top, beside) },
 	SB.layer(),
@@ -306,6 +328,8 @@ return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	notice,
 	CM.view,
 	require("./dialog").view,
+	-- A new download's flight to its button (ui/flight.luau).
+	require("./flight").view(),
 	-- A theme change's wave, over everything (ui/swipe.luau).
 	require("./swipe").view(),
 }

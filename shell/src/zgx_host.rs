@@ -85,6 +85,15 @@ fn the_wash_thins_along_the_field() {
 /// A tab's `icon` while it shows the icon saved for its site (its page has given none yet).
 const STORED_ICON: u64 = 1 << 40;
 
+/// Settings › Privacy › Always use secure connections: a typed http address goes as https (not localhost's).
+/// shortcut: only what's typed or opened from the shell; a page's own http links aren't upgraded.
+fn secure(url: String) -> String {
+    match url.strip_prefix("http://") {
+        Some(rest) if setting("https_only") != "0" && !rest.starts_with("localhost") && !rest.starts_with("127.") => format!("https://{rest}"),
+        _ => url,
+    }
+}
+
 /// The shell's own Settings page, as its tab keeps it.
 const SETTINGS_URL: &str = "perseus://settings";
 
@@ -194,7 +203,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let (w, m) = (web.clone(), model.clone());
             host.action("page_open", move |v| {
                 let Value::Str(typed) = &v else { return };
-                let url = crate::search::to_url(typed, &setting("search_engine"));
+                let url = secure(crate::search::to_url(typed, &setting("search_engine")));
                 let mut m = m.borrow_mut();
                 let id = if m.active == 0 { m.open(&url, true) } else { m.active };
                 if let Some(t) = m.tab_mut(id) {
@@ -208,7 +217,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             host.action("tab_new", move |_| { m.borrow_mut().open("", true); });
             let m = model.clone();
             // What's typed or an address: a search becomes its engine's address.
-            host.action("tab_open", move |v| if let Value::Str(url) = &v { m.borrow_mut().open(&crate::search::to_url(url, &setting("search_engine")), true); });
+            host.action("tab_open", move |v| if let Value::Str(url) = &v { m.borrow_mut().open(&secure(crate::search::to_url(url, &setting("search_engine"))), true); });
             // The extensions toolbar menu (egui's `extensions_menu`): the enabled ones, pinned first.
             let pins = crate::ext::pinned();
             let mut exts: Vec<_> = crate::ext::installed().into_iter().filter(|e| e.enabled).collect();
@@ -317,9 +326,23 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // Every setting the egui shell keeps (settings.rs DEFAULTS), as saved: ui/settings.luau shows and sets them.
             let prefs: serde_json::Map<_, _> = crate::settings::DEFAULTS.iter().map(|(k, _)| (k.to_string(), serde_json::Value::from(setting(k)))).collect();
             host.shared("prefs", Value::from_json(&serde_json::Value::Object(prefs).to_string()).unwrap_or_default());
-            host.action("setting_set", |v| {
+            // Settings › Privacy & security as main.rs's `Act::Set` applies them: the blocker, Hide My Location in a
+            // private window's pages, and its being left out of screenshots.
+            crate::blocker::set_on(setting("block_trackers") == "1");
+            crate::blocker::start();
+            let w_set = web.clone();
+            host.action("setting_set", move |v| {
                 if let Value::Str(s) = &v {
-                    if let Some((k, val)) = s.split_once('=') { save_setting(k, val) }
+                    if let Some((k, val)) = s.split_once('=') {
+                        save_setting(k, val);
+                        let on = val == "1" || val == "true";
+                        match k {
+                            "block_trackers" => crate::blocker::set_on(on),
+                            "hide_location" => if let Some(w) = w_set.borrow().as_ref() { w.set_hide_location(on) },
+                            "allow_screenshots" if store::private() => crate::win::exclude_from_capture(Some(HWND_MAIN.load(Ordering::Relaxed)), !on),
+                            _ => {}
+                        }
+                    }
                 }
             });
             // The bookmarks bar's bookmarks and folders (store.rs, the egui shell's files) and how it shows; ui/bookmarks.luau
@@ -485,6 +508,25 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     }
                 });
             }
+            // The sidebar's Chats folder (main.rs `chats`): each conversation opened with an AI, oldest first, its
+            // title kept current; ui/sidebar.luau lists it from `chats`.
+            let chats: Rc<RefCell<Vec<store::Bookmark>>> = Rc::new(RefCell::new(if store::private() { vec![] } else { store::load_chats() }));
+            let chats_json = |c: &[store::Bookmark]| serde_json::json!(c.iter().map(|b| serde_json::json!({"url": b.url, "title": b.title})).collect::<Vec<_>>()).to_string();
+            let chats_shared = host.shared("chats", Value::from_json(&chats_json(&chats.borrow())).unwrap_or_default());
+            {
+                // Remove from Chats: its open tab goes too.
+                let (chats, m, sh) = (chats.clone(), model.clone(), chats_shared.clone());
+                host.action("chat_forget", move |v| {
+                    let Value::Str(url) = &v else { return };
+                    let url = url.to_string();
+                    let ids: Vec<u32> = m.borrow().tabs.iter().filter(|t| t.url == url).map(|t| t.id).collect();
+                    for id in ids { m.borrow_mut().close(id) }
+                    chats.borrow_mut().retain(|b| b.url != url);
+                    store::save_chats(&chats.borrow());
+                    sh.set(Value::from_json(&chats_json(&chats.borrow())).unwrap_or_default());
+                });
+            }
+            let download_started = host.shared("download_started", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
             let page_menu = host.shared("page_menu", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
             // Adding from the Chrome Web Store (main.rs Act::InstallExt and its answers): the job, and whether it is
             // to be pinned; ui/install.luau shows it from `install`.
@@ -511,6 +553,84 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     });
                 })
             };
+            // Settings › Passwords (settings.rs's): the vault's logins as the scripts see them (never a password), the
+            // never-offer sites and the password check, shared as `passwords`; a copy, after Windows Hello, comes back
+            // once as `pw_copied`.
+            let vault = Rc::new(RefCell::new(if store::private() { crate::passwords::Vault::default() } else { crate::passwords::Vault::load() }));
+            let check: std::sync::Arc<std::sync::Mutex<crate::passwords::Check>> = Default::default();
+            let copied: std::sync::Arc<std::sync::Mutex<Option<String>>> = Default::default();
+            let pw_shared = host.shared("passwords", Value::from_json(r#"{"logins":[],"never":[],"check":{}}"#).unwrap_or_default());
+            let pw_copied = host.shared("pw_copied", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
+            {
+                let vault = vault.clone();
+                host.action("pw_delete", move |v| {
+                    let i = v.as_f64().unwrap_or(-1.0) as usize;
+                    let mut vt = vault.borrow_mut();
+                    if i < vt.logins.len() { vt.logins.remove(i); vt.save(); }
+                });
+            }
+            {
+                let vault = vault.clone();
+                host.action("pw_never_remove", move |v| {
+                    let i = v.as_f64().unwrap_or(-1.0) as usize;
+                    let mut vt = vault.borrow_mut();
+                    if i < vt.never.len() { vt.never.remove(i); vt.save(); }
+                });
+            }
+            {
+                let (vault, copied) = (vault.clone(), copied.clone());
+                host.action("pw_copy", move |v| {
+                    let i = v.as_f64().unwrap_or(-1.0) as usize;
+                    let Some(pass) = vault.borrow().logins.get(i).map(|l| l.pass.clone()) else { return };
+                    let (copied, hwnd) = (copied.clone(), HWND_MAIN.load(Ordering::Relaxed));
+                    // Windows Hello's dialog waits for the person: off the UI thread.
+                    std::thread::spawn(move || {
+                        if crate::passwords::verify(hwnd, "Perseus wants to copy a saved password") {
+                            *copied.lock().unwrap() = Some(pass);
+                        }
+                        web::wake_ui();
+                    });
+                });
+            }
+            {
+                // Each saved password asked of Have I Been Pwned by its hash's first five characters (passwords.rs).
+                let (vault, check) = (vault.clone(), check.clone());
+                host.action("pw_check", move |_| {
+                    if check.lock().unwrap().running { return }
+                    let passes: Vec<String> = vault.borrow().logins.iter().map(|l| l.pass.clone()).collect();
+                    check.lock().unwrap().running = true;
+                    let check = check.clone();
+                    std::thread::spawn(move || {
+                        let (mut breached, mut failed) = (vec![], false);
+                        for p in &passes {
+                            match crate::passwords::pwned(p) {
+                                Some(true) => breached.push(crate::passwords::sha1(p)),
+                                Some(false) => {}
+                                None => failed = true,
+                            }
+                        }
+                        let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                        *check.lock().unwrap() = crate::passwords::Check { at, running: false, failed, breached };
+                        web::wake_ui();
+                    });
+                });
+            }
+            {
+                // Settings › Passwords › Password manager: picking one whose extension isn't added adds it from the
+                // Web Store (main.rs's `Act::Set("password_manager")`).
+                let start = start_install.clone();
+                host.action("manager_pick", move |v| {
+                    let Value::Str(id) = &v else { return };
+                    let id: &str = id;
+                    save_setting("password_manager", id);
+                    let exts = crate::ext::installed();
+                    if crate::passwords::detected(&exts).contains(&id) { return }
+                    if let Some(store_id) = crate::passwords::store_id(id) {
+                        let name = crate::passwords::MANAGERS.iter().find(|m| m.0 == id).map(|m| m.1).unwrap_or("the extension");
+                        start(store_id.to_string(), name.to_string());
+                    }
+                });
+            }
             {
                 // The toolbar's +, on a Store page: its extension.
                 let (start, m) = (start_install.clone(), model.clone());
@@ -605,7 +725,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // icon before its page loads, asleep or not.
                 let mut stored_icon: std::collections::HashSet<(u32, String)> = Default::default();
                 let (mut last_suggested, mut history_saved) = (String::new(), std::time::Instant::now());
-                let mut last_install = String::new();
+                let (mut last_install, mut last_pw) = (String::new(), String::new());
                 // Each page's pictures (main.rs's snapshots): when its load ended, when it was last taken, whether it
                 // was loading last turn and the snapshot file's time as last shown; and when the files were last looked at.
                 let mut snaps: std::collections::HashMap<u32, (Option<std::time::Instant>, Option<std::time::Instant>, bool, Option<std::time::SystemTime>)> = Default::default();
@@ -658,9 +778,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 later.push(Box::new(move || start(id, name)));
                             }
                             web::Event::DownloadStarted(name) => {
+                                // ui/flight.luau flies it to the downloads button, or says so where none shows.
                                 toast_n += 1.0;
-                                let (toast, v) = (toast.clone(), Value::from_json(&serde_json::json!({"n": toast_n, "text": format!("Downloading {name}")}).to_string()).unwrap_or_default());
-                                later.push(Box::new(move || { toast.set(v); }));
+                                let (sh, v) = (download_started.clone(), Value::from_json(&serde_json::json!({"n": toast_n, "name": name}).to_string()).unwrap_or_default());
+                                later.push(Box::new(move || { sh.set(v); }));
                             }
                             // shortcut: the page's own menu, sign-ins, codes and the store wait for their screens (phase 5).
                             _ => {}
@@ -721,6 +842,18 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 // A page opened (or its title came) goes to the history, as main.rs records it.
                                 if !s.url.is_empty() && (s.url != t.url || s.title != t.title) {
                                     history.borrow_mut().record(&s.url, &s.title, s.url != t.url);
+                                    // The Chats folder keeps each conversation with an AI, its title kept current.
+                                    if store::is_chat(&s.url) && !store::private() && setting("show_chats") != "0" {
+                                        let title = if s.title.is_empty() { t.title.clone() } else { s.title.clone() };
+                                        let mut c = chats.borrow_mut();
+                                        if c.iter().position(|b| b.url == s.url).is_none_or(|i| c[i].title != title) {
+                                            c.retain(|b| b.url != s.url);
+                                            c.push(store::Bookmark { url: s.url.clone(), title, ..Default::default() });
+                                            store::save_chats(&c);
+                                            let (sh, v) = (chats_shared.clone(), Value::from_json(&chats_json(&c)).unwrap_or_default());
+                                            later.push(Box::new(move || { sh.set(v); }));
+                                        }
+                                    }
                                 }
                                 (t.url, t.title, t.loading) = (s.url.clone(), s.title.clone(), s.loading);
                                 t.audio = s.media.as_ref().is_some_and(|m| m.playing);
@@ -798,6 +931,27 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             page.set(Value::from_json(&json).unwrap_or_default());
                             last = json;
                         }
+                    }
+                    // The passwords page's view, as it changes; a verified copy, once.
+                    let pw_json = {
+                        let vt = vault.borrow();
+                        let c = check.lock().unwrap().clone();
+                        let reused = crate::passwords::reused(&vt.logins);
+                        let logins: Vec<_> = vt.logins.iter().enumerate().map(|(i, l)| serde_json::json!({
+                            "i": i, "site": crate::passwords::site(&l.origin), "origin": l.origin, "user": l.user, "at": l.at,
+                            "weak": crate::passwords::weak(&l.pass), "reused": reused.contains(&i),
+                            "breached": c.breached.contains(&crate::passwords::sha1(&l.pass))})).collect();
+                        serde_json::json!({"logins": logins, "never": vt.never, "check": {"at": c.at, "running": c.running, "failed": c.failed}}).to_string()
+                    };
+                    if pw_json != last_pw {
+                        let (sh, v) = (pw_shared.clone(), Value::from_json(&pw_json).unwrap_or_default());
+                        later.push(Box::new(move || { sh.set(v); }));
+                        last_pw = pw_json;
+                    }
+                    if let Some(pass) = copied.lock().unwrap().take() {
+                        toast_n += 1.0;
+                        let (sh, v) = (pw_copied.clone(), Value::from_json(&serde_json::json!({"n": toast_n, "text": pass}).to_string()).unwrap_or_default());
+                        later.push(Box::new(move || { sh.set(v); }));
                     }
                     // The install's state, as it changes.
                     let inst = install.borrow().as_ref().map(|j| j.lock().unwrap().clone());

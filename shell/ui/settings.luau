@@ -31,9 +31,54 @@ local function set(key: string, v: string)
 		if key == "tint" then M.setPref("seed", "") end
 		return
 	end
+	-- A manager whose extension isn't added is added from the Web Store (the host's `manager_pick`).
+	if key == "password_manager" then
+		M.setPref(key, v)
+		ui.invoke("manager_pick", v)
+		return
+	end
 	local live = M.settings:peek()[key]
 	if type(live) == "boolean" then M.set(key, v == "1") elseif live ~= nil then M.set(key, v) end
 	M.setPref(key, v)
+end
+
+---------- Passwords (the host's vault, shared as `passwords`: never a password itself) ----------
+local pw = ui.shared("passwords", { logins = {}, never = {}, check = {} })
+local copied = ui.shared("pw_copied", { n = 0 })
+ui.effect(function()
+	local c = copied:get()
+	if (c.n or 0) == 0 then return end
+	ui.clipboard.write(c.text or "")
+	ui.after(0, function() M.toast("Password copied") end)
+end)
+local MANAGERS = {
+	{ "builtin", "Perseus Passwords" }, { "bitwarden", "Bitwarden" }, { "1password", "1Password" }, { "proton-pass", "Proton Pass" },
+	{ "dashlane", "Dashlane" }, { "icloud", "Apple Passwords" }, { "lastpass", "LastPass" }, { "nordpass", "NordPass" },
+	{ "keeper", "Keeper" }, { "roboform", "RoboForm" }, { "enpass", "Enpass" }, { "none", "None" },
+}
+local function pwCount(): string
+	local n = #(pw:peek().logins or {})
+	return if n == 0 then "No logins saved on this computer yet." elseif n == 1 then "1 password" else `{n} passwords`
+end
+-- The check's line: not run, running, all clear, or how many need a look (settings.rs `check_desc`).
+local function checkDesc(): string
+	local p = pw:peek()
+	local c = p.check or {}
+	if c.running then return "Checking…" end
+	local bad = 0
+	for _, l in p.logins or {} do if l.weak or l.reused or l.breached then bad += 1 end end
+	if (c.at or 0) == 0 then return if bad > 0 then `{bad} to look at. Breaches not checked yet.` else "Not checked yet." end
+	if c.failed then return "Couldn't reach the breach check. Try again later." end
+	return if bad == 0 then "No problems found." elseif bad == 1 then "1 password to look at." else `{bad} passwords to look at.`
+end
+local function loginRow(l: any, note: string?): any
+	return { title = l.site, desc = (if l.user == "" then "No username" else l.user) .. (if note then " · " .. note else ""),
+		actions = {
+			{ icon = "copy", tip = "Copy password", run = function() ui.invoke("pw_copy", l.i) end },
+			{ icon = "x", tip = "Delete", run = function()
+				require("./dialog").ask { icon = "trash-2", title = `Delete the password for {l.site}?`, text = "It can't be brought back.",
+					confirm = "Delete", run = function() ui.invoke("pw_delete", l.i) end }
+			end } } }
 end
 
 ---------- Pages (settings.rs ROUTES and `sections`) ----------
@@ -49,7 +94,8 @@ local ROUTES = {
 	{ "privacy", "Privacy & security", "shield", 4, { { "privacy", "Privacy" }, { "private_browsing", "Private browsing" }, { "passwords", "Passwords" } } },
 	{ "developer", "Developer", "square-terminal", 4 }, { "about", "About", "info", 4 },
 }
-local TITLES = { privacy = "Privacy", private_browsing = "Private browsing", passwords = "Passwords" }
+local TITLES = { privacy = "Privacy", private_browsing = "Private browsing", passwords = "Passwords",
+	passwords_saved = "Saved passwords", passwords_check = "Password check" }
 local function title(id: string): string
 	if TITLES[id] then return TITLES[id] end
 	for _, r in ROUTES do if r[1] == id then return if id == "account" then "Account" else r[2] end end
@@ -180,17 +226,51 @@ local function sections(id: string): { any }
 				{ sw = "private_extensions", title = "Allow extensions", desc = "New private windows load your extensions." } } },
 			{ "Shortcuts", { { keys = "Ctrl+Shift+N", title = "New private window" } } },
 		}
-	elseif id == "passwords" then
-		-- shortcut: the vault, its manager menu and mailboxes come with the Passwords port; these are its switches.
+	elseif id == "passwords_saved" then
+		local p = pw:peek()
+		local saved = {}
+		for _, l in p.logins or {} do table.insert(saved, loginRow(l)) end
+		if #saved == 0 then saved = { { info = "", title = "No saved passwords", desc = "Sign in on a site and Perseus offers to save it." } } end
+		local never = {}
+		for i, site in p.never or {} do
+			table.insert(never, { title = site, actions = { { icon = "x", tip = "Remove", run = function() ui.invoke("pw_never_remove", i - 1) end } } })
+		end
+		if #never == 0 then never = { { info = "", title = "No sites" } } end
 		return {
+			{ "Saved passwords", saved },
+			{ "Never saved", never },
+			{ "Offering", { { sw = "save_passwords", title = "Offer to save passwords", desc = "After you sign in on a site. Passwords are kept on this computer, sealed to your Windows account." } } },
+		}
+	elseif id == "passwords_check" then
+		local p = pw:peek()
+		local groups = { breached = {}, reused = {}, weak = {} }
+		for _, l in p.logins or {} do
+			if l.breached then table.insert(groups.breached, loginRow(l, "In a breach")) end
+			if l.reused then table.insert(groups.reused, loginRow(l, "Used elsewhere too")) end
+			if l.weak then table.insert(groups.weak, loginRow(l, "Easy to guess")) end
+		end
+		local out = { { nil, { { btn = if (p.check or {}).running then "Checking…" else "Check now", title = "Password check", desc = checkDesc(),
+			run = function() ui.invoke("pw_check") end } } } }
+		if #groups.breached > 0 then table.insert(out, { "In a breach", groups.breached }) end
+		if #groups.reused > 0 then table.insert(out, { "Reused", groups.reused }) end
+		if #groups.weak > 0 then table.insert(out, { "Weak", groups.weak }) end
+		return out
+	elseif id == "passwords" then
+		local builtin = (get("password_manager") or "builtin") == "builtin" or get("password_manager") == ""
+		local out = {
+			{ "Password manager", { { sel = "password_manager", title = "Password manager", opts = MANAGERS, w = 168,
+				desc = "Where sign-ins are filled from. A manager's own extension fills its passwords; Perseus Passwords are kept here." } } },
 			{ "Perseus Passwords", {
-				{ link = "passwords_saved", title = "Saved passwords", desc = "Sign in on a site and Perseus offers to save it." },
+				{ link = "passwords_saved", title = "Saved passwords", desc = pwCount() },
+				{ link = "passwords_check", title = "Password check", desc = checkDesc() },
 				{ sw = "confirm_fill", title = "Confirm before filling", desc = "Before filling, Perseus asks for Windows Hello. Showing or copying a password always asks." } } },
 			{ "Sign-in codes", {
 				{ sw = "email_codes", title = "Fill sign-in codes from email", desc = "Perseus finds the newest code in your inbox and offers it under the code field. You choose to fill it." },
 				{ sel = "code_mail_action", title = "After filling a code", desc = "What happens to a code's email after Perseus fills the code.", opts = { { "leave", "Leave as it is" }, { "read", "Mark as read" }, { "archive", "Archive" }, { "trash", "Move to trash" } } } } },
-			{ "Offering", { { sw = "save_passwords", title = "Offer to save passwords", desc = "After you sign in on a site. Passwords are kept on this computer, sealed to your Windows account." } } },
 		}
+		-- Perseus Passwords' own rows only while it's the manager.
+		if not builtin then table.remove(out, 2) end
+		return out
 	elseif id == "about" then
 		return { { nil, {
 			{ info = "Perseus", title = "Version" },
@@ -232,7 +312,7 @@ local function control(r: any): any
 	elseif r.seg then
 		return K.Segmented { options = r.opts, get = function() return get(r.seg) end, set = function(v) set(r.seg, v) end, disabled = r.off }
 	elseif r.sel then
-		return K.Select { options = r.opts, get = function() return get(r.sel) end, set = function(v) set(r.sel, v) end, w = 120 }
+		return K.Select { options = r.opts, get = function() return get(r.sel) end, set = function(v) set(r.sel, v) end, w = r.w or 120 }
 	elseif r.btn then
 		local open = ui.state("settings_menu_" .. r.btn, false)
 		local b = K.button { h = 28, px = 12, rounded = R.control, bg = c("set_control"), hover = { bg = c("set_control_hover") },
@@ -250,6 +330,10 @@ local function control(r: any): any
 		return K.row(out)
 	elseif r.link then
 		return K.icon("chevron-right", 14, c("text_muted"))
+	elseif r.actions then
+		local out = { gap = 4, items = "center" }
+		for _, a in r.actions do table.insert(out, K.iconButton { icon = a.icon, size = 28, glyph = 14, tip = a.tip, run = a.run }) end
+		return K.row(out)
 	elseif r.info and r.info ~= "" then
 		return K.text(r.info, "body", c("text_secondary"))
 	end
@@ -280,7 +364,7 @@ local function row(r: any, last: boolean): any
 		w_full = true, min_h = 48, px = 16, py = 10, gap = 16, items = "center",
 		border_sides = if last then { 0, 0, 0, 0 } else { 0, 0, 1, 0 }, border_color = c("line"),
 		opacity = if r.off then 0.5 else 1,
-		on_click = if r.link then function() M.toast("Saved passwords come with the Passwords port") end else nil,
+		on_click = if r.link then function() search:set("") M.settingsRoute:set(r.link) end else nil,
 		r.icon and K.icon(r.icon, 15, c("text_secondary")) or nil,
 		K.column { grow = 1, min_w = 0, gap = 3,
 			K.text(r.title, "body", c("text"), { weight = 500 }),
@@ -317,7 +401,10 @@ local function page(): any
 		ui.each(ui.computed(function()
 			local q = search:get():gsub("^%s+", ""):gsub("%s+$", "")
 			-- The layout's rows depend on it (Navigation bar only with the sidebar…).
-			return { (if q ~= "" then "search:" .. q else M.settingsRoute:get()) .. "|" .. get("placement") .. get("sidebar_bar") }
+			-- The passwords' pages follow the vault (its logins, the check).
+			local route = M.settingsRoute:get()
+			local vault = if route:sub(1, 9) == "passwords" then ui.json.encode(pw:get()) .. get("password_manager") else ""
+			return { (if q ~= "" then "search:" .. q else route) .. "|" .. get("placement") .. get("sidebar_bar") .. "|" .. vault }
 		end), function(full: string)
 			local key = full:match("^(.-)|")
 			local blocks = { w_full = true, gap = 0 }

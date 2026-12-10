@@ -11,6 +11,10 @@ local c, t, R = Tk.c, Tk.t, Tk.radius
 local CM = {}
 
 local open = ui.state("command_open", false)
+-- Its entrance (overlay.rs's: up from 96 % and 8 points higher, fading in) and the rows' height as they change.
+local enterK = ui.state("command_k", 1)
+local enterA = ui.state("command_a", 1)
+local enterY = ui.state("command_y", 0)
 local query = ui.state("command_query", "")
 local hl = ui.state("command_hl", 1)
 -- The address it opened with: rows for the page show until it's changed.
@@ -57,7 +61,12 @@ function CM.open(newTab: boolean?)
 	hl:set(1)
 	B.pop:set("")
 	open:set(false)
+	enterK:set(0.96) enterA:set(0) enterY:set(-8)
 	open:set(true)
+	local long = if M.get("reduce_motion") then 90 else Tk.motion.medium
+	anime.animate(enterK, { value = 1, duration = long, ease = Tk.ease.out })
+	anime.animate(enterA, { value = 1, duration = long * 0.7, ease = Tk.ease.out })
+	anime.animate(enterY, { value = 0, duration = long, ease = Tk.ease.out })
 end
 
 local function take(i: number)
@@ -97,7 +106,7 @@ local function panel(): any
 			chip("search", "Search", c("text"), c("raised")),
 			chip("sparkles", "Ask", c("text_secondary")) },
 		ui.show(function() return #rows() > 0 end, K.div { h = 1, w_full = true, bg = c("line") }),
-		K.column { w_full = true, p = 5, gap = 0,
+		K.column { w_full = true, p = 5, gap = 0, layout = "height", layout_duration = 160, layout_ease = Tk.ease.out, layout_clip = true,
 			ui.each(ui.computed(rows), function(r: any, i: number)
 				local lit = function() return hl:get() == i end
 				local tb = r.tab and M.tab(r.tab)
@@ -127,7 +136,7 @@ CM.view = ui.popover {
 	open = open, autofocus = true, label = "Command menu",
 	anchor = ui.div { absolute = true, left = "50%", top = "16%", w = 1, h = 1 },
 	placement = { side = "bottom", align = "center", offset = 0 },
-	w = 640, p = 0, gap = 0, rounded = 18, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED,
+	w = 640, p = 0, gap = 0, rounded = 18, scale = enterK, opacity = enterA, y = enterY, origin = { 0.5, 0 }, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED,
 	build = panel,
 }
 CM.isOpen = open

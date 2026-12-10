@@ -300,8 +300,15 @@ local function downloads(): any
 end
 
 -- A button that opens one of the panels above, hung from it.
+-- The downloads buttons that show, by where (a new download flies to one, ui/flight.luau).
+B.dlButtons = {}
 function B.panelButton(o: any): any
 	local key = o.key
+	local button = o.anchor or K.iconButton { icon = o.icon, size = o.size or 26, glyph = o.glyph or 15, round = o.round,
+		rounded = o.rounded, tip = o.tip, keys = o.keys, run = function() B.toggle(o.kind .. ":" .. key) end }
+	if o.kind == "downloads" then
+		button = K.div { on_mount = function(el) B.dlButtons[key] = el end, button }
+	end
 	local content = if o.kind == "siteinfo" then function() return siteInfo(key) end
 		elseif o.kind == "sitemenu" then function() return siteMenu(key) end
 		else downloads
@@ -310,8 +317,7 @@ function B.panelButton(o: any): any
 	return ui.popover(popStyle(w, {
 		open = isOpen(id), on_close = closer(id), autofocus = false, label = o.tip,
 		placement = o.placement or { side = if o.up then "top" else "bottom", align = o.align or "start", offset = 8 },
-		anchor = o.anchor or K.iconButton { icon = o.icon, size = o.size or 26, glyph = o.glyph or 15, round = o.round,
-			rounded = o.rounded, tip = o.tip, keys = o.keys, run = function() B.toggle(id) end },
+		anchor = button,
 		build = content,
 	}))
 end

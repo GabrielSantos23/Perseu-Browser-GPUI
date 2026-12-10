@@ -49,11 +49,24 @@ local function foot(left: boolean): any
 		end }
 end
 
+local plusEl: any = nil
 local function tab(r: any, docked: boolean): any
 	local id = r.id
 	local function on(): boolean return M.active:get() == id end
 	local hot = ui.state(`strip_hot_{id}`, false)
+	local el: any = nil
+	-- The tab in front is scrolled to, should the row have gone past it (and New tab with it, after the last).
+	local function reveal(animate: boolean)
+		local e = el
+		ui.after(if animate then 0 else 50, function()
+			local last = e and plusEl
+			if last and rows:peek()[#rows:peek()] and rows:peek()[#rows:peek()].id == id then last:scroll_into_view({ inline = "nearest", animate = animate })
+			elseif e then e:scroll_into_view({ inline = "nearest", animate = animate }) end
+		end)
+	end
+	ui.effect(function() if on() and el then reveal(true) end end)
 	return K.row {
+		on_mount = function(e) el = e if on() then reveal(false) end end,
 		w = 148, min_w = 72, shrink = 1, h = if docked then 34 else 28, pl = 8, pr = 4, gap = 6, items = "center",
 		relative = true, rounded = if docked then 0 else R.sm,
 		corners = if docked then { FOOT, FOOT, 0, 0 } else nil,
@@ -108,7 +121,10 @@ function St.strip(compact: boolean): any
 			bg = function() return if pinOver:get() then c("raised") else "#00000000" end,
 			ui.each(pins, function(r) return pin(r) end, { key = key }) }, M.pinDrop(pinOver))),
 		-- Tabs on top: the tabs stand on the strip's foot, room each side for the active one's feet.
-		K.row(K.merge({ shrink = 1, min_w = 0, gap = 3, items = if compact then "center" else "end", overflow = "hidden", rounded = R.sm,
+		-- Many tabs: each narrows to its least, then the row scrolls sideways, the mouse wheel moving it (`wheel_across`).
+		ui.scroll_x { grow = 1, shrink = 1, min_w = 0, h = 36, wheel_across = true, overscroll = "contain", window_drag = true,
+		K.row { gap = 3, items = "center", h = 36, window_drag = true,
+		K.row(K.merge({ shrink = 1, min_w = 0, gap = 3, items = if compact then "center" else "end", rounded = R.sm,
 			h = 36, px = if compact then 0 else FOOT,
 			bg = function() return if unpinOver:get() then c("raised") else "#00000000" end,
 			ui.each(rows, function(r) return tab(r, not compact) end, { key = key, animate = { duration = Tk.motion.medium },
@@ -116,8 +132,9 @@ function St.strip(compact: boolean): any
 					local l = rows:peek()
 					if l[from] and l[to] then M.place(l[from].id, l[to].id) end
 				end }) }, M.unpinDrop(unpinOver))),
-		K.iconButton { icon = "plus", size = 30, glyph = 15, tip = "New tab", keys = "Ctrl+T", run = function() M.newTab() end },
-		K.div { grow = 1, h = 36, window_drag = true },
+		-- New tab follows the last tab, scrolling with them.
+		K.div { shrink = 0, on_mount = function(e) plusEl = e end,
+			K.iconButton { icon = "plus", size = 30, glyph = 15, tip = "New tab", keys = "Ctrl+T", run = function() M.newTab() end } } } },
 		B.captions(36, 0, true),
 	}
 end

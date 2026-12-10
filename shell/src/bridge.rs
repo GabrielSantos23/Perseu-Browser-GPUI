@@ -219,7 +219,7 @@ impl Model {
 
     /// What the scripts read (`ui.shared("model")`).
     pub fn json(&self) -> String {
-        let tab = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep, "icon": t.icon, "snap": t.snap, "audio": t.audio});
+        let tab = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep, "icon": t.icon, "snap": t.snap, "audio": t.audio, "chat": store::is_chat(&t.url)});
         let spaces: Vec<_> = self.spaces.iter().map(|(n, i, c)| serde_json::json!({"name": n, "icon": i, "color": c})).collect();
         // Every space's tabs, in order: ui/model.luau lists a space's and the pins itself.
         serde_json::json!({"tabs": self.tabs.iter().map(tab).collect::<Vec<_>>(), "spaces": spaces, "space": self.space, "active": self.active}).to_string()

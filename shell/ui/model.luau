@@ -165,7 +165,7 @@ M.tabs = ui.computed(function()
 		local own = (t.url or ""):find("^perseus://settings") ~= nil
 		table.insert(out, { id = t.id, title = if own then "Settings" elseif t.title ~= "" and t.url ~= "" then t.title else "New tab", host = host,
 			fav = fav_of(host), pinned = t.pinned, asleep = t.asleep, audio = t.audio or false, muted = t.muted, loading = t.loading,
-			kind = if (t.url or "") == "" then "newtab" elseif (t.url or ""):find("^perseus://settings") then "settings" else "web", icon = t.icon or 0, snap = t.snap or 0, space = t.space + 1, url = t.url,
+			kind = if (t.url or "") == "" then "newtab" elseif (t.url or ""):find("^perseus://settings") then "settings" else "web", icon = t.icon or 0, snap = t.snap or 0, space = t.space + 1, url = t.url, chat = t.chat == true,
 			group = groupOf:get()[t.id] })
 	end
 	return out
@@ -195,8 +195,10 @@ function M.activeTab(): Tab?
 end
 function M.listed(): { Tab }
 	local out, sp = {}, M.space:get()
+	-- A conversation with an AI lives in the Chats folder while it shows (main.rs `in_chats`).
+	local chats = M.get("show_chats") == true and M.get("placement") == "sidebar"
 	for _, t in M.tabs:get() do
-		if not t.pinned and t.space == sp then table.insert(out, t) end
+		if not t.pinned and t.space == sp and not (chats and t.chat) then table.insert(out, t) end
 	end
 	return out
 end

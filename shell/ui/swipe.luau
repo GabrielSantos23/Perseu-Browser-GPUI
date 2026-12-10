@@ -45,9 +45,14 @@ local origin = { -1, -1 }
 local running: any = nil
 
 function SW.root(el: any) root = el end
+-- Where the pointer last was over the window (the root's moves): a change starts from the control it pressed.
+local pointer: { number }? = nil
+function SW.track(e: any) pointer = { e.x, e.y } end
 
 -- Pictures the window, runs `apply` (the palette at once), and sends the picture out from `at` (window points).
 function SW.run(apply: () -> (), at: { number }?, still: boolean)
+	-- One at a time: a change while one goes applies under the picture already going out, so it never doubles.
+	if running then apply() return end
 	-- zgx pictures the window on macOS; on Windows the host does (`window_shot`, as `host:swipe_shot`).
 	local src = root and root:snapshot(3840)
 	if not src and root then
@@ -55,8 +60,7 @@ function SW.run(apply: () -> (), at: { number }?, still: boolean)
 		src = "host:swipe_shot"
 	end
 	if not src then apply() return end
-	if running then running() running = nil end
-	origin = at or { 0, root.height / 2 }
+	origin = at or pointer or { 0, root.height / 2 }
 	pic:set(src)
 	progress:set(0)
 	fade:set(1)

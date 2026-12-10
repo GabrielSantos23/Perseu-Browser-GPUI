@@ -318,8 +318,10 @@ static PRESS: Mutex<Option<(i32, i32)>> = Mutex::new(None);
 /// A press in any page, seen by a mouse hook on CEF's UI thread: the pages are windows of their own, so a click in one
 /// never reaches egui, and the menus and popovers floating over the page wouldn't know to close.
 unsafe extern "system" fn page_mouse(code: i32, w: windows::Win32::Foundation::WPARAM, l: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
-    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, GetClientRect, MOUSEHOOKSTRUCT, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCLBUTTONDOWN, WM_RBUTTONDOWN};
-    if code >= 0 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_NCLBUTTONDOWN) {
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, GetClientRect, MOUSEHOOKSTRUCT, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_MOUSEMOVE, WM_NCLBUTTONDOWN};
+    // Not the right button: it opens the page's own menu, which closes the others itself, and a press counted with it
+    // could close that menu as it opens.
+    if code >= 0 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_NCLBUTTONDOWN) {
         let info = unsafe { &*(l.0 as *const MOUSEHOOKSTRUCT) };
         *PRESS.lock().unwrap() = Some((info.pt.x, info.pt.y));
         wake();

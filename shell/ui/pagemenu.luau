@@ -16,9 +16,12 @@ ui.effect(function()
 	local a = asked:get()
 	if (a.n or 0) == 0 then return end
 	at:set({ x = a.x or 0, y = a.y or 0 })
-	K.closeMenus()
-	ui.invoke("window_focus")
-	open:set(true)
+	-- After whatever else this turn closes (a press in the page closes every menu).
+	ui.after(30, function()
+		K.closeMenus()
+		ui.invoke("window_focus")
+		open:set(true)
+	end)
 end)
 
 local function items(): { any }

@@ -164,6 +164,57 @@ SB.GroupBlock = ui.component(function(p: any)
 	}
 end)
 
+-- The Chats folder (shell.rs's): the conversations the host keeps (`chats`), newest first, and the open ones.
+local savedChats = ui.shared("chats", {})
+local function chatTab(url: string): any
+	for _, tb in M.tabs:get() do if tb.url == url then return tb end end
+	return nil
+end
+local chatRows = ui.computed(function()
+	local out, seen = {}, {}
+	local list = savedChats:get()
+	for i = #list, math.max(#list - 11, 1), -1 do
+		local b = list[i]
+		if b and not seen[b.url] then seen[b.url] = true table.insert(out, { url = b.url, title = b.title }) end
+	end
+	for _, tb in M.tabs:get() do
+		if tb.chat and not seen[tb.url] then seen[tb.url] = true table.insert(out, { url = tb.url, title = tb.title }) end
+	end
+	if not M.get("chats_open") then
+		local now = M.activeTab()
+		local kept = {}
+		for _, r in out do if now and now.url == r.url then table.insert(kept, r) end end
+		return kept
+	end
+	return out
+end)
+local function chatRow(r: any): any
+	local tab = function() return chatTab(r.url) end
+	local on = function() local tb, now = tab(), M.activeTab() return tb ~= nil and now ~= nil and tb.id == now.id end
+	local label = if (r.title or "") == "" then (r.url:match("^https?://([^/]+)") or r.url) else r.title
+	return K.row {
+		w_full = true, h = S.row, pl = 9, pr = 6, gap = 9, rounded = R.sm, items = "center", shrink = 0,
+		bg = function() return if on() then c("active") else "#00000000" end, hover = { bg = c("raised") },
+		on_click = function() local tb = tab() if tb then M.activate(tb.id) else ui.invoke("tab_open", r.url) end end,
+		context_menu = K.context(function() return {
+			{ label = "Open in new tab", icon = "plus", run = function() ui.invoke("tab_open", r.url) end },
+			"sep",
+			{ label = "Remove from Chats", icon = "x", danger = true, run = function() ui.invoke("chat_forget", r.url) end },
+		} end), context_menu_style = K.contextStyle,
+		K.div { w = 14, h = 14, shrink = 0, items = "center", justify = "center",
+			ui.each(ui.computed(function() local tb = tab() return { if tb then tb.id else 0 } end), function(id: number)
+				local tb = M.tab(id)
+				return if tb then B.favicon(tb, 14) else K.icon("message-circle", 13, c("text_tertiary"))
+			end, { key = function(id) return id end }) },
+		ui.text { label, literal = true, text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true, align = "start",
+			weight = function() return if tab() then 500 else 400 end,
+			color = function() return if on() or tab() then c("text") else c("text_tab") end },
+		-- An open conversation closes from its row, as a tab does.
+		ui.show(tab, K.iconButton { icon = "x", size = 18, glyph = 12, tip = "Close",
+			run = function() local tb = tab() if tb then M.close(tb.id) end end }),
+	}
+end
+
 -- The list's blocks: loose tabs and folders, in order.
 local blocks = ui.computed(function()
 	local out, seen = {}, {}
@@ -333,8 +384,12 @@ function SB.panel(): any
 		ui.show(function() return M.get("show_chats") end, K.column { w_full = true, shrink = 0,
 			sectionHead("Chats", "chats_open", K.iconButton { icon = "square-pen", size = 22, glyph = 13, tip = "New chat",
 				run = function() M.toast("The assistant isn't part of this rebuild") end }),
-			ui.show(function() return M.get("chats_open") end, K.row { h = 24, pl = 7, items = "center",
-				K.text("No chats yet", "small", c("text_muted")) }) }),
+			-- The newest conversations first, and any whose tab is open (its tab lives here, not in the list below);
+			-- folded, only the one you're on. A right click forgets one. shortcut: the 12 newest, no "show more" yet.
+			ui.show(function() return M.get("chats_open") and #chatRows:get() == 0 end, K.row { h = 24, pl = 7, items = "center",
+				K.text("Chats you open with an AI show here", "small", c("text_muted"), { truncate = true }) }),
+			K.column { w_full = true, gap = ROW_GAP, layout = "height", layout_duration = 200, layout_clip = true,
+				ui.each(chatRows, function(r: any) return chatRow(r) end, { key = function(r) return r.url end }) } }),
 		-- The divider and Archive (a 20-point row, a faint hairline): every tab below it put away.
 		K.row { w_full = true, h = 20, pl = 8, gap = 6, items = "center", shrink = 0,
 			K.div { grow = 1, h = 1, bg = c("text"), opacity = 0.1 },
