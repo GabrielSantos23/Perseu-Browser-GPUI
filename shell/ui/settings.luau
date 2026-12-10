@@ -26,7 +26,7 @@ local function set(key: string, v: string)
 	if key == "bookmarks_bar" then require("./bookmarks").setMode(v) end
 	-- The colours (ask's theme engine, tokens.luau): eased into from what shows.
 	if key == "theme" or key == "tint" or key == "seed" or key == "text_size" then
-		M.setTheme(key, if key == "text_size" then tonumber(v) else v)
+		if not M.setTheme(key, if key == "text_size" then tonumber(v) else v) then return end
 		M.setPref(key, v)
 		if key == "tint" then M.setPref("seed", "") end
 		return
@@ -204,7 +204,25 @@ local function sections(id: string): { any }
 			{ sel = "sleep_after", title = "Sleep tabs after", opts = SLEEP },
 			{ sw = "dev_frames", title = "Show frame counter" } } } }
 	elseif id == "extensions" then
+		-- Each one added (the host's `extensions`): pin it, turn it on or off (at the next start), remove it.
+		local added = {}
+		for _, e in ui.shared("extensions", {}):peek() do
+			local function act(op: string) return function() ui.invoke("ext_set", `{op}:{e.id}`) end end
+			table.insert(added, { title = e.name, desc = (if e.enabled then "" else "Off · ") .. (if (e.description or "") ~= "" then e.description else "Version " .. (e.version or "")),
+				actions = {
+					{ icon = "pin", tip = if e.pinned then "Unpin from the toolbar" else "Pin to the toolbar", run = act(if e.pinned then "unpin" else "pin") },
+					{ icon = "power", tip = if e.enabled then "Turn off" else "Turn on", run = function()
+						act(if e.enabled then "off" else "on")()
+						M.toast("Takes effect when Perseus starts again")
+					end },
+					{ icon = "trash-2", tip = "Remove", run = function()
+						require("./dialog").ask { icon = "trash-2", title = `Remove {e.name}?`, text = "Its settings and what it kept go with it.",
+							confirm = "Remove", run = act("remove") }
+					end } } })
+		end
+		if #added == 0 then added = { { info = "", title = "No extensions yet", desc = "Add one from the Chrome Web Store." } } end
 		return {
+			{ "Added", added },
 			{ nil, {
 				{ btn = "Open", title = "Manage extensions", desc = "Turn them on and off, pin them to the toolbar, add and remove them.", run = function() ui.invoke("tab_open", "chrome://extensions/") end },
 				{ sw = "private_extensions", title = "Allow in private windows", desc = "New private windows load your extensions. What they keep there is gone when the window closes." } } },
@@ -403,7 +421,8 @@ local function page(): any
 			-- The layout's rows depend on it (Navigation bar only with the sidebar…).
 			-- The passwords' pages follow the vault (its logins, the check).
 			local route = M.settingsRoute:get()
-			local vault = if route:sub(1, 9) == "passwords" then ui.json.encode(pw:get()) .. get("password_manager") else ""
+			local vault = if route:sub(1, 9) == "passwords" then ui.json.encode(pw:get()) .. get("password_manager")
+				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get()) else ""
 			return { (if q ~= "" then "search:" .. q else route) .. "|" .. get("placement") .. get("sidebar_bar") .. "|" .. vault }
 		end), function(full: string)
 			local key = full:match("^(.-)|")

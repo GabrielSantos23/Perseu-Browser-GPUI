@@ -248,6 +248,43 @@ mod tests {
 }
 
 /// Moves a file to the Recycle Bin, quietly; false where it didn't go.
+/// Puts an RGBA picture on the clipboard (a 32-bit DIB, which every app pastes).
+pub fn copy_rgba(w: u32, h: u32, rgba: &[u8]) -> bool {
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::Foundation::{HANDLE, HGLOBAL};
+        use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+        use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+        const CF_DIB: u32 = 8;
+        let (head, row) = (40usize, w as usize * 4);
+        let Ok(mem): Result<HGLOBAL, _> = GlobalAlloc(GMEM_MOVEABLE, head + row * h as usize) else { return false };
+        let p = GlobalLock(mem) as *mut u8;
+        if p.is_null() { return false }
+        let out = std::slice::from_raw_parts_mut(p, head + row * h as usize);
+        out[..head].fill(0);
+        out[0..4].copy_from_slice(&40u32.to_le_bytes());
+        out[4..8].copy_from_slice(&(w as i32).to_le_bytes());
+        out[8..12].copy_from_slice(&(h as i32).to_le_bytes()); // positive: rows bottom up
+        out[12..14].copy_from_slice(&1u16.to_le_bytes());
+        out[14..16].copy_from_slice(&32u16.to_le_bytes());
+        for y in 0..h as usize {
+            let src = &rgba[y * row..(y + 1) * row];
+            let dst = &mut out[head + (h as usize - 1 - y) * row..][..row];
+            for (d, s) in dst.chunks_exact_mut(4).zip(src.chunks_exact(4)) {
+                d.copy_from_slice(&[s[2], s[1], s[0], s[3]]);
+            }
+        }
+        let _ = GlobalUnlock(mem);
+        if OpenClipboard(None).is_err() { return false }
+        let _ = EmptyClipboard();
+        let ok = SetClipboardData(CF_DIB, Some(HANDLE(mem.0))).is_ok();
+        let _ = CloseClipboard();
+        return ok;
+    }
+    #[cfg(not(windows))]
+    false
+}
+
 pub fn recycle(path: &str) -> bool {
     use windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};
     // Double-nul ended, as the call wants a list.

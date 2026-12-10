@@ -155,8 +155,8 @@ local function siteMenu(key: string): any
 				ui.text { (e.name:sub(1, 1)):upper(), literal = true, text_size = t("small"), weight = 500, color = "#1A1A18" } } }, e.name))
 	end
 	local exts = {}
-	for i, e in ui.shared("extensions", {}):peek() do
-		if i <= 3 then table.insert(exts, ext(e)) end
+	for _, e in ui.shared("extensions", {}):peek() do
+		if e.enabled and #exts < 3 then table.insert(exts, ext(e)) end
 	end
 	local more = ui.state("site_more_" .. key, false)
 	local function row(icon: string, title: string, sub: any, run: () -> (), lit: (() -> boolean)?): any
@@ -173,7 +173,8 @@ local function siteMenu(key: string): any
 		K.row { w_full = true, gap = 6,
 			quick("link", "Copy link", function() ui.clipboard.write(`https://{host()}/`) M.toast("Copied") end),
 			quick("share", "Share", function() M.toast("Sharing isn't in this rebuild yet") end),
-			quick("camera", "Screenshot", function() M.toast("Screenshots aren't in this rebuild yet") end),
+			-- The page clear of this panel first.
+			quick("camera", "Screenshot", function() B.pop:set("") ui.after(60, function() require("./grab").start() end) end),
 			quick("book-open", "Reader view", function() M.toast("Reader view needs the web engine") end) },
 		K.div { h = 4 },
 		head("Extensions", "Manage", function() B.pop:set("") M.openSettings("extensions") end),
@@ -281,19 +282,64 @@ function B.openOmni(key: string)
 	B.pop:set("omni:" .. key)
 end
 
----------- Downloads (navbar/downloads.luau: 380 wide, r 18) ----------
+---------- Downloads (navbar/downloads.luau: 380 wide, r 18; the host's list, downloads.rs's rows) ----------
+local dls = ui.shared("downloads", {})
+local function size(b: number): string
+	if b >= 1e9 then return string.format("%.1f GB", b / 1e9) elseif b >= 1e6 then return string.format("%.1f MB", b / 1e6)
+	elseif b >= 1e3 then return string.format("%d KB", b // 1e3) else return `{b} B` end
+end
+-- Its line under the name: how far, how fast, or how it ended.
+local function status(d: any): string
+	if d.state == "done" then return if d.missing then "Deleted" else size(d.total > 0 and d.total or d.received)
+	elseif d.state == "failed" then return "Failed"
+	elseif d.state == "cancelled" then return "Cancelled"
+	elseif d.paused then return `Paused · {size(d.received)}{if d.total > 0 then " of " .. size(d.total) else ""}` end
+	local of = if d.total > 0 then `{size(d.received)} of {size(d.total)}` else size(d.received)
+	return if d.speed > 0 then `{of} · {size(d.speed)}/s` else of
+end
+local function dlRow(d: any): any
+	local going = d.state == "going"
+	local done = d.state == "done" and not d.missing
+	local function op(o: string) return function() ui.invoke("dl", `{o}:{d.id}`) end end
+	local acts: any = { gap = 2, items = "center" }
+	if going then
+		table.insert(acts, K.iconButton { icon = if d.paused then "play" else "pause", size = 26, round = true, glyph = 13,
+			tip = if d.paused then "Resume" else "Pause", run = op(if d.paused then "resume" else "pause") })
+		table.insert(acts, K.iconButton { icon = "x", size = 26, round = true, glyph = 13, tip = "Cancel", run = op("cancel") })
+	else
+		if done then table.insert(acts, K.iconButton { icon = "folder", size = 26, round = true, glyph = 13, tip = "Show in folder", run = op("show") }) end
+		table.insert(acts, K.iconButton { icon = "x", size = 26, round = true, glyph = 13, tip = "Remove from list", run = op("remove") })
+	end
+	local frac = if d.total > 0 then math.clamp(d.received / d.total, 0, 1) else 0
+	return K.row { w_full = true, h = 52, pl = 8, pr = 4, gap = 10, rounded = 12, items = "center", hover = { bg = c("raised") },
+		on_click = if done then function() B.pop:set("") ui.invoke("dl", `open:{d.id}`) end else nil,
+		K.div { w = 32, h = 32, rounded = 10, shrink = 0, bg = c("raised"), items = "center", justify = "center",
+			K.icon(require("./flight").glyph(d.name), 15, if done or going then c("text_secondary") else c("text_muted")) },
+		K.column { grow = 1, shrink = 1, min_w = 0, gap = 3,
+			K.text(d.name, "body", if done or going then c("text") else c("text_tertiary"), { truncate = true, w_full = true }),
+			going and K.div { w_full = true, h = 3, rounded = 2, bg = c("line"),
+				K.div { w = `{math.floor(frac * 100)}%`, h = 3, rounded = 2, bg = c("accent") } } or nil,
+			K.text(status(d), "label", if d.state == "failed" then c("danger") else c("text_tertiary"), { truncate = true }) },
+		K.row(acts) }
+end
 local function downloads(): any
 	return K.column {
 		w_full = true, h = 460, p = 6, gap = 0,
-		K.row { w_full = true, h = 36, pl = 10, pr = 2, items = "center",
+		K.row { w_full = true, h = 36, pl = 10, pr = 2, gap = 2, items = "center",
 			K.text("Downloads", "body", c("text"), { weight = 500, grow = 1 }),
-			K.iconButton { icon = "folder", size = 26, round = true, glyph = 14, tip = "Show in folder", run = function() M.toast("No downloads folder in this rebuild") end } },
-		K.column { w_full = true, grow = 1, items = "center", pt = 40, gap = 14,
+			ui.show(function() for _, d in dls:get() do if d.state ~= "going" then return true end end return false end,
+				K.row { h = 26, px = 10, rounded = 13, items = "center", hover = { bg = c("raised") }, role = "button", label = "Clear finished",
+					on_click = function() ui.invoke("dl", "clear:0") end, K.text("Clear", "label", c("text_secondary")) }),
+			K.iconButton { icon = "folder", size = 26, round = true, glyph = 14, tip = "Open the downloads folder", run = function() B.pop:set("") ui.invoke("downloads_open") end } },
+		ui.show(function() return #dls:get() == 0 end, K.column { w_full = true, grow = 1, items = "center", pt = 40, gap = 14,
 			K.div { w = 36, h = 36, rounded = 18, bg = c("raised"), items = "center", justify = "center", K.icon("arrow-down-to-line", 14, c("text_tertiary")) },
-			K.text("No downloads", "body", c("text_tertiary")) },
+			K.text("No downloads", "body", c("text_tertiary")) }),
+		ui.show(function() return #dls:get() > 0 end, ui.scroll { w_full = true, grow = 1, min_h = 0,
+			K.column { w_full = true, gap = 2,
+				ui.each(dls, function(d) return dlRow(d) end, { key = function(d) return `{d.id}{d.state}{d.paused}{d.received}{d.missing}` end }) } }),
 		K.row { w_full = true, h = 36, pl = 10, pr = 8, rounded = 12, items = "center", hover = { bg = c("raised") },
-			on_click = function() B.pop:set("") M.toast("The downloads page isn't part of this rebuild") end,
-			K.text("All downloads", "body", c("text_secondary"), { grow = 1 }),
+			on_click = function() B.pop:set("") ui.invoke("downloads_open") end,
+			K.text("Open the downloads folder", "body", c("text_secondary"), { grow = 1 }),
 			K.div { h = 18, px = 6, rounded = 4, border = 1, border_color = c("line_strong"), items = "center",
 				K.text("Ctrl+Alt+L", "keys", c("text_muted")) } },
 	}
@@ -490,7 +536,8 @@ function B.extensionsButton(where: string): any
 	local anchor = K.iconButton { icon = "puzzle", size = S.bar_button, round = true, tip = "Extensions", run = function() open:set(not open:peek()) end }
 	return K.menu(open, anchor, function()
 		local items = { { header = "Extensions" } }
-		local list = extensions:peek()
+		local list = {}
+		for _, e in extensions:peek() do if e.enabled then table.insert(list, e) end end
 		if #list == 0 then table.insert(items, { label = "No extensions yet", icon = "puzzle", disabled = true }) end
 		local function row(e: any): any
 			return { label = e.name, icon = if e.image then nil else "puzzle", image = if e.image then `host:ext{e.id}` else nil,

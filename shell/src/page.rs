@@ -111,9 +111,11 @@ fn new_tab(app: &mut App, ui: &mut Ui, rect: Rect) {
 }
 
 /// The new tab's mark as a picture for the zgx shell (ui/newtab.luau shows it as `host:nt_mark`): `new_tab`'s dots,
-/// the same figure, light and entrance (`orb_k` 0 to 1), in a 150-point square at `scale` pixels a point.
+/// the same figure, light and entrance (`orb_k` 0 to 1), in a 150-point square at `scale` pixels a point. On a light
+/// page (`light`) the dark dots are fainter to the eye than light ones on dark: they come out bigger and denser.
 #[allow(dead_code)]
-pub fn mark_rgba(t: f32, orb_k: f32, ink: Color32, scale: f32) -> (u32, u32, Vec<u8>) {
+pub fn mark_rgba(t: f32, orb_k: f32, ink: Color32, scale: f32, light: bool) -> (u32, u32, Vec<u8>) {
+    let (a_k, r_k) = if light { (1.5, 1.2) } else { (1.0, 1.0) };
     let side = (150.0 * scale).round() as u32;
     let mut px_buf = vec![0u8; (side * side * 4) as usize];
     let [ir, ig, ib, ia] = ink.to_srgba_unmultiplied();
@@ -136,8 +138,8 @@ pub fn mark_rgba(t: f32, orb_k: f32, ink: Color32, scale: f32) -> (u32, u32, Vec
                 let keep = m * (0.6 + 0.4 * lit);
                 let hash = (((px * 12.9898 + py * 78.233).sin() * 43758.547).fract()).abs();
                 if hash < keep {
-                    let a = (0.45 + 0.55 * lit) * (0.9 + 0.1 * (t * 1.3 + px * 0.05).sin()) * orb_k / (1.0 + 2.0 * soft);
-                    let r = (0.7 + 0.35 * lit) * (1.0 + 1.6 * soft) * scale;
+                    let a = a_k * (0.45 + 0.55 * lit) * (0.9 + 0.1 * (t * 1.3 + px * 0.05).sin()) * orb_k / (1.0 + 2.0 * soft);
+                    let r = r_k * (0.7 + 0.35 * lit) * (1.0 + 1.6 * soft) * scale;
                     let (cx, cy) = ((75.0 + px) * scale, (75.0 + py) * scale);
                     let (x0, x1) = ((cx - r - 1.0).max(0.0) as u32, ((cx + r + 1.0) as u32).min(side - 1));
                     let (y0, y1) = ((cy - r - 1.0).max(0.0) as u32, ((cy + r + 1.0) as u32).min(side - 1));

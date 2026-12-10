@@ -67,6 +67,8 @@ local function tab(r: any, docked: boolean): any
 	ui.effect(function() if on() and el then reveal(true) end end)
 	return K.row {
 		on_mount = function(e) el = e if on() then reveal(false) end end,
+		-- The page's picture on a pause, as the sidebar's rows show it.
+		tooltip = require("./sidebar").preview(id), tooltip_delay = 800, tooltip_placement = { side = "bottom", align = "start", offset = 6 },
 		w = 148, min_w = 72, shrink = 1, h = if docked then 34 else 28, pl = 8, pr = 4, gap = 6, items = "center",
 		relative = true, rounded = if docked then 0 else R.sm,
 		corners = if docked then { FOOT, FOOT, 0, 0 } else nil,
@@ -95,6 +97,7 @@ local function pin(r: any): any
 	return K.div {
 		w = 28, h = 28, rounded = R.sm, items = "center", justify = "center", shrink = 0,
 		on_drag = function() return { pin = id } end,
+		tooltip = require("./sidebar").preview(id), tooltip_delay = 800, tooltip_placement = { side = "bottom", align = "start", offset = 6 },
 		bg = function() return if M.active:get() == id then c("raised") else "#00000000" end, hover = { bg = c("chip") },
 		on_click = function() M.activate(id) end,
 		on_aux_click = function(e) if e.button == "middle" then M.middle(id) end end,

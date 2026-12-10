@@ -75,13 +75,17 @@ end
 M.light = ui.state("theme_light", false)
 -- Where a theme change's wave starts (the Appearance tray sets it); nil: the window's left edge.
 M.swipeFrom = function(): { number }? return nil end
-function M.setTheme(key: string, value: any)
+-- False when refused: no colour changes while a wave still crosses the window.
+function M.setTheme(key: string, value: any): boolean
+	local SW = require("./swipe")
+	if SW.busy() then return false end
 	-- The mode or a preset changing goes across the window as a wave (ui/swipe.luau, egui's swipe_theme).
 	if (key == "theme" or key == "tint") and M.peek(key) ~= value then
-		require("./swipe").run(function() M.setThemeNow(key, value) end, M.swipeFrom(), M.get("reduce_motion") == true)
-		return
+		SW.run(function() M.setThemeNow(key, value) end, M.swipeFrom(), M.get("reduce_motion") == true)
+		return true
 	end
 	M.setThemeNow(key, value)
+	return true
 end
 function M.setThemeNow(key: string, value: any)
 	ui.batch(function()

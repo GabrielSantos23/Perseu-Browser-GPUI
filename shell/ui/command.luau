@@ -35,6 +35,7 @@ local function rows(): { any }
 		if pageUrl:get() ~= "" then
 			table.insert(out, { icon = "sparkles", label = "Ask about this page", act = "ask" })
 			table.insert(out, { icon = "link", label = "Copy link", keys = "Ctrl+Shift+S", act = "copy" })
+			table.insert(out, { icon = "camera", label = "Take a screenshot", act = "grab" })
 		end
 		local first = true
 		for _, tb in M.tabs:get() do
@@ -75,6 +76,7 @@ local function take(i: number)
 	if not r then
 		if query:peek() ~= "" then if inNewTab then ui.invoke("tab_open", query:peek()) else M.navigate(query:peek()) end end
 	elseif r.tab then M.activate(r.tab)
+	elseif r.act == "grab" then ui.after(60, function() require("./grab").start() end)
 	elseif r.act == "copy" then ui.clipboard.write(pageUrl:peek()) M.toast("Link copied")
 	elseif r.act == "ask" then M.toast("The assistant isn't part of this rebuild")
 	elseif r.go then if inNewTab then ui.invoke("tab_open", r.go) else M.navigate(r.go) end end

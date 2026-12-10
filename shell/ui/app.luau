@@ -62,6 +62,35 @@ ui.effect(function()
 	ui.invoke("top_cover", math.max(h, 0))
 end)
 
+-- The sidebar holding the bar, on the left: Windows' buttons alone at the window's top right, hidden until the
+-- pointer rests at that corner (a popup, so they show over the page).
+local function cornerCaps(): boolean
+	return M.get("placement") == "sidebar" and not M.nested() and not M.right()
+end
+local capsOpen = ui.state("caps_open", false)
+local capsA = ui.state("caps_a", 0)
+local capsTimer: any = nil
+local function peekCaps(on: boolean, ms: number)
+	if capsTimer then capsTimer() capsTimer = nil end
+	capsTimer = ui.after(ms, function()
+		capsTimer = nil
+		if on and not capsOpen:peek() then capsA:set(0) anime.animate(capsA, { value = 1, duration = Tk.motion.medium, ease = Tk.ease.out }) end
+		capsOpen:set(on and cornerCaps())
+	end)
+end
+local corner = ui.popover {
+	open = capsOpen, autofocus = false, label = "Window",
+	anchor = ui.div { absolute = true, right = 0, top = 0, w = 1, h = 1, pointer_events = false },
+	placement = { side = "bottom", align = "end", offset = 0 },
+	-- Its own width: a popup is wider than three buttons otherwise.
+	w = 3 * S.control_w + 6, p = 0, bg = c("raised"), border = 1, border_color = c("line"), rounded = 10, shadow = K.SHADOW_RAISED,
+	opacity = capsA,
+	build = function()
+		return K.row { p = 2, gap = 0, on_hover = function(inside: boolean) peekCaps(inside, if inside then 0 else 500) end,
+			B.captions(28, 8) }
+	end,
+}
+
 local insets = ui.computed(function()
 	local g, p = S.gutter, M.get("placement")
 	local l, top, r = g, g, g
@@ -125,10 +154,10 @@ local notice = ui.popover {
 	open = noticeOpen, at_caret = true, autofocus = false, label = "Notice",
 	anchor = ui.div { absolute = true, left = "50%", bottom = 64, w = 1, h = 1, pointer_events = false },
 	placement = { side = "top", align = "center", offset = 0 },
-	p = 0, bg = "#00000000", border = 0, shadow = {}, rounded = 16,
+	-- The pill is the popup itself: a popup's window can come out wider than its text (Windows draws its outline).
+	p = 0, bg = c("elevated"), border = 1, border_color = c("line"), shadow = {}, rounded = 16,
 	build = function()
-		return K.row { h = 32, pl = 12, pr = 14, gap = 8, items = "center", rounded = 16, bg = c("elevated"),
-			border = 1, border_color = c("line"),
+		return K.row { h = 32, pl = 12, pr = 14, gap = 8, items = "center", justify = "center", grow = 1,
 			K.icon(function() return if M.notice:get().icon ~= nil then M.notice:get().icon else "check" end, 14, c("text_secondary"),
 				{ hidden = function() return M.notice:get().icon == "" end }),
 			ui.text { function() return M.notice:get().text end, text_size = t("label"), weight = 500, color = c("text") } }
@@ -241,6 +270,8 @@ do
 	local at = table.find(args, "--settings")
 	if at and args[at + 1] then ui.after(1500, function() M.openSettings(args[at + 1]) end) end
 end
+if table.find(ui.args or {}, "--open-caps") then ui.after(3000, function() peekCaps(true, 0) end) end
+if table.find(ui.args or {}, "--grab") then ui.after(5000, function() require("./grab").start() end) end
 if table.find(ui.args or {}, "--open-tray") then ui.after(2500, function() require("./tray").open:set(true) end) end
 if table.find(ui.args or {}, "--swipe") then ui.after(3000, function() M.setTheme("theme", if M.peek("theme") == "light" then "dark" else "light") end) end
 if table.find(ui.args or {}, "--open-appearance") then ui.after(1500, function() M.openSettings("appearance") end) end
@@ -259,6 +290,8 @@ local function card(head: any?): any
 			require("./pagemenu").anchor(),
 			-- Adding from the Chrome Web Store (ui/install.luau), under the address.
 			require("./install").anchor(),
+			-- A screenshot frozen over the page while an area is dragged out (ui/grab.luau).
+			require("./grab").view(),
 			-- A new tab has no page: its own (ui/newtab.luau) shows on the card.
 			-- Settings is the shell's own page too (ui/settings.luau).
 			ui.switch(function() local tb = M.activeTab() return if tb == nil then "newtab" else tb.kind end, {
@@ -313,6 +346,9 @@ return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	-- The hidden top bar: an edge strip at the window's top, and the bar sliding over the page.
 	ui.show(topHidden, K.div { absolute = true, left = 0, right = 0, top = 0, h = 6, z = 5,
 		on_hover = function(inside: boolean) if inside then peekTop(true, 70) end end }),
+	ui.show(cornerCaps, K.div { absolute = true, right = 0, top = 0, w = 180, h = 8, z = 5,
+		on_hover = function(inside: boolean) peekCaps(inside, if inside then 60 else 700) end }),
+	corner,
 	ui.show(topHidden, ui.column { absolute = true, left = 0, right = 0, top = 0, z = 6, gap = 0, y = topY, bg = c("window"),
 		shadow = function() return if topPeek:get() then K.SHADOW_RAISED else {} end,
 		on_hover = function(inside: boolean) peekTop(inside, if inside then 0 else 400) end,

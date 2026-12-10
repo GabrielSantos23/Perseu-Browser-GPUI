@@ -50,9 +50,10 @@ local pointer: { number }? = nil
 function SW.track(e: any) pointer = { e.x, e.y } end
 
 -- Pictures the window, runs `apply` (the palette at once), and sends the picture out from `at` (window points).
+function SW.busy(): boolean return running ~= nil end
 function SW.run(apply: () -> (), at: { number }?, still: boolean)
-	-- One at a time: a change while one goes applies under the picture already going out, so it never doubles.
-	if running then apply() return end
+	-- One at a time (M.setTheme refuses a change while one goes).
+	if running then return end
 	-- zgx pictures the window on macOS; on Windows the host does (`window_shot`, as `host:swipe_shot`).
 	local src = root and root:snapshot(3840)
 	if not src and root then

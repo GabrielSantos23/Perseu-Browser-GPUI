@@ -25,6 +25,12 @@ local KINDS = {
 	mp4 = "play", mov = "play", mkv = "play", webm = "play", mp3 = "music", wav = "music", flac = "music", m4a = "music",
 }
 
+-- A file's glyph by its extension (the downloads panel uses it too).
+function FL.glyph(name: string): string
+	local ext = name:match("%.([%w]+)$")
+	return ext and KINDS[ext:lower()] or "file"
+end
+
 local function eOut(p: number, x: number): number return 1 - (1 - math.clamp(x, 0, 1)) ^ p end
 local function eIn(p: number, x: number): number return math.clamp(x, 0, 1) ^ p end
 local function eInOut(p: number, x: number): number

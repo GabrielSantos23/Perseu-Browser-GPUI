@@ -85,6 +85,12 @@ fn the_wash_thins_along_the_field() {
 /// A tab's `icon` while it shows the icon saved for its site (its page has given none yet).
 const STORED_ICON: u64 = 1 << 40;
 
+/// A screenshot's frozen picture is in the card: the page's window keeps out of the way.
+static GRAB_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// The extensions changed (added, on or off, pinned, removed): the loop publishes them again.
+static EXT_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
 /// Settings › Privacy › Always use secure connections: a typed http address goes as https (not localhost's).
 /// shortcut: only what's typed or opened from the shell; a page's own http links aren't upgraded.
 fn secure(url: String) -> String {
@@ -218,19 +224,24 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let m = model.clone();
             // What's typed or an address: a search becomes its engine's address.
             host.action("tab_open", move |v| if let Value::Str(url) = &v { m.borrow_mut().open(&secure(crate::search::to_url(url, &setting("search_engine"))), true); });
-            // The extensions toolbar menu (egui's `extensions_menu`): the enabled ones, pinned first.
-            let pins = crate::ext::pinned();
-            let mut exts: Vec<_> = crate::ext::installed().into_iter().filter(|e| e.enabled).collect();
-            exts.sort_by_key(|e| !pins.contains(&e.id));
-            // Each one's icon goes to the scripts as `host:ext<id>`.
-            let list: Vec<_> = exts.iter().map(|e| {
-                let img = e.icon.as_ref().and_then(|p| image::open(p).ok()).map(|i| i.into_rgba8())
-                    .and_then(|i| zgx::image::ImageData::new(i.width(), i.height(), i.into_raw()).ok());
-                let has = img.is_some();
-                host.image(&format!("ext{}", e.id), img.map(std::sync::Arc::new));
-                serde_json::json!({"id": e.id, "name": e.name, "image": has, "pinned": pins.contains(&e.id)})
-            }).collect();
-            host.shared("extensions", Value::from_json(&serde_json::Value::Array(list).to_string()).unwrap_or_default());
+            // The extensions (the toolbar menu, egui's `extensions_menu`; Settings › Extensions): every one added, pinned
+            // first, published again whenever one is added, turned on or off, pinned or removed (EXT_DIRTY).
+            let ext_shared = host.shared("extensions", Value::from_json("[]").unwrap_or_default());
+            EXT_DIRTY.store(true, Ordering::Relaxed);
+            host.action("ext_set", |v| {
+                // "on:id", "off:id", "pin:id", "unpin:id" or "remove:id".
+                let Value::Str(s) = &v else { return };
+                let Some((op, id)) = s.split_once(':') else { return };
+                let Some(e) = crate::ext::installed().into_iter().find(|e| e.id == id) else { return };
+                match op {
+                    "on" | "off" => crate::ext::set_enabled(&e, op == "on"),
+                    "pin" | "unpin" => crate::ext::set_pinned(id, op == "pin"),
+                    "remove" => crate::ext::remove(&e),
+                    _ => return,
+                }
+                EXT_DIRTY.store(true, Ordering::Relaxed);
+                web::wake_ui();
+            });
             let m = model.clone();
             // shortcut: the popup opens as a tab, not egui's fitted window by the button; give it that window when the host can place one.
             host.action("ext_open", move |v| {
@@ -284,6 +295,25 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             let m = model.clone();
             host.action("space_new", move |_| m.borrow_mut().new_space());
+            // The downloads panel (main.rs's `Act::DlOp`): "op:id", op one of pause, resume, cancel, open, show, remove,
+            // delete (to the Recycle Bin) or clear.
+            let dl_shared = host.shared("downloads", Value::from_json("[]").unwrap_or_default());
+            host.action("dl", |v| {
+                let Value::Str(s) = &v else { return };
+                let (op, id) = s.split_once(':').unwrap_or((s, "0"));
+                let id: u32 = id.parse().unwrap_or(0);
+                let d = web::downloads().into_iter().find(|d| d.id == id);
+                match (op, d) {
+                    ("clear", _) => web::clear_downloads(),
+                    ("pause" | "resume" | "cancel", Some(_)) => web::download_op(id, op),
+                    ("open", Some(d)) => { let _ = std::process::Command::new("explorer").arg(&d.path).spawn(); }
+                    ("show", Some(d)) => { let _ = std::process::Command::new("explorer").arg(format!("/select,{}", d.path)).spawn(); }
+                    ("remove", Some(_)) => web::remove_download(id),
+                    ("delete", Some(d)) => if crate::win::recycle(&d.path) { web::remove_download(id) },
+                    _ => {}
+                }
+                web::wake_ui();
+            });
             host.action("downloads_open", |_| { let _ = std::process::Command::new("explorer").arg(web::download_dir()).spawn(); });
             let m = model.clone();
             host.action("space_select", move |v| if let Some(i) = v.as_f64() { m.borrow_mut().select_space(i as usize) });
@@ -498,6 +528,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     std::thread::spawn(move || {
                         let r = crate::ext::install_folder(&dir).and_then(|i| if crate::pipe::ready() { crate::pipe::load(&i.dir).map(|_| i.name) } else { Ok(i.name) });
                         jobs.lock().unwrap().push(match r { Ok(name) => format!("Added {name}"), Err(e) => format!("Couldn't add it: {e}") });
+                        EXT_DIRTY.store(true, Ordering::Relaxed);
+                        web::wake_ui();
                     });
                 });
                 let notes = notes.clone();
@@ -673,6 +705,50 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         crate::ext::Stage::Downloading => { *install.borrow_mut() = Some(job.clone()) }
                         _ => {}
                     }
+                    EXT_DIRTY.store(true, Ordering::Relaxed);
+                });
+            }
+            // The region screenshot (overlay.rs `draw_grab`): the page's picture is taken, then stands frozen in the card
+            // (ui/grab.luau, from `host:grab` and `grab`) while an area is dragged out; `grab_take` copies that area
+            // and saves it to Downloads.
+            type Grab = (std::time::Instant, String, Option<image::RgbaImage>);
+            let grab: Rc<RefCell<Option<Grab>>> = Rc::default();
+            let grab_shared = host.shared("grab", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
+            {
+                let (web, model, grab, notes) = (web.clone(), model.clone(), grab.clone(), notes.clone());
+                host.action("grab_start", move |_| {
+                    let m = model.borrow();
+                    let Some(t) = m.tabs.iter().find(|t| t.id == m.active) else { return };
+                    let web = web.borrow();
+                    let Some(w) = web.as_ref().filter(|w| t.url.starts_with("http") && w.has(t.id)) else {
+                        return notes.borrow_mut().push("Screenshots are of a web page".into());
+                    };
+                    let path = store::profile().join("grab.png");
+                    let _ = std::fs::remove_file(&path);
+                    w.capture(t.id, path);
+                    *grab.borrow_mut() = Some((std::time::Instant::now(), web::host(&t.url), None));
+                });
+            }
+            {
+                let (grab, notes) = (grab.clone(), notes.clone());
+                // "x,y,w,h" as fractions of the picture, or nothing to put it away.
+                host.action("grab_take", move |v| {
+                    GRAB_SHOWN.store(false, Ordering::Relaxed);
+                    let Some((_, site, Some(img))) = grab.borrow_mut().take() else { return };
+                    let Value::Str(s) = &v else { return };
+                    let f: Vec<f32> = s.split(',').filter_map(|n| n.trim().parse().ok()).collect();
+                    let [x, y, fw, fh] = f[..] else { return };
+                    let (iw, ih) = (img.width() as f32, img.height() as f32);
+                    let (x0, y0) = ((x * iw).round().clamp(0.0, iw) as u32, (y * ih).round().clamp(0.0, ih) as u32);
+                    let (w, h) = (((fw * iw).round() as u32).min(img.width() - x0), ((fh * ih).round() as u32).min(img.height() - y0));
+                    if w == 0 || h == 0 { return }
+                    let part = image::imageops::crop_imm(&img, x0, y0, w, h).to_image();
+                    let copied = crate::win::copy_rgba(w, h, part.as_raw());
+                    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                    let site = site.trim_start_matches("www.").replace(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-', "");
+                    let path = web::download_dir().join(format!("Screenshot {site} {secs}.png"));
+                    std::thread::spawn(move || { let _ = part.save(&path); });
+                    notes.borrow_mut().push(if copied { "Screenshot copied · saved to Downloads" } else { "Screenshot saved to Downloads" }.into());
                 });
             }
             let page_key = host.shared("page_key", Value::from_json(r#"{"n":0,"keys":""}"#).unwrap_or_default());
@@ -725,7 +801,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // icon before its page loads, asleep or not.
                 let mut stored_icon: std::collections::HashSet<(u32, String)> = Default::default();
                 let (mut last_suggested, mut history_saved) = (String::new(), std::time::Instant::now());
-                let (mut last_install, mut last_pw) = (String::new(), String::new());
+                let (mut last_install, mut last_pw, mut last_dl) = (String::new(), String::new(), String::new());
+                let mut grab_n = 0.0;
                 // Each page's pictures (main.rs's snapshots): when its load ended, when it was last taken, whether it
                 // was loading last turn and the snapshot file's time as last shown; and when the files were last looked at.
                 let mut snaps: std::collections::HashMap<u32, (Option<std::time::Instant>, Option<std::time::Instant>, bool, Option<std::time::SystemTime>)> = Default::default();
@@ -828,7 +905,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 }
                             }
                         }
-                        t.asleep = !w.has(t.id);
+                        // The shell's own pages (a new tab, Settings) have no page to let go: never asleep.
+                        t.asleep = !w.has(t.id) && t.url.starts_with("http");
                         if t.icon == 0 && t.url.starts_with("http") && stored_icon.insert((t.id, web::host(&t.url))) {
                             if let Some((size, rgba)) = store::load_icon(&web::host(&t.url)) {
                                 let img = zgx::image::ImageData::new(size[0] as u32, size[1] as u32, rgba).ok();
@@ -885,7 +963,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     // The card beside the sidebar's room (ui/app.luau), the gutter around it.
                     let (left, top, right) = CARD.get();
                     let card = Rect::from_min_max(pos2(left, top), pos2(rc.right as f32 / ppp - right, rc.bottom as f32 / ppp - GUTTER));
-                    let shown: Vec<_> = w.has(tab).then_some((tab, card, CARD_RADIUS, CARD_TOP.get())).into_iter().collect();
+                    // A screenshot frozen in the card stands where the page was.
+                    let shown: Vec<_> = (w.has(tab) && !GRAB_SHOWN.load(Ordering::Relaxed)).then_some((tab, card, CARD_RADIUS, CARD_TOP.get())).into_iter().collect();
                     let mut over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
                     let top = TOP_COVER.get();
                     if top > 0.5 { over.push((Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, top)), 0.0)) }
@@ -910,7 +989,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             let ot = (age - 0.12).clamp(0.0, 0.9);
                             let orb_k = crate::anim::OUT.at(ot / 0.9, 0.9);
                             let t = clock.elapsed().as_secs_f32();
-                            let (mw, mh, mark) = crate::page::mark_rgba(t, orb_k, ink, ppp);
+                            let (mw, mh, mark) = crate::page::mark_rgba(t, orb_k, ink, ppp, setting("theme") == "light" && !store::private());
                             icon_host.image("nt_mark", zgx::image::ImageData::new(mw, mh, mark).ok().map(std::sync::Arc::new));
                             let swoop = arriving.then(|| {
                                 let (lo, hi) = (crate::theme::lerp_color(page, ink, 0.04), crate::theme::lerp_color(page, ink, 0.1));
@@ -953,6 +1032,54 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         let (sh, v) = (pw_copied.clone(), Value::from_json(&serde_json::json!({"n": toast_n, "text": pass}).to_string()).unwrap_or_default());
                         later.push(Box::new(move || { sh.set(v); }));
                     }
+                    // The downloads, as they go.
+                    let dl_json = serde_json::json!(web::downloads().iter().map(|d| serde_json::json!({
+                        "id": d.id, "name": d.name, "received": d.received, "total": d.total, "speed": d.speed, "paused": d.paused,
+                        "state": match d.state { web::DlState::Going => "going", web::DlState::Done => "done", web::DlState::Failed => "failed", web::DlState::Cancelled => "cancelled" },
+                        "missing": d.state == web::DlState::Done && !std::path::Path::new(&d.path).exists()})).collect::<Vec<_>>()).to_string();
+                    if dl_json != last_dl {
+                        let (sh, v) = (dl_shared.clone(), Value::from_json(&dl_json).unwrap_or_default());
+                        later.push(Box::new(move || { sh.set(v); }));
+                        last_dl = dl_json;
+                    }
+                    // The extensions, once one changed; each one's icon goes to the scripts as `host:ext<id>`.
+                    if EXT_DIRTY.swap(false, Ordering::Relaxed) {
+                        let pins = crate::ext::pinned();
+                        let mut exts = crate::ext::installed();
+                        exts.sort_by_key(|e| !pins.contains(&e.id));
+                        let list: Vec<_> = exts.iter().map(|e| {
+                            let img = e.icon.as_ref().and_then(|p| image::open(p).ok()).map(|i| i.into_rgba8())
+                                .and_then(|i| zgx::image::ImageData::new(i.width(), i.height(), i.into_raw()).ok());
+                            let has = img.is_some();
+                            icon_host.image(&format!("ext{}", e.id), img.map(std::sync::Arc::new));
+                            serde_json::json!({"id": e.id, "name": e.name, "version": e.version, "description": e.description,
+                                "enabled": e.enabled, "image": has, "pinned": pins.contains(&e.id)})
+                        }).collect();
+                        let (sh, v) = (ext_shared.clone(), Value::from_json(&serde_json::Value::Array(list).to_string()).unwrap_or_default());
+                        later.push(Box::new(move || { sh.set(v); }));
+                    }
+                    // A screenshot's picture, once written (on another thread): frozen in the card.
+                    let mut g = grab.borrow_mut();
+                    if let Some((asked, _, img @ None)) = g.as_mut() {
+                        match image::open(store::profile().join("grab.png")) {
+                            Ok(i) => {
+                                let i = i.into_rgba8();
+                                icon_host.image("grab", zgx::image::ImageData::new(i.width(), i.height(), i.as_raw().clone()).ok().map(std::sync::Arc::new));
+                                grab_n += 1.0;
+                                let v = Value::from_json(&serde_json::json!({"n": grab_n, "w": i.width(), "h": i.height()}).to_string()).unwrap_or_default();
+                                *img = Some(i);
+                                GRAB_SHOWN.store(true, Ordering::Relaxed);
+                                let sh = grab_shared.clone();
+                                later.push(Box::new(move || { sh.set(v); }));
+                            }
+                            Err(_) if asked.elapsed() > Duration::from_secs(10) => {
+                                *g = None;
+                                notes.borrow_mut().push("Couldn't take the screenshot".into());
+                            }
+                            Err(_) => {}
+                        }
+                    }
+                    drop(g);
                     // The install's state, as it changes.
                     let inst = install.borrow().as_ref().map(|j| j.lock().unwrap().clone());
                     let json = match inst {

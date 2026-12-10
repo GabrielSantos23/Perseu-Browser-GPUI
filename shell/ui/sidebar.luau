@@ -265,7 +265,8 @@ local function header(): any
 		direction = function() return if M.right() then "row_reverse" else "row" end,
 		-- Windows' controls lead the header (close, maximize, minimize) when the page card's bar doesn't have them.
 		-- perseus: 24 wide and closer than ask's (28, mr 8), so the header fits 240 with the page's window beside it.
-		K.row { gap = 2, items = "center", mr = 4, hidden = function() return M.nested() end,
+		-- On the left, the window's buttons wait at the window's top right instead (ui/app.luau `corner`).
+		K.row { gap = 2, items = "center", mr = 4, hidden = function() return M.nested() or not M.right() end,
 			direction = function() return if M.right() then "row_reverse" else "row" end,
 			cap("close", "Close", "window_close"),
 			ui.switch(function() return if ui.window.maximized:get() then "restore" else "maximize" end, {
