@@ -162,14 +162,17 @@ end
 local function host_of(url: string): string
 	return (url:gsub("^%a+://", ""):gsub("/.*$", ""):gsub("^www%.", ""))
 end
+-- The shell's own pages (`perseus://<name>`): their tab's title and icon.
+M.OWN = { settings = { "Settings", "settings" }, history = { "History", "history" } }
 M.tabs = ui.computed(function()
 	local out = {}
 	for _, t in host_model:get().tabs do
 		local host = host_of(t.url or "")
-		local own = (t.url or ""):find("^perseus://settings") ~= nil
-		table.insert(out, { id = t.id, title = if own then "Settings" elseif t.title ~= "" and t.url ~= "" then t.title else "New tab", host = host,
+		local name = (t.url or ""):match("^perseus://(%a+)")
+		local own = name and M.OWN[name]
+		table.insert(out, { id = t.id, title = if own then own[1] elseif t.title ~= "" and t.url ~= "" then t.title else "New tab", host = host,
 			fav = fav_of(host), pinned = t.pinned, asleep = t.asleep, audio = t.audio or false, muted = t.muted, loading = t.loading,
-			kind = if (t.url or "") == "" then "newtab" elseif (t.url or ""):find("^perseus://settings") then "settings" else "web", icon = t.icon or 0, snap = t.snap or 0, space = t.space + 1, url = t.url, chat = t.chat == true,
+			kind = if (t.url or "") == "" then "newtab" elseif own then name else "web", icon = t.icon or 0, snap = t.snap or 0, space = t.space + 1, url = t.url, chat = t.chat == true,
 			group = groupOf:get()[t.id] })
 	end
 	return out
@@ -378,6 +381,7 @@ function M.newChat()
 	local last = chats[#chats]
 	ui.invoke("tab_open", if last then (last.url:match("^https?://[^/]+") or "https://chatgpt.com") .. "/" else "https://chatgpt.com/")
 end
+function M.openOwn(name: string) ui.invoke("own_open", name) end
 function M.openSettings(route: string?)
 	if route then M.settingsRoute:set(route) end
 	ui.invoke("settings_open")

@@ -8,7 +8,7 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 ## Pages and menus
 - [x] Take the assistant out: menu items, Ctrl+J, its Settings group (Assistant, Providers, Models, Permissions,
       Skills, MCP servers, Memory), the new tab's Ask button.
-- [ ] History page (pages.rs `history`, Ctrl+Y): visits by day, search, open, remove one, clear.
+- [x] History page (pages.rs `history`, Ctrl+Y): visits by day, search, open, remove one, clear.
 - [ ] Extensions page (pages.rs `extensions`): "Manage extensions" opens ours, not `chrome://extensions`.
 - [ ] Theme "System" follows Windows' app mode.
 - [ ] Feedback (feedback.rs): a GitHub issue opened in a tab, words, kind and device details filled in.

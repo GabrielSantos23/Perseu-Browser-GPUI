@@ -253,6 +253,17 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             let m = model.clone();
             host.action("tab_select", move |v| if let Some(id) = v.as_f64() { m.borrow_mut().select(id as u32) });
+            // The shell's own pages beside Settings (`perseus://history`): its tab in front, or a new one.
+            let m = model.clone();
+            host.action("own_open", move |v| {
+                let Value::Str(name) = &v else { return };
+                let url = format!("perseus://{}", &**name);
+                let mut m = m.borrow_mut();
+                match m.tabs.iter().find(|t| t.url == url).map(|t| t.id) {
+                    Some(id) => m.select(id),
+                    None => { m.open(&url, true); }
+                }
+            });
             // Settings (ui/settings.luau): its tab in front, or a new one. A `perseus://` tab is the shell's own page.
             let m = model.clone();
             host.action("settings_open", move |_| {
@@ -506,6 +517,64 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         Err(e) => format!("Couldn't import from {}: {e}", source.name),
                     };
                     notes.borrow_mut().push(msg);
+                });
+            }
+            {
+                // The History page (pages.rs `history`): the newest 400 visits matching what's searched, by day, each
+                // site's stored icon as `host:site<host>`; shared as `history_page` whenever asked or changed.
+                let page = host.shared("history_page", Value::from_json(r#"{"q":"","days":[]}"#).unwrap_or_default());
+                let (h, ih) = (history.clone(), host.clone());
+                let iconed: Rc<RefCell<std::collections::HashSet<String>>> = Rc::default();
+                let query = Rc::new(move |q: &str| {
+                    let words: Vec<String> = q.to_lowercase().split_whitespace().map(str::to_string).collect();
+                    let mut found: Vec<store::Visit> = h.borrow().visits.iter()
+                        .filter(|v| { let hay = format!("{} {}", v.url.to_lowercase(), v.title.to_lowercase()); words.iter().all(|w| hay.contains(w.as_str())) })
+                        .cloned().collect();
+                    found.sort_by(|a, b| b.last.cmp(&a.last));
+                    found.truncate(400);
+                    let shift = crate::pages::utc_offset();
+                    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                    let today = (now + shift).div_euclid(86_400);
+                    let mut days: Vec<serde_json::Value> = vec![];
+                    let mut cur: Option<i64> = None;
+                    for v in &found {
+                        let day = (v.last as i64 + shift).div_euclid(86_400);
+                        if cur != Some(day) {
+                            cur = Some(day);
+                            days.push(serde_json::json!({"label": crate::pages::day_label(day, today), "rows": []}));
+                        }
+                        let site = web::host(&v.url);
+                        let mut has = iconed.borrow().contains(&site);
+                        if !has {
+                            if let Some((size, rgba)) = store::load_icon(&site) {
+                                ih.image(&format!("site{site}"), zgx::image::ImageData::new(size[0] as u32, size[1] as u32, rgba).ok().map(std::sync::Arc::new));
+                                iconed.borrow_mut().insert(site.clone());
+                                has = true;
+                            }
+                        }
+                        let t = (v.last as i64 + shift).rem_euclid(86_400);
+                        if let Some(serde_json::Value::Array(rows)) = days.last_mut().and_then(|d| d.get_mut("rows")) {
+                            rows.push(serde_json::json!({"url": v.url, "title": if v.title.is_empty() { &v.url } else { &v.title },
+                                "host": site, "icon": has, "time": format!("{:02}:{:02}", t / 3600, t / 60 % 60)}));
+                        }
+                    }
+                    page.set(Value::from_json(&serde_json::json!({"q": q, "days": days}).to_string()).unwrap_or_default());
+                });
+                let asked: Rc<RefCell<String>> = Rc::default();
+                {
+                    let (query, asked) = (query.clone(), asked.clone());
+                    host.action("history_query", move |v| {
+                        let Value::Str(q) = &v else { return };
+                        *asked.borrow_mut() = q.to_string();
+                        query(q);
+                    });
+                }
+                let (h, query) = (history.clone(), query.clone());
+                host.action("history_forget", move |v| {
+                    let Value::Str(url) = &v else { return };
+                    h.borrow_mut().forget(url);
+                    h.borrow_mut().save();
+                    query(&asked.borrow());
                 });
             }
             {

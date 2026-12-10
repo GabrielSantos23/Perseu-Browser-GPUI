@@ -1,0 +1,79 @@
+--!strict
+-- History (the egui shell's pages.rs `history`, Ask's pages/history_all.luau): a 760-wide column under its title,
+-- the search and Clear browsing data at the title's end; the visits by day, newest first, from the host's
+-- `history_page` (`history_query`). A row opens its page in a new tab; its X forgets it.
+local Tk = require("./tokens")
+local K = require("./kit")
+local c, t = Tk.c, Tk.t
+
+local H = {}
+local page = ui.shared("history_page", { q = "", days = {} })
+local search = ui.state("history_search", "")
+
+local function ask() ui.invoke("history_query", (search:peek():gsub("^%s+", ""):gsub("%s+$", ""))) end
+-- Each change to the search asks again.
+local typed = false
+ui.effect(function()
+	search:get()
+	if typed then ui.after(0, ask) end
+	typed = true
+end)
+
+local function icon(r: any): any
+	if r.icon then return ui.image { src = `host:site{r.host}`, w = 16, h = 16, shrink = 0, pointer_events = false } end
+	return K.div { w = 16, h = 16, rounded = 4, shrink = 0, bg = c("set_control_hover"), items = "center", justify = "center",
+		K.text((r.host:gsub("^www%.", ""):sub(1, 1)):upper(), "small", c("text_secondary"), { weight = 500 }) }
+end
+
+local function row(r: any, first: boolean): any
+	local hot = ui.state(`hist_hot_{r.url}`, false)
+	return K.row {
+		w_full = true, h = 44, pl = 16, pr = 8, gap = 12, items = "center", rounded = 10,
+		border = if first then 0 else 1, border_sides = { 1, 0, 0, 0 }, border_color = c("line"),
+		hover = { bg = c("group_hover") }, cursor = "pointer", role = "link", label = r.title,
+		on_hover = function(inside: boolean) hot:set(inside) end,
+		on_click = function() ui.invoke("tab_open", r.url) end,
+		icon(r),
+		K.text(r.title, "field", c("text"), { truncate = true, shrink = 1, min_w = 0, max_w = "60%" }),
+		K.text(r.host, "small", c("text_muted"), { truncate = true, grow = 1, shrink = 1, min_w = 0 }),
+		K.text(r.time, "small", c("text_tertiary"), { shrink = 0 }),
+		K.div { w = 24, h = 24, shrink = 0, opacity = function() return if hot:get() then 1 else 0 end,
+			K.iconButton { icon = "x", size = 24, glyph = 13, tip = "Remove from history",
+				run = function() ui.invoke("history_forget", r.url) end } },
+	}
+end
+
+local function clear()
+	require("./dialog").ask { icon = "trash-2", title = "Clear browsing data?",
+		text = "Your history and every site's cookies are deleted. Sites you're signed in to sign you out.",
+		confirm = "Clear", run = function() ui.invoke("data_clear") ui.after(200, ask) end }
+end
+
+function H.view(): any
+	return ui.scroll { w_full = true, h_full = true, bg = c("page"), on_mount = function() ask() end,
+		K.row { w_full = true, justify = "center", pt = 84, pb = 80, px = 24,
+			K.column { w = 760, max_w = "100%", gap = 0,
+				K.row { w_full = true, gap = 8, items = "center", mb = 30,
+					K.text("History", "page_title", c("text"), { weight = 500, grow = 1 }),
+					K.row { w = 240, h = 32, px = 10, gap = 8, rounded = 8, items = "center", bg = c("raised"),
+						K.icon("search", 13, c("text_muted")),
+						ui.input { value = search, grow = 1, min_w = 0, placeholder = "Search history", placeholder_color = c("text_muted"),
+							bg = "#00000000", border = 0, px = 0, text_size = t("body"), color = c("text"), focus = { border = 0 },
+							label = "Search history",
+							on_press = function() ui.invoke("window_focus") end } },
+					K.button { h = 32, px = 12, rounded = 8, bg = c("set_control"), hover = { bg = c("set_control_hover") },
+						color = c("text"), focus = { border = 0 }, label = "Clear browsing data", on_click = clear,
+						ui.text { "Clear browsing data", literal = true, text_size = t("body"), weight = 500, color = "currentColor" } } },
+				ui.show(function() return #page:get().days == 0 end,
+					K.text(function() return if page:get().q == "" then "Pages you open show up here." else "No pages match." end,
+						"body", c("text_tertiary"), { ml = 2 })),
+				ui.each(ui.computed(function() return page:get().days end), function(d: any)
+					local rows = { w_full = true, gap = 0, rounded = 12, bg = c("group"), mb = 28 }
+					for i, r in d.rows do table.insert(rows, row(r, i == 1)) end
+					return K.column { w_full = true, gap = 10,
+						K.text(d.label, "body", c("text_secondary"), { weight = 500, ml = 2 }),
+						K.column(rows) }
+				end, { key = function(d) return d.label .. #d.rows .. (d.rows[1] and d.rows[1].url or "") end }) } } }
+end
+
+return H

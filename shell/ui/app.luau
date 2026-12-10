@@ -213,6 +213,7 @@ local KEYS = {
 	["ctrl+i"] = function() ui.invoke("page_devtools") end,
 	["ctrl+shift+i"] = function() ui.invoke("page_devtools") end,
 	["f12"] = function() ui.invoke("page_devtools") end,
+	["ctrl+y"] = function() M.openOwn("history") end,
 	["ctrl+shift+s"] = function()
 		local t = M.activeTab()
 		if t and t.url ~= "" then ui.clipboard.write(t.url) M.toast("Copied") end
@@ -271,6 +272,7 @@ do
 	if at and args[at + 1] then ui.after(1500, function() M.openSettings(args[at + 1]) end) end
 end
 if table.find(ui.args or {}, "--open-caps") then ui.after(3000, function() peekCaps(true, 0) end) end
+if table.find(ui.args or {}, "--history") then ui.after(2500, function() M.openOwn("history") end) end
 if table.find(ui.args or {}, "--grab") then ui.after(5000, function() require("./grab").start() end) end
 if table.find(ui.args or {}, "--open-tray") then ui.after(2500, function() require("./tray").open:set(true) end) end
 if table.find(ui.args or {}, "--swipe") then ui.after(3000, function() M.setTheme("theme", if M.peek("theme") == "light" then "dark" else "light") end) end
@@ -297,6 +299,7 @@ local function card(head: any?): any
 			ui.switch(function() local tb = M.activeTab() return if tb == nil then "newtab" else tb.kind end, {
 				newtab = function() return NT.view() end,
 				settings = function() return require("./settings").view() end,
+				history = function() return require("./history").view() end,
 				web = function() return ui.div {} end }) } }
 end
 

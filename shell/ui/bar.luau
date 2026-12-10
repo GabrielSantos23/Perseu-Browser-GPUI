@@ -35,8 +35,8 @@ end
 function B.favicon(tab: any, size: number): any
 	if not tab or tab.kind == "newtab" then
 		return K.icon("search", size - 1, c("text_tertiary"))
-	elseif tab.kind == "settings" then
-		return K.icon("settings", size, c("text_secondary"))
+	elseif M.OWN[tab.kind] then
+		return K.icon(M.OWN[tab.kind][2], size, c("text_secondary"))
 	end
 	-- perseus: the site's own icon once CEF has it (the host's `host:fav<id>`).
 	if (tab.icon or 0) > 0 then
@@ -68,7 +68,7 @@ local function web(): boolean
 end
 local function host(): string
 	local tb = M.activeTab()
-	return if tb then (if tb.kind == "settings" then "settings" else tb.host) else ""
+	return if tb then (if M.OWN[tb.kind] then tb.kind else tb.host) else ""
 end
 
 ---------- The address's menu (the person's picture 7; features/menus.luau `Menus.address`) ----------
@@ -374,7 +374,7 @@ local function titleOrUrl(hot: any): any
 		ui.text { function() local tb = M.activeTab() return if empty() then "Search or enter address" else (tb and tb.title or "") end,
 			text_size = t("label"), truncate = true, color = function() return if empty() then c("text_muted") else c("text") end,
 			opacity = ui.tween(showUrl, { from = 1, to = 0, duration = 220 }), y = ui.tween(showUrl, { from = 0, to = -3, duration = 220 }) },
-		ui.text { function() return if empty() then "" elseif host() == "settings" then "settings" else `https://{host()}/` end,
+		ui.text { function() return if empty() then "" elseif M.OWN[host()] then host() else `https://{host()}/` end,
 			text_size = t("label"), truncate = true, color = c("text_secondary"),
 			opacity = ui.tween(showUrl, { from = 0, to = 1, duration = 220 }), y = ui.tween(showUrl, { from = 3, to = 0, duration = 220 }) },
 	}
@@ -458,7 +458,7 @@ function B.sidebarAddress(): any
 		context_menu = K.context(function() return addressMenu(key) end), context_menu_style = K.contextStyle,
 		ui.show(function() return not empty() end, favButton(key, 14),
 			K.div { w = 22, h = 22, items = "center", justify = "center", K.icon("search", 13, c("text_muted")) }),
-		ui.text { function() return if empty() then "Search or type a URL" elseif host() == "settings" then "Settings" else host() end,
+		ui.text { function() return if empty() then "Search or type a URL" elseif M.OWN[host()] then M.OWN[host()][1] else host() end,
 			text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true,
 			color = function() return if empty() then c("text_muted") else c("text_body") end },
 		ui.show(function() return not empty() end, K.row { gap = 0, items = "center",

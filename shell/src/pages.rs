@@ -60,7 +60,7 @@ fn action(app: &mut App, ui: &Ui, right: f32, y: f32, key: &str, ic: &str, label
 // ---------------------------------------------------------------- History
 
 /// Seconds east of UTC here now (Windows' zone, with its daylight saving when it's on).
-fn utc_offset() -> i64 {
+pub fn utc_offset() -> i64 {
     #[cfg(windows)]
     {
         use windows::Win32::System::Time::{GetTimeZoneInformation, TIME_ZONE_INFORMATION};
@@ -87,7 +87,7 @@ fn civil(days: i64) -> (i64, u32, u32) {
 }
 
 /// The heading over a day's pages: Today, Yesterday, or its date.
-fn day_label(day: i64, today: i64) -> String {
+pub fn day_label(day: i64, today: i64) -> String {
     match today - day {
         0 => crate::l10n::t("Today").to_string(),
         1 => crate::l10n::t("Yesterday").to_string(),
