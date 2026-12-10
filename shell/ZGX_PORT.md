@@ -13,7 +13,7 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 - [x] Theme "System" follows Windows' app mode.
 - [x] Feedback (feedback.rs): a GitHub issue opened in a tab, words, kind and device details filled in.
 - [x] Updates (updates.rs): Settings › About › Check now, and the version shown.
-- [ ] Ctrl+Tab switcher with cards (switcher.rs): held Ctrl shows the space's tabs from the last used.
+- [x] Ctrl+Tab switcher with cards (switcher.rs): held Ctrl shows the space's tabs from the last used.
 
 ## Pages' sign-ins
 - [ ] Passwords on pages: offer to save after a sign-in, fill a saved one (web.rs fill_script, passwords.rs).

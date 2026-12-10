@@ -85,6 +85,9 @@ fn the_wash_thins_along_the_field() {
 /// A tab's `icon` while it shows the icon saved for its site (its page has given none yet).
 const STORED_ICON: u64 = 1 << 40;
 
+/// The tab switcher is up: Ctrl let go switches (ui/switcher.luau).
+static SWITCHER_WATCH: AtomicBool = AtomicBool::new(false);
+
 /// A screenshot's frozen picture is in the card: the page's window keeps out of the way.
 static GRAB_SHOWN: AtomicBool = AtomicBool::new(false);
 
@@ -362,6 +365,28 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             host.action("tab_pin", move |v| if let Some(id) = id_of(&v) { m.borrow_mut().toggle_pin(id) });
             let m = model.clone();
             host.action("tab_cycle", move |v| m.borrow_mut().cycle(matches!(v, Value::Bool(true))));
+            // The tab switcher (ui/switcher.luau): while it is up, Ctrl let go is watched for here, the page may have
+            // the keyboard; it comes as `ctrl_up`.
+            {
+                let ctrl_up = host.shared("ctrl_up", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
+                host.action("switcher_watch", |v| SWITCHER_WATCH.store(matches!(v, Value::Bool(true)), Ordering::Relaxed));
+                cx.tasks.spawn(async move {
+                    let mut n = 0.0;
+                    loop {
+                        zgx::timer::sleep(Duration::from_millis(30)).await;
+                        if !SWITCHER_WATCH.load(Ordering::Relaxed) { continue }
+                        #[cfg(windows)]
+                        let held = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x11) } as u16 & 0x8000 != 0;
+                        #[cfg(not(windows))]
+                        let held = false;
+                        if !held {
+                            SWITCHER_WATCH.store(false, Ordering::Relaxed);
+                            n += 1.0;
+                            ctrl_up.set(Value::from_json(&format!(r#"{{"n":{n}}}"#)).unwrap_or_default());
+                        }
+                    }
+                });
+            }
             let m = model.clone();
             host.action("tab_nth", move |v| if let Some(n) = v.as_f64() { m.borrow_mut().nth(n as usize) });
             let (w, m) = (web.clone(), model.clone());

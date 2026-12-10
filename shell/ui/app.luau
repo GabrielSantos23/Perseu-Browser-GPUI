@@ -205,8 +205,8 @@ local KEYS = {
 	["ctrl+r"] = M.reload,
 	["f5"] = M.reload,
 	["ctrl+s"] = function() M.flip("show_sidebar") end,
-	["ctrl+tab"] = function() ui.invoke("tab_cycle", false) end,
-	["ctrl+shift+tab"] = function() ui.invoke("tab_cycle", true) end,
+	["ctrl+tab"] = function() require("./switcher").step(false) end,
+	["ctrl+shift+tab"] = function() require("./switcher").step(true) end,
 	["ctrl+="] = function() ui.invoke("page_zoom", 1) end,
 	["ctrl+-"] = function() ui.invoke("page_zoom", -1) end,
 	["ctrl+0"] = function() ui.invoke("page_zoom", 0) end,
@@ -275,6 +275,10 @@ if table.find(ui.args or {}, "--open-caps") then ui.after(3000, function() peekC
 if table.find(ui.args or {}, "--history") then ui.after(2500, function() M.openOwn("history") end) end
 if table.find(ui.args or {}, "--extensions") then ui.after(2500, function() M.openOwn("extensions") end) end
 if table.find(ui.args or {}, "--feedback") then ui.after(2500, function() M.feedback() end) end
+-- `--switcher`: Ctrl+Tab as if held (Ctrl isn't down, so it isn't watched: the row stays up).
+if table.find(ui.args or {}, "--switcher") then
+	ui.after(3000, function() local sw = require("./switcher") sw.unwatched = true sw.step(false) end)
+end
 if table.find(ui.args or {}, "--grab") then ui.after(5000, function() require("./grab").start() end) end
 if table.find(ui.args or {}, "--open-tray") then ui.after(2500, function() require("./tray").open:set(true) end) end
 if table.find(ui.args or {}, "--swipe") then ui.after(3000, function() M.setTheme("theme", if M.peek("theme") == "light" then "dark" else "light") end) end
@@ -370,6 +374,7 @@ return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	notice,
 	CM.view,
 	require("./dialog").view,
+	require("./switcher").view,
 	-- A new download's flight to its button (ui/flight.luau).
 	require("./flight").view(),
 	-- A theme change's wave, over everything (ui/swipe.luau).
