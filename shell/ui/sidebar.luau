@@ -259,7 +259,7 @@ local function header(): any
 		return K.button(K.tipProps({ w = 24, h = 28, px = 0, py = 0, rounded = R.control, bg = "#00000000", color = c("text_secondary"),
 			hover = if close then { bg = c("window_close"), color = c("on_window_close") } else { bg = c("raised"), color = c("text") },
 			focus = { border = 0 }, justify = "center", label = tip,
-			on_click = function() if close then M.askQuit() else ui.invoke(action) end end,
+			on_click = function() K.clearHover() if close then M.askQuit() else ui.invoke(action) end end,
 			K.windowGlyph(kind) }, tip))
 	end
 	return K.row {

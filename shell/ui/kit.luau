@@ -70,11 +70,23 @@ end
 -- perseus: the egui shell's hover fill, 90 ms in and out (MECHANICS.md › Motion: "Hover fills 90 ms"). zgx's
 -- `hover.bg` is instant, so `props.hover.bg` becomes a layer under the content whose opacity tweens.
 local fadeCount = 0
+local fadeHots = {}
+-- Every hover fill out: the pointer can leave with no word of it (the window minimized, maximized or restored from
+-- one of its buttons), and the fill stayed lit until the pointer came back.
+function K.clearHover()
+	for _, h in fadeHots do if h:peek() then h:set(false) end end
+end
+ui.effect(function()
+	ui.window.size:get()
+	ui.window.maximized:get()
+	ui.after(0, K.clearHover)
+end)
 function K.fade(props: any): any
 	local lit = props.hover and props.hover.bg
 	if not lit then return props end
 	fadeCount += 1
 	local hot = ui.state("hover_fade_" .. fadeCount, false)
+	table.insert(fadeHots, hot)
 	local hover = table.clone(props.hover)
 	hover.bg = nil
 	props.hover = if next(hover) then hover else nil

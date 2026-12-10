@@ -606,6 +606,7 @@ function B.captions(h: number, rounded: number?, corner: boolean?): any
 			corners = if close and corner then function() return if ui.window.maximized:get() then { 0, 0, 0, 0 } else { 0, 8, 0, 0 } end else nil,
 			hover = if close then { bg = c("window_close"), color = c("on_window_close") } else { bg = c("raised"), color = c("text") },
 			focus = { border = 0 }, justify = "center", label = tip, on_click = function()
+				K.clearHover()
 				if close then M.askQuit() else ui.invoke(action) end
 			end,
 			K.windowGlyph(kind),
