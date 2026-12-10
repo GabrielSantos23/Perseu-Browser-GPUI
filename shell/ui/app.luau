@@ -315,7 +315,7 @@ end
 -- `--ext-popup <id>`: that extension's popup, as its button would open it.
 do
 	local at = table.find(ui.args or {}, "--ext-popup")
-	if at then ui.after(4000, function() ui.invoke("ext_open", (ui.args or {})[at + 1]) end) end
+	if at then ui.after(4000, function() B.openExt((ui.args or {})[at + 1]) end) end
 end
 if table.find(ui.args or {}, "--grab") then ui.after(5000, function() require("./grab").start() end) end
 if table.find(ui.args or {}, "--open-tray") then ui.after(2500, function() require("./tray").open:set(true) end) end

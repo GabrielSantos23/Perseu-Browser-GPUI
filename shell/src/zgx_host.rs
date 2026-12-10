@@ -5,7 +5,7 @@
 use crate::web::{self, Web};
 use crate::store;
 use crate::bridge::Model;
-use eframe::egui::{pos2, Rect};
+use eframe::egui::{pos2, Pos2, Rect};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::atomic::{AtomicBool, AtomicIsize, Ordering}, time::Duration};
 use windows::Win32::{Foundation::*, UI::HiDpi::GetDpiForWindow, UI::WindowsAndMessaging::*};
 use zgx_desktop::{Application, Titlebar, WindowOptions};
@@ -533,16 +533,22 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // What Settings' buttons say back (main.rs's toasts), shown by the loop.
             let notes: Rc<RefCell<Vec<String>>> = Rc::default();
             let ext_pop: Rc<std::cell::Cell<Option<Rect>>> = Rc::default();
+            let ext_anchor: Rc<std::cell::Cell<Option<Pos2>>> = Rc::default();
             // An extension's popup (main.rs Act::ExtOpen): its page fitted to what it shows, over the page's top right;
             // a press anywhere else, or it closing itself, closes it. Without a popup, its options in a tab.
-            let (m, wb, pop, nt) = (model.clone(), web.clone(), ext_pop.clone(), notes.clone());
+            let (m, wb, pop, nt, anchor) = (model.clone(), web.clone(), ext_pop.clone(), notes.clone(), ext_anchor.clone());
             host.action("ext_open", move |v| {
-                let Value::Str(id) = &v else { return };
-                let Some(e) = crate::ext::installed().into_iter().find(|e| e.id.as_str() == &**id) else { return };
+                let Value::Str(v) = &v else { return };
+                // "id" or "id\nright\nbottom": the button it hangs under, in window points.
+                let mut parts = v.split('\n');
+                let id = parts.next().unwrap_or("");
+                let nums: Vec<f32> = parts.filter_map(|p| p.parse().ok()).collect();
+                let Some(e) = crate::ext::installed().into_iter().find(|e| e.id.as_str() == id) else { return };
                 match (&e.popup, &e.options) {
                     (Some(p), _) => if let Some(w) = wb.borrow_mut().as_mut() {
                         w.close(crate::EXT_POPUP);
                         w.open_fitted(crate::EXT_POPUP, &e.page(p));
+                        anchor.set(if let [r, b] = nums[..] { Some(pos2(r, b)) } else { None });
                         pop.set(Some(Rect::NOTHING));
                     },
                     (None, Some(o)) => { m.borrow_mut().open(&e.page(o), true); }
@@ -1309,13 +1315,22 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let mut shown: Vec<_> = (w.has(tab) && !GRAB_SHOWN.load(Ordering::Relaxed)).then_some((tab, card, CARD_RADIUS, CARD_TOP.get())).into_iter().collect();
                     let mut over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
                     // An extension's popup at the card's top right, as big as its page asks.
+                    // Esc closes it, focus in the shell or in its page: the key's state, as the page eats the press.
+                    #[cfg(windows)]
+                    let esc = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(0x1B) } as u16 & 0x8000 != 0
+                        && unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == parent;
+                    #[cfg(not(windows))]
+                    let esc = false;
                     if ext_pop.get().is_some() {
-                        if w.read(crate::EXT_POPUP, |s| s.closed) == Some(true) {
+                        if esc || w.read(crate::EXT_POPUP, |s| s.closed) == Some(true) {
                             ext_pop.set(None);
                             w.close(crate::EXT_POPUP);
                         } else {
                             let (pw, ph) = w.read(crate::EXT_POPUP, |s| s.fitted).flatten().unwrap_or((320.0, 120.0));
-                            let r = Rect::from_min_size(pos2((card.right() - pw - 8.0).max(card.left() + 8.0), card.top() + 8.0), eframe::egui::vec2(pw, ph));
+                            // Under its button, right edges lined up (main.rs), kept in the window; else the card's corner.
+                            let (right, top) = match ext_anchor.get() { Some(a) => (a.x, a.y + 6.0), None => (card.right() - 8.0, card.top() + 8.0) };
+                            let x = (right - pw).min(card.right() - pw - 4.0).max(card.left() + 4.0);
+                            let r = Rect::from_min_size(pos2(x, top), eframe::egui::vec2(pw, ph));
                             ext_pop.set(Some(r));
                             shown.push((crate::EXT_POPUP, r, 10.0, true));
                         }

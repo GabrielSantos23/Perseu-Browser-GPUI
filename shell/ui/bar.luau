@@ -137,6 +137,20 @@ local function head(name: any, link: string, run: () -> ()): any
 		ui.text { name, text_size = t("small"), weight = 500, color = c("text_tertiary"), grow = 1, truncate = true },
 		ui.text { link, text_size = t("small"), color = c("text_secondary"), hover = { color = c("text") }, on_click = run } }
 end
+-- An extension's popup hangs under the button it was opened from: "id\nright\nbottom" (window points).
+local extAnchors = {}
+local function openExt(id: string, where: string?)
+	local el = where and extAnchors[where]
+	if not where then -- the test hook: any button that shows
+		for _, a in extAnchors do if a.mounted and (a.width or 0) > 0 then el = a end end
+	end
+	if el and el.mounted and (el.width or 0) > 0 then
+		ui.invoke("ext_open", `{id}\n{el.x + el.width}\n{el.y + el.height}`)
+	else
+		ui.invoke("ext_open", id)
+	end
+end
+B.openExt = openExt
 local function siteMenu(key: string): any
 	local function quick(icon: string, tip: string, run: () -> ()): any
 		-- perseus: a quarter of the row each (site.rs `tw`), worked out: grow doesn't share in a panel here.
@@ -147,7 +161,7 @@ local function siteMenu(key: string): any
 	-- perseus: the first three extensions that are on (site.rs), each its icon (a letter without one); a click opens it.
 	local function ext(e: any): any
 		return K.div(K.tipProps({ w = 44, h = 34, rounded = R.md, bg = c("raised"), hover = { bg = c("selected") }, shrink = 0,
-			items = "center", justify = "center", on_click = function() B.pop:set("") ui.invoke("ext_open", e.id) end,
+			items = "center", justify = "center", on_click = function() B.pop:set("") openExt(e.id, "site:" .. key) end,
 			if e.image then ui.image { src = `host:ext{e.id}`, w = 18, h = 18, pointer_events = false }
 			else K.div { w = 18, h = 18, rounded = 4, bg = c("text_secondary"), items = "center", justify = "center",
 				ui.text { (e.name:sub(1, 1)):upper(), literal = true, text_size = t("small"), weight = 500, color = "#1A1A18" } } }, e.name))
@@ -352,6 +366,8 @@ function B.panelButton(o: any): any
 		rounded = o.rounded, tip = o.tip, keys = o.keys, run = function() B.toggle(o.kind .. ":" .. key) end }
 	if o.kind == "downloads" then
 		button = K.div { on_mount = function(el) B.dlButtons[key] = el end, button }
+	elseif o.kind == "sitemenu" then
+		button = K.div { on_mount = function(el) extAnchors["site:" .. key] = el end, button }
 	end
 	local content = if o.kind == "siteinfo" then function() return siteInfo(key) end
 		elseif o.kind == "sitemenu" then function() return siteMenu(key) end
@@ -534,7 +550,8 @@ local extOpen = {}
 function B.extensionsButton(where: string): any
 	extOpen[where] = extOpen[where] or ui.state("ext_menu_" .. where, false)
 	local open = extOpen[where]
-	local anchor = K.iconButton { icon = "puzzle", size = S.bar_button, round = true, tip = "Extensions", run = function() open:set(not open:peek()) end }
+	local anchor = K.div { on_mount = function(el) extAnchors[where] = el end,
+		K.iconButton { icon = "puzzle", size = S.bar_button, round = true, tip = "Extensions", run = function() open:set(not open:peek()) end } }
 	return K.menu(open, anchor, function()
 		local items = { { header = "Extensions" } }
 		local list = {}
@@ -542,7 +559,7 @@ function B.extensionsButton(where: string): any
 		if #list == 0 then table.insert(items, { label = "No extensions yet", icon = "puzzle", disabled = true }) end
 		local function row(e: any): any
 			return { label = e.name, icon = if e.image then nil else "puzzle", image = if e.image then `host:ext{e.id}` else nil,
-				run = function() ui.invoke("ext_open", e.id) end }
+				run = function() openExt(e.id, where) end }
 		end
 		-- Pinned first under their own header, a line, then the rest (egui's `extensions_menu`).
 		local pinned, rest = {}, {}
