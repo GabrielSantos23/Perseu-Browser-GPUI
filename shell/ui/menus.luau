@@ -128,17 +128,28 @@ function Menus.section(): { any }
 	return out
 end
 
+-- Profiles (store.rs): this window's checked; another opens in its own window, a new one at its setup.
+local function profileItems(): { any }
+	local p = ui.shared("profiles", { current = "Default", list = { "Default" } }):peek()
+	local out = {}
+	for _, name in p.list do
+		table.insert(out, { label = name, icon = "circle-user", checked = name == p.current,
+			run = if name == p.current then nil else function() ui.invoke("profile_open", name) end })
+	end
+	table.insert(out, "sep")
+	table.insert(out, { label = "New profile…", icon = "plus", run = function() ui.invoke("profile_new") M.toast("Opening the new profile…") end })
+	return out
+end
+
 -- The window's one menu under the space switcher (the person's reference picture 1).
 function Menus.spaces(): { any }
+	local profiles = ui.shared("profiles", { current = "Default", list = { "Default" } }):peek()
 	local out = { { header = "Spaces" } }
 	for i, sp in M.spaces:peek() do
 		table.insert(out, { label = sp.name, icon = sp.icon, keys = `Alt+{i}`, current = i == M.space:peek(), run = function() M.switchSpace(i) end })
 	end
 	for _, it in {
-		{ label = "Profile", icon = "circle-user", keys = "Default", sub = {
-			{ label = "Default", icon = "circle-user", checked = true },
-			"sep",
-			{ label = "New profile…", icon = "plus", run = function() M.toast("Profiles aren't part of this rebuild") end } } },
+		{ label = "Profile", icon = "circle-user", keys = profiles.current, sub = profileItems() },
 		{ label = "New space", icon = "plus", run = function() M.spaceOpen:set(true) end },
 		"sep",
 		{ label = "New tab", icon = "plus", keys = "Ctrl+T", run = function() M.newTab() end },

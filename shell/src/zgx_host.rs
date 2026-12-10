@@ -629,6 +629,26 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             // Settings' buttons (settings.rs's Acts, main.rs's handlers).
             host.action("default_make", |_| { std::thread::spawn(crate::default_browser::make_default); });
+            // Profiles (store.rs): the default and the others, as `profiles`; each opens in its own window, a new
+            // one starts at its setup.
+            let profiles_json = || serde_json::json!({"current": crate::store::profile_name().unwrap_or_else(|| "Default".into()),
+                "list": std::iter::once("Default".to_string()).chain(crate::store::profiles()).collect::<Vec<_>>()}).to_string();
+            let profiles = host.shared("profiles", Value::from_json(&profiles_json()).unwrap_or_default());
+            let open_profile = |name: &str| if let Ok(exe) = std::env::current_exe() {
+                let mut c = std::process::Command::new(exe);
+                c.arg("--zgx");
+                if name != "Default" {
+                    c.arg(format!("--profile={name}"));
+                }
+                let _ = c.spawn();
+            };
+            host.action("profile_open", move |v| if let Value::Str(n) = &v {
+                if n == "Default" || crate::store::valid_profile(n) { open_profile(n) }
+            });
+            host.action("profile_new", move |_| if let Some(n) = crate::store::new_profile() {
+                profiles.set(Value::from_json(&profiles_json()).unwrap_or_default());
+                open_profile(&n);
+            });
             host.action("private_window", |_| if let Ok(exe) = std::env::current_exe() { let _ = std::process::Command::new(exe).args(["--zgx", "--private"]).spawn(); });
             // Setup (ui/onboarding.luau): the browsers here with their marks, the sky's frames as they're painted, the
             // import's rows.

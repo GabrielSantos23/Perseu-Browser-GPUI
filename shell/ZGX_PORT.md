@@ -32,7 +32,7 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 ## Smaller gaps
 - [x] Share (the site menu): Windows' share sheet for the page's link.
 - [x] Boost: a site's own CSS and JavaScript.
-- [ ] Profiles: New profile…
+- [x] Profiles: New profile…
 - [ ] Chats: "Show more" past the 12 newest.
 - [ ] Theme wave: swipe.glsl's particles and edge rim.
 - [ ] Layout change: relayout.rs's row-by-row stagger.

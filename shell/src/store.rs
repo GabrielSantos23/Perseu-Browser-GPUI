@@ -9,9 +9,51 @@ pub fn profile() -> PathBuf {
     static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
         let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default();
-        pick_profile(&local.join("Perseus Shell"), &local.join("Perseus").join("User Data"))
+        match profile_name() {
+            Some(name) => profiles_dir().join(name),
+            None => pick_profile(&local.join("Perseus Shell"), &local.join("Perseus").join("User Data")),
+        }
     })
     .clone()
+}
+
+/// `--profile=<name>`: one of the other profiles, each its own folder (and CEF cache) beside the default one, so
+/// none nests in another's cache. None is the default profile.
+pub fn profile_name() -> Option<String> {
+    std::env::args().find_map(|a| a.strip_prefix("--profile=").map(str::to_string)).filter(|n| valid_profile(n))
+}
+
+/// `%LOCALAPPDATA%\Perseus Shell Profiles`: where the other profiles live.
+pub fn profiles_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_default().join("Perseus Shell Profiles")
+}
+
+/// A name that is one folder: no separators, dots or reserved characters.
+pub fn valid_profile(name: &str) -> bool {
+    !name.trim().is_empty() && name.len() <= 40 && name.trim() == name
+        && !name.chars().any(|c| matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '.') || c.is_control())
+}
+
+/// The other profiles, by name.
+pub fn profiles() -> Vec<String> {
+    let mut v: Vec<String> = std::fs::read_dir(profiles_dir()).into_iter().flatten().flatten()
+        .filter(|e| e.path().is_dir()).filter_map(|e| e.file_name().into_string().ok()).filter(|n| valid_profile(n)).collect();
+    v.sort();
+    v
+}
+
+/// Makes the next "Profile N" and gives its name.
+pub fn new_profile() -> Option<String> {
+    let taken = profiles();
+    let name = (2..).map(|n| format!("Profile {n}")).find(|n| !taken.contains(n))?;
+    std::fs::create_dir_all(profiles_dir().join(&name)).ok()?;
+    Some(name)
+}
+
+#[test]
+fn profile_names_are_one_folder() {
+    assert!(valid_profile("Profile 2") && valid_profile("Work"));
+    assert!(!valid_profile("") && !valid_profile("..") && !valid_profile("a\\b") && !valid_profile("a/b") && !valid_profile(" x"));
 }
 
 fn pick_profile(ours: &std::path::Path, gpui: &std::path::Path) -> PathBuf {

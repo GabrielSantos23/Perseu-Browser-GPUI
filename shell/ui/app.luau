@@ -254,6 +254,7 @@ if table.find(ui.args or {}, "--install-demo") then
 end
 if table.find(ui.args or {}, "--share") then ui.after(6000, function() ui.invoke("share", `{M.page:peek().url}\n{(M.activeTab() or {}).title or ""}`) end) end
 if table.find(ui.args or {}, "--boost") then ui.after(5000, function() require("./boost").open((M.activeTab() or {}).host or "") end) end
+if table.find(ui.args or {}, "--profile-new") then ui.after(5000, function() ui.invoke("profile_new") end) end
 if table.find(ui.args or {}, "--fly") then ui.after(3500, function() ui.shared("download_started", { n = 0 }):set({ n = 1, name = "report.pdf" }) end) end
 -- `--store <id>`: opens the extension's Web Store page, adds it once the page is in, and says yes when asked.
 do
