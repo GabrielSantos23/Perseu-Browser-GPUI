@@ -190,7 +190,8 @@ function Menus.spaceButton(named: boolean): any
 			K.icon("chevron-down", 12, c("text_secondary")) }, "Spaces and menu"))
 	else
 		anchor = K.div(K.tipProps({ label = "Spaces and menu", role = "button", w = 28, h = 28, rounded = R.control, items = "center", justify = "center", shrink = 0,
-			bg = function() return Tk.mix(ui.theme.get("ask.raised"), "#A7B0EFFF", if open:get() then 0.38 else 0.28) end,
+			-- The theme's raised fill leaning to its accent, so it follows the theme and its tint.
+			bg = function() return Tk.mix(ui.theme.get("ask.raised"), ui.theme.get("ask.accent"), if open:get() then 0.22 else 0.14) end,
 			on_click = ui.toggle(open),
 			K.icon(function() return sp().icon end, 14, c("text")) }, "Spaces and menu"))
 	end
