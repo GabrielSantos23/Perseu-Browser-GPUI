@@ -386,6 +386,14 @@ function M.newChat()
 	local last = chats[#chats]
 	ui.invoke("tab_open", if last then (last.url:match("^https?://[^/]+") or "https://chatgpt.com") .. "/" else "https://chatgpt.com/")
 end
+-- Send feedback (feedback.rs): the words and their kind go to a new issue on the project's GitHub, in a tab.
+function M.feedback()
+	require("./dialog").ask { icon = "message-square", title = "Send feedback", confirm = "Open on GitHub", value = "", multiline = true,
+		text = "It opens as a new issue on GitHub, for you to send. A bug's report carries this PC's Windows and browser versions.",
+		placeholder = "What happened, or what would make Perseus better?",
+		kinds = { { "bug", "Bug" }, { "idea", "Idea" }, { "other", "Other" } },
+		run = function(words: string, kind: string) ui.invoke("feedback_open", kind .. "\n" .. words) end }
+end
 function M.openOwn(name: string) ui.invoke("own_open", name) end
 function M.openSettings(route: string?)
 	if route then M.settingsRoute:set(route) end

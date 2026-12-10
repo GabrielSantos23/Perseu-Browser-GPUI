@@ -8,7 +8,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use eframe::egui;
 
 /// Where releases are published (`.github/workflows/release.yml`).
 const REPO: &str = "GabrielSantos23/Perseu-Browser-GPUI";
@@ -134,12 +133,13 @@ fn unzip(zip: &Path, into: &Path) -> Result<(), String> {
 }
 
 /// Checks a minute after starting, then every [`EVERY`], until an update is staged; then the window shows it.
-pub fn start(ctx: egui::Context) {
+/// `wake` tells the window there is news (egui's repaint, the zgx host's wake).
+pub fn start(wake: impl Fn() + Send + 'static) {
     std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(60));
         loop {
             match check() {
-                Ok(Found::Staged(_)) => return ctx.request_repaint(),
+                Ok(Found::Staged(_)) => return wake(),
                 Ok(Found::UpToDate) => {}
                 Err(e) => {
                     FAILED.store(true, Ordering::Relaxed);
@@ -152,7 +152,7 @@ pub fn start(ctx: egui::Context) {
 }
 
 /// Check for updates, from the menu: the answer comes as a toast.
-pub fn check_now(ctx: egui::Context) {
+pub fn check_now(wake: impl Fn() + Send + 'static) {
     std::thread::spawn(move || {
         let said = match check() {
             Ok(Found::UpToDate) => crate::l10n::f("You're up to date: Perseus {} is the latest", &[&VERSION]),
@@ -164,7 +164,7 @@ pub fn check_now(ctx: egui::Context) {
             }
         };
         *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(said);
-        ctx.request_repaint();
+        wake();
     });
 }
 

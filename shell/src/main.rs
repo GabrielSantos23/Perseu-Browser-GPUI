@@ -1209,7 +1209,8 @@ impl App {
             Act::Quit => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
             Act::CheckUpdates => {
                 self.toast = Some((l10n::t("Checking for updates…").to_string(), self.a.now));
-                updates::check_now(ctx.clone());
+                let ctx = ctx.clone();
+                updates::check_now(move || ctx.request_repaint());
             }
             Act::Feedback => self.dialog = Some(overlay::Dialog::feedback(self.a.now)),
             Act::RestartToUpdate => {
@@ -2442,6 +2443,7 @@ fn main() -> eframe::Result {
         let url = args.windows(2).find(|w| w[0] == "--open").map(|w| w[1].clone());
         let shot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).cloned();
         zgx_host::run(url, shot);
+        updates::apply_on_quit();
         cef::shutdown();
         return Ok(());
     }
@@ -2513,7 +2515,7 @@ fn main() -> eframe::Result {
             match app.demo.as_deref() {
                 Some(d) if d.starts_with("update") => updates::pretend("0.1.16"),
                 Some(_) => {}
-                None => updates::start(cc.egui_ctx.clone()),
+                None => { let ctx = cc.egui_ctx.clone(); updates::start(move || ctx.request_repaint()) }
             }
             blocker::set_on(app.flag("block_trackers"));
             // After an update, what changed opens in a tab (as the gpui build did).

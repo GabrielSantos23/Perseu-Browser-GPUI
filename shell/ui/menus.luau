@@ -154,7 +154,7 @@ function Menus.spaces(): { any }
 			"sep",
 			{ label = "Show bookmarks", icon = "bookmark", run = function() M.flip("show_bookmarks") end } } },
 		{ label = "Settings", icon = "settings", keys = "Ctrl+,", run = function() M.openSettings("general") end },
-		{ label = "Send feedback", icon = "message-square", run = function() M.toast("Thanks — feedback isn't sent anywhere here") end },
+		{ label = "Send feedback", icon = "message-square", run = function() M.feedback() end },
 		{ label = "Check for updates", icon = "circle-arrow-down", run = function() M.toast("You're up to date") end },
 		"sep",
 		{ label = "Quit", icon = "power", keys = "Ctrl+Shift+Q", danger = true, run = M.askQuit },

@@ -11,8 +11,8 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 - [x] History page (pages.rs `history`, Ctrl+Y): visits by day, search, open, remove one, clear.
 - [x] Extensions page (pages.rs `extensions`): "Manage extensions" opens ours, not `chrome://extensions`.
 - [x] Theme "System" follows Windows' app mode.
-- [ ] Feedback (feedback.rs): a GitHub issue opened in a tab, words, kind and device details filled in.
-- [ ] Updates (updates.rs): Settings › About › Check now, and the version shown.
+- [x] Feedback (feedback.rs): a GitHub issue opened in a tab, words, kind and device details filled in.
+- [x] Updates (updates.rs): Settings › About › Check now, and the version shown.
 - [ ] Ctrl+Tab switcher with cards (switcher.rs): held Ctrl shows the space's tabs from the last used.
 
 ## Pages' sign-ins

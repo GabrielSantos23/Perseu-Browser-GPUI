@@ -103,8 +103,7 @@ function NT.view(): any
 		K.row { absolute = true, top = 10, right = 14, gap = 4, items = "center", B.tools("nt") },
 		K.row { absolute = true, left = 14, bottom = 14, h = 28, pl = 10, pr = 12, gap = 6, rounded = 8, items = "center",
 			bg = c("raised"), opacity = 0.9, hover = { bg = c("selected") },
-			-- shortcut: the feedback dialog isn't in this shell yet; it says so until it is.
-			on_click = function() M.toast("Feedback comes with the shell's dialogs") end,
+			on_click = function() M.feedback() end,
 			K.icon("bug", 13, c("text_secondary")), ui.text { "Report bug", text_size = t("label"), weight = 500, color = c("text_secondary") } },
 		-- The Appearance tray (ui/tray.luau), rising from the palette button.
 		K.div { absolute = true, right = 14, bottom = 14, require("./tray").button() },

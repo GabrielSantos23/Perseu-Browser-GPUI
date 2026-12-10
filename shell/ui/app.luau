@@ -274,6 +274,7 @@ end
 if table.find(ui.args or {}, "--open-caps") then ui.after(3000, function() peekCaps(true, 0) end) end
 if table.find(ui.args or {}, "--history") then ui.after(2500, function() M.openOwn("history") end) end
 if table.find(ui.args or {}, "--extensions") then ui.after(2500, function() M.openOwn("extensions") end) end
+if table.find(ui.args or {}, "--feedback") then ui.after(2500, function() M.feedback() end) end
 if table.find(ui.args or {}, "--grab") then ui.after(5000, function() require("./grab").start() end) end
 if table.find(ui.args or {}, "--open-tray") then ui.after(2500, function() require("./tray").open:set(true) end) end
 if table.find(ui.args or {}, "--swipe") then ui.after(3000, function() M.setTheme("theme", if M.peek("theme") == "light" then "dark" else "light") end) end

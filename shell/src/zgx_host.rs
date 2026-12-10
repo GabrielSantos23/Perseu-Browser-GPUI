@@ -144,6 +144,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
 
             // The model (tabs, spaces) and the pages: CEF waits for the window, found once zgx has made it.
             let model = Rc::new(RefCell::new(Model::load()));
+            // Once after an update: what changed, in a tab (updates.rs `show_changes`).
+            if shot.is_none() && !store::private() {
+                if let Some(url) = crate::updates::show_changes(false) { model.borrow_mut().open(&url, true); }
+            }
             if let Some(u) = &url {
                 model.borrow_mut().open(u, true);
             }
@@ -512,6 +516,37 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let toast = host.shared("toast", Value::from_json(r#"{"n":0,"text":""}"#).unwrap_or_default());
             // What Settings' buttons say back (main.rs's toasts), shown by the loop.
             let notes: Rc<RefCell<Vec<String>>> = Rc::default();
+            // Updates (updates.rs): looked up a minute in and every six hours; Settings › About checks now and says
+            // what it found; an update waiting installs on quit, or now with Restart. Shared as `update`.
+            {
+                let update = host.shared("update", Value::from_json(&serde_json::json!({"version": crate::updates::VERSION, "ready": "", "checking": false}).to_string()).unwrap_or_default());
+                if !store::private() { crate::updates::start(web::wake_ui) }
+                host.action("update_check", |_| crate::updates::check_now(web::wake_ui));
+                host.action("update_restart", |_| crate::updates::relaunch());
+                let notes = notes.clone();
+                cx.tasks.spawn(async move {
+                    let mut last = String::new();
+                    loop {
+                        zgx::timer::sleep(Duration::from_millis(500)).await;
+                        if let Some(said) = crate::updates::take_said() { notes.borrow_mut().push(said) }
+                        let json = serde_json::json!({"version": crate::updates::VERSION, "ready": crate::updates::ready().unwrap_or_default(),
+                            "checking": crate::updates::checking(), "failed": crate::updates::failed()}).to_string();
+                        if json != last {
+                            update.set(Value::from_json(&json).unwrap_or_default());
+                            last = json;
+                        }
+                    }
+                });
+            }
+            // Send feedback (feedback.rs): "kind\nwords" opens the project's new issue with them (a bug's with this
+            // device's details) in a tab, for the person to send.
+            let m = model.clone();
+            host.action("feedback_open", move |v| {
+                let Value::Str(s) = &v else { return };
+                let (kind, words) = s.split_once('\n').unwrap_or(("other", s));
+                let details = if kind == "bug" { crate::feedback::details() } else { String::new() };
+                m.borrow_mut().open(&crate::feedback::issue_url(kind, words, &details), true);
+            });
             // Settings' buttons (settings.rs's Acts, main.rs's handlers).
             host.action("default_make", |_| { std::thread::spawn(crate::default_browser::make_default); });
             host.action("private_window", |_| if let Ok(exe) = std::env::current_exe() { let _ = std::process::Command::new(exe).args(["--zgx", "--private"]).spawn(); });

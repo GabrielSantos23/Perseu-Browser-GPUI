@@ -103,6 +103,7 @@ local ENGINES = { { "google", "Google" }, { "duckduckgo", "DuckDuckGo" }, { "bra
 local SLEEP = { { "15", "15 minutes" }, { "60", "1 hour" }, { "240", "4 hours" }, { "never", "Never" } }
 local TAB_SIZE = { { "long", "Long" }, { "normal", "Normal" }, { "short", "Short" } }
 local function soon(what: string): () -> () return function() M.toast(`{what} isn't in this shell yet`) end end
+local update = ui.shared("update", { version = "", ready = "", checking = false })
 -- The browsers found on this PC (import.rs `sources`), for Import's menu.
 local importSources = ui.shared("import_sources", {})
 local function importItems(): { any }
@@ -287,9 +288,14 @@ local function sections(id: string): { any }
 		return out
 	elseif id == "about" then
 		return { { nil, {
-			{ info = "Perseus", title = "Version" },
-			{ btn = "Check now", title = "Check for updates", desc = "Checks every 6 hours. Updates install when you quit.", run = soon("Updates") },
-			{ btn = "Send…", title = "Send feedback", run = soon("Feedback") } } } }
+			{ info = "Perseus " .. (update:peek().version or ""), title = "Version" },
+			if (update:peek().ready or "") ~= "" then
+				{ btn = "Restart", title = `Perseus {update:peek().ready} is ready`, desc = "It installs when you quit, or now with Restart.",
+					run = function() ui.invoke("update_restart") ui.invoke("window_close") end }
+			else { btn = if update:peek().checking then "Checking…" else "Check now", title = "Check for updates",
+				desc = if update:peek().failed then "Couldn't check last time. Checks every 6 hours." else "Checks every 6 hours. Updates install when you quit.",
+				run = function() ui.invoke("update_check") end },
+			{ btn = "Send…", title = "Send feedback", run = function() M.feedback() end } } } }
 	elseif id == "account" then
 		return { { nil, {
 			{ info = "", title = "Signed out", desc = "Sign in to sync spaces and settings." },
@@ -418,7 +424,8 @@ local function page(): any
 			-- The passwords' pages follow the vault (its logins, the check).
 			local route = M.settingsRoute:get()
 			local vault = if route:sub(1, 9) == "passwords" then ui.json.encode(pw:get()) .. get("password_manager")
-				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get()) else ""
+				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get())
+				elseif route == "about" then ui.json.encode(update:get()) else ""
 			return { (if q ~= "" then "search:" .. q else route) .. "|" .. get("placement") .. get("sidebar_bar") .. "|" .. vault }
 		end), function(full: string)
 			local key = full:match("^(.-)|")
