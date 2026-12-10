@@ -393,6 +393,10 @@ pub fn install_folder(source: &Path) -> Result<Info, String> {
 }
 
 fn put_in_place(staging: &Path, dest: &Path) -> Result<Info, String> {
+    // Nothing to put in: the copy in place stays.
+    if !staging.join("manifest.json").is_file() {
+        return Err("the downloaded copy is gone; add it again".into());
+    }
     // The old copy moves aside whole, then goes: deleting it in place stops partway at a file Chromium holds open,
     // and leaves a folder with some of its files (a `_locales` folder without its messages, which Chromium refuses).
     if dest.exists() {
@@ -538,6 +542,9 @@ mod tests {
         put_in_place(&staging, &dest).unwrap();
         assert!(dest.join("_locales/en/messages.json").is_file() && !dest.join("_locales/mr").exists());
         assert!(!staging.exists());
+        // A second go, its copy already moved in: refused, and what is in place stays.
+        assert!(put_in_place(&staging, &dest).is_err());
+        assert!(dest.join("manifest.json").is_file());
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

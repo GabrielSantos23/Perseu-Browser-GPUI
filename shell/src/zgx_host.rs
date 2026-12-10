@@ -997,7 +997,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let install = install.clone();
                 host.action("install_answer", move |v| {
                     let Some(job) = install.borrow().clone() else { return };
-                    let id = job.lock().unwrap().id.clone();
+                    // Answered once: a second press (or a close while it goes in) must not put it in twice or throw
+                    // away the folder being moved, so the job leaves Asking at once (shown as "Adding").
+                    let id = {
+                        let mut p = job.lock().unwrap();
+                        if p.stage != crate::ext::Stage::Asking { return }
+                        if matches!(v, Value::Bool(true)) { p.stage = crate::ext::Stage::Downloading }
+                        p.id.clone()
+                    };
                     if !matches!(v, Value::Bool(true)) {
                         crate::ext::discard_store_install(&id);
                         *install.borrow_mut() = None;

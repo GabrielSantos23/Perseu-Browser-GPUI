@@ -1675,7 +1675,13 @@ impl App {
             }
             Act::InstallAnswer(yes) => {
                 let Some(i) = &mut self.install else { return };
-                let id = i.job.lock().unwrap().id.clone();
+                // Answered once: a second press must not put it in twice (the second moved the first aside).
+                let id = {
+                    let mut p = i.job.lock().unwrap();
+                    if p.stage != ext::Stage::Asking { return }
+                    if yes { p.stage = ext::Stage::Downloading }
+                    p.id.clone()
+                };
                 if !yes {
                     ext::discard_store_install(&id);
                     i.closing = Some(self.a.now);
