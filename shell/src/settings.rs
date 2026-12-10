@@ -51,6 +51,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("private_extensions", "0"),
     ("allow_screenshots", "0"),
     ("hide_location", "0"),
+    // Ask (ui/ask.luau): the assistant a question opens with, where, and how the fields' switch behaves.
+    ("ask_provider", "chatgpt"),
+    ("ask_open", "tab"),
+    ("ask_tab", "1"),
+    ("ask_remember", "0"),
     ("show_chats", "1"),
     ("seed", ""),
     ("text_size", "2"),

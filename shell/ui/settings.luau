@@ -178,6 +178,8 @@ local function sections(id: string): { any }
 				{ sw = "suggestions", title = "Search suggestions", desc = "From your search engine. Addresses and bangs are never sent." },
 				{ seg = "ctrl_t", title = "Ctrl+T opens", desc = "The command menu searches, opens addresses and switches tabs; what you pick opens in a new tab.",
 					opts = { { "tab", "A new tab" }, { "command", "Command menu" } } } } },
+			{ "Ask", { { btn = "Choose…", title = "Ask with", desc = require("./ask").provider().name .. " · " .. require("./l10n").now("Search or Ask: the switch in the new tab's field and the command menu"),
+				run = function() require("./ask").openWindow() end } } },
 			{ "Default browser", { { btn = "Make default", title = "Default browser", desc = "Links you open in other apps open in another browser. Windows asks you to choose Perseus.",
 				run = function() ui.invoke("default_make") M.toast("Choose Perseus in Windows' Default apps") end } } },
 			{ "Links from other apps", { { sel = "links_open", title = "Open in", desc = "A peek opens over the tab you're on.", opts = { { "tab", "New tab" }, { "space", "Current space" }, { "peek", "Peek" } } } } },

@@ -19,13 +19,16 @@ local query = ui.state("command_query", "")
 local hl = ui.state("command_hl", 1)
 -- The address it opened with: rows for the page show until it's changed.
 local pageUrl = ui.state("command_page", "")
+local asking = require("./ask").mode
 ui.effect(function()
 	local q = query:get()
 	hl:set(1)
-	if open:peek() and q ~= pageUrl:peek() then SG.ask(q) end
+	if open:peek() and q ~= pageUrl:peek() and not asking:peek() then SG.ask(q) end
 end)
 
 local function rows(): { any }
+	-- Asking (ui/ask.luau): Enter sends what's typed, nothing else is offered.
+	if asking:get() then return {} end
 	local q = query:get():gsub("^%s+", ""):gsub("%s+$", "")
 	local out = {}
 	local function tabRow(tb: any, sep: boolean)
@@ -55,7 +58,8 @@ function CM.open(newTab: boolean?)
 	ui.invoke("window_focus")
 	inNewTab = newTab == true
 	local tb = M.activeTab()
-	local url = if tb and tb.kind == "web" and not inNewTab then M.page:peek().url or "" else ""
+	require("./ask").fieldOpened()
+	local url = if tb and tb.kind == "web" and not inNewTab and not asking:peek() then M.page:peek().url or "" else ""
 	pageUrl:set(url)
 	query:set(url)
 	hl:set(1)
@@ -70,6 +74,12 @@ function CM.open(newTab: boolean?)
 end
 
 local function take(i: number)
+	if asking:peek() then
+		open:set(false)
+		require("./ask").send(query:peek(), inNewTab and M.activeTab() == nil)
+		query:set("")
+		return
+	end
 	local r = rows()[i]
 	open:set(false)
 	if not r then
@@ -81,20 +91,17 @@ local function take(i: number)
 	query:set("")
 end
 
-local function chip(icon: string, label: string, ink: string, bg: string?): any
-	return K.row { h = 26, pl = 8, pr = 10, gap = 5, rounded = 13, items = "center", shrink = 0, bg = bg or "#00000000",
-		K.icon(icon, 12, ink), ui.text { label, text_size = t("label"), weight = 500, color = ink } }
-end
 
 local function panel(): any
 	return K.column { w_full = true, gap = 0,
 		K.row { w_full = true, h = 46, pl = 14, pr = 8, gap = 10, items = "center",
-			K.icon("search", 15, c("text_tertiary")),
-			ui.input { value = query, grow = 1, min_w = 0, placeholder = require("./l10n").wrap("Search, enter an address or type !bang"),
+			K.icon(function() return if asking:get() then "sparkles" else "search" end, 15, c("text_tertiary")),
+			ui.input { value = query, grow = 1, min_w = 0, placeholder = require("./l10n").wrap(require("./ask").placeholder("Search, enter an address or type !bang")),
 				placeholder_color = c("text_muted"), bg = "#00000000", border = 0, px = 0, text_size = t("field"), color = c("text"),
 				focus = { border = 0 }, select_on_focus = true, label = "Search or enter address",
 				on_mount = function(el) el:focus() end,
 				on_key = function(e)
+					if require("./ask").key(e) then return true end
 					local n = #rows()
 					if e.key == "ArrowDown" then hl:set(hl:peek() % math.max(n, 1) + 1) return true
 					elseif e.key == "ArrowUp" then hl:set((hl:peek() - 2) % math.max(n, 1) + 1) return true
@@ -103,7 +110,7 @@ local function panel(): any
 					return false
 				end },
 			K.icon("mic", 14, c("text_tertiary")),
-			chip("search", "Search", c("text"), c("raised")) },
+			require("./ask").switch() },
 		ui.show(function() return #rows() > 0 end, K.div { h = 1, w_full = true, bg = c("line") }),
 		K.column { w_full = true, p = 5, gap = 0, layout = "height", layout_duration = 160, layout_ease = Tk.ease.out, layout_clip = true,
 			ui.each(ui.computed(rows), function(r: any, i: number)

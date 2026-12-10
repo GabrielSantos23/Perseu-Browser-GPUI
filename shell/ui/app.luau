@@ -526,6 +526,7 @@ local main = ui.div { w_full = true, h_full = true, bg = c("window"), relative =
 	require("./switcher").view,
 	require("./feedback").view,
 	require("./boost").view,
+	require("./ask").view,
 	require("./logins").view,
 	require("./codes").view,
 	-- An extension's own window over the page (ui/extwin.luau).

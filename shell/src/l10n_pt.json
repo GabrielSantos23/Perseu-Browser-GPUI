@@ -802,5 +802,22 @@
  "Show more": "Mostrar mais",
  "Link opened in a new tab": "Link aberto em uma nova aba",
  "Restart to finish updating. Your tabs come back.": "Reinicie para concluir a atualização. Suas abas voltam.",
- "Restart now": "Reiniciar agora"
+ "Restart now": "Reiniciar agora",
+ "Ask {}": "Perguntar ao {}",
+ "Ask with": "Perguntar com",
+ "Choose…": "Escolher…",
+ "Search or Ask: the switch in the new tab's field and the command menu": "Buscar ou Perguntar: o seletor no campo da nova aba e no menu de comandos",
+ "Open {}": "Abrir {}",
+ "Your question opens on its site": "Sua pergunta abre no site dele",
+ "Switching": "Alternância",
+ "Tab switches Search and Ask": "Tab alterna entre Buscar e Perguntar",
+ "In the new tab's field and the command menu.": "No campo da nova aba e no menu de comandos.",
+ "Keep Ask on": "Manter Perguntar ligado",
+ "The fields open in the mode you used last.": "Os campos abrem no último modo que você usou.",
+ "Answers": "Respostas",
+ "Open answers in": "Abrir respostas em",
+ "From the command menu. The new tab's field opens them right there.": "Pelo menu de comandos. O campo da nova aba abre nele mesmo.",
+ "This tab": "Esta aba",
+ "Ask AI": "Perguntar à IA",
+ "From the command menu.": "Pelo menu de comandos."
 }

@@ -13,11 +13,13 @@ local NT = {}
 
 local query = ui.state("nt_query", "")
 local hl = ui.state("nt_hl", 1)
-local rows = ui.computed(function() return SG.rows(query:get()) end)
+-- Asking (ui/ask.luau): no suggestions, and nothing typed goes to the search engine.
+local asking = require("./ask").mode
+local rows = ui.computed(function() if asking:get() then return {} end return SG.rows(query:get()) end)
 ui.effect(function()
 	local q = query:get()
 	hl:set(1)
-	if q:match("%S") then SG.ask(q) end
+	if q:match("%S") and not asking:peek() then SG.ask(q) end
 end)
 -- Takes row `i` (the lit one; the search when there are none yet).
 local function take(i: number)
@@ -33,24 +35,27 @@ local function field(placeholder: string?): any
 	local focused = ui.state("nt_focused", false)
 	local function typing(): boolean return query:get():match("%S") ~= nil end
 	local function go() take(hl:peek()) end
-	local function chip(icon: string, label: string, ink: string, bg: string?): any
-		return K.row { h = 26, pl = 8, pr = 10, gap = 5, rounded = 13, items = "center", shrink = 0, bg = bg or "#00000000",
-			K.icon(icon, 12, ink), ui.text { label, text_size = t("label"), weight = 500, color = ink } }
-	end
 	return K.row {
 		absolute = true, top = "36%", left = "50%", y = 70 + 86 - 23, x = -317, w = 634, h = 46, pl = 16, pr = 8, gap = 8,
 		rounded = 23, items = "center", bg = c("panel"), hover = { bg = c("raised") },
 		border = 1, border_color = function() return if focused:get() then c("line_strong") else c("line") end,
 		shadow = { x = 0, y = 10, blur = 30, spread = 0, color = "#00000059" },
-		ui.input { id = "nt_field", value = query, grow = 1, min_w = 0, placeholder = require("./l10n").wrap(placeholder or "Search or type a URL"), placeholder_color = c("text_muted"),
+		ui.input { id = "nt_field", value = query, grow = 1, min_w = 0, placeholder = require("./l10n").wrap(require("./ask").placeholder(placeholder or "Search or type a URL")), placeholder_color = c("text_muted"),
 			bg = "#00000000", border = 0, px = 0, text_size = t("field"), color = c("text"), focus = { border = 0 },
 			label = "Search or type a URL",
 			-- Opening a new tab puts the keyboard here (it comes back from a page's window first).
-			on_mount = function(el) ui.invoke("window_focus") el:focus() end,
+			on_mount = function(el) require("./ask").fieldOpened() ui.invoke("window_focus") el:focus() end,
 			-- The keyboard comes back from the page (a page's window keeps it, so typing went there).
 			on_press = function() ui.invoke("window_focus") end,
 			on_focus = function(on: boolean) if on then ui.invoke("window_focus") end focused:set(on) end,
 			on_key = function(e)
+				local AK = require("./ask")
+				if AK.key(e) then return true end
+				if AK.mode:peek() then
+					if e.key == "Enter" then local q = query:peek() query:set("") AK.send(q, true) return true end
+					if e.key == "Escape" then query:set("") return true end
+					return false
+				end
 				local n = #rows:peek()
 				if e.key == "ArrowDown" and n > 0 then hl:set(hl:peek() % n + 1) return true end
 				if e.key == "ArrowUp" and n > 0 then hl:set((hl:peek() - 2) % n + 1) return true end
@@ -59,11 +64,13 @@ local function field(placeholder: string?): any
 				return false
 			end },
 		K.icon("mic", 14, c("text_tertiary")),
-		-- Empty: Search; typing: a round Search that goes.
+		-- Search | Ask (ui/ask.luau); typing, a round button that goes.
+		require("./ask").switch(),
 		ui.show(typing,
 			K.div { w = 30, h = 30, rounded = 15, bg = c("ink"), hover = { bg = c("ink_hover") }, items = "center", justify = "center",
-				on_click = go, K.icon("search", 14, c("on_ink")) },
-			chip("search", "Search", c("text"), c("raised"))),
+				label = function() return if require("./ask").mode:get() then "Ask AI" else "Search" end,
+				on_click = function() if require("./ask").mode:peek() then local q = query:peek() query:set("") require("./ask").send(q, true) else go() end end,
+				K.icon(function() return if require("./ask").mode:get() then "arrow-up" else "search" end, 14, c("on_ink")) }),
 	}
 end
 
