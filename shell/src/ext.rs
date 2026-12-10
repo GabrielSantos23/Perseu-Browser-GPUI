@@ -193,7 +193,7 @@ fn unbridge(dir: &Path) {
     let _ = std::fs::remove_file(dir.join("manifest.original.json"));
 }
 
-fn is_staging(p: &Path) -> bool { p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("staging-")) }
+fn is_staging(p: &Path) -> bool { p.file_name().is_some_and(|n| { let n = n.to_string_lossy(); n.starts_with("staging-") || n.starts_with("old-") }) }
 
 /// The folders Chromium loads at start.
 pub fn enabled_dirs() -> Vec<PathBuf> { installed().into_iter().filter(|i| i.enabled).map(|i| i.dir).collect() }
@@ -349,6 +349,10 @@ pub fn fetch_from_store(id: &str, progress: &std::sync::Mutex<Progress>) -> Resu
 pub fn finish_store_install(id: &str) -> Result<Info, String> {
     let root = root();
     let staging = root.join(format!("staging-{id}"));
+    // An update: Chromium lets go of the running copy's files first.
+    if root.join(id).is_dir() && crate::pipe::ready() {
+        let _ = crate::pipe::unload(id);
+    }
     let done = put_in_place(&staging, &root.join(id));
     let _ = std::fs::remove_dir_all(&staging);
     done
@@ -389,7 +393,24 @@ pub fn install_folder(source: &Path) -> Result<Info, String> {
 }
 
 fn put_in_place(staging: &Path, dest: &Path) -> Result<Info, String> {
-    let _ = std::fs::remove_dir_all(dest);
+    // The old copy moves aside whole, then goes: deleting it in place stops partway at a file Chromium holds open,
+    // and leaves a folder with some of its files (a `_locales` folder without its messages, which Chromium refuses).
+    if dest.exists() {
+        let name = dest.file_name().and_then(|n| n.to_str()).unwrap_or("old");
+        let aside = dest.with_file_name(format!("old-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&aside);
+        // Chromium lets go of an unloaded extension's files a moment later.
+        let mut moved = std::fs::rename(dest, &aside);
+        for _ in 0..10 {
+            if moved.is_ok() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            moved = std::fs::rename(dest, &aside);
+        }
+        moved.map_err(|e| format!("the earlier copy is in use ({e}); restart the browser and add it again"))?;
+        let _ = std::fs::remove_dir_all(&aside);
+    }
     std::fs::rename(staging, dest).map_err(|e| e.to_string())?;
     let i = info(dest)?;
     bridge_manager(&i);
@@ -498,6 +519,26 @@ mod tests {
         assert_eq!(store_id("https://chromewebstore.google.com/category/extensions"), None);
         assert_eq!(clean_path("../x.html"), None);
         assert_eq!(clean_path("./popup/index.html").as_deref(), Some("popup/index.html"));
+    }
+
+    #[test]
+    fn an_update_replaces_the_old_copy_whole() {
+        let tmp = std::env::temp_dir().join(format!("perseus-ext-update-{}", std::process::id()));
+        let (staging, dest) = (tmp.join("staging-x"), tmp.join("x"));
+        for (dir, locale) in [(&dest, "mr"), (&staging, "en")] {
+            std::fs::create_dir_all(dir.join("_locales").join(locale)).unwrap();
+            std::fs::write(dir.join("_locales").join(locale).join("messages.json"), "{}").unwrap();
+            std::fs::write(dir.join("manifest.json"), r#"{"name":"X","version":"1"}"#).unwrap();
+        }
+        // A file of the old copy held open, as Chromium holds a running extension's: refused, the old copy whole.
+        let held = std::fs::File::open(dest.join("manifest.json")).unwrap();
+        assert!(put_in_place(&staging, &dest).is_err());
+        assert!(dest.join("_locales/mr/messages.json").is_file() && staging.is_dir());
+        drop(held);
+        put_in_place(&staging, &dest).unwrap();
+        assert!(dest.join("_locales/en/messages.json").is_file() && !dest.join("_locales/mr").exists());
+        assert!(!staging.exists());
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
