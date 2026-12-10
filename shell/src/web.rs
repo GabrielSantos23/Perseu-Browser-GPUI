@@ -440,6 +440,7 @@ pub fn boot() -> Option<()> {
     if private {
         remove_when_gone(&private_dir());
     }
+    STARTED.get_or_init(std::time::Instant::now);
     let root = if private { private_dir() } else { crate::store::profile() };
     let root = root.to_string_lossy();
     let settings = Settings {
@@ -663,7 +664,7 @@ wrap_request_handler! {
             if url.starts_with("devtools://") {
                 return 0;
             }
-            if stray_url_is_a_page(&url) {
+            if stray_url_is_a_page(&url) && !startup_page_seen(&url) {
                 push(Event::OpenTab(url));
             }
             if let Some(h) = browser.and_then(|b| b.host()) {
@@ -675,6 +676,23 @@ wrap_request_handler! {
 }
 
 /// Whether a page Chromium opened by itself is worth a tab: not its blank new tab.
+static STARTED: OnceLock<std::time::Instant> = OnceLock::new();
+/// Chromium forgets the extensions between runs (ext.rs), so each start tells them they were just installed, and
+/// some (1Password) open their welcome page every time. A page an extension opens in the first seconds after start
+/// opens the first time only: the next starts it's known (startup_pages.txt, its address without query or fragment).
+fn startup_page_seen(url: &str) -> bool {
+    if STARTED.get().is_none_or(|t| t.elapsed().as_secs() > 20) {
+        return false;
+    }
+    let key = url.split(['?', '#']).next().unwrap_or(url);
+    let known = crate::store::read_pref("startup_pages.txt");
+    if known.lines().any(|l| l == key) {
+        return true;
+    }
+    crate::store::write_pref("startup_pages.txt", &format!("{known}{key}\n"));
+    false
+}
+
 fn stray_url_is_a_page(url: &str) -> bool { !(url.is_empty() || url.starts_with("chrome://newtab") || url.starts_with("chrome-search://") || url == "about:blank") }
 
 /// A comma-separated feature list with one more on it, once: CEF puts features of its own in `disable-features`
