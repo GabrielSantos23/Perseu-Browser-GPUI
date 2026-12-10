@@ -21,8 +21,8 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 - [x] Extension windows (extwin.rs): an extension's popup over the page, not a tab.
 
 ## Media
-- [ ] The sidebar's player (web.rs `media`): what plays, play/pause, next, mute.
-- [ ] Name the song playing (song_id).
+- [x] The sidebar's player (web.rs `media`): what plays, play/pause, next, mute.
+- [x] Name the song playing (song_id).
 
 ## First run and language
 - [ ] Onboarding (onboarding.rs, sky.rs): language, theme, layout, import, features.

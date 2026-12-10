@@ -300,6 +300,14 @@ if table.find(ui.args or {}, "--ext-window") then
 		ui.shared("ext_window", {}):set({ open = true, url = "chrome-extension://nngceckbapebfimnlniiiahkandclblb/popup/index.html#/lock", x = 470, y = 90, w = 408, h = 456 })
 	end)
 end
+-- `--player` / `--player-open`: the sidebar's player for what a page plays (the host plays nothing: it holds still).
+if table.find(ui.args or {}, "--player") or table.find(ui.args or {}, "--player-open") then
+	ui.after(3000, function()
+		local P = require("./player")
+		P.demo()
+		if table.find(ui.args or {}, "--player-open") then P.demoOpen() end
+	end)
+end
 if table.find(ui.args or {}, "--grab") then ui.after(5000, function() require("./grab").start() end) end
 if table.find(ui.args or {}, "--open-tray") then ui.after(2500, function() require("./tray").open:set(true) end) end
 if table.find(ui.args or {}, "--swipe") then ui.after(3000, function() M.setTheme("theme", if M.peek("theme") == "light" then "dark" else "light") end) end

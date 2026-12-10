@@ -712,6 +712,51 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             }
             let download_started = host.shared("download_started", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
             let page_menu = host.shared("page_menu", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
+            // The sidebar's player (shell.rs `media_player`): the tab it's for, kept while it plays, then for LINGER
+            // seconds (for good once paused from the player), shared as `player`; Identify Song (song_id) as `song`.
+            let player: Rc<std::cell::Cell<Option<(u32, Option<std::time::Instant>)>>> = Rc::default();
+            let player_shared = host.shared("player", Value::from_json(r#"{"tab":0}"#).unwrap_or_default());
+            let song: std::sync::Arc<std::sync::Mutex<Option<(u32, String, String, String, Option<std::time::Instant>)>>> = Default::default();
+            let song_shared = host.shared("song", Value::from_json(r#"{"tab":0}"#).unwrap_or_default());
+            {
+                let (web, model, p) = (web.clone(), model.clone(), player.clone());
+                host.action("player_do", move |v| {
+                    let Value::Str(s) = &v else { return };
+                    let Some((what, id)) = s.split_once(':') else { return };
+                    let Ok(id) = id.parse::<u32>() else { return };
+                    let playing = model.borrow().tab(id).is_some_and(|t| t.audio);
+                    if let Some(w) = web.borrow().as_ref() { w.media(id, what, 0.0) }
+                    // Paused from here, it stays until another tab plays.
+                    if what == "toggle" && playing { p.set(Some((id, None))) }
+                });
+                let sc = song.clone();
+                let song = song.clone();
+                host.action("song_identify", move |v| {
+                    let Some(id) = v.as_f64().map(|n| n as u32) else { return };
+                    {
+                        let mut s = song.lock().unwrap();
+                        if s.as_ref().is_some_and(|s| s.1 == "listening") { return }
+                        *s = Some((id, "listening".into(), String::new(), String::new(), None));
+                    }
+                    let song = song.clone();
+                    std::thread::spawn(move || {
+                        use crate::song_id::Outcome;
+                        let outcome = crate::song_id::identify();
+                        let mut s = song.lock().unwrap();
+                        // Cleared, or asked for another tab, while it listened.
+                        if !s.as_ref().is_some_and(|s| s.0 == id) { return }
+                        let said = |t: &str| Some((id, "said".to_string(), t.to_string(), String::new(), Some(std::time::Instant::now())));
+                        *s = match outcome {
+                            Ok(Outcome::Found(f)) => Some((id, "found".into(), f.title, f.artist, None)),
+                            Ok(Outcome::NoMatch) => said("No match. Try a part with singing"),
+                            Ok(Outcome::Silence) => said("Nothing to hear. Is it muted?"),
+                            Err(e) => { eprintln!("song recognition: {e}"); said("Couldn't reach Shazam. Try again") }
+                        };
+                        web::wake_ui();
+                    });
+                });
+                host.action("song_clear", move |_| *sc.lock().unwrap() = None);
+            }
             // An extension's own window (zgx_extwin.rs), its frame drawn by ui/extwin.luau from `ext_window`.
             let extwin: Rc<RefCell<crate::zgx_extwin::ExtWin>> = Rc::default();
             let ext_window = host.shared("ext_window", Value::from_json(r#"{"open":false}"#).unwrap_or_default());
@@ -1013,6 +1058,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let mut stored_icon: std::collections::HashSet<(u32, String)> = Default::default();
                 let (mut last_suggested, mut history_saved) = (String::new(), std::time::Instant::now());
                 let (mut last_install, mut last_pw, mut last_dl, mut last_sl, mut last_code, mut last_ew) = (String::new(), String::new(), String::new(), String::new(), String::new(), String::new());
+                let (mut last_player, mut last_song) = (String::new(), String::new());
                 let mut grab_n = 0.0;
                 // Each page's pictures (main.rs's snapshots): when its load ended, when it was last taken, whether it
                 // was loading last turn and the snapshot file's time as last shown; and when the files were last looked at.
@@ -1190,6 +1236,49 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         shared_model.set(Value::from_json(&json).unwrap_or_default());
                         m.save();
                         last_model = json;
+                    }
+                    // The player's tab and what it plays.
+                    {
+                        let audible = |id: u32| m.tab(id).is_some_and(|t| t.audio);
+                        let cur = player.get().filter(|&(id, _)| m.tab(id).is_some());
+                        let linger = Some(std::time::Instant::now() + Duration::from_secs(5));
+                        player.set(match cur {
+                            Some((id, _)) if audible(id) => Some((id, linger)),
+                            _ => match m.tabs.iter().find(|t| t.audio) {
+                                Some(t) => Some((t.id, linger)),
+                                None => cur.filter(|&(_, until)| until.is_none_or(|u| std::time::Instant::now() < u)),
+                            },
+                        });
+                        let pj = match player.get().and_then(|(id, _)| m.tab(id)) {
+                            Some(t) => {
+                                let md = w.read(t.id, |s| s.media.clone()).flatten();
+                                let (title, artist, dur, pos, prev, next) = md.as_ref().map_or((String::new(), String::new(), 0.0, 0.0, false, false),
+                                    |x| (x.title.clone(), x.artist.clone(), x.duration, x.now(), x.prev, x.next));
+                                serde_json::json!({"tab": t.id, "title": if title.is_empty() { t.title.clone() } else { title }, "artist": artist,
+                                    "host": web::host(&t.url).trim_start_matches("www.").to_string(), "duration": dur.round(), "pos": pos.floor(),
+                                    "playing": t.audio, "prev": prev, "next": next, "muted": t.muted}).to_string()
+                            }
+                            None => r#"{"tab":0}"#.to_string(),
+                        };
+                        if pj != last_player {
+                            let (sh, v) = (player_shared.clone(), Value::from_json(&pj).unwrap_or_default());
+                            later.push(Box::new(move || { sh.set(v); }));
+                            last_player = pj;
+                        }
+                        // What Shazam said fades after 6 s.
+                        let sj = {
+                            let mut s = song.lock().unwrap();
+                            if s.as_ref().and_then(|s| s.4).is_some_and(|at| at.elapsed().as_secs_f32() > 6.0) { *s = None }
+                            match s.as_ref() {
+                                Some((id, state, a, b, _)) => serde_json::json!({"tab": id, "state": state, "title": a, "artist": b, "said": a}).to_string(),
+                                None => r#"{"tab":0}"#.to_string(),
+                            }
+                        };
+                        if sj != last_song {
+                            let (sh, v) = (song_shared.clone(), Value::from_json(&sj).unwrap_or_default());
+                            later.push(Box::new(move || { sh.set(v); }));
+                            last_song = sj;
+                        }
                     }
                     let fresh = m.tab(tab).is_some_and(|t| t.url.is_empty());
                     drop(m);
