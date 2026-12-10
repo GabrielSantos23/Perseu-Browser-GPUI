@@ -249,6 +249,8 @@ local function install(pal: { [string]: string })
 	end
 	shown = pal
 end
+-- A colour of the palette showing, as hex (nil before the first).
+function T.value(name: string): string? return shown and shown[name] end
 -- Applies a palette: at once the first time, else eased from what shows over 240 ms.
 function T.apply(pal: { [string]: string }, instant: boolean?)
 	if timer then

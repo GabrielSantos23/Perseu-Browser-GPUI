@@ -45,6 +45,8 @@ local function field(): any
 		ui.input { id = "nt_field", value = query, grow = 1, min_w = 0, placeholder = "Search or type a URL", placeholder_color = c("text_muted"),
 			bg = "#00000000", border = 0, px = 0, text_size = t("field"), color = c("text"), focus = { border = 0 },
 			label = "Search or type a URL",
+			-- Opening a new tab puts the keyboard here (it comes back from a page's window first).
+			on_mount = function(el) ui.invoke("window_focus") el:focus() end,
 			-- The keyboard comes back from the page (a page's window keeps it, so typing went there).
 			on_press = function() ui.invoke("window_focus") end,
 			on_focus = function(on: boolean) if on then ui.invoke("window_focus") end focused:set(on) end,
@@ -106,9 +108,8 @@ function NT.view(): any
 			-- shortcut: the feedback dialog isn't in this shell yet; it says so until it is.
 			on_click = function() M.toast("Feedback comes with the shell's dialogs") end,
 			K.icon("bug", 13, c("text_secondary")), ui.text { "Report bug", text_size = t("label"), weight = 500, color = c("text_secondary") } },
-		-- shortcut: the Appearance tray (newtab/appearance.luau) isn't here yet; it opens Settings › Appearance.
-		K.div { absolute = true, right = 14, bottom = 14,
-			K.iconButton { icon = "palette", size = 26, tip = "Appearance", run = function() M.openSettings("appearance") end } },
+		-- The Appearance tray (ui/tray.luau), rising from the palette button.
+		K.div { absolute = true, right = 14, bottom = 14, require("./tray").button() },
 	}
 end
 

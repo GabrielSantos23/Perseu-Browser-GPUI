@@ -341,11 +341,15 @@ local function page(): any
 		end, { key = function(k) return k end }) }
 end
 
+-- The nav's hover: the menus' sliding highlight (K.hoverSlide), under the rows.
+local navHl, navSlide = K.hoverSlide(0, 8)
 local function navItem(id: string, label: string, icon: string?, sub: boolean): any
 	local on = function() return M.settingsRoute:get() == id and search:get() == "" end
+	local el: any = nil
 	return K.row {
 		w_full = true, h = 32, pl = if sub then 27 else 10, gap = 10, rounded = 8, items = "center",
-		bg = function() return if on() then c("selected") else "#00000000" end, hover = { bg = c("raised") },
+		bg = function() return if on() then c("selected") else "#00000000" end,
+		on_mount = function(e) el = e end, on_hover = function(inside: boolean) navSlide(el, inside) end,
 		on_click = function() search:set("") M.settingsRoute:set(id) end,
 		icon and K.icon(icon, 15, function() return if on() then c("text") else c("text_secondary") end) or nil,
 		K.text(label, "body", function() return if on() then c("text") else c("text_secondary") end, { weight = function() return if on() then 500 else 400 end }),
@@ -353,7 +357,7 @@ local function navItem(id: string, label: string, icon: string?, sub: boolean): 
 end
 
 local function nav(): any
-	local items = { w = 220, shrink = 0, gap = 2,
+	local items = { w = 220, shrink = 0, gap = 2, relative = true, navHl,
 		K.text("Settings", "page_title", c("text"), { weight = 500, mb = 14 }),
 		K.row { w_full = true, h = 32, px = 10, gap = 8, rounded = 8, items = "center", bg = c("raised"), mb = 14,
 			K.icon("search", 13, c("text_muted")),

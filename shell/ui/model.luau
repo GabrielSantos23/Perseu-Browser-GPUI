@@ -12,7 +12,7 @@ M.DEFAULTS = {
 	links_open = "tab", confirm_quit = true, warn_quit = false, language = "en", tab_size = "normal", scroll_tabs = true,
 	sticky_tab = true, sleep_after = "60", memory_saver = true, block_trackers = true, https_only = true,
 	save_passwords = true, dev_frames = false, show_chats = true, show_bookmarks = false, chats_open = false,
-	bookmarks_open = true, new_tab_button = "top",
+	bookmarks_open = true, new_tab_button = "top", auto_hide_top = false,
 }
 M.settings = ui.state("settings_v1", M.DEFAULTS)
 -- What the profile saved (settings.txt, the host's `prefs`), in each setting's own kind.
@@ -73,7 +73,17 @@ function M.applyTheme(instant: boolean?)
 	M.light:set(light)
 end
 M.light = ui.state("theme_light", false)
+-- Where a theme change's wave starts (the Appearance tray sets it); nil: the window's left edge.
+M.swipeFrom = function(): { number }? return nil end
 function M.setTheme(key: string, value: any)
+	-- The mode or a preset changing goes across the window as a wave (ui/swipe.luau, egui's swipe_theme).
+	if (key == "theme" or key == "tint") and M.peek(key) ~= value then
+		require("./swipe").run(function() M.setThemeNow(key, value) end, M.swipeFrom(), M.get("reduce_motion") == true)
+		return
+	end
+	M.setThemeNow(key, value)
+end
+function M.setThemeNow(key: string, value: any)
 	ui.batch(function()
 		M.set(key, value)
 		if key == "tint" then
@@ -83,7 +93,7 @@ function M.setTheme(key: string, value: any)
 	if key == "text_size" then
 		Tk.setTextScale(({ 0.92, 1, 1.08, 1.16 })[value] or 1)
 	end
-	M.applyTheme()
+	M.applyTheme(key == "theme" or key == "tint")
 end
 function M.followSystem(light: boolean)
 	systemLight = light
@@ -294,6 +304,16 @@ function M.archivedItems(): { any }
 	return if #out > 0 then out else { { header = "No archived tabs yet" } }
 end
 function M.sleep(id: number) ui.invoke("tab_sleep", id) end
+-- A middle click on a tab: a pin unloads (it keeps its place), any other tab closes.
+function M.middle(id: number)
+	local tb = M.tab(id)
+	if tb and tb.pinned then
+		M.sleep(id)
+		M.toast("Tab unloaded", "moon")
+	else
+		M.close(id)
+	end
+end
 function M.sleepOthers(id: number) ui.invoke("tab_sleep_others", id) end
 function M.closeWhere(id: number, which: string)
 	local list, at = M.listed(), 0
@@ -357,6 +377,10 @@ end
 -- The page in front, as the host reads it from CEF (url, title, loading, back, forward).
 M.page = ui.shared("page", { url = "", title = "", loading = false, back = false, forward = false })
 M.spin = ui.state("reload_spin", 0)
+-- Reload, or while the page loads, stop it (the reload button turns into an X).
+function M.reloadOrStop()
+	if M.page:peek().loading then ui.invoke("page_stop") else M.reload() end
+end
 function M.reload()
 	M.spin:set(M.spin:peek() + 360)
 	ui.invoke("page_reload")

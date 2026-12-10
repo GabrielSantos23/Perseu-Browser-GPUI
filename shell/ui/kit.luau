@@ -196,6 +196,35 @@ function K.items(list: { any }): { any }
 	end
 	return out
 end
+-- The menus' one sliding highlight for any list (Settings' nav): `node` goes first in a `relative` list; each row
+-- calls `slide(el, inside)` from its on_hover with the element its on_mount gave.
+local slideCount = 0
+function K.hoverSlide(inset: number?, radius: number?): (any, (any, boolean) -> ())
+	slideCount += 1
+	local hy = ui.state("slide_hy_" .. slideCount, 0)
+	local hh = ui.state("slide_hh_" .. slideCount, 30)
+	local ha = ui.state("slide_ha_" .. slideCount, 0)
+	local hlEl: any = nil
+	local function slide(rowEl: any, inside: boolean)
+		if not inside then
+			anime.animate(ha, { value = 0, duration = Tk.motion.fast, ease = Tk.ease.out })
+			return
+		end
+		if not (hlEl and rowEl) then return end
+		local top = rowEl.y - (hlEl.y - hy:peek())
+		if ha:peek() < 0.01 then
+			hy:set(top)
+			hh:set(rowEl.height)
+		else
+			anime.animate(hy, { value = top, duration = 70, ease = Tk.ease.out })
+			anime.animate(hh, { value = rowEl.height, duration = 70, ease = Tk.ease.out })
+		end
+		anime.animate(ha, { value = 1, duration = Tk.motion.fast, ease = Tk.ease.out })
+	end
+	local node = ui.div { absolute = true, left = inset or 0, right = inset or 0, top = hy, h = hh, rounded = radius or R.sm,
+		bg = c("raised"), opacity = ha, pointer_events = false, on_mount = function(el) hlEl = el end }
+	return node, slide
+end
 function K.merge(a: any, b: any): any
 	local out = table.clone(a)
 	for k, v in b do

@@ -25,6 +25,43 @@ M.applyTheme(true)
 -- Where the page sits (insets left, top, right), by layout: beside the sidebar's room, under the strip and the
 -- docked bar, under the nested bar. A layout change moves it over 420 ms (relayout.rs MOVE_MS); otherwise it follows
 -- at once (the sidebar's room has its own easing).
+-- Settings › Appearance › Hide the top bar (Tabs on top, Compact, and the sidebar's bar "In page"): the bar goes
+-- and the page takes its room; resting at the window's top slides it back over the page, as the hidden sidebar.
+local function topHidden(): boolean
+	local p = M.get("placement")
+	return M.get("auto_hide_top") == true and (p == "docked" or p == "compact" or M.nested())
+end
+local topPeek = ui.state("top_peek", false)
+local topY = ui.state("top_y", -200)
+-- The hidden bar's height: the strip, the bar, the bookmarks bar under them.
+local function topHeight(): number
+	local p, marks = M.get("placement"), if BM.shown() then S.bar else 0
+	if p == "docked" then
+		local tb = M.activeTab()
+		return 36 + (if tb and tb.kind == "web" then S.bar + 1 else 0) + marks
+	elseif p == "compact" then return 36 + marks end
+	return S.gutter + S.bar + 1 + marks
+end
+ui.effect(function()
+	local shown = topHidden() and topPeek:get()
+	anime.animate(topY, { value = if shown then 0 else -(topHeight() + 24), duration = if shown then 240 else 200, ease = Tk.ease.out })
+end)
+local topTimer: any = nil
+local function peekTop(on: boolean, ms: number)
+	if topTimer then topTimer() topTimer = nil end
+	topTimer = ui.after(ms, function()
+		topTimer = nil
+		-- A menu open from the bar keeps it out.
+		if not on and B.pop:peek() ~= "" then peekTop(false, 400) return end
+		topPeek:set(on and topHidden())
+	end)
+end
+-- The page's window keeps off the bar while it shows over the page.
+ui.effect(function()
+	local h = if topHidden() then topHeight() + topY:get() else 0
+	ui.invoke("top_cover", math.max(h, 0))
+end)
+
 local insets = ui.computed(function()
 	local g, p = S.gutter, M.get("placement")
 	local l, top, r = g, g, g
@@ -43,6 +80,7 @@ local insets = ui.computed(function()
 	-- Something heads the page inside the card (the docked or nested bar, the bookmarks bar under it): the page's
 	-- top corners stay square under it, only the card's own are round.
 	local headed = p == "docked" or (p ~= "compact" and M.nested())
+	if topHidden() then top, headed = g, false end
 	return { l, top, r, headed }
 end)
 local cl, ct, cr = ui.state("card_l", 0), ui.state("card_t", 0), ui.state("card_r", 0)
@@ -81,15 +119,20 @@ end)
 
 -- The notice (M.toast): a popup, so it shows over the page, hung from the window's bottom middle.
 local noticeOpen = ui.computed(function() return M.notice:get().text ~= "" end)
-local notice = ui.layer {
-	-- A layer, not a popover: the pointer passes through it (a popover's backdrop held every click while it showed).
-	open = noticeOpen, placement = { x = "center", y = "end", inset = 24 }, label = "Notice",
-	p = 0, bg = "#00000000", border = 0, shadow = false,
-	K.row { h = 32, pl = 12, pr = 14, gap = 8, items = "center", rounded = 16, bg = c("elevated"),
-		border = 1, border_color = c("line"), shadow = K.SHADOW_RAISED,
-		K.icon(function() return if M.notice:get().icon ~= nil then M.notice:get().icon else "check" end, 14, c("text_secondary"),
-			{ hidden = function() return M.notice:get().icon == "" end }),
-		ui.text { function() return M.notice:get().text end, text_size = t("label"), weight = 500, color = c("text") } },
+-- A popover that takes no focus and lets presses through (`at_caret`): a popup, so it shows over the page (an
+-- in-window layer stayed under the page's window), from a point at the window's bottom centre.
+local notice = ui.popover {
+	open = noticeOpen, at_caret = true, autofocus = false, label = "Notice",
+	anchor = ui.div { absolute = true, left = "50%", bottom = 64, w = 1, h = 1, pointer_events = false },
+	placement = { side = "top", align = "center", offset = 0 },
+	p = 0, bg = "#00000000", border = 0, shadow = {}, rounded = 16,
+	build = function()
+		return K.row { h = 32, pl = 12, pr = 14, gap = 8, items = "center", rounded = 16, bg = c("elevated"),
+			border = 1, border_color = c("line"),
+			K.icon(function() return if M.notice:get().icon ~= nil then M.notice:get().icon else "check" end, 14, c("text_secondary"),
+				{ hidden = function() return M.notice:get().icon == "" end }),
+			ui.text { function() return M.notice:get().text end, text_size = t("label"), weight = 500, color = c("text") } }
+	end,
 }
 
 -- A site's ask, under the sidebar's address as a browser's bubble: a zgx popup, so it shows over the page.
@@ -172,6 +215,12 @@ if table.find(ui.args or {}, "--open-command") then ui.after(3000, CM.open) ui.a
 if table.find(ui.args or {}, "--open-folder") then ui.after(3000, function() BM.addFolder() end) end
 if table.find(ui.args or {}, "--open-archive") then ui.after(3000, M.archiveBelow) end
 if table.find(ui.args or {}, "--open-settings") then ui.after(1500, function() M.openSettings("general") end) end
+if table.find(ui.args or {}, "--install-demo") then
+	ui.after(3000, function() ui.shared("install", { stage = "" }):set({ stage = "asking", name = "uBlock Origin Lite", received = 0, total = 0,
+		abilities = { "Read and change all your data on all websites", "Block content on any page" }, sites = {}, error = "", ready = true }) end)
+end
+if table.find(ui.args or {}, "--open-tray") then ui.after(2500, function() require("./tray").open:set(true) end) end
+if table.find(ui.args or {}, "--swipe") then ui.after(3000, function() M.setTheme("theme", if M.peek("theme") == "light" then "dark" else "light") end) end
 if table.find(ui.args or {}, "--open-appearance") then ui.after(1500, function() M.openSettings("appearance") end) end
 if table.find(ui.args or {}, "--open-page-menu") then
 	ui.after(3000, function() ui.shared("page_menu", { n = 0 }):set({ n = 1, link = "", src = "", selection = "GTA 6 - #62: O pior dia de trabalho", title = "", clean = "", x = 420, y = 220 }) end)
@@ -186,6 +235,8 @@ local function card(head: any?): any
 		overflow = "hidden", head, ui.div { grow = 1, w_full = true, relative = true,
 			-- The page's right-click menu hangs from where it was pressed (ui/pagemenu.luau).
 			require("./pagemenu").anchor(),
+			-- Adding from the Chrome Web Store (ui/install.luau), under the address.
+			require("./install").anchor(),
 			-- A new tab has no page: its own (ui/newtab.luau) shows on the card.
 			-- Settings is the shell's own page too (ui/settings.luau).
 			ui.switch(function() local tb = M.activeTab() return if tb == nil then "newtab" else tb.kind end, {
@@ -201,17 +252,20 @@ local beside = ui.row { w_full = true, h_full = true,
 	ui.column { grow = 1, h_full = true, py = S.gutter,
 		pl = function() return if M.collapsed() or M.right() then S.gutter else 0 end,
 		pr = function() return if M.right() and not M.collapsed() then 0 else S.gutter end,
-		ui.switch(function() return if M.nested() then "nested" else "plain" end, {
+		ui.switch(function() return if topHidden() then "hidden" elseif M.nested() then "nested" else "plain" end, {
+			hidden = function() return card() end,
 			nested = function() return card(ui.column { w_full = true, gap = 0, B.attached(true), BM.bar(true) }) end,
 			plain = function() return ui.column { w_full = true, grow = 1, gap = 0, BM.bar(false), card() } end }) },
 }
 -- Tabs on top and Compact: the strip, then the card (headed by the docked bar in Tabs on top).
 local on_top = ui.column { w_full = true, h_full = true,
-	ui.switch(function() return M.get("placement") end, {
+	ui.switch(function() return if topHidden() then "hidden" else M.get("placement") end, {
+		hidden = function() return ui.div { h = S.gutter, shrink = 0 } end,
 		docked = function() return St.strip(false) end,
 		compact = function() return St.strip(true) end }),
 	ui.column { grow = 1, w_full = true, px = S.gutter, pb = S.gutter,
-		ui.switch(function() return M.get("placement") end, {
+		ui.switch(function() return if topHidden() then "hidden" else M.get("placement") end, {
+			hidden = function() return card() end,
 			-- Tabs on top: the docked bar heads a page; a new tab has its own search, as egui's.
 			docked = function()
 				return card(ui.column { w_full = true, gap = 0,
@@ -229,13 +283,29 @@ ui.effect(function()
 	anime.animate(chrome, { value = 1, duration = 640, delay = 100, ease = Tk.ease.out })
 end)
 
-return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
+return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true, on_mount = require("./swipe").root,
 	ui.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, opacity = chrome,
 		ui.show(M.horizontal, on_top, beside) },
 	SB.layer(),
 	SB.edge(),
+	-- The hidden top bar: an edge strip at the window's top, and the bar sliding over the page.
+	ui.show(topHidden, K.div { absolute = true, left = 0, right = 0, top = 0, h = 6, z = 5,
+		on_hover = function(inside: boolean) if inside then peekTop(true, 70) end end }),
+	ui.show(topHidden, ui.column { absolute = true, left = 0, right = 0, top = 0, z = 6, gap = 0, y = topY, bg = c("window"),
+		shadow = function() return if topPeek:get() then K.SHADOW_RAISED else {} end,
+		on_hover = function(inside: boolean) peekTop(inside, if inside then 0 else 400) end,
+		ui.switch(function() return if M.nested() then "nested" else M.get("placement") end, {
+			nested = function() return ui.column { w_full = true, gap = 0, pt = S.gutter, px = S.gutter,
+				pl = function() return math.max(SB.room:get(), S.gutter) end, B.attached(true), BM.bar(true) } end,
+			docked = function() return ui.column { w_full = true, gap = 0, St.strip(false),
+				ui.column { w_full = true, px = S.gutter, gap = 0, bg = c("page"),
+					ui.show(function() local tb = M.activeTab() return tb ~= nil and tb.kind == "web" end, B.attached(false)), BM.bar(true) } } end,
+			compact = function() return ui.column { w_full = true, gap = 0, St.strip(true), BM.bar(false) } end,
+			sidebar = function() return ui.div {} end }) }),
 	bubble,
 	notice,
 	CM.view,
 	require("./dialog").view,
+	-- A theme change's wave, over everything (ui/swipe.luau).
+	require("./swipe").view(),
 }

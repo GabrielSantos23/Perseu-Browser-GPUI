@@ -178,7 +178,12 @@ local function siteMenu(key: string): any
 		K.div { h = 4 },
 		head("Extensions", "Manage", function() B.pop:set("") M.openSettings("extensions") end),
 		K.row { gap = 6, table.unpack(exts),
-			K.iconButton { icon = "plus", size = 34, tip = "Add extensions", run = function() B.pop:set("") M.openSettings("extensions") end } },
+			-- On an extension's Store page, it adds that one; elsewhere, the Store.
+			K.iconButton { icon = "plus", size = 34, tip = "Add extensions", run = function()
+				B.pop:set("")
+				if (M.page:peek().url or ""):find("chromewebstore%.google%.com/detail/") then ui.invoke("ext_install")
+				else ui.invoke("tab_open", "https://chromewebstore.google.com/") end
+			end } },
 		K.div { h = 4 },
 		head(function() return if web() then host() else "This page" end, "Show all", function() B.pop:set("") M.openSettings("privacy") end),
 		row("shield-check", "Ad blocking", function() return if M.get("block_trackers") then "On" else "Off for this site" end,
@@ -340,11 +345,39 @@ end
 
 -- The docked / nested / floating bar's field (navbar/address.luau): a pill, the title, the star and the site menu,
 -- reload in the docked bar.
+-- The load wash (shell.rs `load_wash`): dots fill the address from its start as the page loads, along the
+-- "connecting" curve to 90 % over 8 s, the rest once it's in, then fade (the host draws the dots: host:wash).
+local washP = ui.state("wash_p", 0)
+local washShown = ui.state("wash_shown", 0)
+local wasLoading = false
+ui.effect(function()
+	local loading = M.page:get().loading == true
+	if loading and not wasLoading then
+		washP:set(0)
+		washShown:set(1)
+		anime.animate(washP, { value = 0.9, duration = 8000, ease = Tk.ease.out })
+	elseif not loading and wasLoading then
+		anime.animate(washP, { value = 1, duration = 300, ease = Tk.ease.out })
+		ui.after(300, function()
+			if not M.page:peek().loading then anime.animate(washShown, { value = 0, duration = 500, ease = Tk.ease.out }) end
+		end)
+	end
+	wasLoading = loading
+end)
+function B.wash(radius: number): any
+	return K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, rounded = radius, overflow = "hidden",
+		pointer_events = false, opacity = function() return washShown:get() * (if M.light:get() then 0.3 else 0.14) end,
+		K.div { h_full = true, overflow = "hidden", w = function() return string.format("%.2f%%", washP:get() * 100) end,
+			ui.image { src = function() return if M.light:get() then "host:wash_dark" else "host:wash" end, w = 1400, h = 28, shrink = 0,
+				pointer_events = false } } }
+end
+
 B.Field = ui.component(function(p: any)
 	local hot = ui.use_state(false)
 	local key = p.key
 	local field = K.row {
 		w_full = true, grow = 1, min_w = 0, h = S.bar_field, pl = 6, pr = 2, gap = 6, rounded = S.bar_field / 2, items = "center",
+		relative = true, B.wash(S.bar_field / 2),
 		bg = p.rest or c("panel"), hover = { bg = p.hover or c("page") },
 		on_hover = function(inside: boolean) hot:set(inside) end,
 		on_click = function() B.openOmni(key) end,
@@ -369,7 +402,7 @@ end)
 function B.sidebarAddress(): any
 	local key = "sb"
 	local pill = K.row {
-		w_full = true, h = 32, pl = 5, pr = 4, gap = 6, rounded = 16, items = "center", shrink = 0,
+		w_full = true, h = 32, pl = 5, pr = 4, gap = 6, rounded = 16, items = "center", shrink = 0, relative = true, B.wash(16),
 		bg = function() return if B.pop:get() == "omni:sb" then c("selected") else c("chip") end, hover = { bg = c("raised") },
 		on_click = function() B.openOmni(key) end,
 		context_menu = K.context(function() return addressMenu(key) end), context_menu_style = K.contextStyle,
@@ -402,7 +435,7 @@ end
 function B.compactAddress(): any
 	local key = "compact"
 	local field = K.row {
-		w = 320, h = S.bar_field, pl = 4, pr = 2, gap = 6, rounded = R.md, items = "center", shrink = 0,
+		w = 320, h = S.bar_field, pl = 4, pr = 2, gap = 6, rounded = R.md, items = "center", shrink = 0, relative = true, B.wash(R.md),
 		bg = function() return if B.reveal:get() or B.pop:get() == "omni:compact" then c("raised") else c("chip") end,
 		hover = { bg = c("raised") }, on_hover = B.revealHover,
 		on_click = function() B.openOmni(key) end,
@@ -435,6 +468,13 @@ local function history(round: boolean, size: number?): { any }
 	}
 end
 B.history = history
+-- Reload beside Back and Forward; an X that stops the load while the page loads.
+function B.reloadButton(size: number?, round: boolean?, glyph: number?): any
+	local loading = function() return M.page:get().loading == true end
+	return K.iconButton { icon = function() return if loading() then "x" else "rotate-cw" end, size = size or S.bar_button, glyph = glyph or 14,
+		round = round, tip = "Reload", keys = "Ctrl+R", run = M.reloadOrStop,
+		glyph_extra = { rotate = ui.tween(M.spin, { duration = 520, ease = Tk.ease.move }) } }
+end
 -- perseus: the extensions menu (egui's `extensions_menu`): the enabled ones, pinned first, then Manage and the store.
 local extensions = ui.shared("extensions", {})
 local extOpen = {}
@@ -461,6 +501,9 @@ function B.extensionsButton(where: string): any
 		for _, e in rest do table.insert(items, row(e)) end
 		table.insert(items, "sep")
 		table.insert(items, { label = "Manage extensions", icon = "sliders-horizontal", run = function() M.openSettings("extensions") end })
+		if (M.page:peek().url or ""):find("chromewebstore%.google%.com/detail/") then
+			table.insert(items, { label = "Add this extension", icon = "plus", run = function() ui.invoke("ext_install") end })
+		end
 		table.insert(items, { label = "Chrome Web Store", icon = "arrow-up-right", run = function() ui.invoke("tab_open", "https://chromewebstore.google.com/") end })
 		return items
 	end, { w = Tk.size.menu_w, placement = { side = "bottom", align = "end", offset = 6 } })
@@ -500,6 +543,10 @@ function B.captions(h: number, rounded: number?, corner: boolean?): any
 end
 
 -- The docked bar heading the page card (Navbar.docked), or the sidebar placement's nested one (Navbar.nested).
+local function newTab(): boolean
+	local tb = M.activeTab()
+	return tb == nil or tb.kind == "newtab"
+end
 function B.attached(nested: boolean): any
 	local function ground(): string
 		local tb = M.activeTab()
@@ -511,12 +558,14 @@ function B.attached(nested: boolean): any
 		bg = ground, border = 1, border_sides = { 0, 0, 1, 0 }, border_color = c("line"),
 		window_drag = nested,
 		-- Back and Forward side by side, the page's title close after them (the person's reference, picture 2).
-		K.row { gap = 0, items = "center", shrink = 0, history(true)[1], history(true)[2] },
-		-- perseus: the field takes the bar's width, the tools at its end (egui's docked bar).
-		K.row { grow = 1, min_w = 0, items = "center", B.Field { key = if nested then "nested" else "bar", reload = true, rest = c("panel"),
-			-- perseus: a plain hover (this zgx refuses a function there), the theme's at build.
-			hover = if M.light:peek() then c("raised") else c("page"), omni_w = 620 } },
-		B.tools("bar", nested),
+		-- A new tab has its own field and tools (ui/newtab.luau): the bar over it keeps only the window's buttons.
+		ui.show(newTab, K.div { grow = 1, h_full = true, window_drag = true }, K.row { grow = 1, min_w = 0, gap = 8, items = "center",
+			K.row { gap = 0, items = "center", shrink = 0, history(true)[1], history(true)[2], B.reloadButton(nil, true) },
+			-- perseus: the field takes the bar's width, the tools at its end (egui's docked bar).
+			K.row { grow = 1, min_w = 0, items = "center", B.Field { key = if nested then "nested" else "bar", rest = c("panel"),
+				-- perseus: a plain hover (this zgx refuses a function there), the theme's at build.
+				hover = if M.light:peek() then c("raised") else c("page"), omni_w = 620 } },
+			B.tools("bar", nested) }),
 		nested and B.captions(28, R.sm) or nil,
 	}
 end
@@ -528,9 +577,7 @@ function B.floating(): any
 		w_full = true, h = S.float_bar, px = 6, gap = 6, items = "center", rounded = 12, bg = c("glass"),
 		shadow = { x = 0, y = 10, blur = 28, spread = 0, color = "#00000073" },
 		on_hover = B.revealHover,
-		history(true)[1], history(true)[2],
-		K.iconButton { icon = "rotate-cw", size = S.bar_button, round = true, tip = "Reload", run = M.reload,
-			glyph_extra = { rotate = ui.tween(M.spin, { duration = 520, ease = Tk.ease.move }) } },
+		history(true)[1], history(true)[2], B.reloadButton(nil, true),
 		divider(),
 		B.Field { key = "float", rest = c("chip"), hover = c("raised"), omni_w = 620 },
 		divider(),

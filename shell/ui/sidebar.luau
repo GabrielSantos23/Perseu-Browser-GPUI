@@ -101,6 +101,7 @@ SB.TabRow = ui.component(function(p: any)
 		border = 1, border_color = function() return if on() then c("line_active") else "#00000000" end,
 		on_hover = function(inside: boolean) hot:set(inside) end,
 		on_press = function() M.activate(id) end,
+		on_aux_click = function(e) if e.button == "middle" then M.middle(id) end end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
 		layout = "height", layout_enter = true, layout_duration = Tk.motion.medium, layout_clip = true,
 		K.div { w = 18, h = 18, items = "center", justify = "center", shrink = 0,
@@ -232,8 +233,7 @@ local function header(): any
 				disabled = function() return not M.page:get().back end },
 			K.iconButton { size = 26, icon = "arrow-right", tip = "Forward", run = function() ui.invoke("page_forward") end,
 				disabled = function() return not M.page:get().forward end },
-			K.iconButton { size = 26, icon = "rotate-cw", glyph = 14, tip = "Reload", keys = "Ctrl+R", run = M.reload,
-				glyph_extra = { rotate = ui.tween(M.spin, { duration = 520, ease = Tk.ease.move }) } } },
+			B.reloadButton(26) },
 	}
 end
 
@@ -267,7 +267,7 @@ local function pinTile(id: number, n: number): any
 		border_color = function() return if M.active:get() == id then c("line_focus") else "#00000000" end,
 		on_press = function() M.activate(id) end,
 		-- A middle click unloads it (it stays pinned and wakes when opened).
-		on_aux_click = function(e) if e.button == "middle" then M.sleep(id) M.toast("Tab unloaded", "moon") end end,
+		on_aux_click = function(e) if e.button == "middle" then M.middle(id) end end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
 		ui.presence(function() return `{tb().fav}{tb().icon}` end, function() return B.favicon(tb(), 17) end, { w = 17, h = 17 }),
 		-- Its sound, at the tile's corner when it plays or is muted: a click mutes it or gives it back.

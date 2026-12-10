@@ -27,6 +27,8 @@ thread_local! {
     /// Whether the page is the card's top (round there too) or something heads it (a bar: only its foot is round).
     static CARD_TOP: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
     static COVER: std::cell::Cell<Option<(f32, f32, f32)>> = const { std::cell::Cell::new(None) };
+    /// The hidden top bar's height while it slides over the page (`top_cover`), which the page's window keeps off.
+    static TOP_COVER: std::cell::Cell<f32> = const { std::cell::Cell::new(0.0) };
 }
 
 /// The scripts: `ui/` beside the program (a copied build), else the crate's own while it is developed.
@@ -39,6 +41,50 @@ fn ui_dir() -> PathBuf {
 }
 
 /// A setting as Settings saved it, else its default (settings.rs `DEFAULTS`).
+/// The load wash's width in points: wider than any address field (its ramp runs along this).
+const WASH_W: f32 = 1400.0;
+
+/// shell.rs `load_wash`'s dots: 1.5-point cells, a Bayer 8×8 threshold of a ramp 0.4 to 0.16 along the width with a
+/// little noise, each dot 0.75 of its cell; `scale` pixels a point. Opaque `rgb` dots on nothing.
+fn wash_rgba(w: f32, h: f32, scale: f32, rgb: u8) -> (u32, u32, Vec<u8>) {
+    fn bayer2(x: f32, y: f32) -> f32 {
+        let (mx, my) = (x.floor() - 2.0 * (x.floor() / 2.0).floor(), y.floor() - 2.0 * (y.floor() / 2.0).floor());
+        (mx * 0.5 + my * my * 0.75).fract()
+    }
+    fn bayer8(x: f32, y: f32) -> f32 { (bayer2(0.25 * x, 0.25 * y) * 0.25 + bayer2(0.5 * x, 0.5 * y)) * 0.25 + bayer2(x, y) }
+    let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
+    let mut out = vec![0u8; (pw * ph * 4) as usize];
+    let (cell, dot) = (1.5 * scale, (1.5 * 0.75 * scale).round().max(1.0) as u32);
+    let (cols, rows) = ((w / 1.5) as i32, (h / 1.5) as i32);
+    for j in 0..rows {
+        for i in 0..cols {
+            let u = (i as f32 + 0.5) * 1.5 / w;
+            let n = (((i as f32 * 12.9898 + j as f32 * 78.233).sin() * 43758.547).fract().abs() - 0.5) * 0.25;
+            let v = (0.4 + (0.16 - 0.4) * u + n * 0.4).clamp(0.0, 1.0);
+            if bayer8(i as f32, j as f32) + 0.5 / 64.0 > v { continue }
+            let (x0, y0) = ((i as f32 * cell) as u32, (j as f32 * cell) as u32);
+            for y in y0..(y0 + dot).min(ph) {
+                for x in x0..(x0 + dot).min(pw) {
+                    let k = ((y * pw + x) * 4) as usize;
+                    out[k..k + 4].copy_from_slice(&[rgb, rgb, rgb, 255]);
+                }
+            }
+        }
+    }
+    (pw, ph, out)
+}
+
+#[test]
+fn the_wash_thins_along_the_field() {
+    let (w, h, px) = wash_rgba(300.0, 28.0, 1.0, 255);
+    let lit = |x0: u32, x1: u32| (0..h).flat_map(|y| (x0..x1).map(move |x| (y, x))).filter(|(y, x)| px[((y * w + x) * 4 + 3) as usize] > 0).count();
+    assert!(lit(0, 50) > lit(250, 300), "denser at its start");
+    assert!(lit(250, 300) > 0);
+}
+
+/// A tab's `icon` while it shows the icon saved for its site (its page has given none yet).
+const STORED_ICON: u64 = 1 << 40;
+
 /// The shell's own Settings page, as its tab keeps it.
 const SETTINGS_URL: &str = "perseus://settings";
 
@@ -91,6 +137,21 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             host.shared("theme", Value::from_json(&theme_json()).unwrap_or_default());
             host.shared("icons", Value::from_json(&icons_json()).unwrap_or_default());
             let icon_host = host.clone();
+            {
+                // A theme change's picture of the window (ui/swipe.luau): zgx takes none on Windows (its
+                // `on_snapshot` is macOS's), so the host does, as `host:swipe_shot`.
+                let shot_host = host.clone();
+                host.action("window_shot", move |_| {
+                    let hwnd = HWND(HWND_MAIN.load(Ordering::Relaxed) as _);
+                    let img = if hwnd.0.is_null() { None } else { window_rgba(hwnd).ok() };
+                    shot_host.image("swipe_shot", img.and_then(|(w, h, rgba)| zgx::image::ImageData::new(w, h, rgba).ok()).map(std::sync::Arc::new));
+                });
+            }
+            // The address's load wash (shell.rs `load_wash`): its dots, light and dark, for ui/bar.luau `B.wash`.
+            for (name, rgb) in [("wash", 255u8), ("wash_dark", 0u8)] {
+                let (w, h, rgba) = wash_rgba(WASH_W, 28.0, 2.0, rgb);
+                host.image(name, zgx::image::ImageData::new(w, h, rgba).ok().map(std::sync::Arc::new));
+            }
             let shared_model = host.shared("model", Value::from_json(&model.borrow().json()).unwrap_or_default());
             let presses = host.shared("page_press", 0.0);
             // What the command menu and the new tab's field are asked (ui/suggest.luau `ask`): the pages visited that
@@ -286,6 +347,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     CARD_TOP.set(n.get(3).is_none_or(|r| *r != 0.0));
                 }
             });
+            host.action("top_cover", |v| TOP_COVER.set(v.as_f64().unwrap_or(0.0) as f32));
             host.action("sidebar_cover", |v| {
                 let cover = match &v {
                     Value::Str(s) => {
@@ -314,7 +376,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let (w, m) = (web.clone(), model.clone());
             host.action("tab_sleep", move |v| {
                 let Some(id) = id_of(&v) else { return };
-                if id != m.borrow().active {
+                // The tab in front goes behind the next one first (a middle click on the pin in front unloads it).
+                let mut m = m.borrow_mut();
+                if id == m.active { m.cycle(false) }
+                if id != m.active {
                     if let Some(w) = w.borrow_mut().as_mut() { w.close(id) }
                 }
             });
@@ -421,6 +486,75 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 });
             }
             let page_menu = host.shared("page_menu", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
+            // Adding from the Chrome Web Store (main.rs Act::InstallExt and its answers): the job, and whether it is
+            // to be pinned; ui/install.luau shows it from `install`.
+            type Job = std::sync::Arc<std::sync::Mutex<crate::ext::Progress>>;
+            let install: Rc<RefCell<Option<Job>>> = Rc::default();
+            let install_shared = host.shared("install", Value::from_json(r#"{"stage":""}"#).unwrap_or_default());
+            let start_install: Rc<dyn Fn(String, String)> = {
+                let (install, notes) = (install.clone(), notes.clone());
+                Rc::new(move |id: String, name: String| {
+                    if store::private() { return notes.borrow_mut().push("Extensions are added in a normal window".into()) }
+                    // Installing over a running extension swaps its files out from under Chromium (a crash).
+                    if let Some(e) = crate::ext::installed().into_iter().find(|e| e.id == id) {
+                        return notes.borrow_mut().push(format!("{} is already added", e.name));
+                    }
+                    if install.borrow().is_some() { return }
+                    let job: Job = std::sync::Arc::new(std::sync::Mutex::new(crate::ext::Progress::new(&id, &name)));
+                    *install.borrow_mut() = Some(job.clone());
+                    std::thread::spawn(move || {
+                        if let Err(e) = crate::ext::fetch_from_store(&id, &job) {
+                            let mut p = job.lock().unwrap();
+                            (p.stage, p.error) = (crate::ext::Stage::Failed, format!("{}{}.", e[..1].to_uppercase(), &e[1..]));
+                        }
+                        web::wake_ui();
+                    });
+                })
+            };
+            {
+                // The toolbar's +, on a Store page: its extension.
+                let (start, m) = (start_install.clone(), model.clone());
+                host.action("ext_install", move |_| {
+                    let found = m.borrow().tab(m.borrow().active).and_then(|t| crate::ext::store_id(&t.url).map(|id| (id, t.title.trim_end_matches(" - Chrome Web Store").trim().to_string())));
+                    if let Some((id, name)) = found { start(id, if name.is_empty() { "the extension".into() } else { name }) }
+                });
+            }
+            {
+                let install = install.clone();
+                host.action("install_answer", move |v| {
+                    let Some(job) = install.borrow().clone() else { return };
+                    let id = job.lock().unwrap().id.clone();
+                    if !matches!(v, Value::Bool(true)) {
+                        crate::ext::discard_store_install(&id);
+                        *install.borrow_mut() = None;
+                        return;
+                    }
+                    // In place, then into the running browser over the DevTools pipe; without it, at the next start.
+                    std::thread::spawn(move || {
+                        let done = crate::ext::finish_store_install(&id).and_then(|info| if crate::pipe::ready() { crate::pipe::load(&info.dir).map(|_| ()) } else { Ok(()) });
+                        let mut p = job.lock().unwrap();
+                        match done {
+                            Ok(_) => p.stage = crate::ext::Stage::Installed,
+                            Err(e) => (p.stage, p.error) = (crate::ext::Stage::Failed, e),
+                        }
+                        web::wake_ui();
+                    });
+                });
+            }
+            {
+                // Done (pinned if asked), Close, or a question left: it ends.
+                let install = install.clone();
+                host.action("install_close", move |v| {
+                    let Some(job) = install.borrow_mut().take() else { return };
+                    let p = job.lock().unwrap().clone();
+                    match p.stage {
+                        crate::ext::Stage::Asking => crate::ext::discard_store_install(&p.id),
+                        crate::ext::Stage::Installed if matches!(v, Value::Bool(true)) => crate::ext::set_pinned(&p.id, true),
+                        crate::ext::Stage::Downloading => { *install.borrow_mut() = Some(job.clone()) }
+                        _ => {}
+                    }
+                });
+            }
             let page_key = host.shared("page_key", Value::from_json(r#"{"n":0,"keys":""}"#).unwrap_or_default());
             let _ = host.reload();
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));
@@ -467,7 +601,11 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let mut ready_tab = 0;
                 // New tabs that have had their entrance: coming back to one, it is already there (page.rs keeps it per tab).
                 let mut entered: std::collections::HashSet<u32> = Default::default();
+                // Tabs whose saved site icon (store.rs, as the egui shell keeps them) was looked for: a tab shows its
+                // icon before its page loads, asleep or not.
+                let mut stored_icon: std::collections::HashSet<(u32, String)> = Default::default();
                 let (mut last_suggested, mut history_saved) = (String::new(), std::time::Instant::now());
+                let mut last_install = String::new();
                 // Each page's pictures (main.rs's snapshots): when its load ended, when it was last taken, whether it
                 // was loading last turn and the snapshot file's time as last shown; and when the files were last looked at.
                 let mut snaps: std::collections::HashMap<u32, (Option<std::time::Instant>, Option<std::time::Instant>, bool, Option<std::time::SystemTime>)> = Default::default();
@@ -511,6 +649,13 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                     "clean": web::clean_link(&pm.link), "x": pm.x, "y": pm.y});
                                 let (page_menu, v) = (page_menu.clone(), Value::from_json(&v.to_string()).unwrap_or_default());
                                 later.push(Box::new(move || { page_menu.set(v); }));
+                            }
+                            web::Event::StoreInstall(id) => {
+                                let name = m.tabs.iter().find(|t| crate::ext::store_id(&t.url).as_deref() == Some(id.as_str()))
+                                    .map(|t| t.title.trim_end_matches(" - Chrome Web Store").trim().to_string()).filter(|n| !n.is_empty())
+                                    .unwrap_or_else(|| "the extension".into());
+                                let start = start_install.clone();
+                                later.push(Box::new(move || start(id, name)));
                             }
                             web::Event::DownloadStarted(name) => {
                                 toast_n += 1.0;
@@ -563,6 +708,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             }
                         }
                         t.asleep = !w.has(t.id);
+                        if t.icon == 0 && t.url.starts_with("http") && stored_icon.insert((t.id, web::host(&t.url))) {
+                            if let Some((size, rgba)) = store::load_icon(&web::host(&t.url)) {
+                                let img = zgx::image::ImageData::new(size[0] as u32, size[1] as u32, rgba).ok();
+                                icon_host.image(&format!("fav{}", t.id), img.map(std::sync::Arc::new));
+                                // Past any page's count: the page's own icon, once it has one, takes its place.
+                                t.icon = STORED_ICON;
+                            }
+                        }
                         if !t.asleep {
                             w.read(t.id, |s| {
                                 // A page opened (or its title came) goes to the history, as main.rs records it.
@@ -572,7 +725,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 (t.url, t.title, t.loading) = (s.url.clone(), s.title.clone(), s.loading);
                                 t.audio = s.media.as_ref().is_some_and(|m| m.playing);
                                 // A new icon goes to the scripts as `host:fav<id>` (ui/bar.luau `B.favicon`).
-                                if s.icon_gen != t.icon {
+                                if s.icon_gen != t.icon && (s.icon.is_some() || t.icon != STORED_ICON) {
                                     if let Some(i) = &s.icon {
                                         // Kept in the profile as the egui shell keeps it, for the bookmarks bar.
                                         store::save_icon(&web::host(&s.url), i.size, &i.rgba);
@@ -600,7 +753,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let (left, top, right) = CARD.get();
                     let card = Rect::from_min_max(pos2(left, top), pos2(rc.right as f32 / ppp - right, rc.bottom as f32 / ppp - GUTTER));
                     let shown: Vec<_> = w.has(tab).then_some((tab, card, CARD_RADIUS, CARD_TOP.get())).into_iter().collect();
-                    let over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
+                    let mut over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
+                    let top = TOP_COVER.get();
+                    if top > 0.5 { over.push((Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, top)), 0.0)) }
                     w.place(ppp, false, &shown, &over);
                     // A new tab in front: its mark and, arriving, the swoop, as pictures for ui/newtab.luau (page.rs
                     // `new_tab`): every frame while it arrives, then the light's turn 10 times a second.
@@ -643,6 +798,20 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             page.set(Value::from_json(&json).unwrap_or_default());
                             last = json;
                         }
+                    }
+                    // The install's state, as it changes.
+                    let inst = install.borrow().as_ref().map(|j| j.lock().unwrap().clone());
+                    let json = match inst {
+                        None => r#"{"stage":""}"#.to_string(),
+                        Some(p) => serde_json::json!({"id": p.id, "name": p.name, "received": p.received, "total": p.total,
+                            "abilities": p.abilities, "sites": p.sites, "error": p.error, "ready": crate::pipe::ready(),
+                            "stage": match p.stage { crate::ext::Stage::Downloading => "downloading", crate::ext::Stage::Asking => "asking",
+                                crate::ext::Stage::Installed => "installed", crate::ext::Stage::Failed => "failed" }}).to_string(),
+                    };
+                    if json != last_install {
+                        let (sh, v) = (install_shared.clone(), Value::from_json(&json).unwrap_or_default());
+                        later.push(Box::new(move || { sh.set(v); }));
+                        last_install = json;
                     }
                     for text in notes.borrow_mut().drain(..) {
                         toast_n += 1.0;
@@ -798,6 +967,12 @@ fn nudge_loop(main: isize) {
 
 /// The window's own pixels, CEF's child windows included (PrintWindow, full content), as a PNG at `path`.
 fn save_shot(hwnd: HWND, path: &str) -> Result<(), String> {
+    let (w, h, rgba) = window_rgba(hwnd)?;
+    image::RgbaImage::from_raw(w, h, rgba).ok_or("bad size")?.save(path).map_err(|e| e.to_string())
+}
+
+/// The window's client area as opaque RGBA (PrintWindow, full content): `save_shot`'s, and a theme change's picture.
+fn window_rgba(hwnd: HWND) -> Result<(u32, u32, Vec<u8>), String> {
     use windows::Win32::{Graphics::Gdi::*, Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS}};
     let mut rc = RECT::default();
     unsafe { GetClientRect(hwnd, &mut rc) }.map_err(|e| e.to_string())?;
@@ -823,5 +998,5 @@ fn save_shot(hwnd: HWND, path: &str) -> Result<(), String> {
         px.swap(0, 2);
         px[3] = 255;
     }
-    image::RgbaImage::from_raw(w as u32, h as u32, bgra).ok_or("bad size")?.save(path).map_err(|e| e.to_string())
+    Ok((w as u32, h as u32, bgra))
 }
