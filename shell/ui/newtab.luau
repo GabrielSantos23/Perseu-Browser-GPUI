@@ -59,13 +59,11 @@ local function field(): any
 				return false
 			end },
 		K.icon("mic", 14, c("text_tertiary")),
-		-- Empty: Search and Ask; typing: a round Search that goes.
+		-- Empty: Search; typing: a round Search that goes.
 		ui.show(typing,
 			K.div { w = 30, h = 30, rounded = 15, bg = c("ink"), hover = { bg = c("ink_hover") }, items = "center", justify = "center",
 				on_click = go, K.icon("search", 14, c("on_ink")) },
-			K.row { gap = 4, items = "center",
-				chip("search", "Search", c("text"), c("raised")),
-				chip("sparkles", "Ask", c("text_secondary")) }),
+			chip("search", "Search", c("text"), c("raised"))),
 	}
 end
 

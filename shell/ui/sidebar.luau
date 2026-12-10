@@ -384,7 +384,7 @@ function SB.panel(): any
 				K.icon("star", 13, c("text_tertiary")), K.text("Quarterly plan · Docs", "body", c("text_tab"), { truncate = true, grow = 1 }) }) }),
 		ui.show(function() return M.get("show_chats") end, K.column { w_full = true, shrink = 0,
 			sectionHead("Chats", "chats_open", K.iconButton { icon = "square-pen", size = 22, glyph = 13, tip = "New chat",
-				run = function() M.toast("The assistant isn't part of this rebuild") end }),
+				run = function() M.newChat() end }),
 			-- The newest conversations first, and any whose tab is open (its tab lives here, not in the list below);
 			-- folded, only the one you're on. A right click forgets one. shortcut: the 12 newest, no "show more" yet.
 			ui.show(function() return M.get("chats_open") and #chatRows:get() == 0 end, K.row { h = 24, pl = 7, items = "center",

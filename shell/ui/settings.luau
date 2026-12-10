@@ -88,9 +88,6 @@ local ROUTES = {
 	{ "tidy_tabs", "Tabs", "panels-top-left", 2 }, { "spaces", "Spaces", "layout-grid", 2 },
 	{ "shortcuts", "Keyboard shortcuts", "keyboard", 2 }, { "performance", "Performance", "gauge", 2 },
 	{ "extensions", "Extensions", "puzzle", 2 },
-	{ "assistant", "Assistant", "sparkles", 3 }, { "providers", "Providers", "plug", 3 }, { "models", "Models", "layers", 3 },
-	{ "permissions", "Permissions", "list-checks", 3 }, { "skills", "Skills", "graduation-cap", 3 },
-	{ "mcp", "MCP servers", "server", 3 }, { "memory", "Memory", "notebook-pen", 3 },
 	{ "privacy", "Privacy & security", "shield", 4, { { "privacy", "Privacy" }, { "private_browsing", "Private browsing" }, { "passwords", "Passwords" } } },
 	{ "developer", "Developer", "square-terminal", 4 }, { "about", "About", "info", 4 },
 }
@@ -170,7 +167,6 @@ local function sections(id: string): { any }
 				{ sw = "show_full_url", title = "Show full address" },
 				{ seg = "bookmarks_bar", title = "Bookmarks bar", opts = { { "always", "Always" }, { "newtab", "New tab" }, { "never", "Never" } } } } },
 			{ "Toolbar", {
-				{ sw = "assistant_button", title = "Assistant button", desc = "Ctrl+J opens the assistant either way." },
 				{ sw = "downloads_button", title = "Downloads button" },
 				{ sw = "extensions_button", title = "Extensions button" } } },
 			{ "Size and motion", {
@@ -237,7 +233,7 @@ local function sections(id: string): { any }
 			{ btn = "Clear", title = "Clear browsing data", desc = "History and cookies.", run = clearData } } } }
 	elseif id == "private_browsing" then
 		return {
-			{ nil, { { btn = "New private window", title = "Private windows", desc = "Nothing in them is saved: no history, no cookies, no cache, and the assistant can't see them.", run = function() ui.invoke("private_window") end } } },
+			{ nil, { { btn = "New private window", title = "Private windows", desc = "Nothing in them is saved: no history, no cookies, no cache.", run = function() ui.invoke("private_window") end } } },
 			{ nil, {
 				{ sw = "hide_location", title = "Hide My Location", desc = "Private windows never share your location, and report UTC time and US English. Your IP address stays visible." },
 				{ sw = "allow_screenshots", title = "Allow screenshots", desc = "Off: private windows are hidden from screenshots, recordings and screen sharing." },
@@ -299,7 +295,7 @@ local function sections(id: string): { any }
 			{ info = "", title = "Signed out", desc = "Sign in to sync spaces and settings." },
 			{ btn = "Sign in", title = "Sign in", run = soon("Accounts") } } } }
 	end
-	return { { nil, { { info = "", title = title(id), desc = "This page's assistant settings aren't part of this rebuild." } } } }
+	return { { nil, { { info = "", title = title(id) } } } }
 end
 
 ---------- Rows ----------

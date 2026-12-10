@@ -17,8 +17,6 @@ function Menus.tab(id: number): { any }
 		end })
 	end
 	return {
-		{ label = "Ask about this tab", icon = "sparkles", keys = "Ctrl+J", run = function() M.toast("The assistant isn't part of this rebuild") end },
-		"sep",
 		{ label = "Duplicate", icon = "copy", run = function() M.duplicate(id) end },
 		{ label = "Reload", icon = "rotate-cw", keys = if id == M.active:peek() then "Ctrl+R" else nil, run = M.reload },
 		if tb.pinned then { label = "Unpin tab", icon = "pin", run = function() M.pin(id, false) end }
@@ -101,7 +99,7 @@ function Menus.section(): { any }
 	for _, g in M.groups:peek() do if g.space == M.space:peek() and g.open then anyOpen = true end end
 	local out = {
 		{ label = "New tab", icon = "plus", keys = "Ctrl+T", run = function() M.newTab() end },
-		{ label = "New chat", icon = "square-pen", run = function() M.toast("The assistant isn't part of this rebuild") end },
+		{ label = "New chat", icon = "square-pen", run = function() M.newChat() end },
 		{ label = "New folder", icon = "folder-plus", run = M.newFolder },
 		"sep",
 		{ label = "Archive tabs", icon = "archive", disabled = loose == 0, run = M.archiveBelow },

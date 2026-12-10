@@ -7,7 +7,7 @@ local M = {}
 M.DEFAULTS = {
 	placement = "sidebar", sidebar_bar = "sidebar", sidebar_side = "left", show_sidebar = true, expand_on_hover = true,
 	theme = "dark", tint = "sage", seed = "", text_size = 2, window = "solid", omnibox_style = "docked",
-	show_full_url = false, bookmarks_bar = "never", assistant_button = false, downloads_button = true,
+	show_full_url = false, bookmarks_bar = "never", downloads_button = true,
 	extensions_button = true, zoom = "100", reduce_motion = false, search_engine = "google", suggestions = true,
 	links_open = "tab", confirm_quit = true, warn_quit = false, language = "en", tab_size = "normal", scroll_tabs = true,
 	sticky_tab = true, sleep_after = "60", memory_saver = true, block_trackers = true, https_only = true,
@@ -372,6 +372,12 @@ function M.addSpace(name: string)
 end
 -- The Settings page (ui/settings.luau) on `route` ("general", "appearance"…), in its own tab.
 M.settingsRoute = ui.state("settings_route", "general")
+-- Chats › New chat: a new conversation on the AI site last talked to (the newest saved chat's), ChatGPT before any.
+function M.newChat()
+	local chats = ui.shared("chats", {}):peek()
+	local last = chats[#chats]
+	ui.invoke("tab_open", if last then (last.url:match("^https?://[^/]+") or "https://chatgpt.com") .. "/" else "https://chatgpt.com/")
+end
 function M.openSettings(route: string?)
 	if route then M.settingsRoute:set(route) end
 	ui.invoke("settings_open")

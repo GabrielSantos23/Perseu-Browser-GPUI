@@ -33,7 +33,6 @@ local function rows(): { any }
 	end
 	if q == "" or q == pageUrl:get() then
 		if pageUrl:get() ~= "" then
-			table.insert(out, { icon = "sparkles", label = "Ask about this page", act = "ask" })
 			table.insert(out, { icon = "link", label = "Copy link", keys = "Ctrl+Shift+S", act = "copy" })
 			table.insert(out, { icon = "camera", label = "Take a screenshot", act = "grab" })
 		end
@@ -78,7 +77,6 @@ local function take(i: number)
 	elseif r.tab then M.activate(r.tab)
 	elseif r.act == "grab" then ui.after(60, function() require("./grab").start() end)
 	elseif r.act == "copy" then ui.clipboard.write(pageUrl:peek()) M.toast("Link copied")
-	elseif r.act == "ask" then M.toast("The assistant isn't part of this rebuild")
 	elseif r.go then if inNewTab then ui.invoke("tab_open", r.go) else M.navigate(r.go) end end
 	query:set("")
 end
@@ -105,8 +103,7 @@ local function panel(): any
 					return false
 				end },
 			K.icon("mic", 14, c("text_tertiary")),
-			chip("search", "Search", c("text"), c("raised")),
-			chip("sparkles", "Ask", c("text_secondary")) },
+			chip("search", "Search", c("text"), c("raised")) },
 		ui.show(function() return #rows() > 0 end, K.div { h = 1, w_full = true, bg = c("line") }),
 		K.column { w_full = true, p = 5, gap = 0, layout = "height", layout_duration = 160, layout_ease = Tk.ease.out, layout_clip = true,
 			ui.each(ui.computed(rows), function(r: any, i: number)

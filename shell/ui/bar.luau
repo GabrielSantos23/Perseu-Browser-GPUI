@@ -90,8 +90,6 @@ local function addressMenu(key: string): { any }
 		{ label = "Copy as Markdown", icon = "link", disabled = off, run = copy(`[{title}]({url})`) },
 		"sep",
 		{ label = "Always show full URLs", checked = M.peek("show_full_url"), run = function() M.flip("show_full_url") end },
-		"sep",
-		{ label = "Ask about this page", icon = "sparkles", keys = "Ctrl+J", run = function() M.toast("The assistant isn't part of this rebuild") end },
 	}
 end
 
