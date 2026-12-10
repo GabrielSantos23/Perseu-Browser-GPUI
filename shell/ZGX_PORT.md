@@ -18,7 +18,7 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 ## Pages' sign-ins
 - [x] Passwords on pages: offer to save after a sign-in, fill a saved one (web.rs fill_script, passwords.rs).
 - [x] Sign-in codes from email (mailcodes.rs).
-- [ ] Extension windows (extwin.rs): an extension's popup over the page, not a tab.
+- [x] Extension windows (extwin.rs): an extension's popup over the page, not a tab.
 
 ## Media
 - [ ] The sidebar's player (web.rs `media`): what plays, play/pause, next, mute.

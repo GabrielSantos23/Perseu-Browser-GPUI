@@ -36,6 +36,7 @@ mod switcher;
 mod web;
 mod bridge;
 mod zgx_codes;
+mod zgx_extwin;
 mod zgx_host;
 mod win;
 

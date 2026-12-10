@@ -712,6 +712,20 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             }
             let download_started = host.shared("download_started", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
             let page_menu = host.shared("page_menu", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
+            // An extension's own window (zgx_extwin.rs), its frame drawn by ui/extwin.luau from `ext_window`.
+            let extwin: Rc<RefCell<crate::zgx_extwin::ExtWin>> = Rc::default();
+            let ext_window = host.shared("ext_window", Value::from_json(r#"{"open":false}"#).unwrap_or_default());
+            {
+                let (x, wb) = (extwin.clone(), web.clone());
+                host.action("ext_window_close", move |_| if let Some(w) = wb.borrow_mut().as_mut() { x.borrow_mut().close(w, true) });
+                // As a tab the page goes on talking to the extension: its window isn't said to be closed.
+                let (x, web, model) = (extwin.clone(), web.clone(), model.clone());
+                host.action("ext_window_tab", move |_| {
+                    let url = x.borrow().win.as_ref().map(|w| w.1.clone());
+                    if let Some(w) = web.borrow_mut().as_mut() { x.borrow_mut().close(w, false) }
+                    if let Some(url) = url { model.borrow_mut().open(&url, true); }
+                });
+            }
             // Sign-in codes from email (zgx_codes.rs): the offer under a code field, shared as `code_offer`.
             let codes: Rc<RefCell<crate::zgx_codes::Codes>> = Rc::default();
             let code_offer = host.shared("code_offer", Value::from_json(r#"{"tab":0}"#).unwrap_or_default());
@@ -998,7 +1012,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // icon before its page loads, asleep or not.
                 let mut stored_icon: std::collections::HashSet<(u32, String)> = Default::default();
                 let (mut last_suggested, mut history_saved) = (String::new(), std::time::Instant::now());
-                let (mut last_install, mut last_pw, mut last_dl, mut last_sl, mut last_code) = (String::new(), String::new(), String::new(), String::new(), String::new());
+                let (mut last_install, mut last_pw, mut last_dl, mut last_sl, mut last_code, mut last_ew) = (String::new(), String::new(), String::new(), String::new(), String::new(), String::new());
                 let mut grab_n = 0.0;
                 // Each page's pictures (main.rs's snapshots): when its load ended, when it was last taken, whether it
                 // was loading last turn and the snapshot file's time as last shown; and when the files were last looked at.
@@ -1074,6 +1088,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 if let Some(id) = w.id_of(&state).filter(|_| !store::private() && setting("email_codes") != "0") {
                                     codes.borrow_mut().start(id, m.active, field, &setting("mail_signed_in"));
                                 }
+                            }
+                            web::Event::ExtBridge(state, json) if w.id_of(&state) == Some(crate::EXT_HOST) => {
+                                extwin.borrow_mut().heard(w, &json);
                             }
                             web::Event::Mail(state, json) => {
                                 if let Some(id) = w.id_of(&state) {
@@ -1184,8 +1201,27 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let (left, top, right) = CARD.get();
                     let card = Rect::from_min_max(pos2(left, top), pos2(rc.right as f32 / ppp - right, rc.bottom as f32 / ppp - GUTTER));
                     // A screenshot frozen in the card stands where the page was.
-                    let shown: Vec<_> = (w.has(tab) && !GRAB_SHOWN.load(Ordering::Relaxed)).then_some((tab, card, CARD_RADIUS, CARD_TOP.get())).into_iter().collect();
+                    let mut shown: Vec<_> = (w.has(tab) && !GRAB_SHOWN.load(Ordering::Relaxed)).then_some((tab, card, CARD_RADIUS, CARD_TOP.get())).into_iter().collect();
                     let mut over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
+                    // An extension's window over the page: its page in the frame, the frame and its buttons cut from the tab's.
+                    let screen = Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, rc.bottom as f32 / ppp));
+                    let ew_json = match extwin.borrow().frame(screen) {
+                        Some((outer, page)) => {
+                            use crate::zgx_extwin::BUTTON;
+                            shown.push((crate::EXT_WINDOW, page, 9.0, true));
+                            over.push((outer, 12.0));
+                            let col = Rect::from_min_size(pos2(outer.right() + 10.0, outer.top()), eframe::egui::vec2(BUTTON, 2.0 * BUTTON + 6.0));
+                            over.push((col, BUTTON / 2.0));
+                            let url = extwin.borrow().win.as_ref().map(|w| w.1.clone()).unwrap_or_default();
+                            serde_json::json!({"open": true, "url": url, "x": outer.left(), "y": outer.top(), "w": outer.width(), "h": outer.height()}).to_string()
+                        }
+                        None => r#"{"open":false}"#.to_string(),
+                    };
+                    if ew_json != last_ew {
+                        let (sh, v) = (ext_window.clone(), Value::from_json(&ew_json).unwrap_or_default());
+                        later.push(Box::new(move || { sh.set(v); }));
+                        last_ew = ew_json;
+                    }
                     let top = TOP_COVER.get();
                     if top > 0.5 { over.push((Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, top)), 0.0)) }
                     w.place(ppp, false, &shown, &over);
@@ -1257,6 +1293,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         let m = model.borrow();
                         let mut c = codes.borrow_mut();
                         c.tick(m.active, |id| m.tab(id).is_some(), w);
+                        let picked = setting("password_manager");
+                        let manager = crate::passwords::MANAGERS.iter().find(|x| x.0 == picked).map(|x| x.0).unwrap_or("builtin");
+                        extwin.borrow_mut().tick(w, manager);
                         let json = c.json();
                         if json != last_code {
                             let (sh, v) = (code_offer.clone(), Value::from_json(&json).unwrap_or_default());

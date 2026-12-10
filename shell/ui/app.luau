@@ -294,6 +294,12 @@ if table.find(ui.args or {}, "--code-offer") then
 			detail = "GitHub", head = "Code from Gmail · 40 s ago", host = "mail.google.com" })
 	end)
 end
+-- `--ext-window`: the frame an extension's window would get (no page in it: nothing asked for one).
+if table.find(ui.args or {}, "--ext-window") then
+	ui.after(3000, function()
+		ui.shared("ext_window", {}):set({ open = true, url = "chrome-extension://nngceckbapebfimnlniiiahkandclblb/popup/index.html#/lock", x = 470, y = 90, w = 408, h = 456 })
+	end)
+end
 if table.find(ui.args or {}, "--grab") then ui.after(5000, function() require("./grab").start() end) end
 if table.find(ui.args or {}, "--open-tray") then ui.after(2500, function() require("./tray").open:set(true) end) end
 if table.find(ui.args or {}, "--swipe") then ui.after(3000, function() M.setTheme("theme", if M.peek("theme") == "light" then "dark" else "light") end) end
@@ -393,6 +399,8 @@ return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	require("./feedback").view,
 	require("./logins").view,
 	require("./codes").view,
+	-- An extension's own window over the page (ui/extwin.luau).
+	require("./extwin").view(),
 	-- A new download's flight to its button (ui/flight.luau).
 	require("./flight").view(),
 	-- A theme change's wave, over everything (ui/swipe.luau).
