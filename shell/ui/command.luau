@@ -110,7 +110,7 @@ local function panel(): any
 					return false
 				end },
 			K.icon("mic", 14, c("text_tertiary")),
-			require("./ask").switch() },
+			require("./ask").switch({}) },
 		ui.show(function() return #rows() > 0 end, K.div { h = 1, w_full = true, bg = c("line") }),
 		K.column { w_full = true, p = 5, gap = 0, layout = "height", layout_duration = 160, layout_ease = Tk.ease.out, layout_clip = true,
 			ui.each(ui.computed(rows), function(r: any, i: number)

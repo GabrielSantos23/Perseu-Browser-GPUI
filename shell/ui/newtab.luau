@@ -65,7 +65,7 @@ local function field(placeholder: string?): any
 			end },
 		K.icon("mic", 14, c("text_tertiary")),
 		-- Search | Ask (ui/ask.luau); typing, a round button that goes.
-		require("./ask").switch(),
+		require("./ask").switch({}),
 		ui.show(typing,
 			K.div { w = 30, h = 30, rounded = 15, bg = c("ink"), hover = { bg = c("ink_hover") }, items = "center", justify = "center",
 				label = function() return if require("./ask").mode:get() then "Ask AI" else "Search" end,

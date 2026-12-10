@@ -87,7 +87,7 @@ local ROUTES = {
 	{ "general", "General", "sliders-horizontal", 2 }, { "appearance", "Appearance", "palette", 2 },
 	{ "tidy_tabs", "Tabs", "panels-top-left", 2 }, { "spaces", "Spaces", "layout-grid", 2 },
 	{ "shortcuts", "Keyboard shortcuts", "keyboard", 2 }, { "performance", "Performance", "gauge", 2 },
-	{ "extensions", "Extensions", "puzzle", 2 },
+	{ "ask", "Ask AI", "sparkles", 2 }, { "extensions", "Extensions", "puzzle", 2 },
 	{ "privacy", "Privacy & security", "shield", 4, { { "privacy", "Privacy" }, { "private_browsing", "Private browsing" }, { "passwords", "Passwords" } } },
 	{ "developer", "Developer", "square-terminal", 4 }, { "about", "About", "info", 4 },
 }
@@ -178,8 +178,7 @@ local function sections(id: string): { any }
 				{ sw = "suggestions", title = "Search suggestions", desc = "From your search engine. Addresses and bangs are never sent." },
 				{ seg = "ctrl_t", title = "Ctrl+T opens", desc = "The command menu searches, opens addresses and switches tabs; what you pick opens in a new tab.",
 					opts = { { "tab", "A new tab" }, { "command", "Command menu" } } } } },
-			{ "Ask", { { btn = "Choose…", title = "Ask with", desc = require("./ask").provider().name .. " · " .. require("./l10n").now("Search or Ask: the switch in the new tab's field and the command menu"),
-				run = function() require("./ask").openWindow() end } } },
+			{ "Ask", { { link = "ask", icon = "sparkles", title = "Ask with", desc = require("./ask").provider().name } } },
 			{ "Default browser", { { btn = "Make default", title = "Default browser", desc = "Links you open in other apps open in another browser. Windows asks you to choose Perseus.",
 				run = function() ui.invoke("default_make") M.toast("Choose Perseus in Windows' Default apps") end } } },
 			{ "Links from other apps", { { sel = "links_open", title = "Open in", desc = "A peek opens over the tab you're on.", opts = { { "tab", "New tab" }, { "space", "Current space" }, { "peek", "Peek" } } } } },
@@ -243,6 +242,8 @@ local function sections(id: string): { any }
 			{ "Page", keys { { "Find in page", "Ctrl+F" }, { "Zoom in", "Ctrl+Plus" }, { "Zoom out", "Ctrl+Minus" }, { "Actual size", "Ctrl+0" }, { "Developer tools", "F12" } } },
 			{ "Window", keys { { "Toggle sidebar", "Ctrl+S" }, { "Open the address", "Ctrl+L" }, { "Settings", "Ctrl+," }, { "New private window", "Ctrl+Shift+N" } } },
 		}
+	elseif id == "ask" then
+		return require("./ask").sections()
 	elseif id == "performance" then
 		return { { nil, {
 			{ sw = "memory_saver", title = "Memory saver", desc = "Tabs you haven't used in a while give back their memory." },
@@ -421,6 +422,7 @@ local function layoutPicker(): any
 end
 
 local function row(r: any, last: boolean): any
+	if r.el then return r.el() end
 	if r.layout then
 		return K.column { w_full = true, px = 16, py = 14, gap = 10, border_sides = if last then { 0, 0, 0, 0 } else { 0, 0, 1, 0 }, border_color = c("line"),
 			K.text("Layout", "body", c("text"), { weight = 500 }), layoutPicker() }
@@ -539,11 +541,12 @@ local function nav(): any
 end
 
 function ST.view(): any
-	return ui.scroll { w_full = true, h_full = true, bg = c("page"),
-		K.row { w_full = true, justify = "center", pt = 80, pb = 80, px = 24,
-			K.row { w = 1040, max_w = "100%", gap = 56, items = "start",
-				nav(),
-				K.column { grow = 1, min_w = 0, max_w = 764, page() } } } }
+	-- The nav stays put; only the page scrolls.
+	return K.row { w_full = true, h_full = true, justify = "center", px = 24, bg = c("page"),
+		K.row { w = 1040, max_w = "100%", h_full = true, gap = 56, items = "start",
+			K.div { pt = 80, shrink = 0, nav() },
+			ui.scroll { grow = 1, min_w = 0, max_w = 764, h_full = true,
+				K.column { w_full = true, pt = 80, pb = 80, page() } } } }
 end
 
 return ST
