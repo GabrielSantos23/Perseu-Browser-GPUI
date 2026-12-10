@@ -542,4 +542,6 @@ local OB = require("./onboarding")
 return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	ui.show(function() return not OB.on:get() end, main),
 	OB.view(),
+	-- A dialog's blurred window behind it (ui/dialog.luau), over the sidebar too.
+	require("./dialog").backdrop,
 }

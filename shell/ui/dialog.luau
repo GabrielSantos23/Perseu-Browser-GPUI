@@ -10,6 +10,14 @@ local open = ui.state("dialog_open", false)
 local spec = ui.state("dialog_spec", { n = 0, icon = "folder", title = "", text = "", confirm = "OK", input = false })
 local value = ui.state("dialog_value", "")
 local done: ((string) -> ())? = nil
+-- Behind it, the window as it was, blurred and dimmed: the host pictures it (`window_shot`) and the pages step aside
+-- (`modal_cover`), as a page's window would show through anything drawn over it.
+local shot = ui.state("dialog_shot", "")
+local veil = ui.state("dialog_veil", 0)
+ui.effect(function()
+	if open:get() then return end
+	if shot:peek() ~= "" then ui.invoke("modal_cover", false) shot:set("") end
+end)
 
 -- opts: icon, title, text, confirm (the action's label), value (a name to type, else no field), run(value).
 function D.ask(opts: any)
@@ -19,6 +27,11 @@ function D.ask(opts: any)
 		confirm = opts.confirm or "OK", input = opts.value ~= nil })
 	ui.invoke("window_focus")
 	open:set(false)
+	ui.invoke("window_shot")
+	shot:set("host:swipe_shot")
+	ui.invoke("modal_cover", true)
+	veil:set(0)
+	anime.animate(veil, { value = 1, duration = Tk.motion.medium, ease = Tk.ease.out })
 	open:set(true)
 end
 
@@ -68,5 +81,10 @@ D.view = ui.popover {
 	end,
 }
 D.isOpen = open
+
+D.backdrop = ui.show(function() return shot:get() ~= "" end, ui.div {
+	absolute = true, left = 0, top = 0, w_full = true, h_full = true, z = 99, opacity = veil, bg = c("window"),
+	ui.image { src = shot, absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "fill", blur = 18, pointer_events = false },
+	ui.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, bg = "#0000004D", pointer_events = false } })
 
 return D

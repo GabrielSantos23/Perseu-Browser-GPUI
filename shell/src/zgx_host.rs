@@ -64,6 +64,8 @@ static SWITCHER_WATCH: AtomicBool = AtomicBool::new(false);
 
 /// A screenshot's frozen picture is in the card: the page's window keeps out of the way.
 static GRAB_SHOWN: AtomicBool = AtomicBool::new(false);
+/// A dialog is open (ui/dialog.luau): the pages step aside for the window's blurred picture behind it.
+static MODAL: AtomicBool = AtomicBool::new(false);
 
 /// The extensions changed (added, on or off, pinned, removed): the loop publishes them again.
 static EXT_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -468,6 +470,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let id = m.open(&secure(url.to_string()), false);
                 SPLIT.set(Some((front, id, 0.5)));
             });
+            host.action("modal_cover", |v| MODAL.store(matches!(v, Value::Bool(true)), Ordering::Relaxed));
             host.action("sidebar_cover", |v| {
                 let cover = match &v {
                     Value::Str(s) => {
@@ -1467,7 +1470,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         None if SPLIT_PREVIEW.get() => vec![(tab, split_halves(card, 0.5).0)],
                         None => vec![(tab, card)],
                     };
-                    let mut shown: Vec<_> = sides.into_iter().filter(|&(id, _)| w.has(id) && !GRAB_SHOWN.load(Ordering::Relaxed) && !ONBOARDING.load(Ordering::Relaxed))
+                    let mut shown: Vec<_> = sides.into_iter().filter(|&(id, _)| w.has(id) && !GRAB_SHOWN.load(Ordering::Relaxed) && !MODAL.load(Ordering::Relaxed) && !ONBOARDING.load(Ordering::Relaxed))
                         .map(|(id, r)| (id, r, CARD_RADIUS, CARD_TOP.get())).collect();
                     let mut over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
                     // An extension's popup at the card's top right, as big as its page asks.
