@@ -43,7 +43,11 @@ end
 function M.set(key: string, value: any)
 	M.settings:set_key(key, value)
 	if key == "show_sidebar" then ui.invoke("sidebar_set", value) end
-	if KEPT[key] then ui.invoke("setting_set", key .. "=" .. tostring(value)) end
+	-- Every setting the profile keeps (settings.txt, the host's `prefs`) is saved: the host reads the theme from it too.
+	if KEPT[key] then ui.invoke("setting_set", key .. "=" .. tostring(value))
+	elseif ui.shared("prefs", {}):peek()[key] ~= nil then
+		ui.invoke("setting_set", key .. "=" .. (if value == true then "1" elseif value == false then "0" else tostring(value)))
+	end
 end
 -- Every saved setting (the host's `prefs`, settings.rs's keys), with what was set since.
 local prefs = ui.shared("prefs", {})

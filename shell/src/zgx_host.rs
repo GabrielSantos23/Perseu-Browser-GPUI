@@ -1472,7 +1472,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             let ot = (age - 0.12).clamp(0.0, 0.9);
                             let orb_k = crate::anim::OUT.at(ot / 0.9, 0.9);
                             let t = clock.elapsed().as_secs_f32();
-                            let (mw, mh, mark) = crate::page::mark_rgba(t, orb_k, ink, ppp, setting("theme") == "light" && !store::private());
+                            let (mw, mh, mark) = crate::page::mark_rgba(t, orb_k, ink, ppp, light_mode());
                             icon_host.image("nt_mark", zgx::image::ImageData::new(mw, mh, mark).ok().map(std::sync::Arc::new));
                             let swoop = arriving.then(|| {
                                 let (lo, hi) = (crate::theme::lerp_color(page, ink, 0.04), crate::theme::lerp_color(page, ink, 0.1));
@@ -1753,9 +1753,12 @@ fn bookmarks_json(host: &ScriptHost) -> String {
     serde_json::json!({"marks": marks, "folders": store::load_folders(), "bar": setting("bookmarks_bar")}).to_string()
 }
 
+/// Light mode, as the palette and the new tab's mark both read it (System follows Windows' apps).
+fn light_mode() -> bool { (setting("theme") == "light" || (setting("theme") == "system" && crate::win::apps_light())) && !store::private() }
+
 fn palette() -> crate::theme::Palette {
     use crate::theme::Palette;
-    let light = (setting("theme") == "light" || (setting("theme") == "system" && crate::win::apps_light())) && !store::private();
+    let light = light_mode();
     let seed = Some(setting("seed")).filter(|s| s.len() == 6).map(|s| crate::theme::hex(&s));
     if store::private() { Palette::private() } else { Palette::build(light, &setting("tint"), seed) }
 }
