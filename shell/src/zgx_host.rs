@@ -1197,7 +1197,11 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 }
                             }
                             web::Event::OpenTab(u) => { m.open(&u, true); }
-                            web::Event::OpenTabBehind(u) => { m.open(&u, false); }
+                            // A middle click (or Ctrl+click) on a link: a tab behind this one, said so, as nothing shows.
+                            web::Event::OpenTabBehind(u) => {
+                                m.open(&u, false);
+                                notes.borrow_mut().push(crate::l10n::t("Link opened in a new tab").to_string());
+                            }
                             web::Event::Popup(state) => {
                                 let id = m.open("", true);
                                 w.adopt(id, state);
