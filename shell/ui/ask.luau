@@ -16,12 +16,15 @@ local LOGO = {
 	perplexity = [[<path d="M22.3977 7.0896h-2.3106V.0676l-7.5094 6.3542V.1577h-1.1554v6.1966L4.4904 0v7.0896H1.6023v10.3976h2.8882V24l6.932-6.3591v6.2005h1.1554v-6.0469l6.9318 6.1807v-6.4879h2.8882V7.0896zm-3.4657-4.531v4.531h-5.355l5.355-4.531zm-13.2862.0676 4.8691 4.4634H5.6458V2.6262zM2.7576 16.332V8.245h7.8476l-6.1149 6.1147v1.9723H2.7576zm2.8882 5.0404v-3.8852h.0001v-2.6488l5.7763-5.7764v7.0111l-5.7764 5.2993zm12.7086.0248-5.7766-5.1509V9.0618l5.7766 5.7766v6.5588zm2.8882-5.0652h-1.733v-1.9723L13.3948 8.245h7.8478v8.087z"/>]],
 	copilot = [[<path d="M16.295 5.29l-0.242 0.986h-2.32c-1.721 0-3.22 1.197-3.638 2.902l-2.101 8.593H3.798c-2.44 0-4.229-2.342-3.637-4.761l2.106-8.612c0.557-2.274 2.556-3.87 4.85-3.87h5.54c2.44 0 4.23 2.343 3.638 4.761"/><path d="M7.752 18.758l0.242-0.986h2.321c1.72 0 3.22-1.197 3.637-2.903l2.102-8.593h4.196c2.439 0 4.228 2.343 3.637 4.762l-2.107 8.611c-0.556 2.274-2.555 3.87-4.85 3.87h-5.54c-2.44 0-4.229-2.342-3.638-4.761"/>]],
 	grok = [[<path d="M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815"/>]],
+	gemini = [[<path d="M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z"/>]],
 	lechat = [[<path d="M17.143 3.429v3.428h-3.429v3.429h-3.428V6.857H6.857V3.43H3.43v13.714H0v3.428h10.286v-3.428H6.857v-3.429h3.429v3.429h3.429v-3.429h3.428v3.429h-3.428v3.428H24v-3.428h-3.43V3.429z"/>]],
 }
 
 -- id, name, the site, where a question goes (%s: the question), the tile's colour.
 A.PROVIDERS = {
 	{ id = "chatgpt", name = "ChatGPT", site = "chatgpt.com", url = "https://chatgpt.com/?q=%s", tile = "#0D0D0D" },
+	-- Gemini takes no question in its address: the host types it into the page (zgx_host.rs `ask_gemini`).
+	{ id = "gemini", name = "Gemini", site = "gemini.google.com", tile = "#1A73E8" },
 	{ id = "claude", name = "Claude", site = "claude.ai", url = "https://claude.ai/new?q=%s", tile = "#D97757" },
 	{ id = "perplexity", name = "Perplexity", site = "perplexity.ai", url = "https://www.perplexity.ai/search?q=%s", tile = "#1F7A80" },
 	{ id = "copilot", name = "Copilot", site = "copilot.microsoft.com", url = "https://copilot.microsoft.com/?q=%s", tile = "#2B5FD9" },
@@ -45,8 +48,11 @@ end
 function A.send(q: string, here: boolean?)
 	q = q:gsub("^%s+", ""):gsub("%s+$", "")
 	if q == "" then return end
-	local url = string.format(A.provider().url, encode(q))
-	if here or M.pref("ask_open") == "current" then M.navigate(url) else ui.invoke("tab_open", url) end
+	local p = A.provider()
+	local current = here or M.pref("ask_open") == "current"
+	if not p.url then ui.invoke("ask_gemini", (if current then "here\n" else "tab\n") .. q) return end
+	local url = string.format(p.url, encode(q))
+	if current then M.navigate(url) else ui.invoke("tab_open", url) end
 end
 
 -- A field opens: in Search unless the last mode is kept.

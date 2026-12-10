@@ -36,7 +36,13 @@ thread_local! {
     /// A tab dragged over the page's right half (ui/split.luau): the page in front shows in the left half, as it would
     /// split, the drop's place beside it.
     static SPLIT_PREVIEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// A question for Gemini (ui/ask.luau), whose site takes none in its address: the tab, the question, when asked.
+    /// Once its page has loaded, the question is typed into its field and sent (`GEMINI_TYPE`).
+    static GEMINI: std::cell::RefCell<Option<(u32, String, std::time::Instant)>> = const { std::cell::RefCell::new(None) };
 }
+
+/// Types `QUESTION` into Gemini's field once it's there, then presses Send once that's on (15 s at most each).
+const GEMINI_TYPE: &str = r#"(()=>{const q=QUESTION;let n=0;const t=setInterval(()=>{const e=document.querySelector('rich-textarea .ql-editor[contenteditable="true"],div.ql-editor[contenteditable="true"]');if(!e){if(++n>60)clearInterval(t);return}clearInterval(t);e.focus();document.execCommand('insertText',false,q);let k=0;const s=setInterval(()=>{const b=document.querySelector('button.send-button:not([aria-disabled="true"]),button[aria-label*="Send"]:not([disabled]):not([aria-disabled="true"])');if(b){clearInterval(s);b.click()}else if(++k>60)clearInterval(s)},250)},250)})()"#;
 
 /// The gap between a split's two pages, where its handle is (page.rs `web`).
 const SPLIT_GAP: f32 = 8.0;
@@ -232,6 +238,24 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let Value::Str(at) = &v else { return };
                 let mut xy = at.split(',').map(|n| n.trim().parse::<i32>().unwrap_or(0));
                 if let Some(w) = w.borrow().as_ref() { w.inspect(m.borrow().active, xy.next().unwrap_or(0), xy.next().unwrap_or(0)) }
+            });
+            let (w, m) = (web.clone(), model.clone());
+            // Ask › Gemini: "here\n<question>" in the tab in front, "tab\n<question>" in a new one.
+            let (w, m) = (web.clone(), model.clone());
+            host.action("ask_gemini", move |v| {
+                let Value::Str(s) = &v else { return };
+                let (place, q) = s.split_once('\n').unwrap_or(("tab", s));
+                let url = "https://gemini.google.com/app".to_string();
+                let mut m = m.borrow_mut();
+                let id = if place == "here" && m.active != 0 {
+                    let id = m.active;
+                    if let Some(t) = m.tab_mut(id) { t.url = url.clone(); }
+                    if let Some(w) = w.borrow_mut().as_mut() { w.open(id, &url); }
+                    id
+                } else {
+                    m.open(&url, true)
+                };
+                GEMINI.with_borrow_mut(|g| *g = Some((id, q.to_string(), std::time::Instant::now())));
             });
             let (w, m) = (web.clone(), model.clone());
             host.action("page_open", move |v| {
@@ -1528,6 +1552,16 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let top = TOP_COVER.get();
                     if top > 0.5 { over.push((Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, top)), 0.0)) }
                     w.place(ppp, false, &shown, &over);
+                    GEMINI.with_borrow_mut(|g| {
+                        let Some((id, q, at)) = g.as_ref() else { return };
+                        let ready = w.read(*id, |s| !s.loading && s.url.contains("gemini.google.com")) == Some(true);
+                        if ready && at.elapsed() > Duration::from_millis(800) {
+                            w.run_js(*id, &GEMINI_TYPE.replace("QUESTION", &serde_json::to_string(q).unwrap_or_default()));
+                            *g = None;
+                        } else if at.elapsed() > Duration::from_secs(30) {
+                            *g = None;
+                        }
+                    });
                     // A new tab in front: its mark and, arriving, the swoop, as pictures for ui/newtab.luau (page.rs
                     // `new_tab`): every frame while it arrives, then the light's turn 10 times a second.
                     if !fresh {
