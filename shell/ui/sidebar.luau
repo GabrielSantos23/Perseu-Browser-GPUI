@@ -369,22 +369,22 @@ function SB.panel(): any
 		context_menu = K.context(function() return Menus.section() end), context_menu_style = K.contextStyle,
 		K.column(K.merge({ w_full = true, gap = 2, shrink = 0, rounded = R.md,
 			bg = function() return if pinOver:get() then c("raised") else "#00000000" end,
-			header(),
-			ui.show(function() return not M.nested() end, B.sidebarAddress()) }, M.pinDrop(pinOver))),
+			M.revealRow(header()),
+			ui.show(function() return not M.nested() end, M.revealRow(B.sidebarAddress())) }, M.pinDrop(pinOver))),
 		ui.show(function() return #pinRows:get() > 0 end, K.column { w_full = true, gap = PIN_GAP, shrink = 0,
 			ui.each(pinRows, function(row: any)
 				local tiles = { w_full = true, gap = PIN_GAP }
 				for _, id in row.ids do table.insert(tiles, pinTile(id, #row.ids)) end
-				return K.row(tiles)
+				return M.revealRow(K.row(tiles))
 			-- perseus: a row's key names its tabs, so a row whose pins change is built again (tiles stayed narrow).
 			end, { key = function(r) return r.key .. ":" .. table.concat(r.ids, ",") end }) }),
-		ui.show(function() return M.get("show_bookmarks") end, K.column { w_full = true, shrink = 0,
+		ui.show(function() return M.get("show_bookmarks") end, M.revealRow(K.column { w_full = true, shrink = 0,
 			sectionHead("Bookmarks", "bookmarks_open"),
 			ui.show(function() return M.get("bookmarks_open") end, K.row {
 				w_full = true, h = S.row, px = 7, gap = 8, rounded = R.sm, items = "center", hover = { bg = c("raised") },
 				on_click = function() for _, tb in M.tabs:peek() do if tb.host == "docs.example.com" then M.activate(tb.id) end end end,
-				K.icon("star", 13, c("text_tertiary")), K.text("Quarterly plan · Docs", "body", c("text_tab"), { truncate = true, grow = 1 }) }) }),
-		ui.show(function() return M.get("show_chats") end, K.column { w_full = true, shrink = 0,
+				K.icon("star", 13, c("text_tertiary")), K.text("Quarterly plan · Docs", "body", c("text_tab"), { truncate = true, grow = 1 }) }) })),
+		ui.show(function() return M.get("show_chats") end, M.revealRow(K.column { w_full = true, shrink = 0,
 			sectionHead("Chats", "chats_open", K.iconButton { icon = "square-pen", size = 22, glyph = 13, tip = "New chat",
 				run = function() M.newChat() end }),
 			-- The newest conversations first, and any whose tab is open (its tab lives here, not in the list below);
@@ -397,32 +397,32 @@ function SB.panel(): any
 				K.row { w_full = true, h = S.row, pl = 9, gap = 9, rounded = R.sm, items = "center", shrink = 0, hover = { bg = c("raised") },
 					role = "button", label = "Show more chats", on_click = function() chatLimit:set(chatLimit:peek() + 12) end,
 					K.icon("chevron-down", 13, c("text_tertiary")),
-					K.text("Show more", "body", c("text_secondary"), { grow = 1 }) }) }),
+					K.text("Show more", "body", c("text_secondary"), { grow = 1 }) }) })),
 		-- The divider and Archive (a 20-point row, a faint hairline): every tab below it put away.
-		K.row { w_full = true, h = 20, pl = 8, gap = 6, items = "center", shrink = 0,
+		M.revealRow(K.row { w_full = true, h = 20, pl = 8, gap = 6, items = "center", shrink = 0,
 			K.div { grow = 1, h = 1, bg = c("text"), opacity = 0.1 },
 			K.row(K.tipProps({ h = 20, px = 6, gap = 4, rounded = R.sm, items = "center", hover = { bg = c("raised"), color = c("text") },
 				color = c("text_tertiary"), on_click = M.archiveBelow,
-				K.icon("archive", 11), ui.text { require("./l10n").wrap("Archive"), text_size = t("small"), color = "currentColor" } }, "Archive every tab below the line")) },
+				K.icon("archive", 11), ui.text { require("./l10n").wrap("Archive"), text_size = t("small"), color = "currentColor" } }, "Archive every tab below the line")) }),
 		-- The list scrolls; a space switch swipes it.
 		ui.scroll(K.merge({ w_full = true, grow = 1, min_h = 0, gap = ROW_GAP, fade = { 0, 20 }, rounded = R.md,
 			bg = function() return if unpinOver:get() then c("raised") else "#00000000" end,
 			x = M.swipe, opacity = function() return 1 - math.min(math.abs(M.swipe:get()) / 28, 1) * 0.8 end,
 			-- Settings › Appearance › New tab button: above the tabs, or under the last.
-			ui.show(function() return M.get("new_tab_button") ~= "bottom" end, newTabRow()),
+			ui.show(function() return M.get("new_tab_button") ~= "bottom" end, M.revealRow(newTabRow())),
 			ui.each(blocks, function(b: any)
-				if b.group then return SB.GroupBlock { id = b.group } end
-				return SB.TabRow { id = b.tab }
+				if b.group then return M.revealRow(SB.GroupBlock { id = b.group }) end
+				return M.revealRow(SB.TabRow { id = b.tab })
 			end, { key = function(b) return b.key end, animate = { duration = Tk.motion.medium },
 				-- perseus: tabs drag into a new order (the host keeps it); a folder stays where it is.
 				reorder = function(from: number, to: number)
 					local l = blocks:peek()
 					if l[from] and l[to] and l[from].tab and l[to].tab then M.place(l[from].tab, l[to].tab) end
 				end }),
-			ui.show(function() return M.get("new_tab_button") == "bottom" end, newTabRow()),
+			ui.show(function() return M.get("new_tab_button") == "bottom" end, M.revealRow(newTabRow())),
 			K.div { h = 20, w_full = true, shrink = 0, window_drag = true } }, M.unpinDrop(unpinOver))),
 		Player.view(),
-		foot(),
+		M.revealRow(foot()),
 	}
 end
 

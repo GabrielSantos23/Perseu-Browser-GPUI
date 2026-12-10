@@ -135,6 +135,34 @@ end
 -- the page's card (420 ms) and brings the chrome back.
 M.relayout = ui.state("relayout", 0)
 M.chrome = ui.state("relayout_chrome", 1)
+-- relayout.rs's way back in: ms since the page's card settled (-1: none under way, all shown). Each part comes in
+-- by where it sits: down the sidebar row by row, along the strip tab by tab, the bars with the first.
+M.reveal = ui.state("relayout_reveal", -1)
+local REVEAL_OUT = Tk.bezier(0.2, 0, 0, 1)
+local function stepOf(along: number, pitch: number, steps: number): number
+	return math.min(math.floor(math.max(along, 0) / pitch), steps - 1)
+end
+-- An opacity for the part `get()` gives (an element, once mounted): "side" by its top, "strip" by its left.
+function M.revealed(kind: string, get: () -> any): () -> number
+	return function()
+		local ms = M.reveal:get()
+		if ms < 0 then return 1 end
+		local el = get()
+		local delay, len
+		if kind == "strip" then
+			delay, len = 20 + stepOf((el and el.x or 0) - 60, 110, 40) * 64, 528
+		else
+			delay, len = 40 + stepOf((el and el.y or 0) - 36, 32, 64) * 56, 512
+		end
+		return REVEAL_OUT((ms - delay) / len)
+	end
+end
+-- `child` in a box that comes in as a sidebar row.
+function M.revealRow(child: any): any
+	local el: any = nil
+	return ui.div { w_full = true, shrink = 0, on_mount = function(e) el = e end,
+		opacity = M.revealed("side", function() return el end), child }
+end
 function M.setPlacement(key: string, value: any)
 	if M.peek(key) == value then
 		return

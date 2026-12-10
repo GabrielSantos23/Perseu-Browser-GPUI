@@ -322,6 +322,10 @@ do
 end
 if table.find(ui.args or {}, "--grab") then ui.after(5000, function() require("./grab").start() end) end
 if table.find(ui.args or {}, "--open-tray") then ui.after(2500, function() require("./tray").open:set(true) end) end
+do
+	local at = table.find(ui.args or {}, "--relayout")
+	if at then ui.after(4000, function() M.setPlacement("placement", ui.args[at + 1] or "docked") end) end
+end
 if table.find(ui.args or {}, "--swipe") then ui.after(3000, function() M.setTheme("theme", if M.peek("theme") == "light" then "dark" else "light") end) end
 if table.find(ui.args or {}, "--open-appearance") then ui.after(1500, function() M.openSettings("appearance") end) end
 if table.find(ui.args or {}, "--open-page-menu") then
@@ -381,12 +385,25 @@ local on_top = ui.column { w_full = true, h_full = true,
 			compact = function() return ui.column { w_full = true, grow = 1, gap = 0, BM.bar(false), card() } end }) },
 }
 
--- A layout change fades the chrome back in (ask's relayout, 320 ms; MECHANICS.md › Motion).
--- shortcut: the chrome comes back in one fade, not relayout.rs's row-by-row stagger; stagger it when it matters.
+-- A layout change brings the chrome back as relayout.rs does, once the card has moved (420 ms): the parts by where
+-- they sit (M.revealed: sidebar rows downward, strip tabs along), the rest with the bars (40 ms in beside a sidebar,
+-- 200 ms over a strip), each over about half a second.
 local chrome = M.chrome
+local revealing: any = nil
 ui.effect(function()
 	if M.relayout:get() == 0 then return end
-	anime.animate(chrome, { value = 1, duration = 640, delay = 100, ease = Tk.ease.out })
+	M.reveal:set(0)
+	local p = M.peek("placement")
+	local bars = if p == "compact" or p == "docked" then 200 else 40
+	anime.animate(chrome, { value = 1, duration = 512, delay = 420 + bars, ease = Tk.ease.out })
+	if revealing then revealing:cancel() end
+	revealing = ui.after(420, function()
+		-- `--relayout <placement> <ms>`: held that far in, to look at.
+		local hold = table.find(ui.args or {}, "--relayout")
+		if hold and tonumber((ui.args or {})[hold + 2]) then chrome:set(1) M.reveal:set(tonumber(ui.args[hold + 2])) return end
+		anime.animate(M.reveal, { value = 4200, duration = 4200, ease = "linear" })
+		revealing = ui.after(4200, function() revealing = nil M.reveal:set(-1) end)
+	end)
 end)
 
 local main = ui.div { w_full = true, h_full = true, bg = c("window"), relative = true, on_mount = require("./swipe").root, on_pointer_move = require("./swipe").track,

@@ -426,22 +426,8 @@ local progress = ui.state("swipe_t", 0)
 local fade = ui.state("swipe_fade", 1)
 local origin = { -1, -1 }
 local accent = { 0, 0, 0 }
--- swipe.rs's eases: a cubic Bézier through (0,0), (x1,y1), (x2,y2), (1,1), at x.
-local function bezier(x1: number, y1: number, x2: number, y2: number): (number) -> number
-	local function at(a: number, b: number, t: number): number return 3 * a * (1 - t) ^ 2 * t + 3 * b * (1 - t) * t * t + t ^ 3 end
-	return function(x: number): number
-		x = math.clamp(x, 0, 1)
-		if x >= 1 then return 1 end
-		local lo, hi = 0, 1
-		for _ = 1, 24 do
-			local mid = (lo + hi) / 2
-			if at(x1, x2, mid) < x then lo = mid else hi = mid end
-		end
-		return at(y1, y2, (lo + hi) / 2)
-	end
-end
-local TRAVEL_EASE = bezier(0.22, 1, 0.36, 1)
-local WIPE_EASE = bezier(0.42, 0, 0.58, 1)
+local TRAVEL_EASE = Tk.bezier(0.22, 1, 0.36, 1)
+local WIPE_EASE = Tk.bezier(0.42, 0, 0.58, 1)
 local running: any = nil
 
 function SW.root(el: any) root = el end

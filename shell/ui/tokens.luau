@@ -101,6 +101,21 @@ function T.lch(L: number, c: number, h: number): string
 	return T.fromOklab(L, c * math.cos(h), c * math.sin(h))
 end
 -- Two "#RRGGBBAA" colours mixed in OKLab (`E.mix`), alpha linearly.
+-- A cubic Bézier ease through (0,0), (x1,y1), (x2,y2), (1,1), as the egui shell's anim.rs: a function of x in 0..1.
+function T.bezier(x1: number, y1: number, x2: number, y2: number): (number) -> number
+	local function at(a: number, b: number, t: number): number return 3 * a * (1 - t) ^ 2 * t + 3 * b * (1 - t) * t * t + t ^ 3 end
+	return function(x: number): number
+		x = math.clamp(x, 0, 1)
+		if x >= 1 then return 1 end
+		local lo, hi = 0, 1
+		for _ = 1, 24 do
+			local mid = (lo + hi) / 2
+			if at(x1, x2, mid) < x then lo = mid else hi = mid end
+		end
+		return at(y1, y2, (lo + hi) / 2)
+	end
+end
+
 function T.mix(x: string, y: string, t: number): string
 	if t <= 0 then return x elseif t >= 1 then return y end
 	local L1, a1, b1 = T.oklab(x:sub(2, 7))
