@@ -39,7 +39,7 @@ local function tile(id: string, name: string): any
 				K.div { absolute = true, left = 6, top = 7, w = "62%", h = 3, rounded = 1, bg = ink, opacity = 0.45 },
 				K.div { absolute = true, left = 6, top = 13, w = "42%", h = 3, rounded = 1, bg = ink, opacity = 0.3 },
 				K.div { absolute = true, left = 6, top = 21, w = "40%", h = 7, rounded = 3, bg = "#" .. p.accent } } },
-		ui.text { name, literal = true, text_size = t("small"), color = function() return if on() then c("text") else c("text_secondary") end,
+		ui.text { require("./l10n").wrap(name), literal = true, text_size = t("small"), color = function() return if on() then c("text") else c("text_secondary") end,
 			weight = function() return if on() then 600 else 400 end } }
 end
 
@@ -118,7 +118,7 @@ local function sizes(): any
 		table.insert(out, K.div { grow = 1, h_full = true, rounded = 7, items = "center", justify = "center", label = `Text size {i}`,
 			bg = function() return if on() then c("selected") else "#00000000" end,
 			on_click = function() M.setTheme("text_size", i) end,
-			ui.text { "Aa", literal = true, text_size = size, weight = 500, color = function() return if on() then c("text") else c("text_secondary") end } })
+			ui.text { require("./l10n").wrap("Aa"), literal = true, text_size = size, weight = 500, color = function() return if on() then c("text") else c("text_secondary") end } })
 	end
 	return K.row(out)
 end
@@ -126,7 +126,7 @@ end
 local function row(icon: string, label: string, run: () -> (), extra: any?): any
 	return K.row { w_full = true, h = 32, px = 10, mx = -6, gap = 8, rounded = 10, items = "center", hover = { bg = c("raised") },
 		on_click = run, label = label,
-		K.icon(icon, 14, c("text_secondary")), ui.text { label, literal = true, text_size = t("body"), weight = 500, color = c("text") },
+		K.icon(icon, 14, c("text_secondary")), ui.text { require("./l10n").wrap(label), literal = true, text_size = t("body"), weight = 500, color = c("text") },
 		K.div { grow = 1 }, extra }
 end
 
@@ -144,18 +144,18 @@ local function body(): any
 		row("sliders-horizontal", "Customize", function() custom:set(not custom:peek()) end, K.row { gap = 8, items = "center",
 			ui.show(custom, K.button { h = 24, px = 8, rounded = 6, label = "Reset", hover = { bg = c("selected") },
 				on_click = function() M.setTheme("tint", "stone") M.setTheme("text_size", 2) end,
-				ui.text { "Reset", literal = true, text_size = t("small"), color = c("text_tertiary") } }),
+				ui.text { require("./l10n").wrap("Reset"), literal = true, text_size = t("small"), color = c("text_tertiary") } }),
 			K.icon(function() return if custom:get() then "chevron-up" else "chevron-down" end, 13, c("text_secondary")) }),
 		ui.show(custom, K.column { w_full = true, gap = 12,
 			field(),
 			K.row { w_full = true, h = 34, px = 9, gap = 8, rounded = 17, bg = c("set_control"), items = "center",
 				K.div { w = 16, h = 16, rounded = 8, bg = function() return "#" .. seedHex() end },
-				ui.text { function() return "#" .. seedHex() end, text_size = t("body"), weight = 500, color = c("text") } },
+				ui.text { require("./l10n").wrap(function() return "#" .. seedHex() end), text_size = t("body"), weight = 500, color = c("text") } },
 			K.row { w_full = true, gap = 12, items = "center",
-				ui.text { "Text", literal = true, w = 64, text_size = t("small"), color = c("text_secondary") }, sizes() } }),
+				ui.text { require("./l10n").wrap("Text"), literal = true, w = 64, text_size = t("small"), color = c("text_secondary") }, sizes() } }),
 		row("settings", "Appearance settings", function() TR.open:set(false) M.openSettings("appearance") end,
 			K.div { h = 18, px = 6, rounded = 4, border = 1, border_color = c("line_strong"), items = "center",
-				ui.text { "Ctrl ,", literal = true, text_size = 10.5, color = c("text_muted") } }),
+				ui.text { require("./l10n").wrap("Ctrl ,"), literal = true, text_size = 10.5, color = c("text_muted") } }),
 	}
 end
 

@@ -54,6 +54,7 @@ function M.pref(key: string): string
 	return prefs:get()[key] or ""
 end
 function M.setPref(key: string, value: string)
+	if key == "language" then require("./l10n").lang:set(value) end
 	local t = table.clone(prefSet:peek())
 	t[key] = value
 	prefSet:set(t)
@@ -301,7 +302,7 @@ function M.archiveBelow()
 	local ids = {}
 	for _, tb in M.listed() do table.insert(ids, tb.id) end
 	if #ids == 0 then M.toast("No tabs below the line", "archive") return end
-	require("./dialog").ask { icon = "archive", title = if #ids == 1 then "Archive 1 tab?" else `Archive {#ids} tabs?`,
+	require("./dialog").ask { icon = "archive", title = if #ids == 1 then "Archive 1 tab?" else require("./l10n").f("Archive {} tabs?", (#ids)),
 		text = "Every tab below the line closes. They wait in Archived tabs, in the sidebar's menu, to open again.",
 		confirm = "Archive", run = function()
 			for _, id in ids do ui.invoke("tab_archive", id) end

@@ -60,7 +60,7 @@ function E.view(): any
 					K.text("Extensions", "page_title", c("text"), { weight = 500, grow = 1 }),
 					K.row { w = 240, h = 32, px = 10, gap = 8, rounded = 8, items = "center", bg = c("raised"),
 						K.icon("search", 13, c("text_muted")),
-						ui.input { value = search, grow = 1, min_w = 0, placeholder = "Search extensions", placeholder_color = c("text_muted"),
+						ui.input { value = search, grow = 1, min_w = 0, placeholder = require("./l10n").wrap("Search extensions"), placeholder_color = c("text_muted"),
 							bg = "#00000000", border = 0, px = 0, text_size = t("body"), color = c("text"), focus = { border = 0 },
 							label = "Search extensions", on_press = function() ui.invoke("window_focus") end } },
 					K.iconButton { icon = "folder", size = 32, glyph = 15, tip = "Load unpacked…", run = function() ui.invoke("ext_folder") end },

@@ -90,7 +90,7 @@ local function panel(): any
 	return K.column { w_full = true, gap = 0,
 		K.row { w_full = true, h = 46, pl = 14, pr = 8, gap = 10, items = "center",
 			K.icon("search", 15, c("text_tertiary")),
-			ui.input { value = query, grow = 1, min_w = 0, placeholder = "Search, enter an address or type !bang",
+			ui.input { value = query, grow = 1, min_w = 0, placeholder = require("./l10n").wrap("Search, enter an address or type !bang"),
 				placeholder_color = c("text_muted"), bg = "#00000000", border = 0, px = 0, text_size = t("field"), color = c("text"),
 				focus = { border = 0 }, select_on_focus = true, label = "Search or enter address",
 				on_mount = function(el) el:focus() end,

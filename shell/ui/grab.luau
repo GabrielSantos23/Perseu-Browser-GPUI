@@ -93,7 +93,7 @@ function G.view(): any
 			end, text_size = t("small"), weight = 500, color = "#FFFFFF" } },
 		K.row { absolute = true, top = 17, left = "50%", x = function() return -0.5 * 470 end, w = 470, h = 34, rounded = 12, bg = "#000000C8",
 			justify = "center", items = "center", pointer_events = false, hidden = function() return sel() ~= nil end,
-			ui.text { "Drag to capture an area · Click for the whole page · Esc to cancel", literal = true,
+			ui.text { require("./l10n").wrap("Drag to capture an area · Click for the whole page · Esc to cancel"), literal = true,
 				text_size = t("body"), weight = 500, color = "#FFFFFF" } },
 	})
 end

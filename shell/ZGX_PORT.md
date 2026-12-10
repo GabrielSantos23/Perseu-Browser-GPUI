@@ -27,7 +27,7 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 ## First run and language
 - [x] Onboarding (onboarding.rs, sky.rs): language, theme, layout, import, features.
 - [x] Import history and bookmarks from another browser (import.rs) from Settings too.
-- [ ] Portuguese (l10n.rs, l10n_pt.json).
+- [x] Portuguese (l10n.rs, l10n_pt.json).
 
 ## Smaller gaps
 - [ ] Share (the site menu): Windows' share sheet for the page's link.

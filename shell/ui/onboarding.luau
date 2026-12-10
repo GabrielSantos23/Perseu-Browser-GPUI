@@ -113,7 +113,9 @@ local function primary()
 end
 
 ---------- Bits ----------
+local L = require("./l10n")
 local function txt(s: any, size: number, color: string, extra: any?): any
+	if not (extra and extra.literal) then s = L.wrap(s) end
 	local props = { s, text_size = size, color = color }
 	if extra then for k, v in extra do props[k] = v end end
 	return ui.text(props)
@@ -460,9 +462,9 @@ local function jobDetail(j: any): string
 	if j.state == "active" then return "Copying history and bookmarks" end
 	if j.state == "done" then
 		if j.pages == 0 and j.marks == 0 then return "Nothing new to bring over" end
-		return `{j.pages} pages of history · {j.marks} bookmarks`
+		return require("./l10n").f("{} pages of history · {} bookmarks", (j.pages), (j.marks))
 	end
-	if j.state == "failed" then return `Couldn't import: {j.error}` end
+	if j.state == "failed" then return require("./l10n").f("Couldn't import: {}", (j.error)) end
 	return ""
 end
 -- How far a job is: one being read eases toward most of its share (the reader says nothing until it's done).

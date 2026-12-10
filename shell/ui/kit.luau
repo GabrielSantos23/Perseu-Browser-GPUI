@@ -37,7 +37,10 @@ function K.icon(name: string | (() -> string), size: number?, color: any?, extra
 end
 
 ---------- Text ----------
+local L = require("./l10n")
 function K.text(content: any, role: string?, color: any?, extra: any?): any
+	-- In the language picked (ui/l10n.luau), unless it's data (`literal`).
+	if not (extra and extra.literal) then content = L.wrap(content) end
 	local props: any = { content, text_size = t(role or "body"), color = color or c("text"), literal = type(content) == "string" }
 	if extra then
 		for k, v in extra do props[k] = v end
@@ -279,7 +282,8 @@ K.Segmented = ui.component(function(p: any)
 	local options: { { string } } = p.options
 	local widths, xs, total = {}, {}, 4
 	for i, o in options do
-		widths[i] = p.option_w or math.max(48, #o[2] * 7.2 + 24 + (if o[3] then 20 else 0))
+		-- Room for its longer wording (ui/l10n.luau): the language can change under it.
+		widths[i] = p.option_w or math.max(48, L.longest(o[2]) * 7.2 + 24 + (if o[3] then 20 else 0))
 		xs[i] = total - 2
 		total += widths[i]
 	end
@@ -308,7 +312,7 @@ K.Segmented = ui.component(function(p: any)
 			w = widths[i], h = H - 4, items = "center", justify = "center", rounded = 7, z = 1, direction = "row", gap = 6,
 			on_click = function() if p.get() ~= o[1] then p.set(o[1]) end end,
 			o[3] and K.icon(o[3], 13, function() return if index() == i then c("text") else c("text_secondary") end) or nil,
-			ui.text { weight = function() return if index() == i then 600 else 500 end, o[2], literal = true, text_size = t("body"), pointer_events = false,
+			ui.text { weight = function() return if index() == i then 600 else 500 end, L.wrap(o[2]), literal = true, text_size = t("body"), pointer_events = false,
 				color = function() return if index() == i then c("text") else c("text_secondary") end },
 		})
 	end
@@ -328,7 +332,7 @@ K.Select = ui.component(function(p: any)
 		h = 28, pl = 10, pr = 8, gap = 6, rounded = R.control, items = "center", shrink = 0, min_w = p.w or 120,
 		bg = function() return if open:get() then c("set_control_hover") else c("set_control") end,
 		hover = { bg = c("set_control_hover") }, on_click = ui.toggle(open),
-		ui.text { label, text_size = t("body"), color = c("text"), grow = 1, truncate = true },
+		ui.text { L.wrap(label), text_size = t("body"), color = c("text"), grow = 1, truncate = true },
 		K.icon("chevrons-up-down", 12, c("text_muted")),
 	}
 	return K.menu(open, trigger, function()

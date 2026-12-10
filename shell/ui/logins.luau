@@ -52,16 +52,16 @@ local function offerCard(): any
 		K.text(o.site or "", "small", c("text_tertiary"), { mt = 4, truncate = true }),
 		K.column { w_full = true, gap = 8, mt = 14,
 			field("user", ui.input { value = user, grow = 1, min_w = 0, h = 40, px = 0, bg = "#00000000", border = 0, focus = { border = 0 },
-				placeholder = "Username", placeholder_color = c("text_muted"), text_size = t("body"), color = c("text"), label = "Username" }),
+				placeholder = require("./l10n").wrap("Username"), placeholder_color = c("text_muted"), text_size = t("body"), color = c("text"), label = "Username" }),
 			field("lock",
-				ui.text { function() return if reveal:get() then (o.pass or "") else string.rep("•", math.min(#(o.pass or ""), 16)) end,
+				ui.text { require("./l10n").wrap(function() return if reveal:get() then (o.pass or "") else string.rep("•", math.min(#(o.pass or ""), 16)) end),
 					text_size = t("body"), color = c("text"), grow = 1, min_w = 0, truncate = true },
 				K.iconButton { icon = function() return if reveal:get() then "eye-off" else "eye" end, size = 28, glyph = 14,
 					tip = "Show password", run = function() reveal:set(not reveal:peek()) end }) },
 		K.row { w_full = true, items = "center", gap = 6, mt = 14,
 			K.button { h = 32, px = 2, items = "center", grow = 1, justify = "start", bg = "#00000000", focus = { border = 0 },
 				color = c("text_secondary"), hover = { color = c("text") }, label = "Never for this site", on_click = function() answer("never") end,
-				ui.text { "Never for this site", text_size = t("small"), color = "currentColor" } },
+				ui.text { require("./l10n").wrap("Never for this site"), text_size = t("small"), color = "currentColor" } },
 			pill("Not now", false, function() answer("later") end),
 			pill(if o.update then "Update" else "Save", true, function() answer("save") end) } }
 end
@@ -69,7 +69,7 @@ end
 local function accountsCard(): any
 	local s = logins:peek()
 	local col: any = { w_full = true, gap = 2,
-		K.text(`Passwords for {s.site}`, "field", c("text"), { weight = 600, mb = 8, truncate = true }) }
+		K.text(require("./l10n").f("Passwords for {}", (s.site)), "field", c("text"), { weight = 600, mb = 8, truncate = true }) }
 	if #s.logins == 0 then
 		table.insert(col, K.text("Sign in here and Perseus offers to save it.", "body", c("text_secondary"), { wrap = true, w_full = true, py = 10 }))
 	end

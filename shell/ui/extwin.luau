@@ -32,8 +32,8 @@ function X.view(): any
 			w = function() return win:get().w or 0 end, h = function() return win:get().h or 0 end,
 			K.row { w_full = true, h = HEAD, pl = 12, pr = 8, gap = 7, items = "center",
 				K.icon("globe", 13, "#FFFFFF96"),
-				ui.text { function() return (parts()) end, text_size = t("small"), weight = 500, color = "#FFFFFFE6", shrink = 0 },
-				ui.text { function() local _, p = parts() return p end, text_size = t("small"), color = "#FFFFFF78", grow = 1, min_w = 0, truncate = true },
+				ui.text { require("./l10n").wrap(function() return (parts()) end), text_size = t("small"), weight = 500, color = "#FFFFFFE6", shrink = 0 },
+				ui.text { require("./l10n").wrap(function() local _, p = parts() return p end), text_size = t("small"), color = "#FFFFFF78", grow = 1, min_w = 0, truncate = true },
 				K.iconButton { icon = "link", size = 24, glyph = 13, color = "#FFFFFF96", tip = "Copy link",
 					run = function() ui.clipboard.write(win:peek().url or "") M.toast("Copied") end } },
 			-- Under the page, as its edge.

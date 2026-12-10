@@ -119,13 +119,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
     std::env::set_var("ZGX_REDIRECT", "1");
     let script = ui_dir().join("app.luau");
     // Inter (rsms/inter 4.1, OFL: assets/Inter-OFL.txt), the weights the scripts use.
-    let first_run = crate::zgx_onboarding::due();
-    ONBOARDING.store(first_run, Ordering::Relaxed);
     // Someone who has used the browser before has had their first run (main.rs), before a default `onboarded=0` is
-    // written with the next setting.
-    if !first_run && !store::private() && !store::load_settings().iter().any(|(k, _)| k == "onboarded") {
+    // written with the next setting (a look at setup, `--onboarding`, included).
+    let saved = store::load_settings();
+    if !store::private() && !saved.is_empty() && !saved.iter().any(|(k, _)| k == "onboarded") {
         save_setting("onboarded", "1");
     }
+    let first_run = crate::zgx_onboarding::due();
+    ONBOARDING.store(first_run, Ordering::Relaxed);
     let (win_w, win_h) = if first_run { crate::zgx_onboarding::WINDOW } else { (1440., 900.) };
     let inter = |bytes: &[u8]| zgx_gpu::text::FontData::new(bytes.to_vec()).expect("Inter");
     let result = Application::new()
@@ -168,6 +169,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let page = host.shared("page", Value::from_json(r#"{"url":"","title":"","loading":false,"back":false,"forward":false}"#).unwrap_or_default());
             host.shared("theme", Value::from_json(&theme_json()).unwrap_or_default());
             host.shared("icons", Value::from_json(&icons_json()).unwrap_or_default());
+            // The interface's Portuguese (ui/l10n.luau): the egui shell's catalog, and Windows' language until one's picked.
+            host.shared("l10n", Value::from_json(&format!(r#"{{"system":"{}","pt":{}}}"#, crate::l10n::system(), include_str!("l10n_pt.json"))).unwrap_or_default());
             let icon_host = host.clone();
             {
                 // A theme change's picture of the window (ui/swipe.luau): zgx takes none on Windows (its

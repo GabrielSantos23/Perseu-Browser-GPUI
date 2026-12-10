@@ -106,7 +106,7 @@ function Menus.section(): { any }
 		{ label = "Clear tabs", icon = "trash-2", danger = loose > 0, disabled = loose == 0, note = if loose == 0 then "No loose tabs" else nil,
 			run = function()
 				local n = M.closeWhere(0, "loose")
-				M.toast(`Cleared {n} tabs — Ctrl+Shift+T reopens them`)
+				M.toast(require("./l10n").f("Cleared {} tabs — Ctrl+Shift+T reopens them", (n)))
 			end },
 		{ label = "Reopen closed tabs", icon = "rotate-ccw", keys = "Ctrl+Shift+T", disabled = #M.closed:peek() == 0, run = M.reopen },
 		{ label = "Archived tabs", icon = "archive", sub = M.archivedItems() },
@@ -175,7 +175,7 @@ function Menus.spaceButton(named: boolean): any
 		anchor = K.row(K.tipProps({ h = 26, pl = 6, pr = 4, gap = 4, rounded = R.sm, items = "center", shrink = 0,
 			bg = function() return if open:get() then c("raised") else "#00000000" end, hover = { bg = c("raised") },
 			on_click = ui.toggle(open),
-			ui.text { function() return sp().name end, text_size = t("body"), weight = 600, color = c("text") },
+			ui.text { require("./l10n").wrap(function() return sp().name end), text_size = t("body"), weight = 600, color = c("text") },
 			K.icon("chevron-down", 12, c("text_secondary")) }, "Spaces and menu"))
 	else
 		anchor = K.div(K.tipProps({ label = "Spaces and menu", role = "button", w = 28, h = 28, rounded = R.control, items = "center", justify = "center", shrink = 0,

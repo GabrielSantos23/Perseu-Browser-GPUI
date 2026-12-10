@@ -25,7 +25,7 @@ function SG.rows(typed: string): { any }
 	if isAddress(q) and not bang then
 		table.insert(out, { icon = "globe", label = q, meta = "Open", go = q })
 	end
-	table.insert(out, { icon = "search", label = q, second = if bang then "" else `Search with {ENGINES[M.pref("search_engine")] or "Google"}`, go = q })
+	table.insert(out, { icon = "search", label = q, second = if bang then "" else require("./l10n").f("Search with {}", (ENGINES[M.pref("search_engine")] or "Google")), go = q })
 	local lq = q:lower()
 	local first = true
 	local open = {}

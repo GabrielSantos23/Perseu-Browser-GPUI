@@ -83,11 +83,11 @@ local function open(): any
 				{ disabled = function() local s = said() return s ~= nil and s.state == "listening" end }) },
 		-- Where it is; a live stream has no end to measure against.
 		K.row { w_full = true, h = 16, gap = 8, items = "center", hidden = function() return (p().duration or 0) <= 0 end,
-			ui.text { function() return clock(p().pos or 0) end, text_size = t("small"), color = c("text_secondary"), shrink = 0 },
+			ui.text { require("./l10n").wrap(function() return clock(p().pos or 0) end), text_size = t("small"), color = c("text_secondary"), shrink = 0 },
 			K.div { grow = 1, h = 3, rounded = 2, bg = c("raised"), overflow = "hidden",
 				K.div { h = 3, rounded = 2, bg = c("text_secondary"),
 					w = function() local x = p() return string.format("%.2f%%", if (x.duration or 0) > 0 then math.clamp(x.pos / x.duration, 0, 1) * 100 else 0) end } },
-			ui.text { function() return clock(p().duration or 0) end, text_size = t("small"), color = c("text_secondary"), shrink = 0 } },
+			ui.text { require("./l10n").wrap(function() return clock(p().duration or 0) end), text_size = t("small"), color = c("text_secondary"), shrink = 0 } },
 		-- The tab (Show Tab when it isn't in front), previous / play / next, mute.
 		K.row { w_full = true, h = 28, items = "center", ml = -2, mr = -6,
 			K.button(K.tipProps({ w = 28, h = 28, rounded = 7, items = "center", justify = "center", bg = "#00000000", label = "Show Tab",

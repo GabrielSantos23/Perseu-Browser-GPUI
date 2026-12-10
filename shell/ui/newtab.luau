@@ -42,7 +42,7 @@ local function field(): any
 		rounded = 23, items = "center", bg = c("panel"), hover = { bg = c("raised") },
 		border = 1, border_color = function() return if focused:get() then c("line_strong") else c("line") end,
 		shadow = { x = 0, y = 10, blur = 30, spread = 0, color = "#00000059" },
-		ui.input { id = "nt_field", value = query, grow = 1, min_w = 0, placeholder = "Search or type a URL", placeholder_color = c("text_muted"),
+		ui.input { id = "nt_field", value = query, grow = 1, min_w = 0, placeholder = require("./l10n").wrap("Search or type a URL"), placeholder_color = c("text_muted"),
 			bg = "#00000000", border = 0, px = 0, text_size = t("field"), color = c("text"), focus = { border = 0 },
 			label = "Search or type a URL",
 			-- Opening a new tab puts the keyboard here (it comes back from a page's window first).
@@ -104,7 +104,7 @@ function NT.view(): any
 		K.row { absolute = true, left = 14, bottom = 14, h = 28, pl = 10, pr = 12, gap = 6, rounded = 8, items = "center",
 			bg = c("raised"), opacity = 0.9, hover = { bg = c("selected") },
 			on_click = function() M.feedback() end,
-			K.icon("bug", 13, c("text_secondary")), ui.text { "Report bug", text_size = t("label"), weight = 500, color = c("text_secondary") } },
+			K.icon("bug", 13, c("text_secondary")), ui.text { require("./l10n").wrap("Report bug"), text_size = t("label"), weight = 500, color = c("text_secondary") } },
 		-- The Appearance tray (ui/tray.luau), rising from the palette button.
 		K.div { absolute = true, right = 14, bottom = 14, require("./tray").button() },
 	}

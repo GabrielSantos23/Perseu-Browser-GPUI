@@ -114,16 +114,16 @@ local function siteInfo(key: string): any
 		K.row { w_full = true, px = 6, pb = 10, gap = 12, items = "center",
 			K.div { w = 32, h = 32, rounded = R.md, bg = c("raised"), border = 1, border_color = c("line"), items = "center",
 				justify = "center", B.activeFavicon(16) },
-			ui.text { function() return host():gsub("^www%.", "") end, text_size = t("heading"), weight = 600, color = c("text"), grow = 1, truncate = true },
+			ui.text { require("./l10n").wrap(function() return host():gsub("^www%.", "") end), text_size = t("heading"), weight = 600, color = c("text"), grow = 1, truncate = true },
 			K.iconButton { icon = "x", size = 26, glyph = 14, tip = "Close", run = function() B.pop:set("") end },
 		},
 		infoRow("lock", function() return if web() then c("done") else c("error") end,
-			"Connection is secure", nil, "chevron-right", function() M.toast(`Information you send to {host()} is encrypted on its way`) end),
+			"Connection is secure", nil, "chevron-right", function() M.toast(require("./l10n").f("Information you send to {} is encrypted on its way", (host()))) end),
 		infoRow("shield-check", c("text_secondary"), "Tracking protection",
 			function() return if M.get("block_trackers") then "Blocking ads and trackers" else "Off for this site" end,
 			"chevron-right", function() M.flip("block_trackers") end),
 		infoRow("cookie", c("text_secondary"), "Cookies and site data", "Manage on-device site data", "chevron-right",
-			done(function() M.toast(`Cookies for {host()} cleared`) end)),
+			done(function() M.toast(require("./l10n").f("Cookies for {} cleared", (host()))) end)),
 		infoRow("zap", c("text_secondary"), "Boost", "Your own CSS and JavaScript for this site", "chevron-right",
 			function() M.toast("Boost isn't part of this rebuild") end),
 		infoRow("sliders-horizontal", c("text_secondary"), "Site settings", nil, "external-link",
@@ -206,9 +206,9 @@ local function siteMenu(key: string): any
 		row("key-round", "Passwords", "Saved in Settings", function() B.pop:set("") M.openSettings("passwords") end),
 		K.row { w_full = true, pt = 4, items = "center",
 			K.row { h = 28, pl = 10, pr = 12, gap = 6, rounded = 14, bg = c("raised"), items = "center", hover = { bg = c("selected") },
-				on_click = function() M.toast(if web() then `Connection to {host()} is secure` else "This page is part of the browser") end,
+				on_click = function() M.toast(if web() then require("./l10n").f("Connection to {} is secure", (host())) else "This page is part of the browser") end,
 				K.icon("lock", 13, c("text_secondary")),
-				ui.text { function() return if web() then "Secure" else "Not secure" end, text_size = t("body"), weight = 500, color = c("text") } },
+				ui.text { require("./l10n").wrap(function() return if web() then "Secure" else "Not secure" end), text_size = t("body"), weight = 500, color = c("text") } },
 			K.div { grow = 1 },
 			-- perseus: More is site.rs's menu.
 			K.menu(more, K.iconButton { icon = "ellipsis", tip = "More", run = function() more:set(not more:peek()) end }, function()
@@ -261,7 +261,7 @@ local function omnibox(key: string): any
 		w_full = true, gap = 0,
 		K.row { w_full = true, h = 44, pl = 14, pr = 14, gap = 10, items = "center",
 			K.icon("search", 15, c("text_tertiary")),
-			ui.input { value = query, grow = 1, placeholder = "Search or enter address", placeholder_color = c("text_muted"),
+			ui.input { value = query, grow = 1, placeholder = require("./l10n").wrap("Search or enter address"), placeholder_color = c("text_muted"),
 				bg = "#00000000", border = 0, px = 0, text_size = t("lead"), color = c("text"), focus = { border = 0 },
 				select_on_focus = true, label = "Address",
 				on_key = function(e)
@@ -306,7 +306,7 @@ local function status(d: any): string
 	elseif d.state == "failed" then return "Failed"
 	elseif d.state == "cancelled" then return "Cancelled"
 	elseif d.paused then return `Paused · {size(d.received)}{if d.total > 0 then " of " .. size(d.total) else ""}` end
-	local of = if d.total > 0 then `{size(d.received)} of {size(d.total)}` else size(d.received)
+	local of = if d.total > 0 then require("./l10n").f("{} of {}", (size(d.received)), (size(d.total))) else size(d.received)
 	return if d.speed > 0 then `{of} · {size(d.speed)}/s` else of
 end
 local function dlRow(d: any): any
@@ -387,10 +387,10 @@ end
 local function titleOrUrl(hot: any): any
 	local showUrl = ui.computed(function() return M.get("show_full_url") or hot:get() end)
 	return ui.overlay { grow = 1, shrink = 1, min_w = 0, h = 18,
-		ui.text { function() local tb = M.activeTab() return if empty() then "Search or enter address" else (tb and tb.title or "") end,
+		ui.text { require("./l10n").wrap(function() local tb = M.activeTab() return if empty() then "Search or enter address" else (tb and tb.title or "") end),
 			text_size = t("label"), truncate = true, color = function() return if empty() then c("text_muted") else c("text") end,
 			opacity = ui.tween(showUrl, { from = 1, to = 0, duration = 220 }), y = ui.tween(showUrl, { from = 0, to = -3, duration = 220 }) },
-		ui.text { function() return if empty() then "" elseif M.OWN[host()] then host() else `https://{host()}/` end,
+		ui.text { require("./l10n").wrap(function() return if empty() then "" elseif M.OWN[host()] then host() else `https://{host()}/` end),
 			text_size = t("label"), truncate = true, color = c("text_secondary"),
 			opacity = ui.tween(showUrl, { from = 0, to = 1, duration = 220 }), y = ui.tween(showUrl, { from = 3, to = 0, duration = 220 }) },
 	}
@@ -475,7 +475,7 @@ function B.sidebarAddress(): any
 		context_menu = K.context(function() return addressMenu(key) end), context_menu_style = K.contextStyle,
 		ui.show(function() return not empty() end, favButton(key, 14),
 			K.div { w = 22, h = 22, items = "center", justify = "center", K.icon("search", 13, c("text_muted")) }),
-		ui.text { function() return if empty() then "Search or type a URL" elseif M.OWN[host()] then M.OWN[host()][1] else host() end,
+		ui.text { require("./l10n").wrap(function() return if empty() then "Search or type a URL" elseif M.OWN[host()] then M.OWN[host()][1] else host() end),
 			text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true,
 			color = function() return if empty() then c("text_muted") else c("text_body") end },
 		ui.show(function() return not empty() end, K.row { gap = 0, items = "center",
@@ -511,7 +511,7 @@ function B.compactAddress(): any
 		ui.show(function() return not empty() end, favButton(key, 14),
 			K.div { w = 22, h = 22, items = "center", justify = "center", K.icon("search", 13, c("text_muted")) }),
 		K.row { grow = 1, shrink = 1, min_w = 0, gap = 0, items = "center", overflow = "hidden",
-			ui.text { function() return if empty() then "Search or enter address" else host() end, text_size = t("label"), weight = 500,
+			ui.text { require("./l10n").wrap(function() return if empty() then "Search or enter address" else host() end), text_size = t("label"), weight = 500,
 				shrink = 0, color = function() return if empty() then c("text_muted") else c("text") end },
 			ui.text { function()
 				local tb = M.activeTab()

@@ -54,7 +54,7 @@ local function items(): { any }
 		if sel ~= "" then
 			local short = if utf8.len(sel) and utf8.len(sel) > 32 then sel:sub(1, utf8.offset(sel, 33) - 1) .. "…" else sel
 			table.insert(out, { label = "Copy", icon = "copy", keys = "Ctrl+C", run = copy(m.selection) })
-			table.insert(out, { label = `Search {ENGINES[M.pref("search_engine")] or "Google"} for “{short}”`, icon = "search", run = opened(sel) })
+			table.insert(out, { label = require("./l10n").f("Search {} for “{}”", (ENGINES[M.pref("search_engine")] or "Google"), (short)), icon = "search", run = opened(sel) })
 			table.insert(out, "sep")
 		end
 		table.insert(out, { label = "Back", icon = "arrow-left", keys = "Alt+Left", disabled = not M.page:peek().back, run = function() ui.invoke("page_back") end })

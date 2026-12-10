@@ -107,7 +107,7 @@ SB.TabRow = ui.component(function(p: any)
 		K.div { w = 18, h = 18, items = "center", justify = "center", shrink = 0,
 			ui.presence(function() local x = tb() return `{x.kind}{x.fav}{x.asleep}{x.title:sub(1, 1)}{x.icon}` end,
 				function() return B.favicon(tb(), 14) end, { w = 14, h = 14 }) },
-		ui.text { function() return tb().title end, text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true,
+		ui.text { require("./l10n").wrap(function() return tb().title end), text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true,
 			weight = function() return if on() then 500 else 400 end,
 			color = function() return if on() then c("text") elseif tb().asleep then c("text_asleep") else c("text_tab") end },
 		K.icon("moon", 12, c("text_asleep"), { hidden = function() return not tb().asleep or hot:get() or on() end }),
@@ -154,9 +154,9 @@ SB.GroupBlock = ui.component(function(p: any)
 					{ label = "New tab", icon = "plus", run = function() M.newTab() end } }
 			end), context_menu_style = K.contextStyle,
 			K.icon("folder", 13, col),
-			ui.text { function() return g().name end, text_size = t("body"), weight = 500, grow = 1, truncate = true,
+			ui.text { require("./l10n").wrap(function() return g().name end), text_size = t("body"), weight = 500, grow = 1, truncate = true,
 				color = function() return Tk.mix(ui.theme.get("ask.text"), col() .. "FF", 0.35) end },
-			ui.text { function() return tostring(count:get()) end, text_size = t("section"), color = c("text_muted") },
+			ui.text { require("./l10n").wrap(function() return tostring(count:get()) end), text_size = t("section"), color = c("text_muted") },
 			K.icon("chevron-down", 12, c("text_muted"), { rotate = ui.tween(ui.computed(function() return if g().open then 0 else -90 end), { duration = 180 }) }),
 		},
 		K.column { w_full = true, pl = 8, gap = ROW_GAP, layout = "height", layout_duration = 300, layout_clip = true,
@@ -206,7 +206,7 @@ local function chatRow(r: any): any
 				local tb = M.tab(id)
 				return if tb then B.favicon(tb, 14) else K.icon("message-circle", 13, c("text_tertiary"))
 			end, { key = function(id) return id end }) },
-		ui.text { label, literal = true, text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true, align = "start",
+		ui.text { require("./l10n").wrap(label), literal = true, text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true, align = "start",
 			weight = function() return if tab() then 500 else 400 end,
 			color = function() return if on() or tab() then c("text") else c("text_tab") end },
 		-- An open conversation closes from its row, as a tab does.
@@ -396,7 +396,7 @@ function SB.panel(): any
 			K.div { grow = 1, h = 1, bg = c("text"), opacity = 0.1 },
 			K.row(K.tipProps({ h = 20, px = 6, gap = 4, rounded = R.sm, items = "center", hover = { bg = c("raised"), color = c("text") },
 				color = c("text_tertiary"), on_click = M.archiveBelow,
-				K.icon("archive", 11), ui.text { "Archive", text_size = t("small"), color = "currentColor" } }, "Archive every tab below the line")) },
+				K.icon("archive", 11), ui.text { require("./l10n").wrap("Archive"), text_size = t("small"), color = "currentColor" } }, "Archive every tab below the line")) },
 		-- The list scrolls; a space switch swipes it.
 		ui.scroll(K.merge({ w_full = true, grow = 1, min_h = 0, gap = ROW_GAP, fade = { 0, 20 }, rounded = R.md,
 			bg = function() return if unpinOver:get() then c("raised") else "#00000000" end,

@@ -69,7 +69,7 @@ F.view = ui.popover {
 				get = function() return kind:get() end, set = function(v) kind:set(v) end },
 			ui.textarea { value = words, w_full = true, h = 220, mt = 12, px = 14, py = 12, rounded = 12, bg = c("panel"), border = 0,
 				color = c("text"), text_size = t("body"), label = "Your feedback", focus = { border = 0 },
-				placeholder = function() return PLACEHOLDER[kind:get()] end, placeholder_color = c("text_muted"),
+				placeholder = require("./l10n").wrap(function() return PLACEHOLDER[kind:get()] end), placeholder_color = c("text_muted"),
 				on_mount = function(el) el:focus() end },
 			-- What goes with the words, fading out and back in as the kind changes.
 			K.text(function() return NOTE[noteKind:get()] end, "small", c("text_tertiary"), { wrap = true, w_full = true, mt = 12, px = 2,
@@ -81,7 +81,7 @@ F.view = ui.popover {
 				K.button { h = 32, px = 16, rounded = 16, items = "center", label = "Send", on_click = send,
 					disabled = empty, opacity = function() return if empty() then 0.45 else 1 end,
 					bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"), focus = { border = 0 },
-					ui.text { "Send", text_size = t("label"), weight = 600, color = "currentColor" } } } }
+					ui.text { require("./l10n").wrap("Send"), text_size = t("label"), weight = 600, color = "currentColor" } } } }
 	end,
 }
 

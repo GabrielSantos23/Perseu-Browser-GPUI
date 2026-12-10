@@ -30,20 +30,20 @@ local function pill(label: string, primary: boolean, run: () -> ()): any
 	return K.button { h = 32, px = 14, rounded = 16, shrink = 0, focus = { border = 0 }, on_click = run, label = label,
 		bg = if primary then c("ink") else c("raised"), hover = { bg = if primary then c("ink_hover") else c("selected") },
 		color = if primary then c("on_ink") else c("text"),
-		ui.text { label, literal = true, text_size = t("body"), weight = 500, color = "currentColor" } }
+		ui.text { require("./l10n").wrap(label), literal = true, text_size = t("body"), weight = 500, color = "currentColor" } }
 end
 
 local function card(): any
 	local p = job:peek()
 	local stage = p.stage
 	local title, detail
-	if stage == "downloading" then title, detail = `Adding “{name()}”`, "Downloading from the Chrome Web Store."
-	elseif stage == "asking" then title, detail = `Add “{name()}”?`, nil
+	if stage == "downloading" then title, detail = require("./l10n").f("Adding “{}”", (name())), "Downloading from the Chrome Web Store."
+	elseif stage == "asking" then title, detail = require("./l10n").f("Add “{}”?", (name())), nil
 	elseif stage == "installed" then
-		title = `“{name()}” is added`
+		title = require("./l10n").f("“{}” is added", (name()))
 		detail = if p.ready then "It's on. Manage it any time from Extensions in the toolbar."
 			else "Restart Perseus to turn it on. Manage it any time from Extensions in the toolbar."
-	else title, detail = `Couldn't add “{name()}”`, if (p.error or "") == "" then "Something went wrong." else p.error end
+	else title, detail = require("./l10n").f("Couldn't add “{}”", (name())), if (p.error or "") == "" then "Something went wrong." else p.error end
 	-- The question's lines: the lead-in, each ability, then the sites (three and "and N more").
 	local lines = {}
 	if stage == "asking" then
@@ -58,7 +58,7 @@ local function card(): any
 		end
 		local shown = if #sites <= 4 then #sites else 3
 		for i = 1, shown do table.insert(lines, K.text("    " .. sites[i], "label", c("text_secondary"))) end
-		if #sites > shown then table.insert(lines, K.text(`    and {#sites - shown} more`, "label", c("text_secondary"))) end
+		if #sites > shown then table.insert(lines, K.text(require("./l10n").f("    and {} more", (#sites - shown)), "label", c("text_secondary"))) end
 	end
 	local bar = nil
 	if stage == "downloading" or stage == "installed" then
@@ -69,7 +69,7 @@ local function card(): any
 	end
 	local foot
 	if stage == "downloading" then
-		local said = if (p.total or 0) > 0 then `{mb(p.received)} of {mb(p.total)}` elseif (p.received or 0) > 0 then mb(p.received) else "Starting…"
+		local said = if (p.total or 0) > 0 then require("./l10n").f("{} of {}", (mb(p.received)), (mb(p.total))) elseif (p.received or 0) > 0 then mb(p.received) else "Starting…"
 		foot = K.row { w_full = true, items = "center", K.text(said, "body", c("text_tertiary")), K.div { grow = 1 },
 			pill("Hide", false, function() hidden:set(true) end) }
 	elseif stage == "asking" then

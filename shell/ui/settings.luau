@@ -58,7 +58,7 @@ local MANAGERS = {
 }
 local function pwCount(): string
 	local n = #(pw:peek().logins or {})
-	return if n == 0 then "No logins saved on this computer yet." elseif n == 1 then "1 password" else `{n} passwords`
+	return if n == 0 then "No logins saved on this computer yet." elseif n == 1 then "1 password" else require("./l10n").f("{} passwords", (n))
 end
 -- The check's line: not run, running, all clear, or how many need a look (settings.rs `check_desc`).
 local function checkDesc(): string
@@ -118,7 +118,7 @@ local function updatesRow(): any
 		return { title = `Perseus {u0.ready} is ready to install`, desc = "It installs when you quit Perseus, or now with Restart. Your tabs come back as they were.",
 			node = K.button { h = 28, px = 12, rounded = R.control, bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"),
 				focus = { border = 0 }, label = "Restart", on_click = function() ui.invoke("update_restart") ui.invoke("window_close") end,
-				ui.text { "Restart", text_size = t("body"), weight = 600, color = "currentColor" } } }
+				ui.text { require("./l10n").wrap("Restart"), text_size = t("body"), weight = 600, color = "currentColor" } } }
 	end
 	if u0.store then
 		return { title = "Updates", desc = "This copy of Perseus is updated by the Microsoft Store." }
@@ -155,7 +155,7 @@ local importSources = ui.shared("import_sources", {})
 local function importItems(): { any }
 	local out = { { header = "Import history and bookmarks" } }
 	for _, s in importSources:peek() do
-		table.insert(out, { label = `From {s.name}`, icon = "download", run = function()
+		table.insert(out, { label = require("./l10n").f("From {}", (s.name)), icon = "download", run = function()
 			M.toast(`Importing from {s.name}…`)
 			ui.invoke("import_from", s.id)
 		end })
@@ -382,7 +382,7 @@ local function control(r: any): any
 			color = c("text"), focus = { border = 0 }, label = r.btn,
 			-- With a menu (Import…), `run` says whether it opens.
 			on_click = function() if r.menu then if r.run() then open:set(true) end else r.run() end end,
-			ui.text { r.btn, literal = true, text_size = t("body"), weight = 500, color = "currentColor" } }
+			ui.text { require("./l10n").wrap(r.btn), literal = true, text_size = t("body"), weight = 500, color = "currentColor" } }
 		return if r.menu then K.menu(open, b, r.menu, { w = 260, placement = { side = "bottom", align = "end", offset = 6 } }) else b
 	elseif r.keys then
 		local out = { gap = 4, items = "center" }
@@ -516,7 +516,7 @@ local function nav(): any
 		K.text("Settings", "page_title", c("text"), { weight = 500, mb = 14 }),
 		K.row { w_full = true, h = 32, px = 10, gap = 8, rounded = 8, items = "center", bg = c("raised"), mb = 14,
 			K.icon("search", 13, c("text_muted")),
-			ui.input { value = search, grow = 1, min_w = 0, placeholder = "Search settings", placeholder_color = c("text_muted"),
+			ui.input { value = search, grow = 1, min_w = 0, placeholder = require("./l10n").wrap("Search settings"), placeholder_color = c("text_muted"),
 				bg = "#00000000", border = 0, px = 0, text_size = t("body"), color = c("text"), focus = { border = 0 },
 				label = "Search settings", on_press = function() ui.invoke("window_focus") end } } }
 	local group = 1

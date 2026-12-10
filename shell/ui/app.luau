@@ -162,7 +162,7 @@ local notice = ui.popover {
 		return K.row { h = 32, pl = 12, pr = 14, gap = 8, items = "center", justify = "center", grow = 1,
 			K.icon(function() return if M.notice:get().icon ~= nil then M.notice:get().icon else "check" end, 14, c("text_secondary"),
 				{ hidden = function() return M.notice:get().icon == "" end }),
-			ui.text { function() return M.notice:get().text end, text_size = t("label"), weight = 500, color = c("text") } }
+			ui.text { require("./l10n").wrap(function() return M.notice:get().text end), text_size = t("label"), weight = 500, color = c("text") } }
 	end,
 }
 
@@ -175,7 +175,7 @@ local bubble = ui.menu {
 	open = asking, anchor = ui.div { absolute = true, left = 12, top = 76, w = 1, h = 1 },
 	placement = { side = "bottom", align = "start", offset = 4 },
 	w = 300, p = 12, gap = 10, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line_strong"),
-	ui.text { function() local p = permission:get() return site(p.origin) .. " wants to " .. p.what end,
+	ui.text { require("./l10n").wrap(function() local p = permission:get() return site(p.origin) .. " wants to " .. p.what end),
 		text_size = Tk.t("body"), color = c("text"), wrap = true },
 	ui.row { gap = 8, justify = "end",
 		ui.button { h = 28, px = 12, rounded = R.control, bg = c("set_control"), color = c("text"), label = "Block",

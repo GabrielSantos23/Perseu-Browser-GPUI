@@ -51,11 +51,11 @@ function C.body(state: string): any
 					x() },
 				K.row { w_full = true, gap = 12, items = "center", mt = 6,
 					K.column { grow = 1, min_w = 0, gap = 2,
-						ui.text { function() return offer:get().title or "" end, text_size = 24, weight = 600, color = c("text"), truncate = true },
+						ui.text { require("./l10n").wrap(function() return offer:get().title or "" end), text_size = 24, weight = 600, color = c("text"), truncate = true },
 						K.text(function() return offer:get().detail or "" end, "small", c("text_secondary"), { truncate = true }) },
 					K.button(K.tipProps({ h = 36, px = 22, rounded = 18, items = "center", label = "Fill",
 						bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"), focus = { border = 0 }, on_click = function() ui.invoke("code_fill") end,
-						ui.text { "Fill", text_size = t("body"), weight = 600, color = "currentColor" } }, "Put the code in the field")) } }
+						ui.text { require("./l10n").wrap("Fill"), text_size = t("body"), weight = 600, color = "currentColor" } }, "Put the code in the field")) } }
 		end
 		return K.row { w_full = true, gap = 12, items = "center",
 			K.icon(function() return if offer:get().state == "looking" then "loader-circle" else "mail" end, 16, c("text_secondary"),
