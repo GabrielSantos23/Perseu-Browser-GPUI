@@ -311,6 +311,13 @@ do
 	local at = table.find(args, "--settings")
 	if at and args[at + 1] then ui.after(1500, function() M.openSettings(args[at + 1]) end) end
 end
+-- `--key <combo> [ms]`: a shell key pressed that far in (4 s; `ctrl+u`), to look at what it does.
+do
+	local at = table.find(ui.args or {}, "--key")
+	if at and ui.args[at + 1] then
+		ui.after(tonumber(ui.args[at + 2]) or 4000, function() local f = KEYS[ui.args[at + 1]] if f then f() end end)
+	end
+end
 -- `--toasts`: a short toast, then a long one over it (the pill must grow to fit).
 if table.find(ui.args or {}, "--toasts") then
 	if (ui.args or {})[table.find(ui.args, "--toasts") + 1] ~= "long" then ui.after(2500, function() M.toast("Added") end) end

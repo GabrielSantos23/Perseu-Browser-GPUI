@@ -1021,10 +1021,6 @@ if (pw) set(pw, p);
         let r = self.pages.get(&id)?.placed.as_ref()?.rect;
         Some(Rect::from_min_max(egui::pos2(r.left as f32, r.top as f32) / ppp, egui::pos2(r.right as f32, r.bottom as f32) / ppp))
     }
-    pub fn view_source(&self, id: u32) {
-        let url = self.read(id, |s| s.url.clone()).unwrap_or_default();
-        self.with(id, |b| if let Some(f) = b.main_frame() { f.load_url(Some(&format!("view-source:{url}").as_str().into())) });
-    }
     pub fn devtools(&self, id: u32) { self.host(id, |h| h.show_dev_tools(Some(&WindowInfo::default()), None, None, None)) }
 
     /// Mutes tab `id`'s sound, or lets it be heard again.

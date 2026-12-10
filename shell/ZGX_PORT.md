@@ -37,3 +37,12 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 - [x] Theme wave: swipe.glsl's particles and edge rim.
 - [x] Layout change: relayout.rs's row-by-row stagger.
 - [x] Download flight from the clicked link, not the page's lower middle.
+
+## Page tools
+- [x] View page source (Ctrl+U) in a new tab, as egui's.
+- [ ] Print (Ctrl+P): CEF 158 opens nothing for these tabs, `print()` or `window.print()`, preview on or off, in
+      egui too (the same `Web::print`); nothing in chrome_debug.log, even with `--vmodule=*print*=3`.
+- [ ] Find in page (Ctrl+F): egui's find bar (web.rs `find`), next, previous, matches.
+- [ ] The main menu's placeholders: Developer tools, Downloads (opens the folder) and Check for updates do what
+      egui's do.
+- [ ] Split view (main.rs `Act::Split`): two web pages side by side, a divider between them, Unsplit.

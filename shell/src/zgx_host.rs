@@ -179,7 +179,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 });
             }
             for (name, go) in [("page_back", Web::back as fn(&Web, u32)), ("page_forward", Web::forward), ("page_reload", Web::reload), ("page_stop", Web::stop),
-                ("page_print", Web::print), ("page_source", Web::view_source)] {
+                ("page_print", Web::print)] {
                 let (web, model) = (web.clone(), model.clone());
                 host.action(name, move |_| if let Some(w) = web.borrow().as_ref() { go(w, model.borrow().active) });
             }
@@ -481,6 +481,13 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             let (w, m) = (web.clone(), model.clone());
             host.action("page_zoom", move |v| if let (Some(step), Some(w)) = (v.as_f64(), w.borrow().as_ref()) { w.zoom(m.borrow().active, step as i32) });
+            // The page's source in a new tab (Ctrl+U), as egui's Act::ViewSource.
+            let m = model.clone();
+            host.action("page_source", move |_| {
+                let mut m = m.borrow_mut();
+                let url = m.tab(m.active).map(|t| t.url.clone()).filter(|u| u.starts_with("http") || u.starts_with("file:"));
+                if let Some(url) = url { m.open(&format!("view-source:{url}"), true); }
+            });
             let (w, m) = (web.clone(), model.clone());
             host.action("page_devtools", move |_| if let Some(w) = w.borrow().as_ref() { w.devtools(m.borrow().active) });
             // The keyboard comes back to our window (from a page's), for the address field.
