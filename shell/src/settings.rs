@@ -56,6 +56,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ask_open", "tab"),
     ("ask_tab", "1"),
     ("ask_remember", "0"),
+    // The new tab's "Make Perseus your default browser" under its field, until it's put away.
+    ("default_hint", "1"),
     ("show_chats", "1"),
     ("seed", ""),
     ("text_size", "2"),

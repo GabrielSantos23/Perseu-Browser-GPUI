@@ -205,6 +205,18 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     }
                 });
             }
+            // Whether Windows sends links here (default_browser.rs), looked at every 2 s: the new tab offers it until then.
+            {
+                let default = host.shared("is_default", Value::Bool(crate::default_browser::is_default()));
+                cx.tasks.spawn(async move {
+                    let mut last = crate::default_browser::is_default();
+                    loop {
+                        zgx::timer::sleep(Duration::from_secs(2)).await;
+                        let now = crate::default_browser::is_default();
+                        if now != last { last = now; default.set(Value::Bool(now)); }
+                    }
+                });
+            }
             for (name, go) in [("page_back", Web::back as fn(&Web, u32)), ("page_forward", Web::forward), ("page_reload", Web::reload), ("page_stop", Web::stop),
                 ("page_print", Web::print)] {
                 let (web, model) = (web.clone(), model.clone());

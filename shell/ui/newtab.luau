@@ -78,6 +78,21 @@ local function field(placeholder: string?): any
 	}
 end
 
+-- Under the field while Perseus isn't Windows' default browser (the host's `is_default`) and nothing's typed: a press
+-- opens Default apps at it, × puts it away for good.
+local isDefault = ui.shared("is_default", true)
+local function defaultHint(): any
+	return ui.show(function() return not isDefault:get() and M.pref("default_hint") ~= "0" and query:get() == "" end,
+		K.row { absolute = true, left = 0, w_full = true, top = "36%", y = 70 + 86 - 23 + 46 + 16, justify = "center",
+			K.row { h = 30, pl = 10, pr = 4, gap = 8, rounded = 15, items = "center", bg = c("panel"), hover = { bg = c("raised") },
+				role = "button", label = "Make Perseus your default browser",
+				on_click = function() ui.invoke("default_make") M.toast("Choose Perseus in Windows' Default apps") end,
+				K.icon("compass", 14, c("text_secondary")),
+				K.text("Make Perseus your default browser", "label", c("text_secondary"), { weight = 500 }),
+				K.iconButton { icon = "x", size = 22, glyph = 12, round = true, tip = "Don't show again",
+					run = function() M.setPref("default_hint", "0") end } } })
+end
+
 -- The rows under the field while something is typed (the command menu's, overlay.rs `new_tab_field`).
 local function list(): any
 	return ui.show(function() return #rows:get() > 0 end, K.column {
@@ -183,6 +198,7 @@ function NT.view(): any
 		-- No bar over a new tab: its top edge moves the window.
 		K.div { absolute = true, left = 0, top = 0, w_full = true, h = 36, window_drag = true },
 		field(if M.private then "Search privately or type a URL" else nil),
+		not M.private and defaultHint() or nil,
 		list(),
 		-- With no bar over it, the toolbar's tools sit at the page's top right.
 		K.row { absolute = true, top = 10, right = 14, gap = 4, items = "center", B.tools("nt") },
