@@ -163,7 +163,7 @@ local function host_of(url: string): string
 	return (url:gsub("^%a+://", ""):gsub("/.*$", ""):gsub("^www%.", ""))
 end
 -- The shell's own pages (`perseus://<name>`): their tab's title and icon.
-M.OWN = { settings = { "Settings", "settings" }, history = { "History", "history" } }
+M.OWN = { settings = { "Settings", "settings" }, history = { "History", "history" }, extensions = { "Extensions", "puzzle" } }
 M.tabs = ui.computed(function()
 	local out = {}
 	for _, t in host_model:get().tabs do

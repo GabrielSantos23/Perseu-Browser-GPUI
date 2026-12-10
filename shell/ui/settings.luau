@@ -220,7 +220,7 @@ local function sections(id: string): { any }
 		return {
 			{ "Added", added },
 			{ nil, {
-				{ btn = "Open", title = "Manage extensions", desc = "Turn them on and off, pin them to the toolbar, add and remove them.", run = function() ui.invoke("tab_open", "chrome://extensions/") end },
+				{ btn = "Open", title = "Manage extensions", desc = "Turn them on and off, pin them to the toolbar, add and remove them.", run = function() M.openOwn("extensions") end },
 				{ sw = "private_extensions", title = "Allow in private windows", desc = "New private windows load your extensions. What they keep there is gone when the window closes." } } },
 			{ "Add", {
 				{ btn = "Open", title = "Chrome Web Store", desc = "Open an extension's page there, then press + in the toolbar.", run = function() ui.invoke("tab_open", "https://chromewebstore.google.com/") end },

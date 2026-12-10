@@ -175,7 +175,7 @@ local function siteMenu(key: string): any
 			quick("camera", "Screenshot", function() B.pop:set("") ui.after(60, function() require("./grab").start() end) end),
 			quick("book-open", "Reader view", function() M.toast("Reader view needs the web engine") end) },
 		K.div { h = 4 },
-		head("Extensions", "Manage", function() B.pop:set("") M.openSettings("extensions") end),
+		head("Extensions", "Manage", function() B.pop:set("") M.openOwn("extensions") end),
 		K.row { gap = 6, table.unpack(exts),
 			-- On an extension's Store page, it adds that one; elsewhere, the Store.
 			K.iconButton { icon = "plus", size = 34, tip = "Add extensions", run = function()
@@ -551,7 +551,7 @@ function B.extensionsButton(where: string): any
 		end
 		for _, e in rest do table.insert(items, row(e)) end
 		table.insert(items, "sep")
-		table.insert(items, { label = "Manage extensions", icon = "sliders-horizontal", run = function() M.openSettings("extensions") end })
+		table.insert(items, { label = "Manage extensions", icon = "sliders-horizontal", run = function() M.openOwn("extensions") end })
 		if (M.page:peek().url or ""):find("chromewebstore%.google%.com/detail/") then
 			table.insert(items, { label = "Add this extension", icon = "plus", run = function() ui.invoke("ext_install") end })
 		end

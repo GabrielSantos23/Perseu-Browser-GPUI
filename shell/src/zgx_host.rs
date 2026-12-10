@@ -252,6 +252,13 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
             });
             let m = model.clone();
+            // The Extensions page's Options: the extension's own settings page, in a tab.
+            host.action("ext_options", move |v| {
+                let Value::Str(id) = &v else { return };
+                let Some(e) = crate::ext::installed().into_iter().find(|e| e.id.as_str() == &**id) else { return };
+                if let Some(o) = e.options.as_ref() { m.borrow_mut().open(&e.page(o), true); }
+            });
+            let m = model.clone();
             host.action("tab_select", move |v| if let Some(id) = v.as_f64() { m.borrow_mut().select(id as u32) });
             // The shell's own pages beside Settings (`perseus://history`): its tab in front, or a new one.
             let m = model.clone();
@@ -1122,7 +1129,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             let has = img.is_some();
                             icon_host.image(&format!("ext{}", e.id), img.map(std::sync::Arc::new));
                             serde_json::json!({"id": e.id, "name": e.name, "version": e.version, "description": e.description,
-                                "enabled": e.enabled, "image": has, "pinned": pins.contains(&e.id)})
+                                "enabled": e.enabled, "image": has, "pinned": pins.contains(&e.id), "options": e.options.is_some()})
                         }).collect();
                         let (sh, v) = (ext_shared.clone(), Value::from_json(&serde_json::Value::Array(list).to_string()).unwrap_or_default());
                         later.push(Box::new(move || { sh.set(v); }));
