@@ -255,7 +255,13 @@ end
 if table.find(ui.args or {}, "--share") then ui.after(6000, function() ui.invoke("share", `{M.page:peek().url}\n{(M.activeTab() or {}).title or ""}`) end) end
 if table.find(ui.args or {}, "--boost") then ui.after(5000, function() require("./boost").open((M.activeTab() or {}).host or "") end) end
 if table.find(ui.args or {}, "--profile-new") then ui.after(5000, function() ui.invoke("profile_new") end) end
-if table.find(ui.args or {}, "--fly") then ui.after(3500, function() ui.shared("download_started", { n = 0 }):set({ n = 1, name = "report.pdf" }) end) end
+-- `--fly [x y [t]]`: a download starting, from that point over the page (where the pointer would be); held at `t`
+-- (0 to 1) of its flight, to look at.
+do
+	local at = table.find(ui.args or {}, "--fly")
+	if at then ui.after(3500, function() ui.shared("download_started", { n = 0 }):set({ n = 1, name = "report.pdf",
+		x = tonumber(ui.args[at + 1]), y = tonumber(ui.args[at + 2]), hold = tonumber(ui.args[at + 3]) }) end) end
+end
 -- `--store <id>`: opens the extension's Web Store page, adds it once the page is in, and says yes when asked.
 do
 	local args = ui.args or {}

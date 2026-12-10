@@ -1224,7 +1224,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             web::Event::DownloadStarted(name) => {
                                 // ui/flight.luau flies it to the downloads button, or says so where none shows.
                                 toast_n += 1.0;
-                                let (sh, v) = (download_started.clone(), Value::from_json(&serde_json::json!({"n": toast_n, "name": name}).to_string()).unwrap_or_default());
+                                // It starts just after the click on its link, so it lifts off where the pointer is, in points.
+                                let main = HWND_MAIN.load(Ordering::Relaxed);
+                                let scale = unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(HWND(main as _)) }.max(96) as f32 / 96.0;
+                                let mut json = serde_json::json!({"n": toast_n, "name": name});
+                                if let Some((x, y)) = crate::win::cursor(Some(main)) {
+                                    (json["x"], json["y"]) = ((x / scale).into(), (y / scale).into());
+                                }
+                                let (sh, v) = (download_started.clone(), Value::from_json(&json.to_string()).unwrap_or_default());
                                 later.push(Box::new(move || { sh.set(v); }));
                             }
                             web::Event::Login(state, user, pass) => {

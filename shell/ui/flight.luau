@@ -1,9 +1,8 @@
 --!nocheck
--- A new download's flight (the egui shell's downloads.rs `launch` and `draw_flights`): its tile lifts off the page's
--- lower middle and is tossed in an arc to the downloads button, folding into the download arrow as it lands, which
+-- A new download's flight (the egui shell's downloads.rs `launch` and `draw_flights`): its tile lifts off the link
+-- clicked (where the pointer was as it started; else the page's lower middle) and is tossed in an arc to the downloads button, folding into the download arrow as it lands, which
 -- bumps. Where no button shows, or with reduce motion, it says so in a notice instead. The host shares each start
 -- as `download_started`.
--- shortcut: it lifts off the page's lower middle, not the clicked link (zgx hears no press in the page).
 local Tk = require("./tokens")
 local K = require("./kit")
 local M = require("./model")
@@ -78,7 +77,9 @@ ui.effect(function()
 		end
 		local ext = (s.name or ""):match("%.([%w]+)$")
 		kind:set(ext and KINDS[ext:lower()] or "download")
-		trip.from = { size.width / 2, size.height - 72 }
+		-- The pointer over the page, as the host saw it when the download started.
+		local onPage = s.x and s.y and s.x > M.pageAt[1]:peek() and s.y > M.pageAt[2]:peek()
+		trip.from = if onPage then { s.x, s.y - 10 } else { size.width / 2, size.height - 72 }
 		trip.to = { el.x + el.width / 2, el.y + el.height / 2 }
 		local from = { trip.from[1], trip.from[2] - 10 }
 		local dist = math.sqrt((trip.to[1] - from[1]) ^ 2 + (trip.to[2] - from[2]) ^ 2)
@@ -88,6 +89,7 @@ ui.effect(function()
 		trip.split = math.clamp(upH / math.max(upH + downH, 1), 0.2, 0.6)
 		t:set(0)
 		flying:set(true)
+		if s.hold then t:set(s.hold) return end
 		anime.animate(t, { value = 1, duration = LIFT + trip.d, ease = "linear" })
 		ui.after(LIFT + trip.d + 20, function() flying:set(false) end)
 	end)
