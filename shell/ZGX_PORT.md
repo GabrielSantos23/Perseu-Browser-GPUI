@@ -33,7 +33,7 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 - [x] Share (the site menu): Windows' share sheet for the page's link.
 - [x] Boost: a site's own CSS and JavaScript.
 - [x] Profiles: New profile…
-- [ ] Chats: "Show more" past the 12 newest.
+- [x] Chats: "Show more" past the 12 newest.
 - [ ] Theme wave: swipe.glsl's particles and edge rim.
 - [ ] Layout change: relayout.rs's row-by-row stagger.
 - [ ] Download flight from the clicked link, not the page's lower middle.

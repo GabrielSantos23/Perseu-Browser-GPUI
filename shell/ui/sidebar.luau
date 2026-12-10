@@ -166,6 +166,8 @@ end)
 
 -- The Chats folder (shell.rs's): the conversations the host keeps (`chats`), newest first, and the open ones.
 local savedChats = ui.shared("chats", {})
+-- How many of the saved ones show: the 12 newest, 12 more for each "Show more".
+local chatLimit = ui.state("sidebar_chat_limit", 12)
 local function chatTab(url: string): any
 	for _, tb in M.tabs:get() do if tb.url == url then return tb end end
 	return nil
@@ -173,7 +175,7 @@ end
 local chatRows = ui.computed(function()
 	local out, seen = {}, {}
 	local list = savedChats:get()
-	for i = #list, math.max(#list - 11, 1), -1 do
+	for i = #list, math.max(#list - chatLimit:get() + 1, 1), -1 do
 		local b = list[i]
 		if b and not seen[b.url] then seen[b.url] = true table.insert(out, { url = b.url, title = b.title }) end
 	end
@@ -386,11 +388,16 @@ function SB.panel(): any
 			sectionHead("Chats", "chats_open", K.iconButton { icon = "square-pen", size = 22, glyph = 13, tip = "New chat",
 				run = function() M.newChat() end }),
 			-- The newest conversations first, and any whose tab is open (its tab lives here, not in the list below);
-			-- folded, only the one you're on. A right click forgets one. shortcut: the 12 newest, no "show more" yet.
+			-- folded, only the one you're on. A right click forgets one. The 12 newest, and Show more for the rest.
 			ui.show(function() return M.get("chats_open") and #chatRows:get() == 0 end, K.row { h = 24, pl = 7, items = "center",
 				K.text("Chats you open with an AI show here", "small", c("text_muted"), { truncate = true }) }),
 			K.column { w_full = true, gap = ROW_GAP, layout = "height", layout_duration = 200, layout_clip = true,
-				ui.each(chatRows, function(r: any) return chatRow(r) end, { key = function(r) return r.url end }) } }),
+				ui.each(chatRows, function(r: any) return chatRow(r) end, { key = function(r) return r.url end }) },
+			ui.show(function() return M.get("chats_open") and #savedChats:get() > chatLimit:get() end,
+				K.row { w_full = true, h = S.row, pl = 9, gap = 9, rounded = R.sm, items = "center", shrink = 0, hover = { bg = c("raised") },
+					role = "button", label = "Show more chats", on_click = function() chatLimit:set(chatLimit:peek() + 12) end,
+					K.icon("chevron-down", 13, c("text_tertiary")),
+					K.text("Show more", "body", c("text_secondary"), { grow = 1 }) }) }),
 		-- The divider and Archive (a 20-point row, a faint hairline): every tab below it put away.
 		K.row { w_full = true, h = 20, pl = 8, gap = 6, items = "center", shrink = 0,
 			K.div { grow = 1, h = 1, bg = c("text"), opacity = 0.1 },
