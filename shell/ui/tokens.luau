@@ -294,6 +294,7 @@ function T.apply(pal: { [string]: string }, instant: boolean?)
 	}
 end
 -- Settings › Text size (`textScale`: 0.92, 1, 1.08, 1.16).
+function T.textScaleNow(): number return textScale end
 function T.setTextScale(k: number)
 	textScale = k
 	if shown then

@@ -156,7 +156,19 @@ ui.effect(function()
 end)
 
 -- The notice (M.toast): a popup, so it shows over the page, hung from the window's bottom middle.
-local noticeOpen = ui.computed(function() return M.notice:get().text ~= "" end)
+-- The pill's window takes its size as it opens: a new text while it shows closes it for a frame, so it opens again
+-- as wide as the new one (a short toast, then a long one, stayed short and cut the long one).
+local noticeReopen = ui.state("notice_reopen", false)
+local noticeShown = ""
+ui.effect(function()
+	local text = M.notice:get().text
+	if text ~= "" and noticeShown ~= "" and text ~= noticeShown then
+		noticeReopen:set(true)
+		ui.after(0, function() noticeReopen:set(false) end)
+	end
+	noticeShown = text
+end)
+local noticeOpen = ui.computed(function() return M.notice:get().text ~= "" and not noticeReopen:get() end)
 -- A popover that takes no focus and lets presses through (`at_caret`): a popup, so it shows over the page (an
 -- in-window layer stayed under the page's window), from a point at the window's bottom centre.
 local notice = ui.popover {
@@ -164,12 +176,21 @@ local notice = ui.popover {
 	anchor = ui.div { absolute = true, left = "50%", bottom = 64, w = 1, h = 1, pointer_events = false },
 	placement = { side = "top", align = "center", offset = 0 },
 	-- The pill is the popup itself: a popup's window can come out wider than its text (Windows draws its outline).
+	-- Its width is the text's, measured: left to zgx, a long toast's window came out a third short and cut it.
+	w = function()
+		local n = M.notice:get()
+		local text = require("./l10n").now(n.text)
+		local size = Tk.TYPE.label * Tk.textScaleNow()
+		local icon = if n.icon == "" then 0 else 14 + 8
+		return math.ceil(ui.measure_text(text, { size = size, weight = 500, font = "Inter" }).w) + 12 + 14 + icon + 2
+	end,
 	p = 0, bg = c("elevated"), border = 1, border_color = c("line"), shadow = {}, rounded = 16,
 	build = function()
-		return K.row { h = 32, pl = 12, pr = 14, gap = 8, items = "center", justify = "center", grow = 1,
+		return K.row { h = 32, pl = 12, pr = 14, gap = 8, items = "center", justify = "center", shrink = 0,
 			K.icon(function() return if M.notice:get().icon ~= nil then M.notice:get().icon else "check" end, 14, c("text_secondary"),
 				{ hidden = function() return M.notice:get().icon == "" end }),
-			ui.text { require("./l10n").wrap(function() return M.notice:get().text end), text_size = t("label"), weight = 500, color = c("text") } }
+			ui.text { require("./l10n").wrap(function() return M.notice:get().text end), text_size = t("label"), weight = 500, color = c("text"),
+				wrap = false, shrink = 0 } }
 	end,
 }
 
@@ -289,6 +310,11 @@ do
 	local args = ui.args or {}
 	local at = table.find(args, "--settings")
 	if at and args[at + 1] then ui.after(1500, function() M.openSettings(args[at + 1]) end) end
+end
+-- `--toasts`: a short toast, then a long one over it (the pill must grow to fit).
+if table.find(ui.args or {}, "--toasts") then
+	if (ui.args or {})[table.find(ui.args, "--toasts") + 1] ~= "long" then ui.after(2500, function() M.toast("Added") end) end
+	ui.after(3200, function() M.toast("Bitwarden Password Manager is already added") end)
 end
 if table.find(ui.args or {}, "--open-caps") then ui.after(3000, function() peekCaps(true, 0) end) end
 if table.find(ui.args or {}, "--history") then ui.after(2500, function() M.openOwn("history") end) end
