@@ -545,17 +545,21 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // what it found; an update waiting installs on quit, or now with Restart. Shared as `update`.
             {
                 let update = host.shared("update", Value::from_json(&serde_json::json!({"version": crate::updates::VERSION, "ready": "", "checking": false}).to_string()).unwrap_or_default());
-                if !store::private() { crate::updates::start(web::wake_ui) }
+                if std::env::args().any(|a| a == "--update-demo") { crate::updates::demo() }
+                else if !store::private() { crate::updates::start(web::wake_ui) }
                 host.action("update_check", |_| crate::updates::check_now(web::wake_ui));
                 host.action("update_restart", |_| crate::updates::relaunch());
                 let notes = notes.clone();
                 cx.tasks.spawn(async move {
                     let mut last = String::new();
                     loop {
-                        zgx::timer::sleep(Duration::from_millis(500)).await;
+                        zgx::timer::sleep(Duration::from_millis(150)).await;
                         if let Some(said) = crate::updates::take_said() { notes.borrow_mut().push(said) }
+                        let ((step, done, total), (error, at)) = (crate::updates::status(), crate::updates::last());
                         let json = serde_json::json!({"version": crate::updates::VERSION, "ready": crate::updates::ready().unwrap_or_default(),
-                            "checking": crate::updates::checking(), "failed": crate::updates::failed()}).to_string();
+                            "checking": crate::updates::checking(), "failed": crate::updates::failed(), "step": step, "done": done,
+                            "total": total, "error": error, "at": at,
+                            "store": crate::win::package_aumid().is_some()}).to_string();
                         if json != last {
                             update.set(Value::from_json(&json).unwrap_or_default());
                             last = json;

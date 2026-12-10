@@ -104,6 +104,52 @@ local SLEEP = { { "15", "15 minutes" }, { "60", "1 hour" }, { "240", "4 hours" }
 local TAB_SIZE = { { "long", "Long" }, { "normal", "Normal" }, { "short", "Short" } }
 local function soon(what: string): () -> () return function() M.toast(`{what} isn't in this shell yet`) end end
 local update = ui.shared("update", { version = "", ready = "", checking = false })
+
+local function mb(n: number): string return string.format(if n >= 100e6 then "%.0f MB" else "%.1f MB", n / 1e6) end
+local function ago(at: number): string
+	local s = math.max(0, os.time() - at)
+	return if s < 60 then "just now" elseif s < 3600 then `{s // 60} min ago` elseif s < 86400 then `{s // 3600} h ago` else `{s // 86400} days ago`
+end
+-- About › updates: what a check is doing as it does it (looking, downloading with its bar, unpacking), what it found,
+-- what went wrong in plain words, or Restart once one waits. Built once; its words follow `update`.
+local function updatesRow(): any
+	local u0 = update:peek()
+	if (u0.ready or "") ~= "" then
+		return { title = `Perseus {u0.ready} is ready to install`, desc = "It installs when you quit Perseus, or now with Restart. Your tabs come back as they were.",
+			node = K.button { h = 28, px = 12, rounded = R.control, bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"),
+				focus = { border = 0 }, label = "Restart", on_click = function() ui.invoke("update_restart") ui.invoke("window_close") end,
+				ui.text { "Restart", text_size = t("body"), weight = 600, color = "currentColor" } } }
+	end
+	if u0.store then
+		return { title = "Updates", desc = "This copy of Perseus is updated by the Microsoft Store." }
+	end
+	local function busy() return (update:get().step or "") ~= "" end
+	local function frac(): number local u = update:get() return if (u.total or 0) > 0 then math.clamp(u.done / u.total, 0, 1) else 0 end
+	return {
+		title = "Check for updates",
+		desc = function(): string
+			local u = update:get()
+			if (u.step or "") ~= "" then
+				if (u.total or 0) > 0 then return `{u.step}: {mb(u.done)} of {mb(u.total)} ({math.floor(frac() * 100)}%)` end
+				return u.step
+			end
+			if (u.error or "") ~= "" then return `The last check didn't work. {u.error}` end
+			if (u.at or 0) > 0 then return `You're on the latest version. Checked {ago(u.at)}; Perseus looks again every 6 hours.` end
+			return "Perseus looks every 6 hours. An update downloads by itself and installs when you quit."
+		end,
+		-- The download's bar, while there is one.
+		under = K.div { w_full = true, h = 4, mt = 6, rounded = 2, bg = c("raised"), overflow = "hidden",
+			display = function() return if busy() and (update:get().total or 0) > 0 then "flex" else "none" end,
+			K.div { h = 4, rounded = 2, bg = c("accent"), w = function() return string.format("%.2f%%", frac() * 100) end } },
+		node = K.button { h = 28, px = 12, rounded = R.control, bg = c("set_control"), hover = { bg = c("set_control_hover") },
+			color = c("text"), focus = { border = 0 }, label = "Check for updates", disabled = busy,
+			opacity = function() return if busy() then 0.6 else 1 end,
+			on_click = function() if not busy() then ui.invoke("update_check") end end,
+			ui.text { function() local u = update:get()
+				return if busy() then (if (u.total or 0) > 0 then "Downloading…" else "Checking…") elseif (u.error or "") ~= "" then "Try again" else "Check now" end,
+				text_size = t("body"), weight = 500, color = "currentColor" } },
+	}
+end
 -- The browsers found on this PC (import.rs `sources`), for Import's menu.
 local importSources = ui.shared("import_sources", {})
 local function importItems(): { any }
@@ -289,12 +335,7 @@ local function sections(id: string): { any }
 	elseif id == "about" then
 		return { { nil, {
 			{ info = "Perseus " .. (update:peek().version or ""), title = "Version" },
-			if (update:peek().ready or "") ~= "" then
-				{ btn = "Restart", title = `Perseus {update:peek().ready} is ready`, desc = "It installs when you quit, or now with Restart.",
-					run = function() ui.invoke("update_restart") ui.invoke("window_close") end }
-			else { btn = if update:peek().checking then "Checking…" else "Check now", title = "Check for updates",
-				desc = if update:peek().failed then "Couldn't check last time. Checks every 6 hours." else "Checks every 6 hours. Updates install when you quit.",
-				run = function() ui.invoke("update_check") end },
+			updatesRow(),
 			{ btn = "Send…", title = "Send feedback", run = function() M.feedback() end } } } }
 	elseif id == "account" then
 		return { { nil, {
@@ -319,7 +360,9 @@ local function swatches(list: { any }, key: string): any
 	return K.row(out)
 end
 local function control(r: any): any
-	if r.tint then
+	if r.node then
+		return r.node
+	elseif r.tint then
 		local list = {}
 		for _, t in Tk.TINTS do table.insert(list, { id = t[1], name = t[2], color = SWATCH[t[1]] }) end
 		return swatches(list, "tint")
@@ -388,7 +431,8 @@ local function row(r: any, last: boolean): any
 		r.icon and K.icon(r.icon, 15, c("text_secondary")) or nil,
 		K.column { grow = 1, min_w = 0, gap = 3,
 			K.text(r.title, "body", c("text"), { weight = 500 }),
-			r.desc and K.text(r.desc, "small", c("text_tertiary"), { wrap = true, w_full = true }) or nil },
+			r.desc and K.text(r.desc, "small", c("text_tertiary"), { wrap = true, w_full = true }) or nil,
+			r.under },
 		control(r),
 	}
 end
@@ -403,7 +447,8 @@ local function results(q: string): { any }
 	local function scan(id: string)
 		for _, s in sections(id) do
 			for _, r in s[2] do
-				if (r.title or ""):lower():find(lq, 1, true) or (r.desc or ""):lower():find(lq, 1, true) then
+				local function has(s: any) return type(s) == "string" and s:lower():find(lq, 1, true) end
+				if has(r.title) or has(r.desc) then
 					table.insert(out, { title(id), r })
 				end
 			end
@@ -425,7 +470,8 @@ local function page(): any
 			local route = M.settingsRoute:get()
 			local vault = if route:sub(1, 9) == "passwords" then ui.json.encode(pw:get()) .. get("password_manager")
 				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get())
-				elseif route == "about" then ui.json.encode(update:get()) else ""
+				-- Not every tick of a download: the row follows those itself.
+				elseif route == "about" then (function() local u = update:get() return `{u.ready}|{u.store}|{u.version}` end)() else ""
 			return { (if q ~= "" then "search:" .. q else route) .. "|" .. get("placement") .. get("sidebar_bar") .. "|" .. vault }
 		end), function(full: string)
 			local key = full:match("^(.-)|")

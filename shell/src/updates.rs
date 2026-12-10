@@ -25,6 +25,29 @@ static STAGED: Mutex<Option<(String, PathBuf)>> = Mutex::new(None);
 static CHECKING: Mutex<()> = Mutex::new(());
 /// Restart was asked: start the new version once it's installed.
 static RELAUNCH: AtomicBool = AtomicBool::new(false);
+/// What a check is doing now, for About's row: its step ("" when none), and a download's bytes so far and in all.
+static STATUS: Mutex<(String, u64, u64)> = Mutex::new((String::new(), 0, 0));
+/// The last check's error, said plainly, and when it last ended (Unix seconds).
+static LAST: Mutex<(String, u64)> = Mutex::new((String::new(), 0));
+
+fn step(what: &str, done: u64, total: u64) { *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = (what.to_string(), done, total); }
+
+/// What a check is doing: its step, and a download's bytes so far and in all (0 when not known).
+pub fn status() -> (String, u64, u64) { STATUS.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+
+/// The last check's error ("" when it went well) and when it ended (Unix seconds, 0 for never).
+pub fn last() -> (String, u64) { LAST.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+
+/// A check's error as a person reads it.
+fn plain(e: &str) -> String {
+    let l = e.to_lowercase();
+    if l.contains("dns") || l.contains("resolve") || l.contains("connect") || l.contains("network") { "Perseus couldn't reach GitHub. Check your connection.".into() }
+    else if l.contains("timed out") || l.contains("timeout") { "GitHub took too long to answer.".into() }
+    else if l.contains("403") || l.contains("429") || l.contains("rate") { "GitHub is limiting checks right now. Try again in a while.".into() }
+    else if l.contains("no windows zip") { "The newest release has no Windows download yet.".into() }
+    else { format!("Something went wrong: {e}.") }
+}
+
 /// What a check asked for from the menu found, for the window to say (`take_said`).
 static SAID: Mutex<Option<String>> = Mutex::new(None);
 /// `--demo update`: an update that looks staged, for screenshots; nothing installs.
@@ -66,6 +89,15 @@ fn newer_zip(release: &serde_json::Value) -> Result<Option<(String, String)>, St
 /// Looks up the latest release and, if it is newer, downloads and unpacks it. Blocking: off the UI thread.
 pub fn check() -> Result<Found, String> {
     let _checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
+    step("Looking for a newer version…", 0, 0);
+    let out = check_inner();
+    step("", 0, 0);
+    let at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = (out.as_ref().err().map(|e| plain(e)).unwrap_or_default(), at);
+    out
+}
+
+fn check_inner() -> Result<Found, String> {
     FAILED.store(false, Ordering::Relaxed);
     // The Microsoft Store build is updated by the Store; its install folder can't be written.
     if crate::win::package_aumid().is_some() {
@@ -94,10 +126,22 @@ pub fn check() -> Result<Found, String> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&unpacked).map_err(|e| e.to_string())?;
     let zip = dir.join("update.zip");
-    let mut body = agent.get(&asset).set("User-Agent", "Perseus-updater").call().map_err(|e| e.to_string())?.into_reader();
+    let res = agent.get(&asset).set("User-Agent", "Perseus-updater").call().map_err(|e| e.to_string())?;
+    let total: u64 = res.header("Content-Length").and_then(|n| n.parse().ok()).unwrap_or(0);
+    let mut body = res.into_reader();
     let mut file = std::fs::File::create(&zip).map_err(|e| e.to_string())?;
-    std::io::copy(&mut body, &mut file).map_err(|e| e.to_string())?;
+    let what = format!("Downloading Perseus {version}");
+    let (mut buf, mut done) = (vec![0u8; 64 * 1024], 0u64);
+    step(&what, 0, total);
+    loop {
+        let n = std::io::Read::read(&mut body, &mut buf).map_err(|e| e.to_string())?;
+        if n == 0 { break }
+        std::io::Write::write_all(&mut file, &buf[..n]).map_err(|e| e.to_string())?;
+        done += n as u64;
+        step(&what, done, total);
+    }
     drop(file);
+    step(&format!("Unpacking Perseus {version}…"), 0, 0);
     unzip(&zip, &unpacked)?;
     if !root_of(&unpacked).join(EXE).is_file() {
         return Err(format!("the update has no {EXE}"));
@@ -122,6 +166,23 @@ fn stage(version: String, unpacked: &Path) -> Found {
 pub fn ready() -> Option<String> {
     let staged = STAGED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(v, _)| v.clone());
     staged.or_else(|| PRETEND.lock().unwrap_or_else(|e| e.into_inner()).clone())
+}
+
+/// `--update-demo`: a check's steps played out with nothing fetched, for looking at About's row.
+pub fn demo() {
+    std::thread::spawn(|| {
+        let _checking = CHECKING.lock().unwrap_or_else(|e| e.into_inner());
+        step("Looking for a newer version…", 0, 0);
+        std::thread::sleep(Duration::from_secs(4));
+        let total = 98_400_000u64;
+        for i in 0..=200u64 {
+            step("Downloading Perseus 0.2.0", total * i / 200, total);
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        step("Unpacking Perseus 0.2.0…", 0, 0);
+        std::thread::sleep(Duration::from_secs(2));
+        step("", 0, 0);
+    });
 }
 
 pub fn pretend(version: &str) { *PRETEND.lock().unwrap_or_else(|e| e.into_inner()) = Some(version.to_string()); }
@@ -160,7 +221,7 @@ pub fn check_now(wake: impl Fn() + Send + 'static) {
             Err(e) => {
                 FAILED.store(true, Ordering::Relaxed);
                 eprintln!("could not check for updates: {e}");
-                crate::l10n::t("Couldn't check for updates").to_string()
+                format!("{} {}", crate::l10n::t("Couldn't check for updates."), plain(&e))
             }
         };
         *SAID.lock().unwrap_or_else(|e| e.into_inner()) = Some(said);
