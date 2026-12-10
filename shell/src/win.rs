@@ -248,6 +248,23 @@ mod tests {
 }
 
 /// Moves a file to the Recycle Bin, quietly; false where it didn't go.
+/// Windows' "app mode" (Settings › Personalization › Colours) is Light.
+pub fn apps_light() -> bool {
+    #[cfg(windows)]
+    {
+        use windows::core::HSTRING;
+        use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
+        let (mut v, mut len) = (0u32, 4u32);
+        let ok = unsafe {
+            RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+                &HSTRING::from("AppsUseLightTheme"), RRF_RT_REG_DWORD, None, Some((&mut v as *mut u32).cast()), Some(&mut len))
+        };
+        return ok.is_ok() && v == 1;
+    }
+    #[allow(unreachable_code)]
+    false
+}
+
 /// Puts an RGBA picture on the clipboard (a 32-bit DIB, which every app pastes).
 pub fn copy_rgba(w: u32, h: u32, rgba: &[u8]) -> bool {
     #[cfg(windows)]

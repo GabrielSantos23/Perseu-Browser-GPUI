@@ -190,6 +190,18 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             }
             // The new tab whose mark is drawn: ui/newtab.luau shows the pictures once they are there.
             let nt_ready = host.shared("nt_ready", 0.0);
+            // Settings › Appearance › Theme › System: Windows' app mode, looked at every 2 s (ui/model.luau `followSystem`).
+            {
+                let sys = host.shared("system_light", Value::Bool(crate::win::apps_light()));
+                cx.tasks.spawn(async move {
+                    let mut last = crate::win::apps_light();
+                    loop {
+                        zgx::timer::sleep(Duration::from_secs(2)).await;
+                        let now = crate::win::apps_light();
+                        if now != last { last = now; sys.set(Value::Bool(now)); }
+                    }
+                });
+            }
             for (name, go) in [("page_back", Web::back as fn(&Web, u32)), ("page_forward", Web::forward), ("page_reload", Web::reload), ("page_stop", Web::stop),
                 ("page_print", Web::print), ("page_source", Web::view_source)] {
                 let (web, model) = (web.clone(), model.clone());
@@ -1266,8 +1278,7 @@ fn bookmarks_json(host: &ScriptHost) -> String {
 
 fn palette() -> crate::theme::Palette {
     use crate::theme::Palette;
-    // shortcut: "system" reads as dark here; follow Windows' app mode when Settings comes over (phase 4).
-    let light = setting("theme") == "light" && !store::private();
+    let light = (setting("theme") == "light" || (setting("theme") == "system" && crate::win::apps_light())) && !store::private();
     let seed = Some(setting("seed")).filter(|s| s.len() == 6).map(|s| crate::theme::hex(&s));
     if store::private() { Palette::private() } else { Palette::build(light, &setting("tint"), seed) }
 }

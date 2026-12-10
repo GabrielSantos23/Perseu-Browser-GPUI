@@ -105,6 +105,11 @@ function M.followSystem(light: boolean)
 		M.applyTheme()
 	end
 end
+-- The host's look at Windows' app mode.
+ui.effect(function()
+	local light = ui.shared("system_light", false):get() == true
+	ui.after(0, function() M.followSystem(light) end)
+end)
 
 ---------- Placement ----------
 function M.placement(): string
