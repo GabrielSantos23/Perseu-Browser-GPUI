@@ -9,18 +9,14 @@ local D = {}
 local open = ui.state("dialog_open", false)
 local spec = ui.state("dialog_spec", { n = 0, icon = "folder", title = "", text = "", confirm = "OK", input = false })
 local value = ui.state("dialog_value", "")
-local kind = ui.state("dialog_kind", "")
-local done: ((string, string) -> ())? = nil
+local done: ((string) -> ())? = nil
 
--- opts: icon, title, text, confirm (the action's label), value (a name to type, else no field), run(value, kind);
--- with `kinds` ({ { id, label } }) a choice over the field, with `multiline` a few lines of words, `placeholder`.
+-- opts: icon, title, text, confirm (the action's label), value (a name to type, else no field), run(value).
 function D.ask(opts: any)
 	done = opts.run
 	value:set(opts.value or "")
-	kind:set(if opts.kinds then opts.kinds[1][1] else "")
 	spec:set({ n = spec:peek().n + 1, icon = opts.icon or "folder", title = opts.title, text = opts.text or "",
-		confirm = opts.confirm or "OK", input = opts.value ~= nil, kinds = opts.kinds, multiline = opts.multiline,
-		placeholder = opts.placeholder })
+		confirm = opts.confirm or "OK", input = opts.value ~= nil })
 	ui.invoke("window_focus")
 	open:set(false)
 	open:set(true)
@@ -32,7 +28,7 @@ local function take()
 	open:set(false)
 	local run = done
 	done = nil
-	if run then run(v, kind:peek()) end
+	if run then run(v) end
 end
 local function keys(e: any): boolean
 	if e.key == "Enter" then take() return true end
@@ -63,14 +59,9 @@ D.view = ui.popover {
 				K.column { grow = 1, min_w = 0, gap = 3, pt = 1,
 					K.text(s.title, "body", c("text"), { weight = 600 }),
 					s.text ~= "" and K.text(s.text, "small", c("text_secondary"), { wrap = true, w_full = true }) or nil } },
-			s.kinds and K.Segmented { options = s.kinds, get = function() return kind:get() end, set = function(v) kind:set(v) end } or nil,
-			s.input and not s.multiline and ui.input { value = value, w_full = true, h = 36, px = 12, rounded = 12, bg = c("panel"), border = 0,
+			s.input and ui.input { value = value, w_full = true, h = 36, px = 12, rounded = 12, bg = c("panel"), border = 0,
 				color = c("text"), text_size = t("field"), select_on_focus = true, label = s.title, focus = { border = 0 },
 				on_mount = function(el) el:focus() end, on_key = keys } or nil,
-			-- Several lines: Enter is a new line; the button sends.
-			s.multiline and ui.textarea { value = value, w_full = true, h = 120, px = 12, py = 10, rounded = 12, bg = c("panel"), border = 0,
-				color = c("text"), text_size = t("field"), label = s.title, focus = { border = 0 }, placeholder = s.placeholder,
-				placeholder_color = c("text_muted"), on_mount = function(el) el:focus() end } or nil,
 			K.row { w_full = true, gap = 8, justify = "end",
 				pill("Cancel", false, function() open:set(false) end),
 				pill(s.confirm, true, take, K.icon("corner-down-left", 12, c("on_ink"))) } }

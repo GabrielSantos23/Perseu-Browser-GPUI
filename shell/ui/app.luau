@@ -375,6 +375,7 @@ return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	CM.view,
 	require("./dialog").view,
 	require("./switcher").view,
+	require("./feedback").view,
 	-- A new download's flight to its button (ui/flight.luau).
 	require("./flight").view(),
 	-- A theme change's wave, over everything (ui/swipe.luau).

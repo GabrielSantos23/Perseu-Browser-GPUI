@@ -279,7 +279,7 @@ K.Segmented = ui.component(function(p: any)
 	local options: { { string } } = p.options
 	local widths, xs, total = {}, {}, 4
 	for i, o in options do
-		widths[i] = p.option_w or math.max(48, #o[2] * 7.2 + 24)
+		widths[i] = p.option_w or math.max(48, #o[2] * 7.2 + 24 + (if o[3] then 20 else 0))
 		xs[i] = total - 2
 		total += widths[i]
 	end
@@ -297,16 +297,18 @@ K.Segmented = ui.component(function(p: any)
 		anime.animate(at, { value = xs[i], duration = Tk.motion.medium, ease = Tk.ease.out })
 		anime.animate(w, { value = widths[i], duration = Tk.motion.medium, ease = Tk.ease.out })
 	end)
-	local row: any = { h = 28, p = 2, rounded = 9, bg = c("set_control"), relative = true, shrink = 0, items = "center",
+	local H = p.h or 28
+	local row: any = { h = H, p = 2, rounded = p.rounded or 9, bg = c("set_control"), relative = true, shrink = 0, items = "center",
 		disabled = p.disabled, w = total,
-		ui.div { absolute = true, top = 2, left = function() return 2 + at:get() end, w = w, h = 24, rounded = 7,
+		ui.div { absolute = true, top = 2, left = function() return 2 + at:get() end, w = w, h = H - 4, rounded = (p.rounded or 9) - 2,
 			bg = function() return if p.light and p.light() then c("elevated") else c("active") end,
 			shadow = { x = 0, y = 1, blur = 2, spread = 0, color = "#0000002E" }, pointer_events = false } }
 	for i, o in options do
 		table.insert(row, ui.div {
-			w = widths[i], h = 24, items = "center", justify = "center", rounded = 7, z = 1,
+			w = widths[i], h = H - 4, items = "center", justify = "center", rounded = 7, z = 1, direction = "row", gap = 6,
 			on_click = function() if p.get() ~= o[1] then p.set(o[1]) end end,
-			ui.text { o[2], literal = true, text_size = t("body"), pointer_events = false,
+			o[3] and K.icon(o[3], 13, function() return if index() == i then c("text") else c("text_secondary") end) or nil,
+			ui.text { weight = function() return if index() == i then 600 else 500 end, o[2], literal = true, text_size = t("body"), pointer_events = false,
 				color = function() return if index() == i then c("text") else c("text_secondary") end },
 		})
 	end
