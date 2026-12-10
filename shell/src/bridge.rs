@@ -96,9 +96,14 @@ impl Model {
         list
     }
 
+    /// A pinned tab is every space's (the sidebar shows the pins in each), so it comes to the front where you are;
+    /// any other takes you to its space.
     pub fn select(&mut self, id: u32) {
         if let Some(t) = self.tab(id) {
-            (self.space, self.active) = (t.space, id);
+            if !t.pinned {
+                self.space = t.space;
+            }
+            self.active = id;
         }
     }
 
@@ -240,6 +245,17 @@ mod tests {
         assert_eq!(m.spaces.len(), 3);
         assert_eq!((m.active, m.space), (2, 1));
         assert_eq!(m.tab(3).unwrap().space, 2, "a space gone falls to the last one");
+    }
+
+    #[test]
+    fn a_pin_comes_forward_in_the_space_you_are_in() {
+        let mut m = Model::new(vec![], vec![saved("a", 0, false), saved("b", 1, true)]);
+        m.tab_mut(1).unwrap().pinned = true;
+        m.select(1);
+        assert_eq!((m.active, m.space), (1, 1), "the pin made in space 0 opens in space 1");
+        m.tab_mut(1).unwrap().pinned = false;
+        m.select(1);
+        assert_eq!(m.space, 0, "an unpinned tab takes you to its space");
     }
 
     #[test]
