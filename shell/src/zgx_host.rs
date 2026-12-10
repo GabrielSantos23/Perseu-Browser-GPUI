@@ -594,6 +594,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             {
                 let update = host.shared("update", Value::from_json(&serde_json::json!({"version": crate::updates::VERSION, "ready": "", "checking": false}).to_string()).unwrap_or_default());
                 if std::env::args().any(|a| a == "--update-demo") { crate::updates::demo() }
+                // `--update-ready`: an update that looks staged, for looking at its toast (egui's `--demo update`).
+                if std::env::args().any(|a| a == "--update-ready") { crate::updates::pretend("0.1.16") }
                 else if !store::private() { crate::updates::start(web::wake_ui) }
                 host.action("update_check", |_| crate::updates::check_now(web::wake_ui));
                 host.action("update_restart", |_| crate::updates::relaunch());

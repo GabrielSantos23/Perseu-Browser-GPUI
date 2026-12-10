@@ -194,6 +194,41 @@ local notice = ui.popover {
 	end,
 }
 
+-- An update found and staged: a toast at the window's bottom right asks to restart into it; × puts it away until the
+-- next version (Settings › About and the menu still offer it).
+local update = ui.shared("update", { ready = "" })
+local updateDismissed = ui.state("update_dismissed", "")
+local updateOpen = ui.computed(function()
+	local v = update:get().ready or ""
+	return v ~= "" and v ~= updateDismissed:get()
+end)
+local updateToast = ui.popover {
+	open = updateOpen, autofocus = false, dismiss_on_backdrop = false, label = "Update ready",
+	anchor = ui.div { absolute = true, right = 20, bottom = 20, w = 1, h = 1, pointer_events = false },
+	placement = { side = "top", align = "end", offset = 0 },
+	w = 340, p = 14, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_OVERLAY,
+	build = function()
+		local L = require("./l10n")
+		return K.row { w_full = true, gap = 12, items = "start",
+			K.div { w = 32, h = 32, rounded = 16, shrink = 0, items = "center", justify = "center", bg = c("raised"),
+				K.icon("circle-arrow-down", 16, c("accent")) },
+			K.column { grow = 1, min_w = 0, gap = 2,
+				K.text(L.wrap(function() return L.f("Perseus {} is ready", update:get().ready or "") end), "label", c("text"), { weight = 600 }),
+				K.text("Restart to finish updating. Your tabs come back.", "small", c("text_secondary"), { wrap = true, w_full = true }),
+				K.row { gap = 8, mt = 10,
+					K.button { h = 30, px = 12, rounded = 15, items = "center", label = "Restart now", bg = c("text"), color = c("page"),
+						hover = { bg = c("text_secondary") }, focus = { border = 0 },
+						on_click = function() ui.invoke("update_restart") end,
+						ui.text { L.wrap("Restart now"), text_size = t("label"), weight = 500, color = "currentColor" } },
+					K.button { h = 30, px = 12, rounded = 15, items = "center", label = "Later", bg = "transparent", color = c("text_secondary"),
+						hover = { bg = c("raised"), color = c("text") }, focus = { border = 0 },
+						on_click = function() updateDismissed:set(update:peek().ready or "") end,
+						ui.text { L.wrap("Later"), text_size = t("label"), weight = 500, color = "currentColor" } } } },
+			K.iconButton { icon = "x", size = 24, glyph = 13, tip = "Close",
+				run = function() updateDismissed:set(update:peek().ready or "") end } }
+	end,
+}
+
 -- A site's ask, under the sidebar's address as a browser's bubble: a zgx popup, so it shows over the page.
 local asking = ui.computed(function() return permission:get().ticket ~= 0 end)
 local function site(origin: string): string
@@ -485,6 +520,7 @@ local main = ui.div { w_full = true, h_full = true, bg = c("window"), relative =
 			sidebar = function() return ui.div {} end }) }),
 	bubble,
 	notice,
+	updateToast,
 	CM.view,
 	require("./dialog").view,
 	require("./switcher").view,

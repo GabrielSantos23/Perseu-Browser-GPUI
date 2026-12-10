@@ -247,7 +247,7 @@
  "Language": "Idioma",
  "Large": "Grande",
  "Larger": "Maior",
- "Later": "Mais tarde",
+ "Later": "Depois",
  "Layout settings…": "Configurações de layout…",
  "Left": "Esquerda",
  "Light": "Claro",
@@ -571,7 +571,7 @@
  "Version {} · {}": "Versão {} · {}",
  "Stable": "Estável",
  "Development": "Desenvolvimento",
- "Perseus {} is ready": "O Perseus {} está pronto",
+ "Perseus {} is ready": "Perseus {} está pronto",
  "It installs when you quit, or now with Restart.": "Ele é instalado quando você sai, ou agora com Reiniciar.",
  "Checks every 6 hours. Updates install when you quit.": "Verifica a cada 6 horas. As atualizações são instaladas quando você sai.",
  "Check your connection, then try again.": "Confira sua conexão e tente de novo.",
@@ -800,5 +800,7 @@
  "Boost removed": "Boost removido",
  "Opening the new profile…": "Abrindo o novo perfil…",
  "Show more": "Mostrar mais",
- "Link opened in a new tab": "Link aberto em uma nova aba"
+ "Link opened in a new tab": "Link aberto em uma nova aba",
+ "Restart to finish updating. Your tabs come back.": "Reinicie para concluir a atualização. Suas abas voltam.",
+ "Restart now": "Reiniciar agora"
 }
