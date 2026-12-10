@@ -184,7 +184,12 @@ local function siteMenu(key: string): any
 		w_full = true, p = 10, gap = 6,
 		K.row { w_full = true, gap = 6,
 			quick("link", "Copy link", function() ui.clipboard.write(`https://{host()}/`) M.toast("Copied") end),
-			quick("share", "Share", function() M.toast("Sharing isn't in this rebuild yet") end),
+			quick("share", "Share", function()
+				local pg = M.page:peek()
+				if not web() then M.toast("This page is part of the browser") return end
+				B.pop:set("")
+				ui.invoke("share", `{pg.url}\n{(M.activeTab() or {}).title or ""}`)
+			end),
 			-- The page clear of this panel first.
 			quick("camera", "Screenshot", function() B.pop:set("") ui.after(60, function() require("./grab").start() end) end),
 			quick("book-open", "Reader view", function() M.toast("Reader view needs the web engine") end) },

@@ -30,7 +30,7 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 - [x] Portuguese (l10n.rs, l10n_pt.json).
 
 ## Smaller gaps
-- [ ] Share (the site menu): Windows' share sheet for the page's link.
+- [x] Share (the site menu): Windows' share sheet for the page's link.
 - [ ] Boost: a site's own CSS and JavaScript.
 - [ ] Profiles: New profile…
 - [ ] Chats: "Show more" past the 12 newest.

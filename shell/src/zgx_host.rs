@@ -568,6 +568,16 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     (None, None) => nt.borrow_mut().push(format!("{} works on its own: it has no popup", e.name)),
                 }
             });
+            // Share (the site menu): Windows' share sheet for "url\ntitle".
+            let nt = notes.clone();
+            host.action("share", move |v| {
+                let Value::Str(v) = &v else { return };
+                let (url, title) = v.split_once('\n').unwrap_or((v, ""));
+                if let Err(e) = crate::win::share(HWND_MAIN.load(Ordering::Relaxed), title, url) {
+                    eprintln!("share: {e}");
+                    nt.borrow_mut().push("Sharing isn't available on this computer".into());
+                }
+            });
             let (wb, pop) = (web.clone(), ext_pop.clone());
             host.action("ext_popup_close", move |_| if pop.take().is_some() { if let Some(w) = wb.borrow_mut().as_mut() { w.close(crate::EXT_POPUP) } });
             // Updates (updates.rs): looked up a minute in and every six hours; Settings › About checks now and says

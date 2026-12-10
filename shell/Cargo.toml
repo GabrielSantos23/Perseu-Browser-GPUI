@@ -56,6 +56,7 @@ windows = { version = "0.62", features = [
   "Win32_System_WinRT",
   "Security_Credentials_UI",
   "Foundation",
+  "ApplicationModel_DataTransfer",
   "Win32_Storage_Packaging_Appx",
   "Win32_System_Environment",
   "Win32_System_Pipes",

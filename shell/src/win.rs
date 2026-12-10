@@ -324,3 +324,29 @@ pub fn package_aumid() -> Option<String> {
     let ok = unsafe { GetCurrentApplicationUserModelId(&mut len, Some(windows::core::PWSTR(buf.as_mut_ptr()))) };
     (ok.is_ok() && len > 1).then(|| String::from_utf16_lossy(&buf[..len as usize - 1]))
 }
+
+/// Windows' share sheet for a page's link, over the window `hwnd`. Each call replaces the last one's handler, so the
+/// sheet always offers the page it was opened for.
+pub fn share(hwnd: isize, title: &str, url: &str) -> windows::core::Result<()> {
+    use std::sync::atomic::{AtomicI64, Ordering};
+    use windows::ApplicationModel::DataTransfer::{DataRequestedEventArgs, DataTransferManager};
+    use windows::Foundation::{TypedEventHandler, Uri};
+    use windows::Win32::UI::Shell::IDataTransferManagerInterop;
+    static TOKEN: AtomicI64 = AtomicI64::new(0);
+    let hwnd = windows::Win32::Foundation::HWND(hwnd as _);
+    let interop = windows::core::factory::<DataTransferManager, IDataTransferManagerInterop>()?;
+    let manager: DataTransferManager = unsafe { interop.GetForWindow(hwnd)? };
+    let old = TOKEN.swap(0, Ordering::Relaxed);
+    if old != 0 {
+        let _ = manager.RemoveDataRequested(old);
+    }
+    let (title, url) = (windows::core::HSTRING::from(if title.is_empty() { url } else { title }), windows::core::HSTRING::from(url));
+    let token = manager.DataRequested(&TypedEventHandler::new(move |_, args: windows::core::Ref<DataRequestedEventArgs>| {
+        let data = args.ok()?.Request()?.Data()?;
+        data.Properties()?.SetTitle(&title)?;
+        data.SetWebLink(&Uri::CreateUri(&url)?)?;
+        Ok(())
+    }))?;
+    TOKEN.store(token, Ordering::Relaxed);
+    unsafe { interop.ShowShareUIForWindow(hwnd) }
+}
