@@ -410,7 +410,7 @@ ui.effect(function()
 	local p = M.peek("placement")
 	local bars = if p == "compact" or p == "docked" then 200 else 40
 	anime.animate(chrome, { value = 1, duration = 512, delay = 420 + bars, ease = Tk.ease.out })
-	if revealing then revealing:cancel() end
+	if revealing then revealing() end
 	revealing = ui.after(420, function()
 		-- `--relayout <placement> <ms>`: held that far in, to look at.
 		local hold = table.find(ui.args or {}, "--relayout")

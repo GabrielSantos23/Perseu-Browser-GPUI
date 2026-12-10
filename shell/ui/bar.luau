@@ -419,31 +419,100 @@ end
 
 -- The docked / nested / floating bar's field (navbar/address.luau): a pill, the title, the star and the site menu,
 -- reload in the docked bar.
--- The load wash (shell.rs `load_wash`): dots fill the address from its start as the page loads, along the
--- "connecting" curve to 90 % over 8 s, the rest once it's in, then fade (the host draws the dots: host:wash).
-local washP = ui.state("wash_p", 0)
-local washShown = ui.state("wash_shown", 0)
+-- The load wash (shell.rs `load_wash`, `wash_at`): dots fill the address from its start as the page loads, thicker
+-- behind, thinner toward the moving edge. A load connects 150 ms in, along the "connecting" curve to 90 % over 8 s;
+-- once the page is in it glides the rest (at most 1.5 fields a second, at least 140 ms), then the dots fade 500 ms.
+local WASH = [==[
+fn b2(v: vec2<f32>) -> f32 {
+	let f = floor(v);
+	let m = f - 2.0 * floor(f / 2.0);
+	return fract(m.x * 0.5 + m.y * m.y * 0.75);
+}
+fn b8(v: vec2<f32>) -> f32 { return (b2(0.25 * v) * 0.25 + b2(0.5 * v)) * 0.25 + b2(v); }
+
+// params[0]: x how far it has filled (0 to 1), y how much shows; params[1]: the ink, straight alpha.
+fn layer(input: LayerInput) -> vec4<f32> {
+	let size = max(input.size, vec2<f32>(1.0));
+	let p = input.p;
+	if (p.x > size.x * input.params[0].x) { return vec4<f32>(0.0); }
+	// 1.5-point cells, each dot 0.75 of its cell.
+	let cell = p / 1.5;
+	let ij = floor(cell);
+	let f = cell - ij;
+	if (f.x > 0.75 || f.y > 0.75) { return vec4<f32>(0.0); }
+	// A ramp along the field, 0.4 to 0.16, with a little noise, through a Bayer 8x8 threshold.
+	let u = (ij.x + 0.5) * 1.5 / size.x;
+	let s = sin(ij.x * 12.9898 + ij.y * 78.233) * 43758.547;
+	let n = (abs(s - trunc(s)) - 0.5) * 0.25;
+	let v = clamp(0.4 + (0.16 - 0.4) * u + n * 0.4, 0.0, 1.0);
+	if (b8(ij) + 0.5 / 64.0 > v) { return vec4<f32>(0.0); }
+	return vec4<f32>(input.params[1].rgb, input.params[1].a * input.params[0].y);
+}
+]==]
+local washShader = ui.layer_shader(WASH)
+local function connecting(t: number): number
+	local eased = 1 - (1 - math.clamp(t, 0, 1)) ^ 5
+	return 0.995 * (1 - math.exp(-3 * eased)) / (1 - math.exp(-3))
+end
+local function along(at: number): number return 0.9 * connecting((at - 0.15) / 8) end
+local function glideOf(from: number): number return math.max(3 * (1 - from) / 1.5, 0.14) end
+-- Seconds since the load began, eased by nothing; `washDone` when it ended (-1 while it loads).
+local washClock = ui.state("wash_clock", 0)
+local washOn = ui.state("wash_on", false)
+local washDone = -1
+local washEnd: any = nil
 local wasLoading = false
 ui.effect(function()
 	local loading = M.page:get().loading == true
 	if loading and not wasLoading then
-		washP:set(0)
-		washShown:set(1)
-		anime.animate(washP, { value = 0.9, duration = 8000, ease = Tk.ease.out })
-	elseif not loading and wasLoading then
-		anime.animate(washP, { value = 1, duration = 300, ease = Tk.ease.out })
-		ui.after(300, function()
-			if not M.page:peek().loading then anime.animate(washShown, { value = 0, duration = 500, ease = Tk.ease.out }) end
-		end)
+		if washEnd then washEnd() washEnd = nil end
+		washDone = -1
+		washClock:set(0)
+		washOn:set(true)
+		anime.animate(washClock, { value = 8.15, duration = 8150, ease = "linear" })
+	elseif not loading and wasLoading and washOn:peek() then
+		local done = washClock:peek()
+		local from = along(done)
+		if from <= 0.001 then
+			washOn:set(false)
+		else
+			washDone = done
+			local total = glideOf(from) + 0.5
+			washClock:set(done)
+			anime.animate(washClock, { value = done + total, duration = total * 1000, ease = "linear" })
+			washEnd = ui.after(total * 1000 + 30, function() washEnd = nil washOn:set(false) end)
+		end
 	end
 	wasLoading = loading
 end)
+-- `--wash-hold <seconds>`: the wash held that far into a load, to look at.
+do
+	local at = table.find(ui.args or {}, "--wash-hold")
+	local hold = at and tonumber((ui.args or {})[at + 1])
+	if hold then ui.after(5000, function() washDone = -1 washOn:set(true) washClock:set(hold) end) end
+end
+local function washAt(now: number): (number, number)
+	if washDone < 0 then return along(now), 1 end
+	local from = along(washDone)
+	local glide, after = glideOf(from), now - washDone
+	if after < glide then return from + (1 - from) * (1 - (1 - after / glide) ^ 3), 1 end
+	return 1, math.max(0, 1 - (after - glide) / 0.5)
+end
+local function rgba(hex: string): { number }
+	local function at(i: number, d: number): number return (tonumber(hex:sub(i, i + 1), 16) or d) / 255 end
+	return { at(2, 0), at(4, 0), at(6, 0), at(8, 255) }
+end
 function B.wash(radius: number): any
-	return K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, rounded = radius, overflow = "hidden",
-		pointer_events = false, opacity = function() return washShown:get() * (if M.light:get() then 0.3 else 0.14) end,
-		K.div { h_full = true, overflow = "hidden", w = function() return string.format("%.2f%%", washP:get() * 100) end,
-			ui.image { src = function() return if M.light:get() then "host:wash_dark" else "host:wash" end, w = 1400, h = 28, shrink = 0,
-				pointer_events = false } } }
+	return ui.show(washOn, K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, rounded = radius, overflow = "hidden",
+		pointer_events = false, bg = "#00000000",
+		layer_shader = washShader,
+		layer_params = function()
+			local progress, shown = washAt(washClock:get())
+			-- shell.rs: the tertiary text at 0.55 in light, the text at 0.14 in dark.
+			local light = M.light:get()
+			local ink = rgba(ui.theme.get(if light then "ask.text_tertiary" else "ask.text"))
+			return { { progress, shown, 0, 0 }, { ink[1], ink[2], ink[3], ink[4] * (if light then 0.55 else 0.14) } }
+		end })
 end
 
 B.Field = ui.component(function(p: any)

@@ -42,48 +42,6 @@ fn ui_dir() -> PathBuf {
     }
 }
 
-/// A setting as Settings saved it, else its default (settings.rs `DEFAULTS`).
-/// The load wash's width in points: wider than any address field (its ramp runs along this).
-const WASH_W: f32 = 1400.0;
-
-/// shell.rs `load_wash`'s dots: 1.5-point cells, a Bayer 8×8 threshold of a ramp 0.4 to 0.16 along the width with a
-/// little noise, each dot 0.75 of its cell; `scale` pixels a point. Opaque `rgb` dots on nothing.
-fn wash_rgba(w: f32, h: f32, scale: f32, rgb: u8) -> (u32, u32, Vec<u8>) {
-    fn bayer2(x: f32, y: f32) -> f32 {
-        let (mx, my) = (x.floor() - 2.0 * (x.floor() / 2.0).floor(), y.floor() - 2.0 * (y.floor() / 2.0).floor());
-        (mx * 0.5 + my * my * 0.75).fract()
-    }
-    fn bayer8(x: f32, y: f32) -> f32 { (bayer2(0.25 * x, 0.25 * y) * 0.25 + bayer2(0.5 * x, 0.5 * y)) * 0.25 + bayer2(x, y) }
-    let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
-    let mut out = vec![0u8; (pw * ph * 4) as usize];
-    let (cell, dot) = (1.5 * scale, (1.5 * 0.75 * scale).round().max(1.0) as u32);
-    let (cols, rows) = ((w / 1.5) as i32, (h / 1.5) as i32);
-    for j in 0..rows {
-        for i in 0..cols {
-            let u = (i as f32 + 0.5) * 1.5 / w;
-            let n = (((i as f32 * 12.9898 + j as f32 * 78.233).sin() * 43758.547).fract().abs() - 0.5) * 0.25;
-            let v = (0.4 + (0.16 - 0.4) * u + n * 0.4).clamp(0.0, 1.0);
-            if bayer8(i as f32, j as f32) + 0.5 / 64.0 > v { continue }
-            let (x0, y0) = ((i as f32 * cell) as u32, (j as f32 * cell) as u32);
-            for y in y0..(y0 + dot).min(ph) {
-                for x in x0..(x0 + dot).min(pw) {
-                    let k = ((y * pw + x) * 4) as usize;
-                    out[k..k + 4].copy_from_slice(&[rgb, rgb, rgb, 255]);
-                }
-            }
-        }
-    }
-    (pw, ph, out)
-}
-
-#[test]
-fn the_wash_thins_along_the_field() {
-    let (w, h, px) = wash_rgba(300.0, 28.0, 1.0, 255);
-    let lit = |x0: u32, x1: u32| (0..h).flat_map(|y| (x0..x1).map(move |x| (y, x))).filter(|(y, x)| px[((y * w + x) * 4 + 3) as usize] > 0).count();
-    assert!(lit(0, 50) > lit(250, 300), "denser at its start");
-    assert!(lit(250, 300) > 0);
-}
-
 /// A tab's `icon` while it shows the icon saved for its site (its page has given none yet).
 const STORED_ICON: u64 = 1 << 40;
 
@@ -108,6 +66,7 @@ fn secure(url: String) -> String {
 /// The shell's own Settings page, as its tab keeps it.
 const SETTINGS_URL: &str = "perseus://settings";
 
+/// A setting as Settings saved it, else its default (settings.rs `DEFAULTS`).
 fn setting(key: &str) -> String {
     let saved = store::load_settings().into_iter().find(|(k, _)| k == key).map(|(_, v)| v);
     saved.or_else(|| crate::settings::DEFAULTS.iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_string())).unwrap_or_default()
@@ -181,11 +140,6 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let img = if hwnd.0.is_null() { None } else { window_rgba(hwnd).ok() };
                     shot_host.image("swipe_shot", img.and_then(|(w, h, rgba)| zgx::image::ImageData::new(w, h, rgba).ok()).map(std::sync::Arc::new));
                 });
-            }
-            // The address's load wash (shell.rs `load_wash`): its dots, light and dark, for ui/bar.luau `B.wash`.
-            for (name, rgb) in [("wash", 255u8), ("wash_dark", 0u8)] {
-                let (w, h, rgba) = wash_rgba(WASH_W, 28.0, 2.0, rgb);
-                host.image(name, zgx::image::ImageData::new(w, h, rgba).ok().map(std::sync::Arc::new));
             }
             let shared_model = host.shared("model", Value::from_json(&model.borrow().json()).unwrap_or_default());
             let presses = host.shared("page_press", 0.0);
