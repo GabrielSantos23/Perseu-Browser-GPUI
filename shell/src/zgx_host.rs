@@ -568,6 +568,18 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     (None, None) => nt.borrow_mut().push(format!("{} works on its own: it has no popup", e.name)),
                 }
             });
+            // Boost (boost.rs): every site's own CSS and JavaScript as `boosts`; `boost_set` saves one site's.
+            let boosts = host.shared("boosts", Value::from_json(&crate::boost::all()).unwrap_or_default());
+            host.action("boost_set", move |v| {
+                let Value::Str(v) = &v else { return };
+                let Ok(b) = serde_json::from_str::<serde_json::Value>(v) else { return };
+                let s = |k: &str| b.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+                if s("host").is_empty() {
+                    return;
+                }
+                crate::boost::set(&s("host"), &s("css"), &s("js"), b.get("on").and_then(|x| x.as_bool()).unwrap_or(true));
+                boosts.set(Value::from_json(&crate::boost::all()).unwrap_or_default());
+            });
             // Share (the site menu): Windows' share sheet for "url\ntitle".
             let nt = notes.clone();
             host.action("share", move |v| {

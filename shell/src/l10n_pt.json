@@ -790,5 +790,12 @@
  "Used elsewhere too": "Usada em outros lugares também",
  "Easy to guess": "Fácil de adivinhar",
  "Archive every tab below the line": "Arquivar todas as abas abaixo da linha",
- "Sharing isn't available on this computer": "Compartilhar não está disponível neste computador"
+ "Sharing isn't available on this computer": "Compartilhar não está disponível neste computador",
+ "Boost for {}": "Boost para {}",
+ "Runs on every page of this site after it loads.": "Roda em todas as páginas deste site depois que carregam.",
+ "On for this site": "Ativado neste site",
+ "Remove boost": "Remover boost",
+ "Save and reload": "Salvar e recarregar",
+ "Boost saved": "Boost salvo",
+ "Boost removed": "Boost removido"
 }

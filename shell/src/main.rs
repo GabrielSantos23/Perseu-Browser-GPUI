@@ -3,6 +3,7 @@
 //! drawn by CEF (`web`). Values come from MECHANICS.md.
 mod anim;
 mod blocker;
+mod boost;
 mod downloads;
 mod draw;
 mod default_browser;

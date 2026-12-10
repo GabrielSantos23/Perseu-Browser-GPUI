@@ -1344,6 +1344,9 @@ wrap_load_handler! {
         fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _http_status_code: ::std::os::raw::c_int) {
             if let Some(f) = frame.filter(|f| f.is_main() != 0) {
                 f.execute_java_script(Some(&MEDIA_SCRIPT.into()), None, 0);
+                for boost in crate::boost::scripts(&userfree(&f.url())) {
+                    f.execute_java_script(Some(&boost.as_str().into()), None, 0);
+                }
                 if userfree(&f.url()).starts_with("https://chromewebstore.google.com/") {
                     // Only for a page the renderer missed: the script fixes itself in place there first.
                     let ids: Vec<String> = crate::ext::installed().into_iter().map(|i| i.id).collect();

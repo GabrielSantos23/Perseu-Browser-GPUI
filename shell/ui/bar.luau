@@ -125,7 +125,7 @@ local function siteInfo(key: string): any
 		infoRow("cookie", c("text_secondary"), "Cookies and site data", "Manage on-device site data", "chevron-right",
 			done(function() M.toast(require("./l10n").f("Cookies for {} cleared", (host()))) end)),
 		infoRow("zap", c("text_secondary"), "Boost", "Your own CSS and JavaScript for this site", "chevron-right",
-			function() M.toast("Boost isn't part of this rebuild") end),
+			done(function() require("./boost").open(host()) end)),
 		infoRow("sliders-horizontal", c("text_secondary"), "Site settings", nil, "external-link",
 			done(function() M.openSettings("privacy") end)),
 	}
@@ -206,7 +206,10 @@ local function siteMenu(key: string): any
 		head(function() return if web() then host() else "This page" end, "Show all", function() B.pop:set("") M.openSettings("privacy") end),
 		row("shield-check", "Ad blocking", function() return if M.get("block_trackers") then "On" else "Off for this site" end,
 			function() M.flip("block_trackers") end, function() return M.get("block_trackers") end),
-		row("zap", "Boost", "Your own CSS and JavaScript", function() M.toast("Boost isn't part of this rebuild") end),
+		row("zap", "Boost", "Your own CSS and JavaScript", function()
+			if not web() then M.toast("This page is part of the browser") return end
+			B.pop:set("") require("./boost").open(host())
+		end, function() local b = (ui.shared("boosts", {}):get() or {})[host()] return b ~= nil and b.on ~= false end),
 		-- perseus: Passwords, as site.rs (the vault's count isn't the scripts' yet: Settings › Passwords has it).
 		row("key-round", "Passwords", "Saved in Settings", function() B.pop:set("") M.openSettings("passwords") end),
 		K.row { w_full = true, pt = 4, items = "center",

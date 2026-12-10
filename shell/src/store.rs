@@ -46,6 +46,10 @@ fn write(name: &str, body: &str) {
     write_any(name, body);
 }
 
+/// A preference file (boost.rs), read and written from a private window too.
+pub fn read_pref(name: &str) -> String { read(name) }
+pub fn write_pref(name: &str, body: &str) { write_any(name, body) }
+
 /// Writes even from a private window: for preferences, never what was browsed.
 fn write_any(name: &str, body: &str) {
     let dir = profile();
