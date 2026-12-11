@@ -954,5 +954,22 @@
  "For developers and support.": "Para desenvolvedores e suporte.",
  "Off · ": "Desativada · ",
  "Edit space": "Editar space",
- "Edit…": "Editar…"
+ "Edit…": "Editar…",
+ "What's new": "Novidades",
+ "Update channel": "Canal de atualização",
+ "Beta gets new versions first, previews included.": "O Beta recebe versões novas primeiro, prévias incluídas.",
+ "Copy version details": "Copiar detalhes da versão",
+ "For a bug report.": "Para um relatório de bug.",
+ "An idea, or what you'd change.": "Uma ideia, ou o que você mudaria.",
+ "Report a problem": "Relatar um problema",
+ "Your version details go with it.": "Os detalhes da sua versão vão junto.",
+ "Profile folder": "Pasta do perfil",
+ "Where Perseus keeps your settings, tabs and history.": "Onde o Perseus guarda suas configurações, abas e histórico.",
+ "Source code": "Código-fonte",
+ "Perseus is open source.": "O Perseus é de código aberto.",
+ "Licenses": "Licenças",
+ "Perseus's licence, and the open-source software it's built on.": "A licença do Perseus e o software de código aberto em que ele se baseia.",
+ "This window's profile, kept on this PC: nothing is sent anywhere.": "O perfil desta janela, guardado neste PC: nada é enviado a lugar nenhum.",
+ "Open folder": "Abrir pasta",
+ "Report…": "Relatar…"
 }

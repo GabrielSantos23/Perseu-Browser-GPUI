@@ -33,6 +33,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("links_open", "tab"),
     ("confirm_quit", "1"),
     ("warn_quit", "0"),
+    ("update_channel", "stable"),
     ("language", "en"),
     ("onboarded", "0"),
     ("tab_size", "normal"),

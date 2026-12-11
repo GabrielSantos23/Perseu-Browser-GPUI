@@ -108,7 +108,6 @@ local ENGINES = {
 }
 local SLEEP = { { "15", "15 minutes" }, { "60", "1 hour" }, { "240", "4 hours" }, { "never", "Never" } }
 local TAB_SIZE = { { "long", "Long" }, { "normal", "Normal" }, { "short", "Short" } }
-local function soon(what: string): () -> () return function() M.toast(`{what} isn't in this shell yet`) end end
 local update = ui.shared("update", { version = "", ready = "", checking = false })
 
 local function mb(n: number): string return string.format(if n >= 100e6 then "%.0f MB" else "%.1f MB", n / 1e6) end
@@ -649,14 +648,54 @@ local function sections(id: string): { any }
 		if not builtin then table.remove(out, 2) end
 		return out
 	elseif id == "about" then
-		return { { nil, {
-			{ info = "Perseus " .. (update:peek().version or ""), title = "Version" },
-			updatesRow(),
-			{ btn = "Send…", title = "Send feedback", run = function() M.feedback() end } } } }
+		local a = ui.shared("about", { version = "", chromium = "", os = "", build = "", commit = "", changelog = "" }):peek()
+		local beta = get("update_channel") == "beta"
+		local block = `Perseus {a.version}{if beta then " (Beta)" else ""}\nChromium {a.chromium}\n{a.os}\n{a.build}\nCommit {a.commit}`
+		local REPO = "https://github.com/GabrielSantos23/Perseu-Browser-GPUI"
+		local function line(label: string, v: string): any
+			return K.row { w_full = true, gap = 12, K.text(label, "small", c("text_tertiary"), { w = 84, shrink = 0 }),
+				K.text(v, "small", c("text_secondary"), { grow = 1, min_w = 0 }) }
+		end
+		return {
+			{ nil, {
+				{ node = K.row { w_full = true, gap = 14, items = "center", py = 4,
+					ui.image { src = "host:logo", w = 44, h = 44, shrink = 0, pointer_events = false },
+					K.column { grow = 1, min_w = 0, gap = 2,
+						K.row { gap = 8, items = "center", K.text("Perseus", "heading", c("text"), { weight = 600 }),
+							beta and K.div { h = 20, px = 7, rounded = 10, items = "center", bg = c("set_control"),
+								K.text("Beta", "note", c("text_secondary"), { weight = 600 }) } or nil },
+						K.text(`Version {a.version}`, "small", c("text_secondary")) } } },
+				updatesRow(),
+				{ btn = "Release notes", title = "What's new", desc = `What changed in {a.version}.`, run = function() ui.invoke("page_open", a.changelog) end },
+				{ seg = "update_channel", title = "Update channel", desc = "Beta gets new versions first, previews included.",
+					opts = { { "stable", "Stable" }, { "beta", "Beta" } } } } },
+			{ "Version", {
+				{ node = K.column { w_full = true, gap = 6,
+					line("Perseus", a.version), line("Chromium", a.chromium), line("Windows", a.os), line("Build", a.build), line("Commit", a.commit) } },
+				{ btn = "Copy", title = "Copy version details", desc = "For a bug report.", run = function() ui.clipboard.write(block) M.toast("Copied") end } } },
+			{ "Help", {
+				{ btn = "Send…", title = "Send feedback", desc = "An idea, or what you'd change.", run = function() M.feedback("idea") end },
+				{ btn = "Report…", title = "Report a problem", desc = "Your version details go with it.", run = function() M.feedback("bug") end },
+				{ btn = "Open", title = "Profile folder", desc = "Where Perseus keeps your settings, tabs and history.", run = function() ui.invoke("profile_folder") end } } },
+			{ "Open source", {
+				{ btn = "GitHub", title = "Source code", desc = "Perseus is open source.", run = function() ui.invoke("page_open", REPO) end },
+				{ btn = "View", title = "Licenses", desc = "Perseus's licence, and the open-source software it's built on.", run = function() ui.invoke("page_open", REPO .. "/tree/main/licenses") end } } },
+		}
 	elseif id == "account" then
-		return { { nil, {
-			{ info = "", title = "Signed out", desc = "Sign in to sync spaces and settings." },
-			{ btn = "Sign in", title = "Sign in", run = soon("Accounts") } } } }
+		-- Perseus keeps no account online: this window's profile is who you are here, kept on this PC.
+		local profiles = ui.shared("profiles", { current = "Default", list = { "Default" } }):peek()
+		local rows = { { lead = function() return K.div { w = 36, h = 36, rounded = 18, items = "center", justify = "center", bg = c("set_control"),
+				K.text(profiles.current:sub(1, 1):upper(), "body", c("text"), { weight = 600 }) } end,
+			title = profiles.current, desc = "This window's profile, kept on this PC: nothing is sent anywhere.",
+			btn = "Open folder", run = function() ui.invoke("profile_folder") end } }
+		for _, name in profiles.list do
+			if name ~= profiles.current then
+				table.insert(rows, { icon = "circle-user", title = name, desc = "Opens in its own window", btn = "Open", run = function() ui.invoke("profile_open", name) end })
+			end
+		end
+		table.insert(rows, { btn = "New profile", title = "New profile", desc = "Its own history, passwords, extensions and sign-ins.",
+			run = function() ui.invoke("profile_new") M.toast("Opening the new profile…") end })
+		return { { nil, rows } }
 	end
 	return { { nil, { { info = "", title = title(id) } } } }
 end

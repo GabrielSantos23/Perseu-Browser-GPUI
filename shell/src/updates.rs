@@ -107,15 +107,19 @@ fn check_inner() -> Result<Found, String> {
         return Ok(Found::Staged(v));
     }
     let agent = ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(15)).timeout_read(Duration::from_secs(60)).build();
+    // Settings › About › Update channel: Beta takes the newest release, previews included; Stable only the latest.
+    let beta = crate::store::load_settings().iter().any(|(k, v)| k == "update_channel" && v == "beta");
+    let url = if beta { format!("https://api.github.com/repos/{REPO}/releases?per_page=1") } else { format!("https://api.github.com/repos/{REPO}/releases/latest") };
     let text = agent
-        .get(&format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .get(&url)
         .set("User-Agent", "Perseus-updater")
         .set("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| e.to_string())?
         .into_string()
         .map_err(|e| e.to_string())?;
-    let release: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    let mut release: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+    if let Some(first) = release.as_array().and_then(|a| a.first()).cloned() { release = first }
     let Some((version, asset)) = newer_zip(&release)? else { return Ok(Found::UpToDate) };
     let dir = std::env::temp_dir().join("perseus-shell-update").join(&version);
     let unpacked = dir.join("files");

@@ -695,6 +695,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 if std::env::args().any(|a| a == "--update-ready") { crate::updates::pretend("0.1.16") }
                 else if !store::private() { crate::updates::start(web::wake_ui) }
                 host.action("update_check", |_| crate::updates::check_now(web::wake_ui));
+                // Settings › About: what this copy is, for its version block (and Copy).
+                host.shared("about", Value::from_json(&serde_json::json!({"version": crate::updates::VERSION, "chromium": crate::feedback::chromium(),
+                    "os": crate::feedback::os(), "build": crate::feedback::build(), "commit": crate::feedback::commit(),
+                    "changelog": crate::updates::changelog_url(crate::updates::VERSION)}).to_string()).unwrap_or_default());
+                if let Ok(img) = image::load_from_memory(include_bytes!("../assets/perseus.png")).map(|i| i.to_rgba8()) {
+                    host.image("logo", zgx::image::ImageData::new(img.width(), img.height(), img.into_raw()).ok().map(std::sync::Arc::new));
+                }
+                host.action("profile_folder", |_| { let _ = std::process::Command::new("explorer").arg(store::profile()).spawn(); });
                 host.action("update_restart", |_| crate::updates::relaunch());
                 let notes = notes.clone();
                 cx.tasks.spawn(async move {
