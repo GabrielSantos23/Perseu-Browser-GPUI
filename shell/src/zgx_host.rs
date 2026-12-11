@@ -1254,7 +1254,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             std::mem::forget(zgx_run::serve_commands(&host, cx));
             cx.render(host.view());
 
-            let (window_for_shot, cx_tasks) = (cx.window.clone(), cx.tasks.clone());
+            let (window_for_shot, cx_tasks, window_full) = (cx.window.clone(), cx.tasks.clone(), cx.window.clone());
             cx.tasks.spawn(async move {
                 let parent = loop {
                     if let Some(h) = find_window() {
@@ -1321,6 +1321,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let mut wake_shot: Option<(std::time::Instant, std::path::PathBuf, Option<std::time::SystemTime>)> = None;
                 let (wake_tx, wake_rx) = std::sync::mpsc::channel::<(u32, Option<image::RgbaImage>)>();
                 let mut wake_n = 0u32;
+                // The page in front holds the screen (a video's fullscreen button), as in the egui shell.
+                let mut page_full = false;
                 loop {
                     zgx::timer::sleep(Duration::from_millis(16)).await;
                     let mut guard = web.borrow_mut();
@@ -1730,6 +1732,17 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     }
                     let top = TOP_COVER.get();
                     if top > 0.5 { over.push((Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, top)), 0.0)) }
+                    // A page in fullscreen takes the window, over the shell, and the window takes the screen; Esc or
+                    // the video's button gives them back (web.rs).
+                    let full = w.read(tab, |s| s.fullscreen).unwrap_or(false);
+                    if full != page_full {
+                        page_full = full;
+                        window_full.set_fullscreen(full);
+                    }
+                    if full {
+                        shown = vec![(tab, screen, 0.0, false)];
+                        over.clear();
+                    }
                     // Minimised, the client area is 0 × 0: the pages stay where they were, so they come back drawn.
                     if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(parent) }.as_bool() {
                         w.place(ppp, false, &shown, &over);
