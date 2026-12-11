@@ -291,7 +291,7 @@ local function generalSections(): { any }
 			return list
 		end)() },
 		{ "Quitting", {
-			{ sw = "confirm_quit", title = "Confirm before quitting", desc = "Asks before Perseus quits." },
+			{ sw = "confirm_quit", title = "Confirm before quitting", desc = "Asks before Perseus quits and says what would be lost. Downloads still going ask when this is off." },
 			{ sw = "warn_quit", title = "Warn before quitting", desc = "Off while Confirm before quitting is on: its dialog asks instead.", off = get("confirm_quit") == "1" } } },
 		{ "Import", { { btn = "Import…", title = "Import from another browser", desc = "History and bookmarks from Chrome, Edge, Brave, Arc, Helium, Opera, Firefox, Zen and more.", menu = importItems, run = function() if #importSources:peek() == 0 then M.toast("No other browser found on this PC") return false end return true end } } },
 	}

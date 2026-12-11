@@ -454,8 +454,27 @@ end
 M.quitOpen = ui.state("quit_open", false)
 M.spaceOpen = ui.state("space_dialog_open", false)
 M.omniOpen = ui.state("omni_open", false)
+-- Quitting (Settings › General › Quitting). The tabs come back at the next start (the session is saved as it goes),
+-- so what would be lost is downloads still going. Confirm: a dialog says so; else Warn: a second quit within 2 s
+-- does it; else at once. Downloads going ask whatever the settings say.
+local warnedAt = 0
 function M.askQuit()
-	-- perseus: closes at once (ask's confirmation isn't drawn here yet; the session is saved as it goes).
+	local going = 0
+	for _, d in ui.shared("downloads", {}):peek() do if d.state == "going" then going += 1 end end
+	if M.pref("confirm_quit") ~= "0" or going > 0 then
+		local L = require("./l10n")
+		require("./dialog").ask { icon = "power", title = "Quit Perseus?",
+			text = if going == 1 then "A download is still going and would stop."
+				elseif going > 1 then L.f("{} downloads are still going and would stop.", going)
+				else "Your tabs come back when you open Perseus again.",
+			confirm = "Quit", run = function() ui.invoke("window_close") end }
+		return
+	end
+	if M.pref("warn_quit") == "1" and os.time() - warnedAt >= 2 then
+		warnedAt = os.time()
+		M.toast("Quit again to close Perseus")
+		return
+	end
 	ui.invoke("window_close")
 end
 

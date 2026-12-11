@@ -373,7 +373,7 @@
  "Put tab to sleep": "Pôr aba em repouso",
  "Put tabs to sleep after": "Pôr abas em repouso depois de",
  "Queued": "Na fila",
- "Quit": "Sair",
+ "Quit": "Encerrar",
  "Quit the browser?": "Sair do navegador?",
  "Quitting": "Ao sair",
  "Read a list of your most frequently visited websites": "Ler a lista dos sites que você mais visita",
@@ -853,5 +853,11 @@
  "Remove rule": "Remover regra",
  "Type a site, like github.com": "Digite um site, como github.com",
  "Asks before Perseus quits.": "Pergunta antes de o Perseus encerrar.",
- "Português (Brasil)": "Português (Brasil)"
+ "Português (Brasil)": "Português (Brasil)",
+ "Quit Perseus?": "Encerrar o Perseus?",
+ "A download is still going and would stop.": "Um download ainda está em andamento e pararia.",
+ "{} downloads are still going and would stop.": "{} downloads ainda estão em andamento e parariam.",
+ "Your tabs come back when you open Perseus again.": "Suas abas voltam quando você abrir o Perseus de novo.",
+ "Quit again to close Perseus": "Encerre de novo para fechar o Perseus",
+ "Asks before Perseus quits and says what would be lost. Downloads still going ask when this is off.": "Pergunta antes de o Perseus encerrar e diz o que seria perdido. Downloads em andamento ainda perguntam quando isto está desativado."
 }

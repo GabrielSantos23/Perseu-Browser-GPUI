@@ -284,6 +284,7 @@ local KEYS = {
 	-- Settings › General › Ctrl+T opens: a new tab, or the command menu (what's picked opens in a new tab).
 	["ctrl+t"] = function() if M.pref("ctrl_t") == "command" then CM.open(true) else M.newTab() end end,
 	["ctrl+w"] = function() M.close(M.active:peek()) end,
+	["ctrl+shift+q"] = M.askQuit,
 	["ctrl+shift+t"] = M.reopen,
 	["ctrl+f"] = function() require("./find").toggle() end,
 	["ctrl+shift+n"] = function() ui.invoke("private_window") end,
