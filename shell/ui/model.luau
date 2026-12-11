@@ -504,7 +504,7 @@ M.SHORTCUTS = {
 	{ "devtools", "Developer tools", "Page", { "f12", "ctrl+shift+i", "ctrl+i" } },
 	{ "sidebar", "Toggle sidebar", "Window", { "ctrl+s" } }, { "address", "Open the address", "Window", { "ctrl+l" } },
 	{ "command", "Command menu", "Window", { "ctrl+k" } }, { "settings", "Settings", "Window", { "ctrl+," } },
-	{ "history", "History", "Window", { "ctrl+y" } }, { "downloads", "Downloads folder", "Window", { "ctrl+shift+y" } },
+	{ "history", "History", "Window", { "ctrl+h", "ctrl+y" } }, { "downloads", "Downloads folder", "Window", { "ctrl+shift+y" } },
 	{ "private", "New private window", "Window", { "ctrl+shift+n" } }, { "quit", "Quit", "Window", { "ctrl+shift+q" } },
 }
 local function keymap(): { [string]: { string } }
