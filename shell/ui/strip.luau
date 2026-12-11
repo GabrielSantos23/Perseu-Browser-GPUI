@@ -67,7 +67,6 @@ local function foot(left: boolean): any
 		end }
 end
 
-local plusEl: any = nil
 local tab
 -- Split view's pair: its two tabs, narrower, in one frame.
 local function pairOf(r: any, docked: boolean): any
@@ -84,13 +83,11 @@ function tab(r: any, docked: boolean, half: boolean?): any
 	local function on(): boolean return M.active:get() == id end
 	local hot = ui.state(`strip_hot_{id}`, false)
 	local el: any = nil
-	-- The tab in front is scrolled to, should the row have gone past it (and New tab with it, after the last).
+	-- The tab in front is scrolled to, should the row have gone past it.
 	local function reveal(animate: boolean)
 		local e = el
 		ui.after(if animate then 0 else 50, function()
-			local last = e and plusEl
-			if last and rows:peek()[#rows:peek()] and rows:peek()[#rows:peek()].id == id then last:scroll_into_view({ inline = "nearest", animate = animate })
-			elseif e then e:scroll_into_view({ inline = "nearest", animate = animate }) end
+			if e then e:scroll_into_view({ inline = "nearest", animate = animate }) end
 		end)
 	end
 	-- Settings › Tabs › Keep active tab in view.
@@ -158,7 +155,15 @@ function St.strip(compact: boolean): any
 			ui.each(pins, function(r) return pin(r) end, { key = key }) }, M.pinDrop(pinOver))),
 		-- Tabs on top: the tabs stand on the strip's foot, room each side for the active one's feet.
 		-- Many tabs: each narrows to its least, then the row scrolls sideways, the mouse wheel moving it (`wheel_across`).
+		-- The room there is, but no wider than its tabs at their own width: New tab after it follows the last tab,
+		-- then, once they fill the strip, stays at the right.
 		ui.scroll_x { grow = 1, shrink = 1, min_w = 0, h = 36, wheel_across = true, overscroll = "contain", window_drag = true,
+			max_w = function()
+				local w = ({ long = 200, short = 108 })[M.get("tab_size")] or 148
+				local total = if compact then 0 else 2 * FOOT
+				for _, r in rows:get() do total += if r.pair then 2 * w * 0.8 + 12 else w + 3 end
+				return total + 3
+			end,
 		K.row { gap = 3, items = "center", h = 36, window_drag = true,
 		K.row(K.merge({ shrink = 1, min_w = 0, gap = 3, items = if compact then "center" else "end", rounded = R.sm,
 			h = 36, px = if compact then 0 else FOOT,
@@ -167,10 +172,12 @@ function St.strip(compact: boolean): any
 				reorder = function(from: number, to: number)
 					local l = rows:peek()
 					if l[from] and l[to] then M.place(l[from].id, l[to].id) end
-				end }) }, M.unpinDrop(unpinOver))),
-		-- New tab follows the last tab, scrolling with them.
-		K.div { shrink = 0, on_mount = function(e) plusEl = e end,
-			K.iconButton { icon = "plus", size = 30, glyph = 15, tip = "New tab", keys = "Ctrl+T", run = function() M.newTab() end } } } },
+				end }) }, M.unpinDrop(unpinOver))) } },
+		-- New tab, outside the scrolling row: it never scrolls away with the tabs.
+		K.div { shrink = 0,
+			K.iconButton { icon = "plus", size = 30, glyph = 15, tip = "New tab", keys = "Ctrl+T", run = function() M.newTab() end } },
+		-- The rest of the strip moves the window: only what the tabs leave (the row above grows a thousand times more).
+		K.div { grow = 0.001, h = 36, window_drag = true },
 		B.captions(36, 0, true),
 	}
 end
