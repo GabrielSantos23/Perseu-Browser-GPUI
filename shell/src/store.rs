@@ -105,14 +105,26 @@ fn write_any(name: &str, body: &str) {
 /// A field kept on one line: tabs and line breaks would split it.
 fn clean(s: &str) -> String { s.replace(['\t', '\n', '\r'], " ") }
 
-pub fn load_settings() -> Vec<(String, String)> {
-    read("settings.txt").lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect()
+/// settings.txt as last read or written: the zgx host looks settings up many times a frame. Only this process writes
+/// the file (`save_settings`), which refreshes it.
+static SETTINGS: std::sync::Mutex<Option<Vec<(String, String)>>> = std::sync::Mutex::new(None);
+
+fn with_settings<R>(f: impl FnOnce(&[(String, String)]) -> R) -> R {
+    let mut cache = SETTINGS.lock().unwrap_or_else(|e| e.into_inner());
+    let set = cache.get_or_insert_with(|| read("settings.txt").lines().filter_map(|l| l.split_once('=')).map(|(k, v)| (k.to_string(), v.to_string())).collect());
+    f(set)
 }
+
+pub fn load_settings() -> Vec<(String, String)> { with_settings(|s| s.to_vec()) }
+
+/// One saved setting, without copying the rest.
+pub fn saved_setting(key: &str) -> Option<String> { with_settings(|s| s.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())) }
 
 pub fn save_settings<'a>(set: impl Iterator<Item = (&'a &'static str, &'a String)>) {
     let mut lines: Vec<String> = set.map(|(k, v)| format!("{k}={}", clean(v))).collect();
     lines.sort();
     write_any("settings.txt", &lines.join("\n"));
+    *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
 #[derive(Clone, Debug, PartialEq)]

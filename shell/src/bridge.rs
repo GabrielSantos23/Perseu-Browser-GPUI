@@ -284,11 +284,24 @@ impl Model {
     }
 
     /// What the scripts read (`ui.shared("model")`).
+    /// Every space's tabs, in order (ui/model.luau lists a space's and the pins itself). Written straight to text, with
+    /// no `serde_json::Value` between: the host builds it every turn to see whether anything changed.
     pub fn json(&self) -> String {
-        let tab = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep, "icon": t.icon, "snap": t.snap, "audio": t.audio, "chat": store::is_chat(&t.url)});
-        let spaces: Vec<_> = self.spaces.iter().map(|(n, i, c)| serde_json::json!({"name": n, "icon": i, "color": c})).collect();
-        // Every space's tabs, in order: ui/model.luau lists a space's and the pins itself.
-        serde_json::json!({"tabs": self.tabs.iter().map(tab).collect::<Vec<_>>(), "spaces": spaces, "space": self.space, "active": self.active}).to_string()
+        use std::fmt::Write;
+        let q = |s: &str| serde_json::to_string(s).unwrap_or_default();
+        let mut out = String::with_capacity(160 * self.tabs.len() + 64);
+        out.push_str(r#"{"tabs":["#);
+        for (i, t) in self.tabs.iter().enumerate() {
+            let title = if t.title.is_empty() { &t.url } else { &t.title };
+            let _ = write!(out, r#"{}{{"id":{},"url":{},"title":{},"pinned":{},"muted":{},"loading":{},"space":{},"asleep":{},"icon":{},"snap":{},"audio":{},"chat":{}}}"#,
+                if i > 0 { "," } else { "" }, t.id, q(&t.url), q(title), t.pinned, t.muted, t.loading, t.space, t.asleep, t.icon, t.snap, t.audio, store::is_chat(&t.url));
+        }
+        out.push_str(r#"],"spaces":["#);
+        for (i, (n, ic, c)) in self.spaces.iter().enumerate() {
+            let _ = write!(out, r#"{}{{"name":{},"icon":{},"color":{}}}"#, if i > 0 { "," } else { "" }, q(n), q(ic), serde_json::to_string(c).unwrap_or_default());
+        }
+        let _ = write!(out, r#"],"space":{},"active":{}}}"#, self.space, self.active);
+        out
     }
 }
 
@@ -298,6 +311,16 @@ mod tests {
 
     fn saved(url: &str, space: usize, active: bool) -> store::SavedTab {
         store::SavedTab { url: url.into(), title: String::new(), pinned: false, active, space, muted: false }
+    }
+
+    #[test]
+    fn the_model_as_text_is_what_serde_would_write() {
+        let mut m = Model::new(vec![], vec![saved("https://a.com/\"x\"", 0, false), saved("b", 1, true)]);
+        m.tabs[0].title = "Tab \u{e9} \\ \n".into();
+        let t = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep, "icon": t.icon, "snap": t.snap, "audio": t.audio, "chat": store::is_chat(&t.url)});
+        let spaces: Vec<_> = m.spaces.iter().map(|(n, i, c)| serde_json::json!({"name": n, "icon": i, "color": c})).collect();
+        let want = serde_json::json!({"tabs": m.tabs.iter().map(t).collect::<Vec<_>>(), "spaces": spaces, "space": m.space, "active": m.active});
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&m.json()).unwrap(), want);
     }
 
     #[test]

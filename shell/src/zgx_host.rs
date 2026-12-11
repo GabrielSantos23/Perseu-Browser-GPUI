@@ -121,7 +121,7 @@ const SETTINGS_URL: &str = "perseus://settings";
 
 /// A setting as Settings saved it, else its default (settings.rs `DEFAULTS`).
 fn setting(key: &str) -> String {
-    let saved = store::load_settings().into_iter().find(|(k, _)| k == key).map(|(_, v)| v);
+    let saved = store::saved_setting(key);
     saved.or_else(|| crate::settings::DEFAULTS.iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_string())).unwrap_or_default()
 }
 
@@ -1322,7 +1322,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let mut entered: std::collections::HashSet<u32> = Default::default();
                 // Tabs whose saved site icon (store.rs, as the egui shell keeps them) was looked for: a tab shows its
                 // icon before its page loads, asleep or not.
-                let mut stored_icon: std::collections::HashSet<(u32, String)> = Default::default();
+                let mut stored_icon: std::collections::HashMap<u32, String> = Default::default();
                 let (mut last_suggested, mut history_saved) = (String::new(), std::time::Instant::now());
                 let (mut last_install, mut last_pw, mut last_dl, mut last_sl, mut last_code, mut last_ew) = (String::new(), String::new(), String::new(), String::new(), String::new(), String::new());
                 let (mut last_player, mut last_song, mut last_split) = (String::new(), String::new(), String::new());
@@ -1347,6 +1347,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let mut wake_n = 0u32;
                 // The page in front holds the screen (a video's fullscreen button), as in the egui shell.
                 let mut page_full = false;
+                // What costs to build (the passwords page's view, the downloads with their files looked for) is built
+                // four times a second, not every turn.
+                let mut slow_at = std::time::Instant::now();
                 loop {
                     zgx::timer::sleep(Duration::from_millis(16)).await;
                     let mut guard = web.borrow_mut();
@@ -1505,7 +1508,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         }
                         // The shell's own pages (a new tab, Settings) have no page to let go: never asleep.
                         t.asleep = !w.has(t.id) && t.url.starts_with("http");
-                        if t.icon == 0 && t.url.starts_with("http") && stored_icon.insert((t.id, web::host(&t.url))) {
+                        // Looked for once per address, compared without building anything: this runs for every tab every turn.
+                        if t.icon == 0 && t.url.starts_with("http") && stored_icon.get(&t.id) != Some(&t.url) {
+                            stored_icon.insert(t.id, t.url.clone());
                             if let Some((size, rgba)) = store::load_icon(&web::host(&t.url)) {
                                 let img = zgx::image::ImageData::new(size[0] as u32, size[1] as u32, rgba).ok();
                                 icon_host.image(&format!("fav{}", t.id), img.map(std::sync::Arc::new));
@@ -1531,7 +1536,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                         }
                                     }
                                 }
-                                (t.url, t.title, t.loading) = (s.url.clone(), s.title.clone(), s.loading);
+                                if t.url != s.url { t.url = s.url.clone() }
+                                if t.title != s.title { t.title = s.title.clone() }
+                                t.loading = s.loading;
                                 t.audio = s.media.as_ref().is_some_and(|m| m.playing);
                                 // A new icon goes to the scripts as `host:fav<id>` (ui/bar.luau `B.favicon`).
                                 if s.icon_gen != t.icon && (s.icon.is_some() || t.icon != STORED_ICON) {
@@ -1825,8 +1832,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             last = json;
                         }
                     }
+                    let slow = slow_at.elapsed() >= Duration::from_millis(250);
+                    if slow { slow_at = std::time::Instant::now() }
                     // The passwords page's view, as it changes; a verified copy, once.
-                    let pw_json = {
+                    let pw_json = if !slow { last_pw.clone() } else {
                         let vt = vault.borrow();
                         let c = check.lock().unwrap().clone();
                         let reused = crate::passwords::reused(&vt.logins);
@@ -1882,10 +1891,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         later.push(Box::new(move || { sh.set(v); }));
                     }
                     // The downloads, as they go.
-                    let dl_json = serde_json::json!(web::downloads().iter().map(|d| serde_json::json!({
+                    let dl_json = if !slow { last_dl.clone() } else { serde_json::json!(web::downloads().iter().map(|d| serde_json::json!({
                         "id": d.id, "name": d.name, "received": d.received, "total": d.total, "speed": d.speed, "paused": d.paused,
                         "state": match d.state { web::DlState::Going => "going", web::DlState::Done => "done", web::DlState::Failed => "failed", web::DlState::Cancelled => "cancelled" },
-                        "missing": d.state == web::DlState::Done && !std::path::Path::new(&d.path).exists()})).collect::<Vec<_>>()).to_string();
+                        "missing": d.state == web::DlState::Done && !std::path::Path::new(&d.path).exists()})).collect::<Vec<_>>()).to_string() };
                     if dl_json != last_dl {
                         let (sh, v) = (dl_shared.clone(), Value::from_json(&dl_json).unwrap_or_default());
                         later.push(Box::new(move || { sh.set(v); }));
