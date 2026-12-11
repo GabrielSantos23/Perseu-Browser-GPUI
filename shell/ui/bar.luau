@@ -294,7 +294,11 @@ local function omnibox(key: string): any
 			end) },
 	}
 end
+-- The address last drawn (sb, bar, nested, float, compact), for Ctrl+L.
+B.fieldKey = "sb"
 function B.openOmni(key: string)
+	-- Settings › Appearance › Search box › Centred: the command menu in the window's middle instead.
+	if M.get("omnibox_style") == "floating" then require("./command").open() return end
 	query:set("")
 	hl:set(1)
 	-- perseus: through "" first, so a click opens it even when it closed on its own (the omnibox's "sometimes nothing").
@@ -538,14 +542,14 @@ B.Field = ui.component(function(p: any)
 	}
 	-- perseus: the omnibox hangs from a point at the field's foot, so the field can take the bar's width (a popover
 	-- around it keeps it to its content's).
-	return K.row { grow = 1, min_w = 0, relative = true, items = "center", field,
+	return K.row { grow = 1, min_w = 0, relative = true, items = "center", field, on_mount = function() B.fieldKey = key end,
 		omniPopover(key, K.div { absolute = true, left = 0, bottom = 0, w = 1, h = 1 }, p.omni_w) }
 end)
 
 -- The sidebar's address (pen "Sidebar · Site chip"): a 32-point pill, chip at rest, raised under the pointer.
 function B.sidebarAddress(): any
 	local key = "sb"
-	local pill = K.row {
+	local pill = K.row { on_mount = function() B.fieldKey = key end,
 		w_full = true, h = 32, pl = 5, pr = 4, gap = 6, rounded = 16, items = "center", shrink = 0, relative = true, B.wash(16),
 		bg = function() return if B.pop:get() == "omni:sb" then c("selected") else c("chip") end, hover = { bg = c("raised") },
 		on_click = function() B.openOmni(key) end,
@@ -579,7 +583,7 @@ function B.revealHover(inside: boolean)
 end
 function B.compactAddress(): any
 	local key = "compact"
-	local field = K.row {
+	local field = K.row { on_mount = function() B.fieldKey = key end,
 		w = 320, h = S.bar_field, pl = 4, pr = 2, gap = 6, rounded = R.md, items = "center", shrink = 0, relative = true, B.wash(R.md),
 		bg = function() return if B.reveal:get() or B.pop:get() == "omni:compact" then c("raised") else c("chip") end,
 		hover = { bg = c("raised") }, on_hover = B.revealHover,

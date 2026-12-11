@@ -25,7 +25,7 @@ local function set(key: string, v: string)
 	end
 	if key == "bookmarks_bar" then require("./bookmarks").setMode(v) end
 	-- The colours (ask's theme engine, tokens.luau): eased into from what shows.
-	if key == "theme" or key == "tint" or key == "seed" or key == "text_size" then
+	if key == "theme" or key == "tint" or key == "seed" or key == "text_size" or key == "window" then
 		if not M.setTheme(key, if key == "text_size" then tonumber(v) else v) then return end
 		M.setPref(key, v)
 		if key == "tint" then M.setPref("seed", "") end
@@ -321,16 +321,17 @@ local function sections(id: string): { any }
 				{ tint = true, title = "Tint", desc = (function() for _, t in Tk.TINTS do if t[1] == get("tint") then return t[2] end end return "Stone" end)() },
 				{ seeds = true, title = "Accent colour", desc = "Over the tint: its page and window take this colour's hue." },
 				{ seg = "text_size", title = "Text size", opts = { { "1", "Small" }, { "2", "Default" }, { "3", "Large" }, { "4", "Larger" } } },
-				{ seg = "window", title = "Window", desc = "Off on Windows for now: the window stays solid.", opts = { { "solid", "Solid" }, { "blurred", "Blurred" } }, off = true } } },
+				{ seg = "window", title = "Window", desc = "Blurred lets the desktop show through the sidebar, softened.", opts = { { "solid", "Solid" }, { "blurred", "Blurred" } } } } },
 			{ "Address bar", {
-				{ seg = "omnibox_style", title = "Search box", opts = { { "docked", "In the bar" }, { "floating", "Centred" } } },
+				{ seg = "omnibox_style", title = "Search box", desc = "Where Ctrl+L and a click on the address open it.", opts = { { "docked", "In the bar" }, { "floating", "Centred" } } },
 				{ sw = "show_full_url", title = "Show full address" },
 				{ seg = "bookmarks_bar", title = "Bookmarks bar", opts = { { "always", "Always" }, { "newtab", "New tab" }, { "never", "Never" } } } } },
 			{ "Toolbar", {
 				{ sw = "downloads_button", title = "Downloads button" },
 				{ sw = "extensions_button", title = "Extensions button" } } },
 			{ "Size and motion", {
-				{ sel = "zoom", title = "Zoom", desc = "Ctrl+Plus and Ctrl+Minus change it on the browser's own pages. Web pages keep their own zoom.", opts = { { "90", "90%" }, { "100", "100%" }, { "110", "110%" }, { "125", "125%" } } },
+				{ sel = "zoom", title = "Zoom", desc = "Websites open at this size. Ctrl+Plus and Ctrl+Minus change one site; Ctrl+0 brings it back.",
+					opts = { { "75", "75%" }, { "90", "90%" }, { "100", "100%" }, { "110", "110%" }, { "125", "125%" }, { "150", "150%" } } },
 				{ sw = "reduce_motion", title = "Reduce motion", desc = "Keeps dither still and shortens transitions." } } },
 		}
 	elseif id == "tidy_tabs" then

@@ -277,8 +277,8 @@ end
 -- pressed in a page (`page_key`).
 local function address()
 	ui.invoke("window_focus")
-	if M.collapsed() then SB.peeking:set(true) end
-	B.openOmni("sb")
+	if B.fieldKey == "sb" and M.collapsed() then SB.peeking:set(true) end
+	B.openOmni(B.fieldKey)
 end
 local KEYS = {
 	-- Settings › General › Ctrl+T opens: a new tab, or the command menu (what's picked opens in a new tab).
@@ -288,7 +288,8 @@ local KEYS = {
 	["ctrl+shift+t"] = M.reopen,
 	["ctrl+f"] = function() require("./find").toggle() end,
 	["ctrl+shift+n"] = function() ui.invoke("private_window") end,
-	["ctrl+l"] = CM.open,
+	-- Settings › Appearance › Search box: under the address (In the bar) or the command menu (Centred).
+	["ctrl+l"] = address,
 	["ctrl+k"] = CM.open,
 	["ctrl+d"] = BM.toggle,
 	["ctrl+,"] = function() M.openSettings() end,
@@ -520,7 +521,7 @@ ui.effect(function()
 	end)
 end)
 
-local main = ui.div { w_full = true, h_full = true, bg = c("window"), relative = true, on_mount = require("./swipe").root, on_pointer_move = require("./swipe").track,
+local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = require("./swipe").root, on_pointer_move = require("./swipe").track,
 	-- A press in the shell closes an extension's popup (before a click on its button opens it again).
 	on_press = function() ui.invoke("ext_popup_close") end,
 	ui.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, opacity = chrome,

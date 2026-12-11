@@ -82,7 +82,11 @@ function M.applyTheme(instant: boolean?)
 	local s = M.settings:peek()
 	local light = s.theme == "light" or (s.theme == "system" and systemLight)
 	local seed = if type(s.seed) == "string" and #s.seed == 6 then s.seed else nil
-	Tk.apply(Tk.build(light, s.tint, seed), instant)
+	local pal = Tk.build(light, s.tint, seed)
+	-- Window › Blurred: the window's own colour lets the desktop's blur through (the host's acrylic).
+	if s.window == "blurred" then pal.window = pal.window:sub(1, 7) .. (if light then "B0" else "C0") end
+	pcall(ui.invoke, "window_glass", s.window == "blurred") -- (no host in ui tests)
+	Tk.apply(pal, instant)
 	M.light:set(light)
 end
 M.light = ui.state("theme_light", false)

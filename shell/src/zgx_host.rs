@@ -121,6 +121,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             min_size: Some((720., 480.)),
             // Borderless, keeping Windows 11's shadow, corners and resize bands: the scripts draw the buttons (ask's).
             titlebar: Titlebar::Hidden,
+            // See-through, so Settings › Appearance › Window › Blurred can lay Windows' acrylic behind it at any
+            // time; the scripts paint the window's colour opaque while it's Solid.
+            transparent: true,
+            glass: (setting("window") == "blurred").then(zgx_desktop::Glass::default),
             ..Default::default()
         })
         .run(move |cx| {
@@ -132,6 +136,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             host.action("window_toggle_maximize", move |_| window.set_maximized(!maximized.with_untracked(|m| *m)));
             let window = cx.window.clone();
             host.action("window_close", move |_| window.close());
+            let window = cx.window.clone();
+            host.action("window_glass", move |v| window.set_glass(matches!(v, Value::Bool(true)).then(zgx_desktop::Glass::default)));
             host.window_chrome(cx.window_info.titlebar_area.clone(), cx.window_info.controls.clone());
             host.window_state(&cx.ui);
             host.window_size(cx.viewport.clone());

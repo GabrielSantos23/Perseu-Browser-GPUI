@@ -773,6 +773,12 @@ pub fn download_dir() -> std::path::PathBuf {
     }
     std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default().join("Downloads")
 }
+/// Settings › Appearance › Zoom (a percent) as CEF's zoom level (1.2 to the level is the scale).
+fn default_zoom() -> f64 {
+    let pct: f64 = saved_setting("zoom").parse().unwrap_or(100.0);
+    if (pct - 100.0).abs() < 0.5 { 0.0 } else { (pct / 100.0).ln() / 1.2f64.ln() }
+}
+
 fn saved_setting(key: &str) -> String { crate::store::load_settings().into_iter().find(|(k, _)| k == key).map(|(_, v)| v).unwrap_or_default() }
 
 /// `name` in `dir`, numbered " (2)", " (3)"… past files already there.
@@ -1088,8 +1094,9 @@ if (pw) set(pw, p);
     }
 
     /// Ctrl+Plus, Ctrl+Minus, Ctrl+0: +1, -1, 0. Returns nothing; CEF keeps the level per site.
+    /// Ctrl+0 (`step` 0) goes back to Settings › Appearance › Zoom's size.
     pub fn zoom(&self, id: u32, step: i32) {
-        self.host(id, |h| h.set_zoom_level(if step == 0 { 0.0 } else { h.zoom_level() + 0.5 * step as f64 }));
+        self.host(id, |h| h.set_zoom_level(if step == 0 { default_zoom() } else { h.zoom_level() + 0.5 * step as f64 }));
     }
     pub fn zoom_percent(&self, id: u32) -> u32 {
         let mut level = 0.0;
@@ -1363,8 +1370,13 @@ wrap_load_handler! {
             }
         }
 
-        fn on_load_end(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _http_status_code: ::std::os::raw::c_int) {
+        fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _http_status_code: ::std::os::raw::c_int) {
             if let Some(f) = frame.filter(|f| f.is_main() != 0) {
+                // A site at 100% opens at Settings › Appearance › Zoom's size; one zoomed by hand keeps its own.
+                if let Some(h) = browser.and_then(|b| b.host()) {
+                    let z = default_zoom();
+                    if z != 0.0 && h.zoom_level() == 0.0 { h.set_zoom_level(z); }
+                }
                 f.execute_java_script(Some(&MEDIA_SCRIPT.into()), None, 0);
                 for boost in crate::boost::scripts(&userfree(&f.url())) {
                     f.execute_java_script(Some(&boost.as_str().into()), None, 0);

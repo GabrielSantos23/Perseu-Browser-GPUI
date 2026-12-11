@@ -859,5 +859,8 @@
  "{} downloads are still going and would stop.": "{} downloads ainda estão em andamento e parariam.",
  "Your tabs come back when you open Perseus again.": "Suas abas voltam quando você abrir o Perseus de novo.",
  "Quit again to close Perseus": "Encerre de novo para fechar o Perseus",
- "Asks before Perseus quits and says what would be lost. Downloads still going ask when this is off.": "Pergunta antes de o Perseus encerrar e diz o que seria perdido. Downloads em andamento ainda perguntam quando isto está desativado."
+ "Asks before Perseus quits and says what would be lost. Downloads still going ask when this is off.": "Pergunta antes de o Perseus encerrar e diz o que seria perdido. Downloads em andamento ainda perguntam quando isto está desativado.",
+ "Blurred lets the desktop show through the sidebar, softened.": "Desfocada deixa a área de trabalho aparecer, suavizada, pela barra lateral.",
+ "Websites open at this size. Ctrl+Plus and Ctrl+Minus change one site; Ctrl+0 brings it back.": "Os sites abrem neste tamanho. Ctrl+Mais e Ctrl+Menos mudam um site; Ctrl+0 volta a ele.",
+ "Where Ctrl+L and a click on the address open it.": "Onde o Ctrl+L e um clique no endereço a abrem."
 }
