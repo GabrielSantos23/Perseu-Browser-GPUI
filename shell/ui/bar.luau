@@ -158,7 +158,7 @@ local function siteMenu(key: string): any
 			hover = { bg = c("selected"), color = c("text") }, color = c("text_secondary"), justify = "center",
 			focus = { border = 0 }, label = tip, on_click = run, K.icon(icon, 16) }, tip))
 	end
-	-- perseus: the first three extensions that are on (site.rs), each its icon (a letter without one); a click opens it.
+	-- Every extension that is on, each its icon (a letter without one), wrapping onto more rows; a click opens it.
 	local function ext(e: any): any
 		return K.div(K.tipProps({ w = 44, h = 34, rounded = R.md, bg = c("raised"), hover = { bg = c("selected") }, shrink = 0,
 			items = "center", justify = "center", on_click = function() B.pop:set("") openExt(e.id, "site:" .. key) end,
@@ -168,7 +168,7 @@ local function siteMenu(key: string): any
 	end
 	local exts = {}
 	for _, e in ui.shared("extensions", {}):peek() do
-		if e.enabled and #exts < 3 then table.insert(exts, ext(e)) end
+		if e.enabled then table.insert(exts, ext(e)) end
 	end
 	local more = ui.state("site_more_" .. key, false)
 	local function row(icon: string, title: string, sub: any, run: () -> (), lit: (() -> boolean)?): any
@@ -195,7 +195,7 @@ local function siteMenu(key: string): any
 			quick("book-open", "Reader view", function() M.toast("Reader view needs the web engine") end) },
 		K.div { h = 4 },
 		head("Extensions", "Manage", function() B.pop:set("") M.openOwn("extensions") end),
-		K.row { gap = 6, table.unpack(exts),
+		K.row { w_full = true, gap = 6, flex_wrap = true, table.unpack(exts),
 			-- On an extension's Store page, it adds that one; elsewhere, the Store.
 			K.iconButton { icon = "plus", size = 34, tip = "Add extensions", run = function()
 				B.pop:set("")
