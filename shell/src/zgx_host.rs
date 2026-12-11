@@ -113,7 +113,13 @@ pub fn run(url: Option<String>, shot: Option<String>) {
     }
     let first_run = crate::zgx_onboarding::due();
     ONBOARDING.store(first_run, Ordering::Relaxed);
-    let (win_w, win_h) = if first_run { crate::zgx_onboarding::WINDOW } else { (1440., 900.) };
+    // Until zgx has kept a frame of its own (frame_autosave below), the size the egui shell left (window.txt).
+    let left = store::load_window().rect.map(|r| (r[2], r[3])).unwrap_or((1440., 900.));
+    let (win_w, win_h) = if first_run { crate::zgx_onboarding::WINDOW } else { left };
+    // Where the window was left, its size and whether it was maximized (kept by zgx in the registry): named by the
+    // profile's folder, so each profile, and a test's profile elsewhere, keeps its own; the private window's apart.
+    let autosave = (!first_run && shot.is_none())
+        .then(|| format!("{}{}", store::profile().display(), if store::private() { " (private)" } else { "" }));
     let inter = |bytes: &[u8]| zgx_gpu::text::FontData::new(bytes.to_vec()).expect("Inter");
     let result = Application::new()
         .font(inter(include_bytes!("../assets/Inter-Regular.ttf")))
@@ -130,6 +136,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // time; the scripts paint the window's colour opaque while it's Solid.
             transparent: true,
             glass: (setting("window") == "blurred").then(zgx_desktop::Glass::default),
+            frame_autosave: autosave,
             ..Default::default()
         })
         .run(move |cx| {
