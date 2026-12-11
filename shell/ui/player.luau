@@ -103,9 +103,10 @@ local function open(): any
 end
 
 function Player.view(): any
-	return K.div { w_full = true, hidden = function() return (p().tab or 0) == 0 end, mt = 6,
+	-- Its resting height in the sidebar; the card sits on its foot and opens upward, over the tabs.
+	return K.div { w_full = true, h = 38, relative = true, hidden = function() return (p().tab or 0) == 0 end, mt = 6,
 		K.column {
-			w_full = true, rounded = 10, bg = c("wash"), border = 1, border_color = c("wash_line"), overflow = "hidden",
+			absolute = true, left = 0, right = 0, bottom = 0, z = 5, rounded = 10, bg = c("wash"), border = 1, border_color = c("wash_line"), overflow = "hidden",
 			shadow = { x = 0, y = 2, blur = 6, spread = 0, color = "#0000001F" },
 			on_hover = hover,
 			layout = "height", layout_duration = Tk.motion.medium, layout_clip = true,

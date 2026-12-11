@@ -1708,7 +1708,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     if let Some(&(_, r, ..)) = shown.iter().find(|s| s.0 == waking_id && waking_id != 0) { over.push((r.expand(2.0), 0.0)) }
                     let top = TOP_COVER.get();
                     if top > 0.5 { over.push((Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, top)), 0.0)) }
-                    w.place(ppp, false, &shown, &over);
+                    // Minimised, the client area is 0 × 0: the pages stay where they were, so they come back drawn.
+                    if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(parent) }.as_bool() {
+                        w.place(ppp, false, &shown, &over);
+                    }
                     GEMINI.with_borrow_mut(|g| {
                         let Some((id, q, at)) = g.as_ref() else { return };
                         let ready = w.read(*id, |s| !s.loading && s.url.contains("gemini.google.com")) == Some(true);
