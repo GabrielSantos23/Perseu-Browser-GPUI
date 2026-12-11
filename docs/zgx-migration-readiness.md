@@ -1,8 +1,28 @@
 # Prontidão da migração egui → zgx (11/12/2026)
 
-**Veredito: quase pronto, mas ainda não dá para trocar.** A paridade de funções está praticamente completa. O que falta
-são 4 bloqueios, quase todos de *entrega* (como o app é lançado e empacotado), e 1 de comportamento (vídeo em tela
-cheia). Sem eles, quem instalar a próxima versão continua no egui ou recebe um zgx quebrado.
+**Veredito (atualizado no mesmo dia): pronto para trocar.** Os 4 bloqueios e os itens importantes foram resolvidos
+(commits `ae500bd` a `fe712f1`, descritos em "Andamento" abaixo). O zgx já é o padrão. O que sobra são as
+verificações com o mouse real, a revisão de design das Configurações e a limpeza do egui depois de uma versão
+publicada.
+
+## Andamento (11/12/2026)
+| Item | Commit | Como foi conferido |
+|---|---|---|
+| 1. zgx padrão, `--egui` para voltar | `ae500bd` | Aberto sem flag no perfil de teste: abriu o zgx |
+| 2. `ui/` no pacote (`release.yml`, `just shell`) | `ae500bd` | Lido; o workflow só roda numa tag |
+| 4. Janela lembra posição, tamanho e maximizado | `c462f81` | Movida para 133,77 / 1210×777, fechada e reaberta no mesmo lugar |
+| 3. Tela cheia de vídeo | `9cea49c` | Página local com `requestFullscreen`: janela e página em 1920×1080; Esc voltou a 1210×777 |
+| 5 e 7. Extensões aplicadas na hora, "Remover do Chrome", "Reiniciar para aplicar" | `81b6593` | Compila e passa nos testes; Web Store e reinício não foram testados ao vivo |
+| 6. Ctrl+H | `2b1df51` | Teste de UI (o menu mostra Ctrl+H) |
+| 8. Testes de UI | `fe712f1` | 6 testes Luau passam (eram 2); 90 testes Rust passam |
+
+Detalhes:
+- A posição da janela fica no registro, pelo `frame_autosave` do zgx, com o nome da pasta do perfil. Cada perfil
+  e a janela privada têm a sua, e o perfil de teste não mexe na do usuário. Na primeira abertura do zgx, a janela
+  usa o tamanho que o egui deixou em `window.txt`; a posição e o maximizado começam do zero uma vez.
+- O reinício (`--wait-pid`) mantém `--profile=`, `--private` e `--egui`.
+- Os testes de UI rodam sem o host, então atalhos de teclado e ações do host não são testáveis por eles. Os novos
+  testes cobrem o menu, o editor de space (desenho e busca de ícones) e a barra de busca na página.
 
 ## Como foi verificado
 
@@ -23,7 +43,7 @@ Módulos que só o egui usa e já têm versão zgx: `overlay.rs` (diálogos em `
 `swipe.rs` (`swipe.luau`), `tray.rs` (`tray.luau`), `relayout.rs` (`M.relayout` em `app.luau`), `extwin.rs`
 (`zgx_extwin.rs`), `onboarding.rs` (`zgx_onboarding.rs` + `onboarding.luau`).
 
-## Bloqueios (precisam estar feitos antes de trocar)
+## Bloqueios (resolvidos; o texto abaixo é a análise original)
 
 ### 1. O app ainda abre o egui por padrão
 `main.rs` só entra no zgx com `--zgx`. Todo lugar que lança o programa sem a flag abre o egui:
@@ -58,7 +78,7 @@ O egui grava `store::save_window` ao sair e reabre igual. O zgx abre sempre em 1
 **Correção:** ler `store::load_window()` nas `WindowOptions` (tamanho, posição, maximizado) e gravar
 `store::save_window` ao fechar. O formato do arquivo já existe e é o mesmo dos dois shells.
 
-## Importantes (podem vir logo depois da troca)
+## Importantes (resolvidos; análise original)
 
 5. **"Remover do Chrome" na Chrome Web Store** (`Event::StoreUninstall`) é ignorado no zgx. No egui, vira
    `ExtRemove`. Instalar pela loja funciona.
@@ -100,9 +120,8 @@ Com o zgx como padrão e uma versão estável publicada:
 - tirar `eframe` e `egui_extras` do `Cargo.toml`, o que deve reduzir bastante o exe e o tempo de build;
 - atualizar `docs/zgx-migration-plan.md` (o "Andamento" parou na fase 4).
 
-## Ordem sugerida
-1. Bloqueio 2 (empacotar `ui/`) e bloqueio 1 (zgx padrão, `--egui` para voltar), num commit só, porque um sem o
-   outro quebra.
-2. Bloqueio 4 (janela lembra estado) e bloqueio 3 (tela cheia de vídeo).
-3. Itens 5–7, os testes de UI do item 8 e as verificações manuais.
-4. Publicar uma versão com o zgx padrão e o egui ainda dentro; depois de uma versão sem problemas, a limpeza.
+## Próximos passos
+1. As verificações manuais acima, mais: tirar uma extensão pelo "Remover do Chrome" da Web Store e ver o vídeo do
+   YouTube em tela cheia.
+2. Publicar uma versão com o zgx padrão e o egui ainda dentro (`--egui`).
+3. Depois de uma versão sem problemas, a limpeza.
