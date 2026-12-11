@@ -1300,6 +1300,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let mut had: std::collections::HashSet<u32> = Default::default();
                 let mut waking: Option<(u32, std::time::Instant, bool)> = None;
                 let mut wake_last = serde_json::Value::Null;
+                // The loaded page's picture being taken, to fade the dots into: since when, the file and its time before.
+                let mut wake_shot: Option<(std::time::Instant, std::path::PathBuf, Option<std::time::SystemTime>)> = None;
                 let (wake_tx, wake_rx) = std::sync::mpsc::channel::<(u32, Option<image::RgbaImage>)>();
                 let mut wake_n = 0u32;
                 loop {
@@ -1519,6 +1521,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         if w.has(a) && !had.contains(&a) && waking.is_none() && url.starts_with("http") && !store::private() && path.exists() {
                             WAKING.store(a, Ordering::Relaxed);
                             waking = Some((a, std::time::Instant::now(), false));
+                            wake_shot = None;
                             let tx = wake_tx.clone();
                             std::thread::spawn(move || { let _ = tx.send((a, dot_picture(&path))); });
                         }
@@ -1546,11 +1549,28 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             WAKING.store(0, Ordering::Relaxed);
                             let wake = wake.clone();
                             later.push(Box::new(move || { wake.set(Value::from_json(r#"{"tab":0}"#).unwrap_or_default()); }));
-                        } else if !done && (loaded || since.elapsed() > Duration::from_secs(8)) {
-                            waking = Some((id, since, true));
-                            wake_last["done"] = true.into();
-                            let (wake, v) = (wake.clone(), Value::from_json(&wake_last.to_string()).unwrap_or_default());
-                            later.push(Box::new(move || { wake.set(v); }));
+                        } else if !done && wake_shot.is_none() && (loaded || since.elapsed() > Duration::from_secs(8)) {
+                            // Its page as it is now, under the dots as they fade: the page then shows with no gap.
+                            let path = crate::snapshot_path(&m.tab(id).map(|t| t.url.clone()).unwrap_or_default());
+                            let before = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+                            w.snapshot(id, path.clone());
+                            wake_shot = Some((std::time::Instant::now(), path, before));
+                        } else if let Some((at, path, before)) = wake_shot.as_ref().filter(|_| !done) {
+                            let now_t = std::fs::metadata(path).and_then(|m| m.modified()).ok();
+                            let taken = now_t.is_some() && now_t != *before;
+                            if taken || at.elapsed() > Duration::from_millis(1500) {
+                                let img = if taken { image::open(path).ok().map(|i| i.into_rgba8()) } else { None };
+                                if let Some(img) = img {
+                                    icon_host.image("wake_live", zgx::image::ImageData::new(img.width(), img.height(), img.into_raw()).ok().map(std::sync::Arc::new));
+                                    wake_n += 1;
+                                    wake_last["live"] = wake_n.into();
+                                }
+                                waking = Some((id, since, true));
+                                wake_shot = None;
+                                wake_last["done"] = true.into();
+                                let (wake, v) = (wake.clone(), Value::from_json(&wake_last.to_string()).unwrap_or_default());
+                                later.push(Box::new(move || { wake.set(v); }));
+                            }
                         }
                     }
                     if m.active != was_active {
@@ -1639,7 +1659,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         None if SPLIT_PREVIEW.get() => vec![(tab, split_halves(card, 0.5).0)],
                         None => vec![(tab, card)],
                     };
-                    let mut shown: Vec<_> = sides.into_iter().filter(|&(id, _)| w.has(id) && id != WAKING.load(Ordering::Relaxed) && !GRAB_SHOWN.load(Ordering::Relaxed) && !MODAL.load(Ordering::Relaxed) && !ONBOARDING.load(Ordering::Relaxed))
+                    let mut shown: Vec<_> = sides.into_iter().filter(|&(id, _)| w.has(id) && !GRAB_SHOWN.load(Ordering::Relaxed) && !MODAL.load(Ordering::Relaxed) && !ONBOARDING.load(Ordering::Relaxed))
                         .map(|(id, r)| (id, r, CARD_RADIUS, CARD_TOP.get())).collect();
                     let mut over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
                     // An extension's popup at the card's top right, as big as its page asks.
@@ -1682,6 +1702,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         later.push(Box::new(move || { sh.set(v); }));
                         last_ew = ew_json;
                     }
+                    // A waking page stays shown, all of it cut away under its picture: it keeps drawing, so it's
+                    // ready (not white) when the cut goes.
+                    let waking_id = WAKING.load(Ordering::Relaxed);
+                    if let Some(&(_, r, ..)) = shown.iter().find(|s| s.0 == waking_id && waking_id != 0) { over.push((r.expand(2.0), 0.0)) }
                     let top = TOP_COVER.get();
                     if top > 0.5 { over.push((Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, top)), 0.0)) }
                     w.place(ppp, false, &shown, &over);
@@ -2158,7 +2182,9 @@ fn dot_picture(path: &std::path::Path) -> Option<image::RgbaImage> {
                     // The dot's edge softened over a pixel.
                     let k = (radius + 0.5 - d).clamp(0.0, 1.0);
                     let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k) as u8;
-                    out.put_pixel(cx * CELL + x, cy * CELL + y, image::Rgba([mix(dim(r), lift(r)), mix(dim(g), lift(g)), mix(dim(b), lift(b)), 255]));
+                    // Dimmed well down: a quiet stand-in while the page loads, not a picture to look at.
+                    let low = |v: u8| (v as f32 * 0.42) as u8;
+                    out.put_pixel(cx * CELL + x, cy * CELL + y, image::Rgba([low(mix(dim(r), lift(r))), low(mix(dim(g), lift(g))), low(mix(dim(b), lift(b))), 255]));
                 }
             }
         }
@@ -2173,5 +2199,5 @@ fn a_picture_turns_into_dots() {
     let d = dot_picture(&path).unwrap();
     assert_eq!((d.width(), d.height()), (20, 10));
     let (mid, corner) = (d.get_pixel(2, 2).0, d.get_pixel(0, 0).0);
-    assert!(mid[0] > 200 && corner[0] < 200, "a bright dot in the cell, its colour darker round it: {mid:?} {corner:?}");
+    assert!(mid[0] > corner[0] * 3, "a bright dot in the cell, its colour darker round it: {mid:?} {corner:?}");
 }

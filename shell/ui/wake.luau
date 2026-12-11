@@ -12,6 +12,8 @@ local wake = ui.shared("wake", { tab = 0 })
 local fade = ui.state("wake_fade", 0)
 local scan = ui.state("wake_scan", -0.3)
 local shownTab = ui.state("wake_tab", 0)
+-- The dots alone: they fade into the loaded page's picture, the whole cover only when there's none.
+local dots = ui.state("wake_dots", 1)
 
 ui.effect(function()
 	local w = wake:get()
@@ -20,16 +22,18 @@ ui.effect(function()
 		if shownTab:peek() ~= w.tab then
 			shownTab:set(w.tab)
 			fade:set(0)
+			dots:set(1)
 			anime.animate(fade, { value = 1, duration = if slow then 0 else 220, ease = Tk.ease.out })
 		end
 	elseif w.done then
 		local id = w.tab or 0
-		anime.animate(fade, { value = 0, duration = if slow then 120 else 520, ease = Tk.ease.out })
+		anime.animate(if (w.live or 0) > 0 then dots else fade, { value = 0, duration = if slow then 120 else 520, ease = Tk.ease.out })
 		ui.after(if slow then 130 else 530, function()
-			if (wake:peek().tab or 0) == id then shownTab:set(0) pcall(ui.invoke, "wake_done") end
+			-- The page first (over the cover, which is its own picture), the cover a moment later: no empty frame.
+			if (wake:peek().tab or 0) == id then pcall(ui.invoke, "wake_done") end
 		end)
 	else
-		shownTab:set(0)
+		ui.after(300, function() if (wake:peek().tab or 0) == 0 then shownTab:set(0) end end)
 	end
 end)
 
@@ -47,10 +51,14 @@ function Wk.view(): any
 			end
 			if not M.get("reduce_motion") then pass() end
 		end,
-		ui.image { src = "host:wake", w_full = true, h_full = true, fit = "cover", object_position = { 0.5, 0 } },
-		-- The light passing down the dots, as the new tab's mark is lit.
-		ui.div { absolute = true, left = 0, right = 0, top = 0, h = 220, y = function() return scan:get() * 1100 end,
-			gradient = { angle = 180, stops = { "#FFFFFF00", "#FFFFFF1C", "#FFFFFF00" } } },
+		-- The loaded page's picture under the dots, so they fade straight into it; then the page itself shows.
+		ui.show(function() return (wake:get().live or 0) > 0 end,
+			ui.image { src = "host:wake_live", absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "cover", object_position = { 0.5, 0 } }),
+		K.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, opacity = dots,
+			ui.image { src = "host:wake", w_full = true, h_full = true, fit = "cover", object_position = { 0.5, 0 } },
+			-- The light passing down the dots, as the new tab's mark is lit.
+			ui.div { absolute = true, left = 0, right = 0, top = 0, h = 220, y = function() return scan:get() * 1100 end,
+				gradient = { angle = 180, stops = { "#FFFFFF00", "#FFFFFF0C", "#FFFFFF00" } } } },
 	})
 end
 

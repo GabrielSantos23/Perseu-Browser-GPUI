@@ -147,7 +147,9 @@ D.isOpen = open
 
 D.backdrop = ui.show(function() return shot:get() ~= "" end, ui.div {
 	absolute = true, left = 0, top = 0, w_full = true, h_full = true, z = 99, opacity = veil, bg = c("window"),
-	ui.image { src = shot, absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "fill", blur = 18, pointer_events = false },
+	-- The space editor shows the window as it is behind it, unblurred (the person asked); the other dialogs blur it.
+	ui.image { src = shot, absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "fill", pointer_events = false,
+		blur = function() return if spec:get().kind == "space" then 0 else 18 end },
 	ui.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, bg = "#0000004D", pointer_events = false } })
 
 return D
