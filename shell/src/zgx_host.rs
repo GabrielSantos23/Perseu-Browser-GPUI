@@ -1592,16 +1592,18 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             _ => if waking.is_some_and(|(t, ..)| t == id) { waking = None; WAKING.store(0, Ordering::Relaxed) },
                         }
                     }
-                    // Done once its page has loaded (8 s at the most): the scripts fade the picture, then say so.
+                    // Done once its page has loaded, or after 2.5 s: a heavy site stays "loading" long after it shows
+                    // something, and the picture hid it all that time. The scripts fade the picture, then say so.
                     if let Some((id, since, done)) = waking {
-                        let gone = id != m.active || !w.has(id);
+                        // Never more than 6 s under the picture, whatever the scripts said or didn't.
+                        let gone = id != m.active || !w.has(id) || since.elapsed() > Duration::from_secs(6);
                         let loaded = !w.read(id, |s| s.loading).unwrap_or(false) && since.elapsed() > Duration::from_millis(500);
                         if gone || WAKING.load(Ordering::Relaxed) != id {
                             waking = None;
                             WAKING.store(0, Ordering::Relaxed);
                             let wake = wake.clone();
                             later.push(Box::new(move || { wake.set(Value::from_json(r#"{"tab":0}"#).unwrap_or_default()); }));
-                        } else if !done && wake_shot.is_none() && (loaded || since.elapsed() > Duration::from_secs(8)) {
+                        } else if !done && wake_shot.is_none() && (loaded || since.elapsed() > Duration::from_millis(2500)) {
                             // Its page as it is now, under the dots as they fade: the page then shows with no gap.
                             let path = crate::snapshot_path(&m.tab(id).map(|t| t.url.clone()).unwrap_or_default());
                             let before = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
