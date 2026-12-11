@@ -162,7 +162,9 @@ function St.strip(compact: boolean): any
 				local w = ({ long = 200, short = 108 })[M.get("tab_size")] or 148
 				local total = if compact then 0 else 2 * FOOT
 				for _, r in rows:get() do total += if r.pair then 2 * w * 0.8 + 12 else w + 3 end
-				return total + 3
+				-- shortcut: estimated from the tab size (a tab may come out a little wider), with a foot of slack so the
+				-- active tab's left foot is never scrolled off; measure the row if the estimate ever falls short.
+				return total + 3 + FOOT
 			end,
 		K.row { gap = 3, items = "center", h = 36, window_drag = true,
 		K.row(K.merge({ shrink = 1, min_w = 0, gap = 3, items = if compact then "center" else "end", rounded = R.sm,
