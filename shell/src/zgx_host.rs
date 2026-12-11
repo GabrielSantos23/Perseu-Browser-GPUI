@@ -72,6 +72,9 @@ static SWITCHER_WATCH: AtomicBool = AtomicBool::new(false);
 static GRAB_SHOWN: AtomicBool = AtomicBool::new(false);
 /// A dialog is open (ui/dialog.luau): the pages step aside for the window's blurred picture behind it.
 static MODAL: AtomicBool = AtomicBool::new(false);
+/// The hidden sidebar's edge strip (ui/sidebar.luau `SB.edge`): 0 none, 1 at the left, 2 at the right. Cut out of the
+/// page, so the pointer reaches it in a window that isn't full screen too.
+static EDGE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 /// The tab whose page waits behind its picture in characters while it loads (ui/wake.luau); 0 for none.
 static WAKING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -138,6 +141,13 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             host.action("window_toggle_maximize", move |_| window.set_maximized(!maximized.with_untracked(|m| *m)));
             let window = cx.window.clone();
             host.action("window_close", move |_| window.close());
+            // A drag begun on the address (ui/bar.luau): Windows moves the window from here, as from its title bar.
+            host.action("window_move", |_| unsafe {
+                use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, HTCAPTION, WM_NCLBUTTONDOWN};
+                let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+                SendMessageW(HWND(HWND_MAIN.load(Ordering::Relaxed) as _), WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
+            });
+            host.action("edge_cover", |v| EDGE.store(v.as_f64().unwrap_or(0.0) as u8, Ordering::Relaxed));
             let window = cx.window.clone();
             host.action("window_glass", move |v| window.set_glass(matches!(v, Value::Bool(true)).then(zgx_desktop::Glass::default)));
             host.window_chrome(cx.window_info.titlebar_area.clone(), cx.window_info.controls.clone());
@@ -1706,6 +1716,11 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     // ready (not white) when the cut goes.
                     let waking_id = WAKING.load(Ordering::Relaxed);
                     if let Some(&(_, r, ..)) = shown.iter().find(|s| s.0 == waking_id && waking_id != 0) { over.push((r.expand(2.0), 0.0)) }
+                    match EDGE.load(Ordering::Relaxed) {
+                        1 => over.push((Rect::from_min_max(pos2(0.0, 40.0), pos2(8.0, rc.bottom as f32 / ppp)), 0.0)),
+                        2 => { let r = rc.right as f32 / ppp; over.push((Rect::from_min_max(pos2(r - 8.0, 40.0), pos2(r, rc.bottom as f32 / ppp)), 0.0)) }
+                        _ => {}
+                    }
                     let top = TOP_COVER.get();
                     if top > 0.5 { over.push((Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, top)), 0.0)) }
                     // Minimised, the client area is 0 × 0: the pages stay where they were, so they come back drawn.

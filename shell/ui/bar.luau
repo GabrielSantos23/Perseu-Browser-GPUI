@@ -521,13 +521,25 @@ end
 
 B.Field = ui.component(function(p: any)
 	local hot = ui.use_state(false)
+	local pressAt: { number }? = nil
+	local moved = false
 	local key = p.key
 	local field = K.row {
 		w_full = true, grow = 1, min_w = 0, h = S.bar_field, pl = 6, pr = 2, gap = 6, rounded = S.bar_field / 2, items = "center",
 		relative = true, B.wash(S.bar_field / 2),
 		bg = p.rest or c("panel"), hover = { bg = p.hover or c("page") },
 		on_hover = function(inside: boolean) hot:set(inside) end,
-		on_click = function() B.openOmni(key) end,
+		-- Pressed and moved, it moves the window (as egui's did); a click opens the address.
+		on_press = function(e) pressAt = { e.x, e.y } end,
+		on_release = function() pressAt = nil end,
+		on_pointer_move = function(e)
+			if pressAt and math.abs(e.x - pressAt[1]) + math.abs(e.y - pressAt[2]) > 4 then
+				pressAt = nil
+				moved = true
+				ui.invoke("window_move")
+			end
+		end,
+		on_click = function() if moved then moved = false return end B.openOmni(key) end,
 		context_menu = K.context(function() return addressMenu(key) end), context_menu_style = K.contextStyle,
 		ui.show(function() return not empty() end, favButton(key, 14),
 			K.div { w = 22, h = 22, items = "center", justify = "center", K.icon("search", 13, c("text_muted")) }),

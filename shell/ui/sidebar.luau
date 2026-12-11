@@ -53,6 +53,10 @@ local function peekSoon(on: boolean, ms: number)
 	end)
 end
 -- The window's edge strip: resting on it peeks the hidden sidebar.
+ui.effect(function()
+	local on = M.collapsed() and not M.horizontal()
+	pcall(ui.invoke, "edge_cover", if not on then 0 elseif M.right() then 2 else 1)
+end)
 function SB.edge(): any
 	return K.div {
 		absolute = true, top = 40, bottom = 0, w = PEEK.EDGE, z = 5,
