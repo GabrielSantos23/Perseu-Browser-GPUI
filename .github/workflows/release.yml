@@ -89,12 +89,14 @@ jobs:
       - name: Build
         run: cargo run -p xtask -- release
 
-      # The browser is the egui shell: it takes perseus.exe's place in the bundle xtask laid out (CEF and its
+      # The browser is the shell (zgx by default, egui with --egui): it takes perseus.exe's place in the bundle xtask laid out (CEF and its
       # resources), and the gpui build's updater starts it after installing the zip.
       - name: Build the shell
         run: |
           (cd shell && cargo build --release --locked)
           cp shell/target/release/perseus-shell.exe target/release-bundle/Perseus/perseus.exe
+          # The zgx interface is Luau read at run time from ui/ beside the exe (zgx_host.rs ui_dir).
+          cp -r shell/ui target/release-bundle/Perseus/ui
 
       # Before the zip, so the updaters install the signed exe too.
       - name: Sign the browser

@@ -1,4 +1,4 @@
-//! The zgx shell (`perseus-shell --zgx`): the window and its interface drawn by zgx from the Luau in `ui/`, pages
+//! The zgx shell (the default; `--egui` runs the old shell): the window and its interface drawn by zgx from the Luau in `ui/`, pages
 //! drawn by CEF as in the egui shell (`web`). Phase 1 of docs/zgx-migration-plan.md: one tab, the bar, the page.
 //! What phase 0 found (spikes/zgx-cef) is kept here: the page is a CEF child window of zgx's, which needs zgx's
 //! redirection surface (`ZGX_REDIRECT`, zgx-desktop.patch), a nudge for zgx's loop, and a hook for presses in the page.

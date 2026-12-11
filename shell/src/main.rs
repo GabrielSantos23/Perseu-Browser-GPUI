@@ -2458,8 +2458,8 @@ fn main() -> eframe::Result {
         std::process::exit(1);
     }
     let args: Vec<String> = std::env::args().collect();
-    // The zgx shell (docs/zgx-migration-plan.md), beside the egui one until it does all it does.
-    if args.iter().any(|a| a == "--zgx") {
+    // The zgx shell (docs/zgx-migration-plan.md) is the browser; `--egui` runs the old egui one while it is still here.
+    if !args.iter().any(|a| a == "--egui") {
         let url = args.windows(2).find(|w| w[0] == "--open").map(|w| w[1].clone());
         let shot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).cloned();
         zgx_host::run(url, shot);
