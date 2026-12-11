@@ -350,6 +350,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 archived.set(archived_json());
             });
             let m = model.clone();
+            // Settings › Keyboard shortcuts: the keys the shell answers in a page too (ui/app.luau sends them).
+            host.action("shell_keys", |v| if let Value::Str(s) = &v { *web::SHELL_KEYS.lock().unwrap() = s.split_whitespace().map(str::to_string).collect() });
             host.action("space_new", move |v| m.borrow_mut().new_space(if let Value::Str(n) = &v { n } else { "" }));
             // Settings › Spaces: "i|name", "i|icon:<name>", or the index to delete.
             let m = model.clone();
@@ -1313,7 +1315,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             }
                             // A shell key pressed in a page: ui/app.luau runs it as its own (`page_key`).
                             web::Event::Key { vk, ctrl, shift } => {
-                                if let Some(keys) = key_name(vk, ctrl, shift) {
+                                if let Some(keys) = web::key_name(vk, ctrl, shift) {
                                     keys_n += 1.0;
                                     let (page_key, v) = (page_key.clone(), Value::from_json(&serde_json::json!({"n": keys_n, "keys": keys}).to_string()).unwrap_or_default());
                                     later.push(Box::new(move || { page_key.set(v); }));
@@ -1892,29 +1894,6 @@ fn ask_value(ask: Option<&(u64, String, String)>) -> Value {
 }
 
 /// A page's shell key as ui/app.luau's commands name it ("ctrl+shift+t", "f5"), from egui's `key_act` keys.
-fn key_name(vk: i32, ctrl: bool, shift: bool) -> Option<String> {
-    let key = match vk as u8 {
-        k @ (b'A'..=b'Z' | b'0'..=b'9') => (k as char).to_ascii_lowercase().to_string(),
-        k @ 0x60..=0x69 => ((k - 0x60 + b'0') as char).to_string(),
-        0x09 => "tab".into(),
-        0x74 => "f5".into(),
-        0x7B => "f12".into(),
-        0xBB | 0x6B => "=".into(),
-        0xBD | 0x6D => "-".into(),
-        0xBC => ",".into(),
-        _ => return None,
-    };
-    Some(format!("{}{}{key}", if ctrl { "ctrl+" } else { "" }, if shift { "shift+" } else { "" }))
-}
-
-#[test]
-fn page_keys_are_named_as_the_commands() {
-    assert_eq!(key_name(b'T' as i32, true, true).as_deref(), Some("ctrl+shift+t"));
-    assert_eq!(key_name(0x63, true, false).as_deref(), Some("ctrl+3"));
-    assert_eq!(key_name(0x74, false, false).as_deref(), Some("f5"));
-    assert_eq!(key_name(0x20, true, false), None);
-}
-
 /// The egui shell's palette for the saved appearance, as `#rrggbbaa` by slot name (theme.rs).
 /// The bookmarks and the bar's folders, and when the bar shows (Settings › Appearance › Bookmarks bar).
 /// Each one's site icon as the egui shell kept it goes to the scripts as `host:site_<n>` (`icon`: n, or 0 for none).

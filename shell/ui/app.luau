@@ -280,50 +280,70 @@ local function address()
 	if B.fieldKey == "sb" and M.collapsed() then SB.peeking:set(true) end
 	B.openOmni(B.fieldKey)
 end
-local KEYS = {
-	-- Settings › General › Ctrl+T opens: a new tab, or the command menu (what's picked opens in a new tab).
-	["ctrl+t"] = function() if M.pref("ctrl_t") == "command" then CM.open(true) else M.newTab() end end,
-	["ctrl+w"] = function() M.close(M.active:peek()) end,
-	["ctrl+shift+q"] = M.askQuit,
-	["ctrl+shift+t"] = M.reopen,
-	["ctrl+f"] = function() require("./find").toggle() end,
-	["ctrl+shift+n"] = function() ui.invoke("private_window") end,
-	-- Settings › Appearance › Search box: under the address (In the bar) or the command menu (Centred).
-	["ctrl+l"] = address,
-	["ctrl+k"] = CM.open,
-	["ctrl+d"] = BM.toggle,
-	["ctrl+,"] = function() M.openSettings() end,
-	["ctrl+p"] = function() ui.invoke("page_print") end,
-	["ctrl+u"] = function() ui.invoke("page_source") end,
-	["ctrl+shift+b"] = function() BM.setMode(if BM.mode:peek() == "always" or (BM.mode:peek() == "" and BM.shown()) then "never" else "always") end,
-	["ctrl+r"] = M.reload,
-	["f5"] = M.reload,
-	["ctrl+s"] = function() M.flip("show_sidebar") end,
-	["ctrl+tab"] = function() require("./switcher").step(false) end,
-	["ctrl+shift+tab"] = function() require("./switcher").step(true) end,
-	["ctrl+="] = function() ui.invoke("page_zoom", 1) end,
-	["ctrl+-"] = function() ui.invoke("page_zoom", -1) end,
-	["ctrl+0"] = function() ui.invoke("page_zoom", 0) end,
-	["ctrl+i"] = function() ui.invoke("page_devtools") end,
-	["ctrl+shift+i"] = function() ui.invoke("page_devtools") end,
-	["ctrl+shift+y"] = function() ui.invoke("downloads_open") end,
-	["f12"] = function() ui.invoke("page_devtools") end,
-	["ctrl+y"] = function() M.openOwn("history") end,
-	["ctrl+shift+s"] = function()
+-- What each command of Settings › Keyboard shortcuts does (model.luau's M.SHORTCUTS names them and their keys).
+local RUN = {
+	-- Settings › Keyboard shortcuts › Ctrl+T opens: a new tab, or the command menu (what's picked opens in a new tab).
+	new_tab = function() if M.pref("ctrl_t") == "command" then CM.open(true) else M.newTab() end end,
+	close_tab = function() M.close(M.active:peek()) end,
+	reopen_tab = M.reopen,
+	-- Ctrl+Tab goes: through the recently used, with their pictures (the switcher), or along the tabs.
+	next_tab = function() if M.pref("ctrl_tab") == "order" then ui.invoke("tab_cycle", false) else require("./switcher").step(false) end end,
+	prev_tab = function() if M.pref("ctrl_tab") == "order" then ui.invoke("tab_cycle", true) else require("./switcher").step(true) end end,
+	reload = M.reload,
+	bookmark = BM.toggle,
+	copy_link = function()
 		local t = M.activeTab()
 		if t and t.url ~= "" then ui.clipboard.write(t.url) M.toast("Copied") end
 	end,
+	bookmarks_bar = function() BM.setMode(if BM.mode:peek() == "always" or (BM.mode:peek() == "" and BM.shown()) then "never" else "always") end,
+	find = function() require("./find").toggle() end,
+	zoom_in = function() ui.invoke("page_zoom", 1) end,
+	zoom_out = function() ui.invoke("page_zoom", -1) end,
+	zoom_reset = function() ui.invoke("page_zoom", 0) end,
+	print = function() ui.invoke("page_print") end,
+	source = function() ui.invoke("page_source") end,
+	devtools = function() ui.invoke("page_devtools") end,
+	sidebar = function() M.flip("show_sidebar") end,
+	-- Settings › Appearance › Search box: under the address (In the bar) or the command menu (Centred).
+	address = address,
+	command = CM.open,
+	settings = function() M.openSettings() end,
+	history = function() M.openOwn("history") end,
+	downloads = function() ui.invoke("downloads_open") end,
+	private = function() ui.invoke("private_window") end,
+	quit = M.askQuit,
 }
+-- Ctrl+1…9: the tabs, or the spaces (Settings › Keyboard shortcuts).
+local function digit(n: number): () -> ()
+	return function() if M.pref("ctrl_digits") == "spaces" then M.switchSpace(n) else ui.invoke("tab_nth", n) end end
+end
+-- The command `keys` runs now, if any.
+local function KEYS(keys: string): (() -> ())?
+	for _, sc in M.SHORTCUTS do
+		for _, k in M.keysOf(sc[1]) do if k == keys then return RUN[sc[1]] end end
+	end
+	local n = tonumber(keys:match("^ctrl%+([1-9])$"))
+	return if n then digit(n) else nil
+end
+for _, sc in M.SHORTCUTS do
+	for slot = 1, 3 do
+		ui.command { id = sc[1] .. "#" .. slot, title = sc[2], menu = "Tabs", key = function() return M.keysOf(sc[1])[slot] end, run = RUN[sc[1]] }
+	end
+end
 for n = 1, 9 do
-	KEYS["ctrl+" .. n] = function() ui.invoke("tab_nth", n) end
+	ui.command { id = "digit#" .. n, menu = "Tabs", key = "ctrl+" .. n, run = digit(n) }
 end
-for keys, run in KEYS do
-	ui.command { id = keys, menu = "Tabs", key = keys, run = run }
-end
+-- The host lets these through from a page too (web.rs SHELL_KEYS). (No host in ui tests.)
+ui.effect(function()
+	local all = {}
+	for _, sc in M.SHORTCUTS do for _, k in M.keysOf(sc[1]) do table.insert(all, k) end end
+	pcall(ui.invoke, "shell_keys", table.concat(all, " "))
+end)
 ui.effect(function()
 	local k = page_key:get()
 	-- Run outside the effect: what a key reads (the tabs, the settings) mustn't make it run again on a tab switch.
-	if k.n > 0 and KEYS[k.keys] then ui.after(0, KEYS[k.keys]) end
+	local run = if k.n > 0 then KEYS(k.keys) else nil
+	if run then ui.after(0, run) end
 end)
 
 -- Checks: `--layout <placement>[,<sidebar_bar>,<sidebar_side>]` starts in that layout; `--open-omni` opens the address's omnibox after 3 s, for a screenshot with no one at the keyboard.
@@ -379,7 +399,7 @@ end
 do
 	local at = table.find(ui.args or {}, "--key")
 	if at and ui.args[at + 1] then
-		ui.after(tonumber(ui.args[at + 2]) or 4000, function() local f = KEYS[ui.args[at + 1]] if f then f() end end)
+		ui.after(tonumber(ui.args[at + 2]) or 4000, function() local f = KEYS(ui.args[at + 1]) if f then f() end end)
 	end
 end
 -- `--toasts`: a short toast, then a long one over it (the pill must grow to fit).

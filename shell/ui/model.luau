@@ -489,4 +489,63 @@ end
 M.TRACKS = { { "Morning Light", "Focus mix", 214 }, { "Slow Tide", "Focus mix", 187 }, { "Paper Planes", "Focus mix", 243 } }
 M.player = ui.state("player", { playing = true, pos = 71, track = 1 })
 
+---------- Keyboard shortcuts ----------
+-- Every command a key runs (ui/app.luau runs them): id, name, group, its keys by default. Settings › Keyboard
+-- shortcuts gives one other keys, kept in `keymap` as "id=keys keys" lines ("id=" for none).
+M.SHORTCUTS = {
+	{ "new_tab", "New tab", "Tabs", { "ctrl+t" } }, { "close_tab", "Close tab", "Tabs", { "ctrl+w" } },
+	{ "reopen_tab", "Reopen closed tab", "Tabs", { "ctrl+shift+t" } }, { "next_tab", "Next tab", "Tabs", { "ctrl+tab" } },
+	{ "prev_tab", "Previous tab", "Tabs", { "ctrl+shift+tab" } }, { "reload", "Reload", "Tabs", { "ctrl+r", "f5" } },
+	{ "bookmark", "Bookmark this tab", "Tabs", { "ctrl+d" } }, { "copy_link", "Copy page link", "Tabs", { "ctrl+shift+s" } },
+	{ "bookmarks_bar", "Show bookmarks bar", "Tabs", { "ctrl+shift+b" } },
+	{ "find", "Find in page", "Page", { "ctrl+f" } }, { "zoom_in", "Zoom in", "Page", { "ctrl+=" } },
+	{ "zoom_out", "Zoom out", "Page", { "ctrl+-" } }, { "zoom_reset", "Actual size", "Page", { "ctrl+0" } },
+	{ "print", "Print", "Page", { "ctrl+p" } }, { "source", "View page source", "Page", { "ctrl+u" } },
+	{ "devtools", "Developer tools", "Page", { "f12", "ctrl+shift+i", "ctrl+i" } },
+	{ "sidebar", "Toggle sidebar", "Window", { "ctrl+s" } }, { "address", "Open the address", "Window", { "ctrl+l" } },
+	{ "command", "Command menu", "Window", { "ctrl+k" } }, { "settings", "Settings", "Window", { "ctrl+," } },
+	{ "history", "History", "Window", { "ctrl+y" } }, { "downloads", "Downloads folder", "Window", { "ctrl+shift+y" } },
+	{ "private", "New private window", "Window", { "ctrl+shift+n" } }, { "quit", "Quit", "Window", { "ctrl+shift+q" } },
+}
+local function keymap(): { [string]: { string } }
+	local out = {}
+	for line in M.pref("keymap"):gmatch("[^\n]+") do
+		local id, keys = line:match("^([%w_]+)=(.*)$")
+		if id then out[id] = string.split(keys, " ") end
+	end
+	return out
+end
+-- A command's keys now (none: an empty list).
+function M.keysOf(id: string): { string }
+	local mine = keymap()[id]
+	if mine then
+		local out = {}
+		for _, k in mine do if k ~= "" then table.insert(out, k) end end
+		return out
+	end
+	for _, s in M.SHORTCUTS do if s[1] == id then return s[4] end end
+	return {}
+end
+-- Gives `id` the keys `keys` (nil: back to its own), taking them from any other command that had them.
+function M.setKeys(id: string, keys: string?)
+	local map = keymap()
+	if keys then
+		for _, s in M.SHORTCUTS do
+			if s[1] ~= id then
+				local mine, kept = M.keysOf(s[1]), {}
+				for _, k in mine do if k ~= keys then table.insert(kept, k) end end
+				if #kept ~= #mine then map[s[1]] = kept end
+			end
+		end
+		map[id] = { keys }
+	else
+		map[id] = nil
+	end
+	local lines = {}
+	for _, s in M.SHORTCUTS do
+		if map[s[1]] then table.insert(lines, s[1] .. "=" .. table.concat(map[s[1]], " ")) end
+	end
+	M.setPref("keymap", table.concat(lines, "\n"))
+end
+
 return M

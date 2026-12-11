@@ -354,6 +354,74 @@ local function spacesSections(): { any }
 	}
 end
 
+---------- Keyboard shortcuts ----------
+local recording = ui.state("settings_recording", "")
+local function keycaps(keys: string, dim: boolean?): any
+	local out = { gap = 4, items = "center" }
+	for part in keys:gmatch("[^+]+") do
+		local label = if #part == 1 then part:upper() else part:sub(1, 1):upper() .. part:sub(2)
+		table.insert(out, K.div { h = 22, min_w = 22, px = 6, rounded = 5, items = "center", justify = "center", bg = c("set_control"),
+			K.text(label, "small", if dim then c("text_muted") else c("text_secondary")) })
+	end
+	return K.row(out)
+end
+-- A key as the commands name it (model.luau's M.SHORTCUTS: "ctrl+shift+t", "f5"); nil for a modifier alone.
+local function pressed(e: any): string?
+	local k = string.lower(e.key or "")
+	if k == "control" or k == "shift" or k == "alt" or k == "meta" or k == "" then return nil end
+	if k == "+" then k = "=" end
+	local named = (if e.ctrl then "ctrl+" else "") .. (if e.shift then "shift+" else "") .. k
+	return named
+end
+-- Click to record: the next keys pressed become the command's (Escape leaves it, Backspace takes its keys away).
+local function recorder(sc: { any }): any
+	local id = sc[1]
+	local changed = M.pref("keymap"):find("^" .. id .. "=") ~= nil or M.pref("keymap"):find("\n" .. id .. "=") ~= nil
+	local keys = M.keysOf(id)
+	return K.row { gap = 4, items = "center",
+		ui.show(function() return recording:get() == id end,
+			K.button { h = 30, px = 10, rounded = R.control, items = "center", bg = c("page"), border = 1, border_color = c("line_focus"),
+				label = "Press the new keys", focus = { border = 1, border_color = c("line_focus") },
+				on_mount = function(el) ui.after(0, function() el:focus() end) end,
+				on_blur = function() if recording:peek() == id then recording:set("") end end,
+				on_key = function(e)
+					if e.key == "Escape" then recording:set("") return true end
+					if e.key == "Backspace" and not e.ctrl then M.setKeys(id, "") recording:set("") return true end
+					local k = pressed(e)
+					if not k then return true end
+					-- A command key needs Ctrl, or is a function key.
+					if not k:find("^ctrl%+") and not k:find("^f%d") then M.toast("Use Ctrl with it, or a function key") return true end
+					M.setKeys(id, k)
+					recording:set("")
+					return true
+				end,
+				K.text("Press the new keys…", "label", c("text_secondary")) },
+			K.button { h = 30, px = 6, gap = 6, rounded = R.control, items = "center", hover = { bg = c("set_control_hover") },
+				label = require("./l10n").f("Change the keys for {}", sc[2]), on_click = function() recording:set(id) end,
+				if #keys == 0 then K.text("None", "label", c("text_muted")) else keycaps(keys[1]),
+				#keys > 1 and K.text("+" .. (#keys - 1), "small", c("text_muted")) or nil }),
+		changed and K.iconButton { icon = "rotate-ccw", size = 28, glyph = 13, tip = "Back to its own keys", run = function() M.setKeys(id, nil) end } or nil }
+end
+
+local function shortcutSections(): { any }
+	local groups, order = {}, {}
+	for _, sc in M.SHORTCUTS do
+		if not groups[sc[3]] then groups[sc[3]] = {} table.insert(order, sc[3]) end
+		table.insert(groups[sc[3]], { title = sc[2], node = recorder(sc) })
+	end
+	local out = {
+		{ nil, {
+			{ seg = "ctrl_t", title = "Ctrl+T opens", desc = "The command menu searches, opens addresses and switches tabs; what you pick opens in a new tab.",
+				opts = { { "tab", "A new tab" }, { "command", "Command menu" } } },
+			{ seg = "ctrl_tab", title = "Ctrl+Tab goes", desc = "Recently used shows the tabs' pictures as you hold Ctrl.", opts = { { "recent", "Recently used" }, { "order", "Tab order" } } },
+			{ seg = "ctrl_digits", title = "Ctrl+1 to Ctrl+9 open", opts = { { "tabs", "Tabs" }, { "spaces", "Spaces" } } } } },
+	}
+	for i, g in order do
+		table.insert(out, { g, groups[g], if i == 1 and M.pref("keymap") ~= "" then { "Reset all", function() M.setPref("keymap", "") end, "rotate-ccw" } else nil })
+	end
+	return out
+end
+
 local function sections(id: string): { any }
 	local p = get("placement")
 	if id == "general" then
@@ -419,14 +487,7 @@ local function sections(id: string): { any }
 	elseif id == "spaces" then
 		return spacesSections()
 	elseif id == "shortcuts" then
-		local function keys(list) local out = {} for _, k in list do table.insert(out, { keys = k[2], title = k[1] }) end return out end
-		return {
-			{ nil, { { seg = "ctrl_t", title = "Ctrl+T opens", desc = "The command menu searches, opens addresses and switches tabs; what you pick opens in a new tab.",
-				opts = { { "tab", "A new tab" }, { "command", "Command menu" } } } } },
-			{ "Tabs", keys { { "New tab", "Ctrl+T" }, { "Close tab", "Ctrl+W" }, { "Reopen closed tab", "Ctrl+Shift+T" }, { "Next tab", "Ctrl+Tab" }, { "Reload", "Ctrl+R" }, { "Bookmark this tab", "Ctrl+D" }, { "Copy page link", "Ctrl+Shift+S" }, { "Show bookmarks bar", "Ctrl+Shift+B" } } },
-			{ "Page", keys { { "Find in page", "Ctrl+F" }, { "Zoom in", "Ctrl+Plus" }, { "Zoom out", "Ctrl+Minus" }, { "Actual size", "Ctrl+0" }, { "Developer tools", "F12" } } },
-			{ "Window", keys { { "Toggle sidebar", "Ctrl+S" }, { "Open the address", "Ctrl+L" }, { "Settings", "Ctrl+," }, { "New private window", "Ctrl+Shift+N" } } },
-		}
+		return shortcutSections()
 	elseif id == "ask" then
 		return require("./ask").sections()
 	elseif id == "performance" then
@@ -661,6 +722,7 @@ local function page(): any
 				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get())
 				elseif route == "general" then tostring(ui.shared("is_default", true):get()) .. ui.shared("download_dir", ""):get() .. M.pref("link_rules")
 					.. M.pref("custom_engine") .. #M.spaces:get() .. get("confirm_quit")
+				elseif route == "shortcuts" then M.pref("keymap")
 				elseif route == "tidy_tabs" then get("archive_idle") .. #M.archived:get()
 				elseif route == "spaces" then ui.json.encode(M.spaces:get()) .. M.space:get() .. #M.tabs:get() .. ui.json.encode(ui.shared("profiles", {}):get())
 				-- Not every tick of a download: the row follows those itself.
@@ -688,7 +750,7 @@ local function page(): any
 					table.insert(blocks, K.row { w_full = true, items = "center", mt = 8, mb = 8, on_mount = mount,
 						K.text(s[1], "label", c("text_secondary"), { weight = 500, grow = 1 }),
 						K.row { gap = 4, items = "center", on_click = s[3][2], role = "link", label = s[3][1], hover = { opacity = 0.8 },
-							K.text(s[3][1], "label", c("text_secondary"), { weight = 500 }), K.icon("arrow-up-right", 12, c("text_secondary")) } })
+							K.text(s[3][1], "label", c("text_secondary"), { weight = 500 }), K.icon(s[3][3] or "arrow-up-right", 12, c("text_secondary")) } })
 				elseif s[1] then table.insert(blocks, K.text(s[1], "label", c("text_secondary"), { weight = 500, mt = 8, mb = 8, on_mount = mount })) end
 				local card = { w_full = true, gap = 0, rounded = 12, bg = c("panel"), border = 1, border_color = c("line"), overflow = "hidden", mb = 18 }
 				for i, r in s[2] do table.insert(card, row(r, i == #s[2])) end

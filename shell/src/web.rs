@@ -1503,7 +1503,39 @@ wrap_life_span_handler! {
 }
 
 /// The shell's shortcuts (`App::keys`), caught before the page sees them.
+/// The keys Settings › Keyboard shortcuts gave commands, as `key_name` names them: a page lets them through too.
+pub static SHELL_KEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// A key the shell answers, as ui/app.luau names it ("ctrl+shift+t", "f5"); None for one it has no name for.
+pub fn key_name(vk: i32, ctrl: bool, shift: bool) -> Option<String> {
+    let key = match vk as u8 {
+        k @ (b'A'..=b'Z' | b'0'..=b'9') => (k as char).to_ascii_lowercase().to_string(),
+        k @ 0x60..=0x69 => ((k - 0x60 + b'0') as char).to_string(),
+        0x09 => "tab".into(),
+        k @ 0x70..=0x7B => format!("f{}", k - 0x6F),
+        0xBB | 0x6B => "=".into(),
+        0xBD | 0x6D => "-".into(),
+        0xBC => ",".into(),
+        0xBE => ".".into(),
+        0xBF => "/".into(),
+        _ => return None,
+    };
+    Some(format!("{}{}{key}", if ctrl { "ctrl+" } else { "" }, if shift { "shift+" } else { "" }))
+}
+
+#[test]
+fn page_keys_are_named_as_the_commands() {
+    assert_eq!(key_name(b'T' as i32, true, true).as_deref(), Some("ctrl+shift+t"));
+    assert_eq!(key_name(0x63, true, false).as_deref(), Some("ctrl+3"));
+    assert_eq!(key_name(0x74, false, false).as_deref(), Some("f5"));
+    assert_eq!(key_name(0x20, true, false), None);
+}
+
+
 fn is_shell_shortcut(vk: i32, ctrl: bool, shift: bool) -> bool {
+    if key_name(vk, ctrl, shift).is_some_and(|k| SHELL_KEYS.lock().unwrap().contains(&k)) {
+        return true;
+    }
     let vk = vk as u8;
     match (ctrl, shift) {
         // T, W, L, K, R, S, F, J, Tab, comma, = + - 0 (main row and keypad), 1…9 for the tabs
