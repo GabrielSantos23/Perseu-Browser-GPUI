@@ -361,9 +361,12 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let Value::Str(s) = &v else { return };
                 let Some((i, what)) = s.split_once('|') else { return };
                 let Ok(i) = i.parse::<usize>() else { return };
-                match what.strip_prefix("icon:") {
-                    Some(icon) => m.borrow_mut().edit_space(i, None, Some(icon)),
-                    None => m.borrow_mut().edit_space(i, Some(what), None),
+                if let Some(icon) = what.strip_prefix("icon:") {
+                    m.borrow_mut().edit_space(i, None, Some(icon), None)
+                } else if let Some(c) = what.strip_prefix("color:") {
+                    m.borrow_mut().edit_space(i, None, None, c.parse().ok())
+                } else {
+                    m.borrow_mut().edit_space(i, Some(what), None, None)
                 }
             });
             let m = model.clone();

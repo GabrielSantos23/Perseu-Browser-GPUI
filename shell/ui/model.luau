@@ -229,7 +229,7 @@ M.tabs = ui.computed(function()
 end)
 M.spaces = ui.computed(function()
 	local out = {}
-	for _, sp in host_model:get().spaces do table.insert(out, { name = sp.name, icon = sp.icon }) end
+	for _, sp in host_model:get().spaces do table.insert(out, { name = sp.name, icon = sp.icon, color = sp.color or 0 }) end
 	return out
 end)
 M.space = ui.computed(function() return host_model:get().space + 1 end)

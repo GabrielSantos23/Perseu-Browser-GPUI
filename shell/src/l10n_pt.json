@@ -176,7 +176,7 @@
  "Each one is in Settings later.": "Todos ficam em Configurações depois.",
  "Easy on the eyes at night": "Descansa a vista à noite",
  "Edit address": "Editar endereço",
- "Edit space…": "Editar espaço…",
+ "Edit space…": "Editar space…",
  "Ember": "Brasa",
  "Every tab below the line closes. They wait in Archived tabs, in the sidebar's menu, to open again.": "Todas as abas abaixo da linha se fecham. Elas ficam em Abas arquivadas, no menu da barra lateral, para abrir de novo.",
  "Every time, site by site": "Toda vez, site por site",
@@ -472,7 +472,7 @@
  "Soon": "Em breve",
  "Sort tabs": "Ordenar abas",
  "Space": "Espaço",
- "Space name": "Nome do espaço",
+ "Space name": "Nome do space",
  "Space {}": "Espaço {}",
  "Spaces": "Espaços",
  "Spaces and menu": "Espaços e menu",
@@ -952,5 +952,7 @@
  "The full page: details, site access and errors.": "A página completa: detalhes, acesso a sites e erros.",
  "Show extension IDs": "Mostrar IDs das extensões",
  "For developers and support.": "Para desenvolvedores e suporte.",
- "Off · ": "Desativada · "
+ "Off · ": "Desativada · ",
+ "Edit space": "Editar space",
+ "Edit…": "Editar…"
 }

@@ -263,10 +263,11 @@ impl Model {
     }
 
     /// Settings › Spaces: a space's name or icon.
-    pub fn edit_space(&mut self, i: usize, name: Option<&str>, icon: Option<&str>) {
+    pub fn edit_space(&mut self, i: usize, name: Option<&str>, icon: Option<&str>, color: Option<usize>) {
         let Some(sp) = self.spaces.get_mut(i) else { return };
         if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) { sp.0 = n.into() }
         if let Some(ic) = icon { sp.1 = ic.into() }
+        if let Some(c) = color.filter(|&c| c < crate::theme::SPACE_COLORS.len()) { sp.2 = c }
     }
 
     /// Settings › Spaces › Delete: its tabs go to the space before it (the next, for the first); the last space stays.

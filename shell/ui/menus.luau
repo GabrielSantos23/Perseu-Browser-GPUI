@@ -154,6 +154,7 @@ function Menus.spaces(): { any }
 	end
 	for _, it in {
 		{ label = "Profile", icon = "circle-user", keys = profiles.current, sub = profileItems() },
+		{ label = "Edit space…", icon = "pencil", run = function() require("./dialog").editSpace(M.space:peek()) end },
 		{ label = "New space", icon = "plus", run = M.addSpace },
 		"sep",
 		{ label = "New tab", icon = "plus", keys = "Ctrl+T", run = function() M.newTab() end },

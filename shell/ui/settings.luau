@@ -298,7 +298,7 @@ local function generalSections(): { any }
 end
 
 ---------- Spaces ----------
-local SPACE_ICONS = { "briefcase", "house", "flask-conical", "sparkle", "book-open", "code", "music", "globe", "star", "camera", "graduation-cap", "palette", "layout-grid" }
+local SPACE_ICONS = require("./dialog").SPACE_ICONS
 local function spacesSections(): { any }
 	local L = require("./l10n")
 	local counts = {}
@@ -314,10 +314,7 @@ local function spacesSections(): { any }
 			table.insert(icons, { label = ic:gsub("%-", " "), icon = ic, checked = ic == sp.icon, run = function() ui.invoke("space_edit", `{i - 1}|icon:{ic}`) end })
 		end
 		local items = {
-			{ label = "Rename…", icon = "pencil", run = function()
-				require("./dialog").ask { icon = sp.icon, title = "Rename space", value = sp.name, confirm = "Rename",
-					run = function(v: string) ui.invoke("space_edit", `{i - 1}|{v}`) end }
-			end },
+			{ label = "Edit…", icon = "pencil", run = function() require("./dialog").editSpace(i) end },
 			{ label = "Icon", icon = sp.icon, sub = icons },
 		}
 		if #spaces > 1 then
@@ -327,7 +324,9 @@ local function spacesSections(): { any }
 					text = "Its tabs move to the space before it.", confirm = "Delete", run = function() ui.invoke("space_delete", i - 1) end }
 			end })
 		end
-		table.insert(rows, { icon = sp.icon, title = sp.name, desc = if n == 1 then "1 tab" else L.f("{} tabs", n),
+		table.insert(rows, { lead = function() return K.div { w = 28, h = 28, rounded = 8, items = "center", justify = "center",
+				bg = Tk.mix(ui.theme.get("ask.elevated"), require("./dialog").SPACE_COLORS[(sp.color or 0) + 1], 0.22),
+				K.icon(sp.icon, 15, require("./dialog").SPACE_COLORS[(sp.color or 0) + 1]) } end, title = sp.name, desc = if n == 1 then "1 tab" else L.f("{} tabs", n),
 			node = K.row { gap = 6, items = "center",
 				current and K.div { h = 22, px = 8, rounded = 11, items = "center", bg = c("set_control"), K.text("Current", "small", c("text_secondary")) }
 					or smallButton("Switch", function() M.switchSpace(i) end),

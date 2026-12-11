@@ -24,7 +24,7 @@ function D.ask(opts: any)
 	done = opts.run
 	value:set(opts.value or "")
 	spec:set({ n = spec:peek().n + 1, icon = opts.icon or "folder", title = opts.title, text = opts.text or "",
-		confirm = opts.confirm or "OK", input = opts.value ~= nil })
+		confirm = opts.confirm or "OK", input = opts.value ~= nil, kind = opts.kind })
 	ui.invoke("window_focus")
 	open:set(false)
 	ui.invoke("window_shot")
@@ -33,6 +33,23 @@ function D.ask(opts: any)
 	veil:set(0)
 	anime.animate(veil, { value = 1, duration = Tk.motion.medium, ease = Tk.ease.out })
 	open:set(true)
+end
+
+-- Editing a space (the person's reference picture): its name, colour and icon, each change kept as it's made.
+D.SPACE_COLORS = { "#A3A199", "#D9B77E", "#E0906B", "#E07FA0", "#A88BF0", "#6FA3EC", "#5CC4B0", "#8CC56B" } -- theme.rs
+D.SPACE_ICONS = { "briefcase", "house", "flask-conical", "book-open", "code", "palette", "plane", "heart", "graduation-cap",
+	"shopping-bag", "music", "gamepad-2", "globe", "star", "sprout", "coffee", "camera", "sparkles", "rocket", "lightbulb",
+	"chart-line", "paw-print", "life-buoy", "map-pin", "users", "tv", "sun", "moon", "sparkle", "layout-grid" }
+local editing = ui.state("dialog_space", { i = 0, name = "", icon = "sparkle", color = 0 })
+local query = ui.state("dialog_space_query", "")
+function D.editSpace(i: number)
+	local sp = require("./model").spaces:peek()[i]
+	if not sp then return end
+	editing:set({ i = i, name = sp.name, icon = sp.icon, color = sp.color or 0 })
+	query:set("")
+	D.ask { kind = "space", title = "Edit space", value = sp.name, run = function(v: string)
+		if v ~= sp.name then ui.invoke("space_edit", `{i - 1}|{v}`) end
+	end }
 end
 
 local function take()
@@ -45,8 +62,53 @@ local function take()
 end
 local function keys(e: any): boolean
 	if e.key == "Enter" then take() return true end
-	if e.key == "Escape" then open:set(false) return true end
+	if e.key == "Escape" then if spec:peek().kind == "space" then take() else open:set(false) end return true end
 	return false
+end
+
+local function spaceEditor(): any
+	local function pick(): string return D.SPACE_COLORS[editing:get().color + 1] or D.SPACE_COLORS[1] end
+	local function set(field: string, v: any)
+		local e = table.clone(editing:peek())
+		e[field] = v
+		editing:set(e)
+		ui.invoke("space_edit", `{e.i - 1}|{field}:{v}`)
+	end
+	local swatches = {}
+	for n, hex in D.SPACE_COLORS do
+		table.insert(swatches, K.button { w = 26, h = 26, rounded = 13, bg = hex, items = "center", justify = "center", label = "Colour " .. n,
+			border = function() return if editing:get().color == n - 1 then 2 else 0 end, border_color = c("elevated"),
+			hover = { scale = 1.08 }, focus = { border = 2 }, on_click = function() set("color", n - 1) end,
+			ui.show(function() return editing:get().color == n - 1 end, K.icon("check", 14, "#1A1A1A")) })
+	end
+	local tiles = {}
+	for _, ic in D.SPACE_ICONS do
+		local chosen = function() return editing:get().icon == ic end
+		table.insert(tiles, ui.show(function() local q = query:get():lower() return q == "" or ic:find(q, 1, true) ~= nil end,
+			K.button { w = 40, h = 40, rounded = 10, items = "center", justify = "center", label = ic:gsub("%-", " "),
+				bg = function() return if chosen() then Tk.mix(ui.theme.get("ask.elevated"), pick(), 0.28) else "#00000000" end,
+				hover = { bg = c("selected") }, focus = { border = 0 }, on_click = function() set("icon", ic) end,
+				K.icon(ic, 18, function() return if chosen() then pick() else c("text_secondary") end) }))
+	end
+	return K.column { w_full = true, gap = 16, on_key = keys,
+		K.row { w_full = true, gap = 10, items = "center",
+			K.div { w = 40, h = 40, rounded = 11, shrink = 0, items = "center", justify = "center",
+				bg = function() return Tk.mix(ui.theme.get("ask.elevated"), pick(), 0.22) end,
+				K.icon(function() return editing:get().icon end, 19, pick) },
+			ui.input { value = value, grow = 1, min_w = 0, h = 36, px = 8, rounded = 10, bg = "#00000000", border = 0,
+				hover = { bg = c("panel") }, color = c("text"), text_size = t("title"), weight = 600, label = "Space name",
+				focus = { bg = c("panel"), border = 0 }, on_key = keys },
+			K.iconButton { icon = "x", size = 30, glyph = 15, tip = "Close", run = take } },
+		K.column { w_full = true, gap = 8,
+			K.text("Colour", "small", c("text_secondary"), { weight = 600 }),
+			K.row { w_full = true, gap = 8, items = "center", table.unpack(swatches) } },
+		K.column { w_full = true, gap = 8,
+			K.text("Icon", "small", c("text_secondary"), { weight = 600 }),
+			K.row { w_full = true, h = 36, px = 10, gap = 8, items = "center", rounded = 10, bg = c("panel"),
+				K.icon("search", 14, c("text_tertiary")),
+				ui.input { value = query, grow = 1, min_w = 0, h = 36, bg = "#00000000", border = 0, color = c("text"),
+					text_size = t("field"), placeholder = "Search icons", label = "Search icons", focus = { border = 0 }, on_key = keys } },
+			K.row { w_full = true, flex_wrap = true, gap = 4, table.unpack(tiles) } } }
 end
 
 local function pill(label: any, primary: boolean, run: () -> (), ...): any
@@ -64,6 +126,7 @@ D.view = ui.popover {
 	shadow = K.SHADOW_OVERLAY,
 	build = function()
 		local s = spec:peek()
+		if s.kind == "space" then return spaceEditor() end
 		return K.column { w_full = true, gap = 14, on_key = keys, focusable = not s.input,
 			on_mount = function(el) if not s.input then el:focus() end end,
 			K.row { w_full = true, gap = 12, items = "start",
