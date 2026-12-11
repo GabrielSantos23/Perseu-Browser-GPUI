@@ -85,6 +85,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ctrl_digits", "tabs"),
     ("sleep_soon", ""),
     ("instant_back", "1"),
+    ("show_ext_ids", "0"),
     ("show_chats", "1"),
     ("seed", ""),
     ("text_size", "2"),

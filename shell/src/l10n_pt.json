@@ -943,5 +943,14 @@
  "Instant back and forward": "Voltar e avançar instantâneos",
  "Keeps pages you leave ready to show at once. From the next start.": "Mantém as páginas que você deixa prontas para aparecer na hora. A partir do próximo início.",
  "Frames a second, in the window's corner.": "Quadros por segundo, no canto da janela.",
- "Add a site": "Adicionar um site"
+ "Add a site": "Adicionar um site",
+ "View in Chrome Web Store": "Ver na Chrome Web Store",
+ "Copy ID": "Copiar ID",
+ "Remove…": "Remover…",
+ "Remove {}?": "Remover {}?",
+ "{} of {} on": "{} de {} ativadas",
+ "The full page: details, site access and errors.": "A página completa: detalhes, acesso a sites e erros.",
+ "Show extension IDs": "Mostrar IDs das extensões",
+ "For developers and support.": "Para desenvolvedores e suporte.",
+ "Off · ": "Desativada · "
 }

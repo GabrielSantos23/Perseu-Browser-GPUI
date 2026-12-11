@@ -453,6 +453,59 @@ local function siteList(key: string, desc: string): { any }
 	return rows
 end
 
+---------- Extensions ----------
+-- Each one added (the host's `extensions`): its icon, version, pin, menu and switch (on or off at the next start).
+local function extensionSections(): { any }
+	local L = require("./l10n")
+	local list = ui.shared("extensions", {}):peek()
+	local on, ids = 0, M.pref("show_ext_ids") == "1"
+	local added = {}
+	for _, e in list do
+		if e.enabled then on += 1 end
+		local function act(op: string) return function() ui.invoke("ext_set", `{op}:{e.id}`) end end
+		local open = ui.state("settings_ext_menu_" .. e.id, false)
+		local items = {
+			{ label = "Options", icon = "sliders-horizontal", disabled = not e.options or not e.enabled, run = function() ui.invoke("ext_options", e.id) end },
+			{ label = "View in Chrome Web Store", icon = "external-link", run = function() ui.invoke("tab_open", "https://chromewebstore.google.com/detail/" .. e.id) end },
+			{ label = "Copy ID", icon = "copy", run = function() ui.clipboard.write(e.id) M.toast("Copied") end },
+			"sep",
+			{ label = "Remove…", icon = "trash-2", danger = true, run = function()
+				require("./dialog").ask { icon = "trash-2", title = L.f("Remove {}?", e.name), text = "Its settings and what it kept go with it.",
+					confirm = "Remove", run = act("remove") }
+			end },
+		}
+		local desc = "Version " .. (e.version or "")
+		if (e.description or "") ~= "" then desc = e.description .. " · " .. desc end
+		if not e.enabled then desc = "Off · " .. desc end
+		if ids then desc = desc .. " · " .. e.id end
+		table.insert(added, { title = e.name, desc = desc,
+			lead = function()
+				return if e.image then ui.image { src = "host:ext" .. e.id, w = 24, h = 24, shrink = 0, fit = "contain" }
+					else K.div { w = 24, h = 24, rounded = 6, shrink = 0, items = "center", justify = "center", bg = c("set_control"), K.icon("puzzle", 14, c("text_secondary")) }
+			end,
+			node = K.row { gap = 4, items = "center",
+				K.iconButton { icon = "pin", size = 28, glyph = 14, tip = if e.pinned then "Unpin from the toolbar" else "Pin to the toolbar",
+					color = if e.pinned then c("text") else c("text_muted"), run = act(if e.pinned then "unpin" else "pin") },
+				K.menu(open, K.iconButton { icon = "ellipsis", size = 28, glyph = 14, tip = "More", run = function() open:set(true) end },
+					function() return items end, { w = 230, placement = { side = "bottom", align = "end", offset = 6 } }),
+				K.div { w = 6 },
+				K.switch(ui.state("settings_ext_on_" .. e.id, e.enabled), function(v)
+					act(if v then "on" else "off")()
+					M.toast("Takes effect when Perseus starts again")
+				end) } })
+	end
+	if #added == 0 then added = { { info = "", icon = "puzzle", title = "No extensions yet", desc = "Add one from the Chrome Web Store." } } end
+	return {
+		{ if #list > 0 then L.f("{} of {} on", on, #list) else "Extensions", added,
+			{ "Chrome Web Store", function() ui.invoke("tab_open", "https://chromewebstore.google.com/") end } },
+		{ nil, {
+			{ btn = "Choose folder…", title = "Load unpacked", desc = "A folder with a manifest.json, for extensions in development.", run = function() ui.invoke("ext_folder") end },
+			{ btn = "Open", title = "Manage extensions", desc = "The full page: details, site access and errors.", run = function() M.openOwn("extensions") end },
+			{ sw = "show_ext_ids", title = "Show extension IDs", desc = "For developers and support." },
+			{ sw = "private_extensions", title = "Allow in private windows", desc = "New private windows load your extensions. What they keep there is gone when the window closes." } } },
+	}
+end
+
 local function sections(id: string): { any }
 	local p = get("placement")
 	if id == "general" then
@@ -536,32 +589,7 @@ local function sections(id: string): { any }
 			{ "Developer", { { sw = "dev_frames", title = "Show frame counter", desc = "Frames a second, in the window's corner." } } },
 		}
 	elseif id == "extensions" then
-		-- Each one added (the host's `extensions`): pin it, turn it on or off (at the next start), remove it.
-		local added = {}
-		for _, e in ui.shared("extensions", {}):peek() do
-			local function act(op: string) return function() ui.invoke("ext_set", `{op}:{e.id}`) end end
-			table.insert(added, { title = e.name, desc = (if e.enabled then "" else "Off · ") .. (if (e.description or "") ~= "" then e.description else "Version " .. (e.version or "")),
-				actions = {
-					{ icon = "pin", tip = if e.pinned then "Unpin from the toolbar" else "Pin to the toolbar", run = act(if e.pinned then "unpin" else "pin") },
-					{ icon = "power", tip = if e.enabled then "Turn off" else "Turn on", run = function()
-						act(if e.enabled then "off" else "on")()
-						M.toast("Takes effect when Perseus starts again")
-					end },
-					{ icon = "trash-2", tip = "Remove", run = function()
-						require("./dialog").ask { icon = "trash-2", title = `Remove {e.name}?`, text = "Its settings and what it kept go with it.",
-							confirm = "Remove", run = act("remove") }
-					end } } })
-		end
-		if #added == 0 then added = { { info = "", title = "No extensions yet", desc = "Add one from the Chrome Web Store." } } end
-		return {
-			{ "Added", added },
-			{ nil, {
-				{ btn = "Open", title = "Manage extensions", desc = "Turn them on and off, pin them to the toolbar, add and remove them.", run = function() M.openOwn("extensions") end },
-				{ sw = "private_extensions", title = "Allow in private windows", desc = "New private windows load your extensions. What they keep there is gone when the window closes." } } },
-			{ "Add", {
-				{ btn = "Open", title = "Chrome Web Store", desc = "Open an extension's page there, then press + in the toolbar.", run = function() ui.invoke("tab_open", "https://chromewebstore.google.com/") end },
-				{ btn = "Choose folder…", title = "Load unpacked", desc = "A folder with a manifest.json, for extensions in development.", run = function() ui.invoke("ext_folder") end } } },
-		}
+		return extensionSections()
 	elseif id == "privacy" then
 		return { { nil, {
 			{ sw = "block_trackers", title = "Block trackers and ads", desc = "Sites can still ask to be allowed." },
@@ -718,7 +746,7 @@ local function row(r: any, last: boolean): any
 		border_sides = if last then { 0, 0, 0, 0 } else { 0, 0, 1, 0 }, border_color = c("line"),
 		opacity = if r.off then 0.5 else 1,
 		on_click = if r.link then function() search:set("") M.settingsRoute:set(r.link) end else nil,
-		r.icon and K.icon(r.icon, 15, c("text_secondary")) or nil,
+		r.lead and r.lead() or (r.icon and K.icon(r.icon, 15, c("text_secondary"))) or nil,
 		K.column { grow = 1, min_w = 0, gap = 3,
 			K.text(r.title, "body", c("text"), { weight = 500 }),
 			r.desc and K.text(r.desc, "small", c("text_tertiary"), { wrap = true, w_full = true }) or nil,
@@ -759,10 +787,10 @@ local function page(): any
 			-- The passwords' pages follow the vault (its logins, the check).
 			local route = M.settingsRoute:get()
 			local vault = if route:sub(1, 9) == "passwords" then ui.json.encode(pw:get()) .. get("password_manager")
-				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get())
 				elseif route == "general" then tostring(ui.shared("is_default", true):get()) .. ui.shared("download_dir", ""):get() .. M.pref("link_rules")
 					.. M.pref("custom_engine") .. #M.spaces:get() .. get("confirm_quit")
 				elseif route == "shortcuts" then M.pref("keymap")
+				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get()) .. M.pref("show_ext_ids")
 				elseif route == "performance" then get("memory_saver") .. M.pref("never_sleep") .. "|" .. M.pref("sleep_soon")
 				elseif route == "tidy_tabs" then get("archive_idle") .. #M.archived:get()
 				elseif route == "spaces" then ui.json.encode(M.spaces:get()) .. M.space:get() .. #M.tabs:get() .. ui.json.encode(ui.shared("profiles", {}):get())
