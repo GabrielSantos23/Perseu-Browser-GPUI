@@ -12,14 +12,17 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 pub fn is_default() -> bool {
     use windows::core::HSTRING;
     use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ};
-    let mut buf = [0u16; 128];
-    let mut len = (buf.len() * 2) as u32;
-    let key = HSTRING::from(r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice");
-    let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, &key, &HSTRING::from("ProgId"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len)) };
-    let prog_id = String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]);
-    if !ok.is_ok() {
+    let read = |key: &str| {
+        let mut buf = [0u16; 128];
+        let mut len = (buf.len() * 2) as u32;
+        let ok = unsafe { RegGetValueW(HKEY_CURRENT_USER, &HSTRING::from(key), &HSTRING::from("ProgId"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut len)) };
+        ok.is_ok().then(|| String::from_utf16_lossy(&buf[..(len as usize / 2).saturating_sub(1)]))
+    };
+    // Newer Windows 11 keeps the choice in UserChoiceLatest, leaving UserChoice at the browser picked before it.
+    let base = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https";
+    let Some(prog_id) = read(&format!(r"{base}\UserChoiceLatest\ProgId")).or_else(|| read(&format!(r"{base}\UserChoice"))) else {
         return false;
-    }
+    };
     match crate::win::package_aumid() {
         // A packaged app's class is an AppX hash; the class names the app it belongs to.
         Some(aumid) => {
