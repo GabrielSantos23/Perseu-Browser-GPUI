@@ -496,7 +496,7 @@ M.SHORTCUTS = {
 	{ "new_tab", "New tab", "Tabs", { "ctrl+t" } }, { "close_tab", "Close tab", "Tabs", { "ctrl+w" } },
 	{ "reopen_tab", "Reopen closed tab", "Tabs", { "ctrl+shift+t" } }, { "next_tab", "Next tab", "Tabs", { "ctrl+tab" } },
 	{ "prev_tab", "Previous tab", "Tabs", { "ctrl+shift+tab" } }, { "reload", "Reload", "Tabs", { "ctrl+r", "f5" } },
-	{ "bookmark", "Bookmark this tab", "Tabs", { "ctrl+d" } }, { "copy_link", "Copy page link", "Tabs", { "ctrl+shift+s" } },
+	{ "bookmark", "Bookmark this tab", "Tabs", { "ctrl+d" } }, { "copy_link", "Copy page link", "Tabs", { "ctrl+shift+c", "ctrl+shift+s" } },
 	{ "bookmarks_bar", "Show bookmarks bar", "Tabs", { "ctrl+shift+b" } },
 	{ "find", "Find in page", "Page", { "ctrl+f" } }, { "zoom_in", "Zoom in", "Page", { "ctrl+=" } },
 	{ "zoom_out", "Zoom out", "Page", { "ctrl+-" } }, { "zoom_reset", "Actual size", "Page", { "ctrl+0" } },

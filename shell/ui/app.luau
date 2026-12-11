@@ -293,7 +293,7 @@ local RUN = {
 	bookmark = BM.toggle,
 	copy_link = function()
 		local t = M.activeTab()
-		if t and t.url ~= "" then ui.clipboard.write(t.url) M.toast("Copied") end
+		if t and t.url ~= "" then ui.clipboard.write(t.url) M.toast("Link copied") end
 	end,
 	bookmarks_bar = function() BM.setMode(if BM.mode:peek() == "always" or (BM.mode:peek() == "" and BM.shown()) then "never" else "always") end,
 	find = function() require("./find").toggle() end,
