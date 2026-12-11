@@ -1352,6 +1352,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let mut slow_at = std::time::Instant::now();
                 loop {
                     zgx::timer::sleep(Duration::from_millis(16)).await;
+                    // Minimised, nothing shows: a turn four times a second keeps links, downloads and sleep going.
+                    if unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(parent) }.as_bool() {
+                        zgx::timer::sleep(Duration::from_millis(234)).await;
+                    }
                     let mut guard = web.borrow_mut();
                     let Some(w) = guard.as_mut() else { continue };
                     let mut m = model.borrow_mut();
@@ -2127,7 +2131,9 @@ fn wake() {
 /// shortcut: 60 wake-ups a second while idle; drop once zgx's loop wakes by itself with a CEF child (phase 0, item 3).
 fn nudge_loop(main: isize) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(16));
+        // Minimised, a nudge four times a second (the host's turn then runs as often).
+        let iconic = unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(HWND(main as _)) }.as_bool();
+        std::thread::sleep(Duration::from_millis(if iconic { 250 } else { 16 }));
         unsafe { let _ = PostMessageW(Some(HWND(main as _)), WM_NULL, WPARAM(0), LPARAM(0)); }
     });
 }
