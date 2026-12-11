@@ -478,6 +478,8 @@ local function card(head: any?): any
 			require("./find").anchor(),
 			-- A screenshot frozen over the page while an area is dragged out (ui/grab.luau).
 			require("./grab").view(),
+			-- A page coming back: its last picture in characters while it loads (ui/wake.luau).
+			require("./wake").view(),
 			-- A new tab has no page: its own (ui/newtab.luau) shows on the card.
 			-- Settings is the shell's own page too (ui/settings.luau).
 			ui.switch(function() local tb = M.activeTab() return if tb == nil then "newtab" else tb.kind end, {

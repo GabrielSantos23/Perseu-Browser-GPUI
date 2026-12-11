@@ -72,6 +72,8 @@ static SWITCHER_WATCH: AtomicBool = AtomicBool::new(false);
 static GRAB_SHOWN: AtomicBool = AtomicBool::new(false);
 /// A dialog is open (ui/dialog.luau): the pages step aside for the window's blurred picture behind it.
 static MODAL: AtomicBool = AtomicBool::new(false);
+/// The tab whose page waits behind its picture in characters while it loads (ui/wake.luau); 0 for none.
+static WAKING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 /// The extensions changed (added, on or off, pinned, removed): the loop publishes them again.
 static EXT_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
@@ -534,6 +536,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 SPLIT.set(Some((front, id, 0.5)));
             });
             host.action("modal_cover", |v| MODAL.store(matches!(v, Value::Bool(true)), Ordering::Relaxed));
+            // ui/wake.luau has faded the picture: the page shows.
+            host.action("wake_done", |_| WAKING.store(0, Ordering::Relaxed));
             host.action("sidebar_cover", |v| {
                 let cover = match &v {
                     Value::Str(s) => {
@@ -1279,6 +1283,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // look for tabs to put to sleep or archive.
                 let mut used: std::collections::HashMap<u32, std::time::Instant> = Default::default();
                 let (mut was_active, mut idle_seen) = (0u32, std::time::Instant::now());
+                // A page coming back (a sleeping tab opened, last run's at the start): the tabs that had a page last
+                // turn, the one waking and since when, its picture in characters coming from a thread.
+                let wake = host.shared("wake", Value::from_json(r#"{"tab":0}"#).unwrap_or_default());
+                let mut had: std::collections::HashSet<u32> = Default::default();
+                let mut waking: Option<(u32, std::time::Instant, bool)> = None;
+                let mut wake_last = serde_json::Value::Null;
+                let (wake_tx, wake_rx) = std::sync::mpsc::channel::<(u32, Option<image::RgbaImage>)>();
+                let mut wake_n = 0u32;
                 loop {
                     zgx::timer::sleep(Duration::from_millis(16)).await;
                     let mut guard = web.borrow_mut();
@@ -1489,6 +1501,47 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         }
                         crate::win::bring_forward(HWND_MAIN.load(Ordering::Relaxed));
                     }
+                    {
+                        let a = m.active;
+                        let url = m.tab(a).map(|t| t.url.clone()).unwrap_or_default();
+                        let path = crate::snapshot_path(&url);
+                        if w.has(a) && !had.contains(&a) && waking.is_none() && url.starts_with("http") && !store::private() && path.exists() {
+                            WAKING.store(a, Ordering::Relaxed);
+                            waking = Some((a, std::time::Instant::now(), false));
+                            let tx = wake_tx.clone();
+                            std::thread::spawn(move || { let _ = tx.send((a, dot_picture(&path))); });
+                        }
+                        had = m.tabs.iter().map(|t| t.id).filter(|&id| w.has(id)).collect();
+                    }
+                    for (id, grid) in wake_rx.try_iter() {
+                        match grid {
+                            Some(img) if waking.is_some_and(|(t, ..)| t == id) => {
+                                wake_n += 1;
+                                icon_host.image("wake", zgx::image::ImageData::new(img.width(), img.height(), img.into_raw()).ok().map(std::sync::Arc::new));
+                                wake_last = serde_json::json!({"tab": id, "done": false, "n": wake_n});
+                                let v = Value::from_json(&wake_last.to_string()).unwrap_or_default();
+                                let wake = wake.clone();
+                                later.push(Box::new(move || { wake.set(v); }));
+                            }
+                            _ => if waking.is_some_and(|(t, ..)| t == id) { waking = None; WAKING.store(0, Ordering::Relaxed) },
+                        }
+                    }
+                    // Done once its page has loaded (8 s at the most): the scripts fade the picture, then say so.
+                    if let Some((id, since, done)) = waking {
+                        let gone = id != m.active || !w.has(id);
+                        let loaded = !w.read(id, |s| s.loading).unwrap_or(false) && since.elapsed() > Duration::from_millis(500);
+                        if gone || WAKING.load(Ordering::Relaxed) != id {
+                            waking = None;
+                            WAKING.store(0, Ordering::Relaxed);
+                            let wake = wake.clone();
+                            later.push(Box::new(move || { wake.set(Value::from_json(r#"{"tab":0}"#).unwrap_or_default()); }));
+                        } else if !done && (loaded || since.elapsed() > Duration::from_secs(8)) {
+                            waking = Some((id, since, true));
+                            wake_last["done"] = true.into();
+                            let (wake, v) = (wake.clone(), Value::from_json(&wake_last.to_string()).unwrap_or_default());
+                            later.push(Box::new(move || { wake.set(v); }));
+                        }
+                    }
                     if m.active != was_active {
                         let now = std::time::Instant::now();
                         used.insert(was_active, now);
@@ -1575,7 +1628,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         None if SPLIT_PREVIEW.get() => vec![(tab, split_halves(card, 0.5).0)],
                         None => vec![(tab, card)],
                     };
-                    let mut shown: Vec<_> = sides.into_iter().filter(|&(id, _)| w.has(id) && !GRAB_SHOWN.load(Ordering::Relaxed) && !MODAL.load(Ordering::Relaxed) && !ONBOARDING.load(Ordering::Relaxed))
+                    let mut shown: Vec<_> = sides.into_iter().filter(|&(id, _)| w.has(id) && id != WAKING.load(Ordering::Relaxed) && !GRAB_SHOWN.load(Ordering::Relaxed) && !MODAL.load(Ordering::Relaxed) && !ONBOARDING.load(Ordering::Relaxed))
                         .map(|(id, r)| (id, r, CARD_RADIUS, CARD_TOP.get())).collect();
                     let mut over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
                     // An extension's popup at the card's top right, as big as its page asks.
@@ -2068,4 +2121,46 @@ fn idle_tabs(m: &crate::bridge::Model, w: &mut web::Web, used: &mut std::collect
         }
     }
     gone
+}
+
+/// A page's last picture as dots (ui/wake.luau), the "Dots" look: the picture in cells of `CELL` pixels, each its
+/// colour a little darker, a round dot in the middle of each, brighter and bigger where the picture is light.
+fn dot_picture(path: &std::path::Path) -> Option<image::RgbaImage> {
+    const CELL: u32 = 5;
+    let img = image::open(path).ok()?;
+    let (w, h) = (img.width().min(2400), img.height().min(1600));
+    let (cols, rows) = (w / CELL, h / CELL);
+    let small = img.resize_exact(cols.max(1), rows.max(1), image::imageops::FilterType::Triangle).into_rgb8();
+    let mut out = image::RgbaImage::new(cols * CELL, rows * CELL);
+    let half = CELL as f32 / 2.0;
+    for cy in 0..rows {
+        for cx in 0..cols {
+            let [r, g, b] = small.get_pixel(cx, cy).0;
+            let lum = (0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32) / 255.0;
+            let radius = 1.0 + 1.2 * lum;
+            // The dot its colour, more saturated and a touch brighter; between dots near black, as in the "Dots" look.
+            let lift = |c: u8| ((lum * 255.0 + (c as f32 - lum * 255.0) * 1.35) * 1.08).clamp(0.0, 255.0) as u8;
+            let dim = |c: u8| (c as f32 * 0.16) as u8;
+            for y in 0..CELL {
+                for x in 0..CELL {
+                    let d = ((x as f32 + 0.5 - half).powi(2) + (y as f32 + 0.5 - half).powi(2)).sqrt();
+                    // The dot's edge softened over a pixel.
+                    let k = (radius + 0.5 - d).clamp(0.0, 1.0);
+                    let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k) as u8;
+                    out.put_pixel(cx * CELL + x, cy * CELL + y, image::Rgba([mix(dim(r), lift(r)), mix(dim(g), lift(g)), mix(dim(b), lift(b)), 255]));
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+#[test]
+fn a_picture_turns_into_dots() {
+    let path = std::env::temp_dir().join("perseus_dots_test.png");
+    image::RgbImage::from_pixel(20, 10, image::Rgb([200, 100, 50])).save(&path).unwrap();
+    let d = dot_picture(&path).unwrap();
+    assert_eq!((d.width(), d.height()), (20, 10));
+    let (mid, corner) = (d.get_pixel(2, 2).0, d.get_pixel(0, 0).0);
+    assert!(mid[0] > 200 && corner[0] < 200, "a bright dot in the cell, its colour darker round it: {mid:?} {corner:?}");
 }
