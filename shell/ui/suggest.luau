@@ -6,7 +6,8 @@ local M = require("./model")
 local SG = {}
 
 local answer = ui.shared("suggestions", { q = "", history = {}, searches = {} })
-local ENGINES = { google = "Google", duckduckgo = "DuckDuckGo", brave = "Brave Search", bing = "Bing", kagi = "Kagi", startpage = "Startpage" }
+local ENGINES = { google = "Google", duckduckgo = "DuckDuckGo", brave = "Brave Search", bing = "Bing", kagi = "Kagi", startpage = "Startpage",
+	ecosia = "Ecosia", perplexity = "Perplexity" }
 
 function SG.ask(q: string) ui.invoke("suggest", q) end
 
@@ -68,7 +69,7 @@ function SG.rows(typed: string, pill: any?): { any }
 	if isAddress(q) and not bang then
 		table.insert(out, { icon = "globe", label = q, meta = "Open", go = q })
 	end
-	table.insert(out, { icon = "search", label = q, second = if bang then "" else require("./l10n").f("Search with {}", (ENGINES[M.pref("search_engine")] or "Google")), go = q })
+	table.insert(out, { icon = "search", label = q, second = if bang then "" else require("./l10n").f("Search with {}", (ENGINES[M.pref("search_engine")] or M.pref("custom_engine"):match("^([^|]+)|") or "Google")), go = q })
 	local lq = q:lower()
 	local first = true
 	local open = {}

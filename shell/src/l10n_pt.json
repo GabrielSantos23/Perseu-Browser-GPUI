@@ -836,5 +836,22 @@
  "Wants to use MIDI devices": "Quer usar dispositivos MIDI",
  "Wants to download several files": "Quer baixar vários arquivos",
  "Wants to lock your pointer": "Quer travar seu ponteiro",
- "Wants to place windows on your screens": "Quer posicionar janelas nas suas telas"
+ "Wants to place windows on your screens": "Quer posicionar janelas nas suas telas",
+ "Perseus is your default browser.": "O Perseus é seu navegador padrão.",
+ "Add search engine…": "Adicionar mecanismo de busca…",
+ "Add a search engine": "Adicionar um mecanismo de busca",
+ "Its search address, with %s where your words go.": "O endereço de busca dele, com %s onde vão as palavras.",
+ "That address needs %s where your words go": "Esse endereço precisa de %s onde vão as palavras",
+ "From {}. Addresses and bangs are never sent.": "Do {}. Endereços e bangs nunca são enviados.",
+ "Change…": "Alterar…",
+ "Back to the Downloads folder": "Voltar para a pasta Downloads",
+ "Ask where to save each file": "Perguntar onde salvar cada arquivo",
+ "Open downloads": "Abrir downloads",
+ "Add a rule": "Adicionar uma regra",
+ "Send links to a site to a space, a peek or a new tab. The first rule that matches wins.": "Envie links de um site para um espaço, uma prévia ou uma nova aba. A primeira regra que corresponder vale.",
+ "Links to this site and its subdomains": "Links para este site e seus subdomínios",
+ "Remove rule": "Remover regra",
+ "Type a site, like github.com": "Digite um site, como github.com",
+ "Asks before Perseus quits.": "Pergunta antes de o Perseus encerrar.",
+ "Português (Brasil)": "Português (Brasil)"
 }

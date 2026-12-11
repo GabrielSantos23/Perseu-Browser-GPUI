@@ -99,7 +99,13 @@ local function title(id: string): string
 	return "Settings"
 end
 
-local ENGINES = { { "google", "Google" }, { "duckduckgo", "DuckDuckGo" }, { "brave", "Brave Search" }, { "bing", "Bing" }, { "kagi", "Kagi" }, { "startpage", "Startpage" } }
+-- id, name, site, the tile's colour (a letter on it stands for the engine).
+local ENGINES = {
+	{ "google", "Google", "google.com", "#4285F4" }, { "duckduckgo", "DuckDuckGo", "duckduckgo.com", "#DE5833" },
+	{ "brave", "Brave Search", "search.brave.com", "#FB542B" }, { "ecosia", "Ecosia", "ecosia.org", "#36A167" },
+	{ "bing", "Bing", "bing.com", "#008373" }, { "kagi", "Kagi", "kagi.com", "#E8A317" },
+	{ "startpage", "Startpage", "startpage.com", "#6573FF" }, { "perplexity", "Perplexity", "perplexity.ai", "#1F7A80" },
+}
 local SLEEP = { { "15", "15 minutes" }, { "60", "1 hour" }, { "240", "4 hours" }, { "never", "Never" } }
 local TAB_SIZE = { { "long", "Long" }, { "normal", "Normal" }, { "short", "Short" } }
 local function soon(what: string): () -> () return function() M.toast(`{what} isn't in this shell yet`) end end
@@ -169,26 +175,132 @@ end
 
 -- A row: { sw = key | seg = key | sel = key, opts } | { btn = label, run } | { info = value } | { keys = "Ctrl+T" }
 -- | { layout = true } | { link = route }, with title, desc and off (shown but not changeable).
+---------- General ----------
+local function tile(letter: string, color: string): any
+	return K.div { w = 16, h = 16, rounded = 4, shrink = 0, items = "center", justify = "center", bg = color,
+		ui.text { letter, literal = true, text_size = t("note"), weight = 700, color = "#FFFFFF" } }
+end
+local function smallButton(label: string, run: () -> (), icon: string?): any
+	return K.button { h = 28, px = 10, gap = 6, rounded = R.control, items = "center", bg = c("set_control"), hover = { bg = c("set_control_hover") },
+		color = c("text"), focus = { border = 0 }, label = label, on_click = run,
+		icon and K.icon(icon, 13, c("text_secondary")) or nil,
+		ui.text { require("./l10n").wrap(label), literal = true, text_size = t("body"), weight = 500, color = "currentColor" } }
+end
+-- Settings › General › Search › Add search engine…: its address with %s where the words go.
+local function addEngine()
+	require("./dialog").ask { icon = "search", title = "Add a search engine", text = "Its search address, with %s where your words go.",
+		value = "https://", confirm = "Add", run = function(v: string)
+			if not v:match("^https?://[^/]+") or not v:find("%s", 1, true) then M.toast("That address needs %s where your words go") return end
+			local site = v:match("^https?://([^/]+)"):gsub("^www%.", "")
+			set("custom_engine", site .. "|" .. v)
+			set("search_engine", "custom")
+		end }
+end
+-- Settings › General › Links from other apps: "site=target" lines, the first that matches wins (links.rs).
+local ruleInput = ui.state("settings_rule_input", "")
+local function rules(): { { string } }
+	local out = {}
+	for line in M.pref("link_rules"):gmatch("[^\n]+") do
+		local site, to = line:match("^([^=]+)=(.+)$")
+		if site then table.insert(out, { site, to }) end
+	end
+	return out
+end
+local function saveRules(list: { { string } })
+	local lines = {}
+	for _, r in list do table.insert(lines, r[1] .. "=" .. r[2]) end
+	set("link_rules", table.concat(lines, "\n"))
+end
+local function targets(): { any }
+	local out = { { "tab", "New tab" }, { "peek", "Peek" } }
+	for i, sp in M.spaces:peek() do table.insert(out, { "space:" .. (i - 1), sp.name }) end
+	return out
+end
+local function addRule()
+	local site = ruleInput:peek():gsub("^%s+", ""):gsub("%s+$", ""):gsub("^%a+://", ""):gsub("/.*$", ""):gsub("^www%.", ""):lower()
+	if not site:find("%.") then M.toast("Type a site, like github.com") return end
+	local list = rules()
+	table.insert(list, { site, "peek" })
+	saveRules(list)
+	ruleInput:set("")
+end
+
+local function generalSections(): { any }
+	local isDefault = ui.shared("is_default", true):peek()
+	local engines = {}
+	for _, e in ENGINES do
+		table.insert(engines, { e[1], e[2], function() return tile(string.sub(e[2], 1, 1), e[4]) end, e[3] })
+	end
+	local customName, customUrl = M.pref("custom_engine"):match("^([^|]+)|(.+)$")
+	if customName then
+		table.insert(engines, { "custom", customName, function() return tile(string.upper(string.sub(customName, 1, 1)), "#6E6E6E") end,
+			customUrl:match("^https?://([^/]+)") })
+	end
+	local engineName = "Google"
+	for _, e in engines do if e[1] == get("search_engine") then engineName = e[2] end end
+
+	local ruleRows = {}
+	for i, r in rules() do
+		table.insert(ruleRows, { title = r[1], desc = "Links to this site and its subdomains",
+			node = K.row { gap = 4, items = "center",
+				K.Select { options = targets(), w = 140, get = function() return (rules()[i] or {})[2] end,
+					set = function(v) local list = rules() if list[i] then list[i][2] = v saveRules(list) end end },
+				K.iconButton { icon = "x", size = 28, glyph = 14, tip = "Remove rule",
+					run = function() local list = rules() table.remove(list, i) saveRules(list) end } } })
+	end
+	table.insert(ruleRows, { title = "Add a rule", desc = "Send links to a site to a space, a peek or a new tab. The first rule that matches wins.",
+		node = K.row { gap = 6, items = "center",
+			ui.input { value = ruleInput, w = 170, h = 30, px = 10, rounded = R.control, bg = c("page"), border = 1, border_color = c("line"),
+				color = c("text"), text_size = t("body"), placeholder = "github.com", placeholder_color = c("text_muted"), label = "Site",
+				focus = { border = 1, border_color = c("line_strong") },
+				on_press = function() ui.invoke("window_focus") end,
+				on_key = function(e) if e.key == "Enter" then addRule() return true end return false end },
+			smallButton("Add", addRule) } })
+
+	local dlCustom = M.pref("download_dir") ~= ""
+	return {
+		{ nil, { isDefault
+			and { info = "", icon = "circle-check", title = "Default browser", desc = "Perseus is your default browser." }
+			or { btn = "Make default", title = "Default browser", desc = "Links you open in other apps open in another browser.",
+				run = function() ui.invoke("default_make") M.toast("Choose Perseus in Windows' Default apps") end } } },
+		{ "Language", { { sel = "language", title = "Language", desc = "Websites keep their own language.", w = 160,
+			opts = { { "en", "English" }, { "pt", "Português (Brasil)" } } } } },
+		{ "Search", {
+			{ title = "Search engine", node = K.Select { options = engines, w = 170, menu_w = 300,
+				get = function() return get("search_engine") end, set = function(v) set("search_engine", v) end,
+				more = { { label = "Add search engine…", icon = "plus", run = addEngine } } } },
+			{ sw = "suggestions", title = "Search suggestions", desc = require("./l10n").f("From {}. Addresses and bangs are never sent.", engineName) } } },
+		{ "Ask", { { link = "ask", icon = "sparkles", title = "Ask with", desc = require("./ask").provider().name } } },
+		{ "Downloads", {
+			{ title = "Save downloads to", desc = (function()
+					local dir = ui.shared("download_dir", ""):peek()
+					return if dlCustom then dir else "Downloads folder"
+				end)(),
+				node = K.row { gap = 6, items = "center",
+					dlCustom and K.iconButton { icon = "rotate-ccw", size = 28, glyph = 13, tip = "Back to the Downloads folder",
+						run = function() ui.invoke("download_dir_reset") M.setPref("download_dir", "") end } or nil,
+					smallButton("Change…", function() ui.invoke("download_dir_pick") end),
+					smallButton("Show in folder", function() ui.invoke("downloads_open") end, "folder") } },
+			{ sw = "ask_download", title = "Ask where to save each file" } },
+			{ "Open downloads", function()
+				if M.horizontal() then ui.invoke("downloads_open") else require("./bar").toggle("downloads:foot") end
+			end } },
+		{ "Links from other apps", (function()
+			local list = { { seg = "links_open", title = "Open in", desc = "A peek opens over the tab you're on.", opts = { { "tab", "New tab" }, { "peek", "Peek" } } } }
+			for _, r in ruleRows do table.insert(list, r) end
+			return list
+		end)() },
+		{ "Quitting", {
+			{ sw = "confirm_quit", title = "Confirm before quitting", desc = "Asks before Perseus quits." },
+			{ sw = "warn_quit", title = "Warn before quitting", desc = "Off while Confirm before quitting is on: its dialog asks instead.", off = get("confirm_quit") == "1" } } },
+		{ "Import", { { btn = "Import…", title = "Import from another browser", desc = "History and bookmarks from Chrome, Edge, Brave, Arc, Helium, Opera, Firefox, Zen and more.", menu = importItems, run = function() if #importSources:peek() == 0 then M.toast("No other browser found on this PC") return false end return true end } } },
+	}
+end
+
 local function sections(id: string): { any }
 	local p = get("placement")
 	if id == "general" then
-		return {
-			{ "Search", {
-				{ sel = "search_engine", title = "Search engine", opts = ENGINES },
-				{ sw = "suggestions", title = "Search suggestions", desc = "From your search engine. Addresses and bangs are never sent." },
-				{ seg = "ctrl_t", title = "Ctrl+T opens", desc = "The command menu searches, opens addresses and switches tabs; what you pick opens in a new tab.",
-					opts = { { "tab", "A new tab" }, { "command", "Command menu" } } } } },
-			{ "Ask", { { link = "ask", icon = "sparkles", title = "Ask with", desc = require("./ask").provider().name } } },
-			{ "Default browser", { { btn = "Make default", title = "Default browser", desc = "Links you open in other apps open in another browser. Windows asks you to choose Perseus.",
-				run = function() ui.invoke("default_make") M.toast("Choose Perseus in Windows' Default apps") end } } },
-			{ "Links from other apps", { { sel = "links_open", title = "Open in", desc = "A peek opens over the tab you're on.", opts = { { "tab", "New tab" }, { "space", "Current space" }, { "peek", "Peek" } } } } },
-			{ "Downloads", { { btn = "Open", title = "Save downloads to", desc = "Downloads folder", run = function() ui.invoke("downloads_open") end } } },
-			{ "Quitting", {
-				{ sw = "confirm_quit", title = "Confirm before quitting" },
-				{ sw = "warn_quit", title = "Warn before quitting", desc = "Off while Confirm before quitting is on: its dialog asks instead.", off = get("confirm_quit") == "1" } } },
-			{ "Language", { { sel = "language", title = "Language", desc = "Websites keep their own language.", opts = { { "en", "English" }, { "pt", "Português" } } } } },
-			{ "Import", { { btn = "Import…", title = "Import from another browser", desc = "History and bookmarks from Chrome, Edge, Brave, Arc, Helium, Opera, Firefox, Zen and more.", menu = importItems, run = function() if #importSources:peek() == 0 then M.toast("No other browser found on this PC") return false end return true end } } },
-		}
+		return generalSections()
 	elseif id == "appearance" then
 		local first = { { layout = true, title = "Layout" } }
 		if p == "sidebar" then
@@ -238,6 +350,8 @@ local function sections(id: string): { any }
 	elseif id == "shortcuts" then
 		local function keys(list) local out = {} for _, k in list do table.insert(out, { keys = k[2], title = k[1] }) end return out end
 		return {
+			{ nil, { { seg = "ctrl_t", title = "Ctrl+T opens", desc = "The command menu searches, opens addresses and switches tabs; what you pick opens in a new tab.",
+				opts = { { "tab", "A new tab" }, { "command", "Command menu" } } } } },
 			{ "Tabs", keys { { "New tab", "Ctrl+T" }, { "Close tab", "Ctrl+W" }, { "Reopen closed tab", "Ctrl+Shift+T" }, { "Next tab", "Ctrl+Tab" }, { "Reload", "Ctrl+R" }, { "Bookmark this tab", "Ctrl+D" }, { "Copy page link", "Ctrl+Shift+S" }, { "Show bookmarks bar", "Ctrl+Shift+B" } } },
 			{ "Page", keys { { "Find in page", "Ctrl+F" }, { "Zoom in", "Ctrl+Plus" }, { "Zoom out", "Ctrl+Minus" }, { "Actual size", "Ctrl+0" }, { "Developer tools", "F12" } } },
 			{ "Window", keys { { "Toggle sidebar", "Ctrl+S" }, { "Open the address", "Ctrl+L" }, { "Settings", "Ctrl+," }, { "New private window", "Ctrl+Shift+N" } } },
@@ -474,6 +588,8 @@ local function page(): any
 			local route = M.settingsRoute:get()
 			local vault = if route:sub(1, 9) == "passwords" then ui.json.encode(pw:get()) .. get("password_manager")
 				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get())
+				elseif route == "general" then tostring(ui.shared("is_default", true):get()) .. ui.shared("download_dir", ""):get() .. M.pref("link_rules")
+					.. M.pref("custom_engine") .. #M.spaces:get()
 				-- Not every tick of a download: the row follows those itself.
 				elseif route == "about" then (function() local u = update:get() return `{u.ready}|{u.store}|{u.version}` end)() else ""
 			return { (if q ~= "" then "search:" .. q else route) .. "|" .. get("placement") .. get("sidebar_bar") .. "|" .. vault }
@@ -491,7 +607,16 @@ local function page(): any
 			end
 			table.insert(blocks, K.text(title(key), "page_title", c("text"), { weight = 500, mb = 18 }))
 			for _, s in sections(key) do
-				if s[1] then table.insert(blocks, K.text(s[1], "label", c("text_secondary"), { weight = 500, mt = 8, mb = 8 })) end
+				-- `--settings-at <heading>` (_ for a space): the page scrolled to that heading, to look at.
+				local at = table.find(ui.args or {}, "--settings-at")
+				local mount = if at and s[1] and ui.args[at + 1] == s[1]:gsub(" ", "_") then function(el) ui.after(300, function() el:scroll_into_view() end) end else nil
+				if s[1] and s[3] then
+					-- A heading with its link at the end (Downloads › Open downloads).
+					table.insert(blocks, K.row { w_full = true, items = "center", mt = 8, mb = 8, on_mount = mount,
+						K.text(s[1], "label", c("text_secondary"), { weight = 500, grow = 1 }),
+						K.row { gap = 4, items = "center", on_click = s[3][2], role = "link", label = s[3][1], hover = { opacity = 0.8 },
+							K.text(s[3][1], "label", c("text_secondary"), { weight = 500 }), K.icon("arrow-up-right", 12, c("text_secondary")) } })
+				elseif s[1] then table.insert(blocks, K.text(s[1], "label", c("text_secondary"), { weight = 500, mt = 8, mb = 8, on_mount = mount })) end
 				local card = { w_full = true, gap = 0, rounded = 12, bg = c("panel"), border = 1, border_color = c("line"), overflow = "hidden", mb = 18 }
 				for i, r in s[2] do table.insert(card, row(r, i == #s[2])) end
 				table.insert(blocks, K.column(card))

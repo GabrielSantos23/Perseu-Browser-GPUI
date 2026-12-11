@@ -7,6 +7,7 @@ mod boost;
 mod downloads;
 mod draw;
 mod default_browser;
+mod links;
 mod feedback;
 mod ext;
 mod extwin;
@@ -2443,6 +2444,14 @@ fn set_address(t: &mut Tab, url: &str) {
 }
 
 fn main() -> eframe::Result {
+    // A link from another app while Perseus is open: that copy takes it (links.rs), this one leaves before CEF,
+    // which would refuse a second copy on the profile. CEF's own processes (`--type=…`) skip this.
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if !args.iter().any(|a| a.starts_with("--type=")) && links::forward(&default_browser::links(args.iter().skip(1).cloned())) {
+            return Ok(());
+        }
+    }
     // Before anything else: CEF's child processes are this executable again, and leave here.
     if web::boot().is_none() {
         eprintln!("CEF could not start: is libcef.dll beside the executable, or is another copy running?");

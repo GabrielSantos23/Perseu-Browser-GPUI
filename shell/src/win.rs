@@ -350,3 +350,19 @@ pub fn share(hwnd: isize, title: &str, url: &str) -> windows::core::Result<()> {
     TOKEN.store(token, Ordering::Relaxed);
     unsafe { interop.ShowShareUIForWindow(hwnd) }
 }
+
+/// The window restored if minimized and brought to the front (a link handed over from another app).
+pub fn bring_forward(hwnd: isize) {
+    #[cfg(windows)]
+    if hwnd != 0 {
+        use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SetForegroundWindow, ShowWindow, SW_RESTORE};
+        let h = windows::Win32::Foundation::HWND(hwnd as _);
+        unsafe {
+            if IsIconic(h).as_bool() {
+                let _ = ShowWindow(h, SW_RESTORE);
+            }
+            let _ = SetForegroundWindow(h);
+        }
+    }
+    let _ = hwnd;
+}

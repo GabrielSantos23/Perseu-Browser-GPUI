@@ -188,6 +188,8 @@ function K.items(list: { any }): { any }
 				on_hover = function(inside: boolean) if not it.disabled then slide(rowEl, inside) end end,
 				it.checked and ui.div { absolute = true, left = -3, top = (tall - 14) / 2, w = 2, h = 14, rounded = 1, bg = c("ink") } or nil,
 				it.thumb and it.thumb() or nil,
+				-- perseus: a small glyph of its own (a search engine's tile), the row's height kept.
+				it.lead and it.lead() or nil,
 				it.icon and K.icon(it.icon, 14, glyph) or nil,
 				-- perseus: an image of its own (an extension's icon, `host:…`).
 				it.image and ui.image { src = it.image, w = 14, h = 14, shrink = 0, pointer_events = false } or nil,
@@ -334,26 +336,43 @@ end)
 ---------- Select (settings C.Select: 28, pl 10, pr 8, r 7, the control wash; a menu under it) ----------
 K.Select = ui.component(function(p: any)
 	local open = ui.use_state(false)
-	local function label(): string
+	-- An option: { id, label, lead? (a function making its glyph), note? (shown at its end in the menu) }.
+	local function current(): any
 		for _, o in p.options do
-			if o[1] == p.get() then return o[2] end
+			if o[1] == p.get() then return o end
 		end
-		return tostring(p.get())
+		return nil
 	end
+	local function label(): string
+		local o = current()
+		return if o then o[2] else tostring(p.get())
+	end
+	local hasLead = false
+	for _, o in p.options do if o[3] then hasLead = true end end
 	local trigger = ui.row {
-		h = 28, pl = 10, pr = 8, gap = 6, rounded = R.control, items = "center", shrink = 0, min_w = p.w or 120,
+		h = 28, pl = if hasLead then 7 else 10, pr = 8, gap = 6, rounded = R.control, items = "center", shrink = 0, min_w = p.w or 120,
 		bg = function() return if open:get() then c("set_control_hover") else c("set_control") end,
 		hover = { bg = c("set_control_hover") }, on_click = ui.toggle(open),
+		hasLead and ui.switch(function() return tostring(p.get()) end, (function()
+			local cases = {}
+			for _, o in p.options do if o[3] then cases[tostring(o[1])] = function() return o[3]() end end end
+			return cases
+		end)()) or nil,
 		ui.text { L.wrap(label), text_size = t("body"), color = c("text"), grow = 1, truncate = true },
 		K.icon("chevrons-up-down", 12, c("text_muted")),
 	}
 	return K.menu(open, trigger, function()
 		local items = {}
 		for _, o in p.options do
-			table.insert(items, { label = o[2], checked = o[1] == p.get(), run = function() p.set(o[1]) end })
+			table.insert(items, { label = o[2], checked = o[1] == p.get(), lead = o[3], keys = o[4], run = function() p.set(o[1]) end })
+		end
+		-- After a line, what else it offers (Add search engine…).
+		if p.more then
+			table.insert(items, "sep")
+			for _, it in p.more do table.insert(items, it) end
 		end
 		return items
-	end, { w = math.max(p.w or 120, 180) })
+	end, { w = math.max(p.w or 120, p.menu_w or 180) })
 end)
 
 ---------- Window glyphs (B.windowGlyph, 10 points) ----------

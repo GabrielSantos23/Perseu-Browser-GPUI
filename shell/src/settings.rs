@@ -58,6 +58,13 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ask_remember", "0"),
     // The new tab's "Make Perseus your default browser" under its field, until it's put away.
     ("default_hint", "1"),
+    // Settings › General › Downloads: the folder picked ("" for Downloads) and whether each file asks where it goes.
+    ("download_dir", ""),
+    ("ask_download", "0"),
+    // Settings › General › Links from other apps: "site=target" lines (links.rs `target`).
+    ("link_rules", ""),
+    // A search engine added in Settings › General › Search: "name|https://…%s".
+    ("custom_engine", ""),
     ("show_chats", "1"),
     ("seed", ""),
     ("text_size", "2"),

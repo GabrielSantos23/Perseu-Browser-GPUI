@@ -765,7 +765,15 @@ pub fn cancel_download(id: u32) {
 }
 
 /// The downloads folder, `%USERPROFILE%\Downloads`.
-pub fn download_dir() -> std::path::PathBuf { std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default().join("Downloads") }
+/// Where downloads go: the folder Settings › General › Downloads picked (`download_dir`) while it's there, else Downloads.
+pub fn download_dir() -> std::path::PathBuf {
+    let picked = saved_setting("download_dir");
+    if !picked.is_empty() && std::path::Path::new(&picked).is_dir() {
+        return picked.into();
+    }
+    std::env::var_os("USERPROFILE").map(std::path::PathBuf::from).unwrap_or_default().join("Downloads")
+}
+fn saved_setting(key: &str) -> String { crate::store::load_settings().into_iter().find(|(k, _)| k == key).map(|(_, v)| v).unwrap_or_default() }
 
 /// `name` in `dir`, numbered " (2)", " (3)"… past files already there.
 fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
@@ -1583,7 +1591,7 @@ wrap_download_handler! {
         /// cef-rs's default here says no; CEF's says yes.
         fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>) -> ::std::os::raw::c_int { 1 }
 
-        /// Straight into the downloads folder, as browsers do now.
+        /// Straight into the downloads folder, as browsers do now, unless Settings asks where each one goes.
         fn on_before_download(&self, _browser: Option<&mut Browser>, item: Option<&mut DownloadItem>, suggested_name: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>) -> ::std::os::raw::c_int {
             let _ = &self.state;
             let (Some(item), Some(callback)) = (item, callback) else { return 0 };
@@ -1593,7 +1601,8 @@ wrap_download_handler! {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let url = userfree(&item.url());
             DOWNLOADS.lock().unwrap().push(Download { id: item.id(), name: name.clone(), path: path.to_string_lossy().into(), received: 0, total: 0, state: DlState::Going, url, start: unix_now(), end: 0.0, speed: 0, paused: false });
-            callback.cont(Some(&path.to_string_lossy().as_ref().into()), 0);
+            // Settings › General › Ask where to save each file: Windows' Save As, starting there.
+            callback.cont(Some(&path.to_string_lossy().as_ref().into()), (saved_setting("ask_download") == "1") as i32);
             push(Event::DownloadStarted(name));
             1
         }

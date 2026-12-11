@@ -14,11 +14,42 @@ pub const ENGINES: &[(&str, &str, &str, &str, &str)] = &[
     ("brave", "Brave", "https://search.brave.com/search?q=%s", "https://search.brave.com/api/suggest?q=%s", "https://search.brave.com/"),
     ("kagi", "Kagi", "https://kagi.com/search?q=%s", "https://kagisuggest.com/api/autosuggest?q=%s", "https://kagi.com/"),
     ("startpage", "Startpage", "https://www.startpage.com/sp/search?query=%s", "https://www.startpage.com/osuggestions?q=%s", "https://www.startpage.com/"),
+    ("ecosia", "Ecosia", "https://www.ecosia.org/search?q=%s", "https://ac.ecosia.org/autocomplete?type=list&q=%s", "https://www.ecosia.org/"),
+    ("perplexity", "Perplexity", "https://www.perplexity.ai/search?q=%s", "", "https://www.perplexity.ai/"),
 ];
 
 pub type Engine = (&'static str, &'static str, &'static str, &'static str, &'static str);
 
-pub fn engine(id: &str) -> Engine { *ENGINES.iter().find(|e| e.0 == id).unwrap_or(&ENGINES[0]) }
+/// The engine `id` names; "custom" is the one added in Settings (`custom_engine`: "name|https://…%s"), no suggestions.
+pub fn engine(id: &str) -> Engine {
+    if id == "custom" {
+        if let Some(e) = custom() {
+            return e;
+        }
+    }
+    *ENGINES.iter().find(|e| e.0 == id).unwrap_or(&ENGINES[0])
+}
+
+/// The added engine, made `'static` once per change of its setting.
+fn custom() -> Option<Engine> {
+    static LAST: Mutex<Option<(String, Engine)>> = Mutex::new(None);
+    let saved = crate::store::load_settings().into_iter().find(|(k, _)| k == "custom_engine").map(|(_, v)| v).unwrap_or_default();
+    let (name, template) = saved.split_once('|')?;
+    if !is_search_template(template) {
+        return None;
+    }
+    let mut last = LAST.lock().unwrap();
+    if let Some((was, e)) = last.as_ref() {
+        if *was == saved {
+            return Some(*e);
+        }
+    }
+    let leak = |s: String| -> &'static str { Box::leak(s.into_boxed_str()) };
+    let home = template.split_once("://").map(|(scheme, rest)| format!("{scheme}://{}/", rest.split('/').next().unwrap_or(""))).unwrap_or_default();
+    let e: Engine = ("custom", leak(name.trim().to_string()), leak(template.trim().to_string()), "", leak(home));
+    *last = Some((saved.clone(), e));
+    Some(e)
+}
 
 #[derive(Debug, PartialEq)]
 pub struct Bang {

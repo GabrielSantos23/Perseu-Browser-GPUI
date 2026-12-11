@@ -181,7 +181,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let q = q.trim().to_string();
                     let asks = setting("suggestions") != "0" && !q.is_empty() && !crate::search::is_address(&q)
                         && crate::search::bang_search(&q).is_none() && crate::search::find_bang(&q).is_none();
-                    let url = asks.then(|| crate::search::fill_template(crate::search::engine(&setting("search_engine")).3, &q));
+                    // An engine without suggestions (Perplexity, one added) asks nothing.
+                    let url = asks.then(|| crate::search::fill_template(crate::search::engine(&setting("search_engine")).3, &q)).filter(|u| !u.is_empty());
                     suggester.ask(&q, url, || {});
                     *asked.borrow_mut() = q;
                 });
@@ -239,7 +240,6 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let mut xy = at.split(',').map(|n| n.trim().parse::<i32>().unwrap_or(0));
                 if let Some(w) = w.borrow().as_ref() { w.inspect(m.borrow().active, xy.next().unwrap_or(0), xy.next().unwrap_or(0)) }
             });
-            let (w, m) = (web.clone(), model.clone());
             // Ask › Gemini: "here\n<question>" in the tab in front, "tab\n<question>" in a new one.
             let (w, m) = (web.clone(), model.clone());
             host.action("ask_gemini", move |v| {
@@ -374,6 +374,21 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
                 web::wake_ui();
             });
+            // Settings › General › Downloads: where they go (`download_dir`, shown), Change… (Windows' folder picker)
+            // and back to Downloads.
+            {
+                let shown = host.shared("download_dir", dl_dir_value());
+                let sh = shown.clone();
+                host.action("download_dir_pick", move |_| {
+                    let Some(dir) = crate::ext::pick_folder(Some(HWND_MAIN.load(Ordering::Relaxed))) else { return };
+                    save_setting("download_dir", &dir.to_string_lossy());
+                    sh.set(dl_dir_value());
+                });
+                host.action("download_dir_reset", move |_| {
+                    save_setting("download_dir", "");
+                    shown.set(dl_dir_value());
+                });
+            }
             host.action("downloads_open", |_| { let _ = std::process::Command::new("explorer").arg(web::download_dir()).spawn(); });
             let m = model.clone();
             host.action("space_select", move |v| if let Some(i) = v.as_f64() { m.borrow_mut().select_space(i as usize) });
@@ -1205,6 +1220,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 };
                 HWND_MAIN.store(parent.0 as isize, Ordering::Relaxed);
                 nudge_loop(parent.0 as isize);
+                // Links other apps hand over while this is open (links.rs), and those it was started with.
+                crate::links::listen();
+                crate::links::hand(crate::default_browser::links(std::env::args().skip(1)));
                 // A private window is left out of screenshots and screen sharing unless Settings allows it (as egui's).
                 if store::private() {
                     crate::win::exclude_from_capture(Some(parent.0 as isize), setting("allow_screenshots") != "1");
@@ -1442,6 +1460,19 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             });
                         }
                     }
+                    // A link from another app: where a rule or Settings › General › Open in says, the window to the front.
+                    for link in crate::links::take() {
+                        let to = crate::links::target(&link, &setting("link_rules"), &setting("links_open"));
+                        if to == "peek" {
+                            extwin.borrow_mut().peek(w, &link);
+                        } else {
+                            if let Some(n) = to.strip_prefix("space:").and_then(|n| n.parse::<usize>().ok()).filter(|&n| n < m.spaces.len()) {
+                                m.space = n;
+                            }
+                            m.open(&link, true);
+                        }
+                        crate::win::bring_forward(HWND_MAIN.load(Ordering::Relaxed));
+                    }
                     let json = m.json();
                     if json != last_model {
                         shared_model.set(Value::from_json(&json).unwrap_or_default());
@@ -1532,7 +1563,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     }
                     // An extension's window over the page: its page in the frame, the frame and its buttons cut from the tab's.
                     let screen = Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, rc.bottom as f32 / ppp));
-                    let ew_json = match extwin.borrow().frame(screen) {
+                    let ew_json = match extwin.borrow().frame(screen, card) {
                         Some((outer, page)) => {
                             use crate::zgx_extwin::BUTTON;
                             shown.push((crate::EXT_WINDOW, page, 9.0, true));
@@ -1958,3 +1989,6 @@ fn window_rgba(hwnd: HWND) -> Result<(u32, u32, Vec<u8>), String> {
     }
     Ok((w as u32, h as u32, bgra))
 }
+
+/// Where downloads go, for Settings (`download_dir`).
+fn dl_dir_value() -> Value { Value::from_json(&serde_json::to_string(&web::download_dir().to_string_lossy()).unwrap_or_default()).unwrap_or_default() }
