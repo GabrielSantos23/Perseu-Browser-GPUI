@@ -489,11 +489,14 @@ local function extensionSections(): { any }
 				K.div { w = 6 },
 				K.switch(ui.state("settings_ext_on_" .. e.id, e.enabled), function(v)
 					act(if v then "on" else "off")()
-					M.toast("Takes effect when Perseus starts again")
+					if ui.shared("ext_restart", false):peek() then M.toast("Takes effect when Perseus starts again") end
 				end) } })
 	end
 	if #added == 0 then added = { { info = "", icon = "puzzle", title = "No extensions yet", desc = "Add one from the Chrome Web Store." } } end
-	return {
+	-- A change that needs a restart (no DevTools pipe to apply it now): the egui shell's Restart to apply changes.
+	local restart = if ui.shared("ext_restart", false):peek() then { nil, {
+		{ btn = "Restart", title = "Restart to apply changes", desc = "Extensions are loaded as the browser starts.", run = function() ui.invoke("restart") end } } } else nil
+	local secs = {
 		{ if #list > 0 then L.f("{} of {} on", on, #list) else "Extensions", added,
 			{ "Chrome Web Store", function() ui.invoke("tab_open", "https://chromewebstore.google.com/") end } },
 		{ nil, {
@@ -502,6 +505,8 @@ local function extensionSections(): { any }
 			{ sw = "show_ext_ids", title = "Show extension IDs", desc = "For developers and support." },
 			{ sw = "private_extensions", title = "Allow in private windows", desc = "New private windows load your extensions. What they keep there is gone when the window closes." } } },
 	}
+	if restart then table.insert(secs, 2, restart) end
+	return secs
 end
 
 local function sections(id: string): { any }

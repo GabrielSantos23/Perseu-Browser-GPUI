@@ -80,6 +80,32 @@ static WAKING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(
 
 /// The extensions changed (added, on or off, pinned, removed): the loop publishes them again.
 static EXT_DIRTY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+/// An extension added, turned on or off or removed waits for the next start: no DevTools pipe to apply it now.
+static EXT_RESTART: AtomicBool = AtomicBool::new(false);
+
+/// "on", "off", "pin", "unpin" or "remove" an extension (Settings, its page, the Web Store's Remove from Chrome),
+/// applied in the running browser over the DevTools pipe as in the egui shell (`Act::ExtToggle`).
+fn ext_change(op: &str, id: &str) {
+    let Some(e) = crate::ext::installed().into_iter().find(|e| e.id == id) else { return };
+    match op {
+        "on" | "off" => crate::ext::set_enabled(&e, op == "on"),
+        "pin" | "unpin" => crate::ext::set_pinned(id, op == "pin"),
+        "remove" => crate::ext::remove(&e),
+        _ => return,
+    }
+    if op != "pin" && op != "unpin" {
+        if crate::pipe::ready() {
+            // shortcut: unloads by the folder's id, which is Chromium's for Store installs (their key is in the
+            // manifest) but not always for a folder added by hand; that one goes at the next start.
+            let (dir, id, on) = (e.dir.clone(), e.id.clone(), op == "on");
+            std::thread::spawn(move || drop(if on { crate::pipe::load(&dir).map(|_| ()) } else { crate::pipe::unload(&id) }));
+        } else {
+            EXT_RESTART.store(true, Ordering::Relaxed);
+        }
+    }
+    EXT_DIRTY.store(true, Ordering::Relaxed);
+    web::wake_ui();
+}
 
 /// Settings › Privacy › Always use secure connections: a typed http address goes as https (not localhost's).
 /// shortcut: only what's typed or opened from the shell; a page's own http links aren't upgraded.
@@ -304,20 +330,18 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // first, published again whenever one is added, turned on or off, pinned or removed (EXT_DIRTY).
             let ext_shared = host.shared("extensions", Value::from_json("[]").unwrap_or_default());
             EXT_DIRTY.store(true, Ordering::Relaxed);
-            host.action("ext_set", |v| {
+            // Whether a change waits for a restart (EXT_RESTART), told at once so the scripts can say so after ext_set.
+            let ext_restart = host.shared("ext_restart", Value::Bool(false));
+            host.action("ext_set", move |v| {
                 // "on:id", "off:id", "pin:id", "unpin:id" or "remove:id".
                 let Value::Str(s) = &v else { return };
                 let Some((op, id)) = s.split_once(':') else { return };
-                let Some(e) = crate::ext::installed().into_iter().find(|e| e.id == id) else { return };
-                match op {
-                    "on" | "off" => crate::ext::set_enabled(&e, op == "on"),
-                    "pin" | "unpin" => crate::ext::set_pinned(id, op == "pin"),
-                    "remove" => crate::ext::remove(&e),
-                    _ => return,
-                }
-                EXT_DIRTY.store(true, Ordering::Relaxed);
-                web::wake_ui();
+                ext_change(op, id);
+                if EXT_RESTART.load(Ordering::Relaxed) { ext_restart.set(Value::Bool(true)); }
             });
+            // Restart to apply changes: this window closes and main.rs starts the browser again once it has gone.
+            let window = cx.window.clone();
+            host.action("restart", move |_| { crate::RESTART.store(true, Ordering::Relaxed); window.close(); });
             let m = model.clone();
             // The Extensions page's Options: the extension's own settings page, in a tab.
             host.action("ext_options", move |v| {
@@ -903,7 +927,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let Some(dir) = crate::ext::pick_folder(Some(HWND_MAIN.load(Ordering::Relaxed))) else { return };
                     let jobs = jobs.clone();
                     std::thread::spawn(move || {
-                        let r = crate::ext::install_folder(&dir).and_then(|i| if crate::pipe::ready() { crate::pipe::load(&i.dir).map(|_| i.name) } else { Ok(i.name) });
+                        let r = crate::ext::install_folder(&dir).and_then(|i| if crate::pipe::ready() { crate::pipe::load(&i.dir).map(|_| i.name) } else { EXT_RESTART.store(true, Ordering::Relaxed); Ok(i.name) });
                         jobs.lock().unwrap().push(match r { Ok(name) => format!("Added {name}"), Err(e) => format!("Couldn't add it: {e}") });
                         EXT_DIRTY.store(true, Ordering::Relaxed);
                         web::wake_ui();
@@ -1179,7 +1203,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     }
                     // In place, then into the running browser over the DevTools pipe; without it, at the next start.
                     std::thread::spawn(move || {
-                        let done = crate::ext::finish_store_install(&id).and_then(|info| if crate::pipe::ready() { crate::pipe::load(&info.dir).map(|_| ()) } else { Ok(()) });
+                        let done = crate::ext::finish_store_install(&id).and_then(|info| if crate::pipe::ready() { crate::pipe::load(&info.dir).map(|_| ()) } else { EXT_RESTART.store(true, Ordering::Relaxed); Ok(()) });
                         let mut p = job.lock().unwrap();
                         match done {
                             Ok(_) => p.stage = crate::ext::Stage::Installed,
@@ -1380,6 +1404,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 let start = start_install.clone();
                                 later.push(Box::new(move || start(id, name)));
                             }
+                            // The Web Store's Remove from Chrome, as Settings' Remove.
+                            web::Event::StoreUninstall(id) => ext_change("remove", &id),
                             web::Event::DownloadStarted(name) => {
                                 // ui/flight.luau flies it to the downloads button, or says so where none shows.
                                 toast_n += 1.0;

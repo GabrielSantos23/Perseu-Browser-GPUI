@@ -664,6 +664,9 @@ function B.extensionsButton(where: string): any
 		end
 		for _, e in rest do table.insert(items, row(e)) end
 		table.insert(items, "sep")
+		if ui.shared("ext_restart", false):peek() then
+			table.insert(items, { label = "Restart to apply changes", icon = "rotate-cw", run = function() ui.invoke("restart") end })
+		end
 		table.insert(items, { label = "Manage extensions", icon = "sliders-horizontal", run = function() M.openOwn("extensions") end })
 		if (M.page:peek().url or ""):find("chromewebstore%.google%.com/detail/") then
 			table.insert(items, { label = "Add this extension", icon = "plus", run = function() ui.invoke("ext_install") end })

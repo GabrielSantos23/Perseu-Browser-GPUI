@@ -2465,6 +2465,7 @@ fn main() -> eframe::Result {
         zgx_host::run(url, shot);
         updates::apply_on_quit();
         cef::shutdown();
+        relaunch_if_asked();
         return Ok(());
     }
     let shot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).cloned();
@@ -2554,10 +2555,16 @@ fn main() -> eframe::Result {
         }),
     );
     cef::shutdown();
-    if RESTART.load(Ordering::Relaxed) {
-        if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).arg(format!("--wait-pid={}", std::process::id())).spawn();
-        }
-    }
+    relaunch_if_asked();
     result
+}
+
+/// Restart (extensions' "Restart to apply changes"): the browser again, in this profile and window kind, once this
+/// process is gone (`--wait-pid`, web.rs).
+fn relaunch_if_asked() {
+    if !RESTART.load(Ordering::Relaxed) { return }
+    if let Ok(exe) = std::env::current_exe() {
+        let keep = std::env::args().skip(1).filter(|a| a.starts_with("--profile=") || a == "--private" || a == "--egui");
+        let _ = std::process::Command::new(exe).arg(format!("--wait-pid={}", std::process::id())).args(keep).spawn();
+    }
 }
