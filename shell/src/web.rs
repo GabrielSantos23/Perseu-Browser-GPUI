@@ -608,6 +608,10 @@ wrap_app! {
             // Google's one-tap sign-in (FedCM) crashed the browser on a click: Chrome's dialog for it hangs off a
             // Chrome window these tabs don't have (the gpui build found the same). Sites fall back to their own sign-in.
             off = with_feature(&off, "FedCm");
+            // Settings › Performance › Instant back and forward, off.
+            if saved_setting("instant_back") == "0" {
+                off = with_feature(&off, "BackForwardCache");
+            }
             if !self.extensions.is_empty() {
                 line.append_switch_with_value(Some(&"load-extension".into()), Some(&self.extensions.join(",").as_str().into()));
                 // Chromium 137 on turns `--load-extension` off unless this feature is.

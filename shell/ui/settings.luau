@@ -422,6 +422,37 @@ local function shortcutSections(): { any }
 	return out
 end
 
+---------- Performance ----------
+-- A list of sites kept in `key` (space-separated), with an input to add one.
+local function siteList(key: string, desc: string): { any }
+	local input = ui.state("settings_sites_" .. key, "")
+	local sites = string.split(M.pref(key), " ")
+	local function save(list: { string }) set(key, table.concat(list, " ")) end
+	local function add()
+		local site = input:peek():gsub("^%s+", ""):gsub("%s+$", ""):gsub("^%a+://", ""):gsub("/.*$", ""):gsub("^www%.", ""):lower()
+		if not site:find("%.") then M.toast("Type a site, like github.com") return end
+		local list = {}
+		for _, s in sites do if s ~= "" and s ~= site then table.insert(list, s) end end
+		table.insert(list, site)
+		save(list)
+		input:set("")
+	end
+	local rows = {}
+	for i, site in sites do
+		if site ~= "" then
+			table.insert(rows, { title = site, node = K.iconButton { icon = "x", size = 28, glyph = 14, tip = "Remove",
+				run = function() local list = table.clone(sites) table.remove(list, i) save(list) end } })
+		end
+	end
+	table.insert(rows, { title = "Add a site", desc = desc, node = K.row { gap = 6, items = "center",
+		ui.input { value = input, w = 170, h = 30, px = 10, rounded = R.control, bg = c("page"), border = 1, border_color = c("line"),
+			color = c("text"), text_size = t("body"), placeholder = "youtube.com", placeholder_color = c("text_muted"), label = "Site",
+			focus = { border = 1, border_color = c("line_strong") }, on_press = function() ui.invoke("window_focus") end,
+			on_key = function(e) if e.key == "Enter" then add() return true end return false end },
+		smallButton("Add", add) } })
+	return rows
+end
+
 local function sections(id: string): { any }
 	local p = get("placement")
 	if id == "general" then
@@ -491,10 +522,19 @@ local function sections(id: string): { any }
 	elseif id == "ask" then
 		return require("./ask").sections()
 	elseif id == "performance" then
-		return { { nil, {
-			{ sw = "memory_saver", title = "Memory saver", desc = "Tabs you haven't used in a while give back their memory." },
-			{ sel = "sleep_after", title = "Sleep tabs after", opts = SLEEP },
-			{ sw = "dev_frames", title = "Show frame counter" } } } }
+		local saving = get("memory_saver") == "1"
+		return {
+			{ nil, {
+				{ sw = "memory_saver", title = "Memory saver", desc = "Tabs you haven't used in a while go to sleep and give back their memory. A sleeping tab wakes as you open it." },
+				{ sel = "sleep_after", title = "Sleep tabs after", off = not saving, opts = SLEEP },
+				{ sw = "keep_pinned_awake", title = "Keep pinned tabs awake", off = not saving },
+				{ btn = "Sleep now", title = "Put other tabs to sleep", desc = "Every tab but the one you're on, now.",
+					run = function() ui.invoke("tab_sleep_others", M.active:peek()) M.toast("Other tabs asleep", "moon") end } } },
+			{ "Never put to sleep", siteList("never_sleep", "Sites that keep running, like music or chat.") },
+			{ "Put to sleep sooner", siteList("sleep_soon", "Sites that sleep after 5 minutes, whatever the time above.") },
+			{ "Back and forward", { { sw = "instant_back", title = "Instant back and forward", desc = "Keeps pages you leave ready to show at once. From the next start." } } },
+			{ "Developer", { { sw = "dev_frames", title = "Show frame counter", desc = "Frames a second, in the window's corner." } } },
+		}
 	elseif id == "extensions" then
 		-- Each one added (the host's `extensions`): pin it, turn it on or off (at the next start), remove it.
 		local added = {}
@@ -723,6 +763,7 @@ local function page(): any
 				elseif route == "general" then tostring(ui.shared("is_default", true):get()) .. ui.shared("download_dir", ""):get() .. M.pref("link_rules")
 					.. M.pref("custom_engine") .. #M.spaces:get() .. get("confirm_quit")
 				elseif route == "shortcuts" then M.pref("keymap")
+				elseif route == "performance" then get("memory_saver") .. M.pref("never_sleep") .. "|" .. M.pref("sleep_soon")
 				elseif route == "tidy_tabs" then get("archive_idle") .. #M.archived:get()
 				elseif route == "spaces" then ui.json.encode(M.spaces:get()) .. M.space:get() .. #M.tabs:get() .. ui.json.encode(ui.shared("profiles", {}):get())
 				-- Not every tick of a download: the row follows those itself.

@@ -928,5 +928,20 @@
  "Recently used": "Usadas recentemente",
  "Tab order": "Ordem das abas",
  "Ctrl+1 to Ctrl+9 open": "Ctrl+1 a Ctrl+9 abrem",
- "Reset all": "Redefinir tudo"
+ "Reset all": "Redefinir tudo",
+ "Tabs you haven't used in a while go to sleep and give back their memory. A sleeping tab wakes as you open it.": "Abas que você não usa há algum tempo dormem e devolvem a memória. Uma aba dormindo acorda quando você a abre.",
+ "Keep pinned tabs awake": "Manter abas fixadas acordadas",
+ "Sleep now": "Dormir agora",
+ "Put other tabs to sleep": "Pôr as outras abas para dormir",
+ "Every tab but the one you're on, now.": "Todas as abas menos a atual, agora.",
+ "Other tabs asleep": "Outras abas dormindo",
+ "Never put to sleep": "Nunca pôr para dormir",
+ "Sites that keep running, like music or chat.": "Sites que continuam rodando, como música ou chat.",
+ "Put to sleep sooner": "Pôr para dormir antes",
+ "Sites that sleep after 5 minutes, whatever the time above.": "Sites que dormem depois de 5 minutos, seja qual for o tempo acima.",
+ "Back and forward": "Voltar e avançar",
+ "Instant back and forward": "Voltar e avançar instantâneos",
+ "Keeps pages you leave ready to show at once. From the next start.": "Mantém as páginas que você deixa prontas para aparecer na hora. A partir do próximo início.",
+ "Frames a second, in the window's corner.": "Quadros por segundo, no canto da janela.",
+ "Add a site": "Adicionar um site"
 }

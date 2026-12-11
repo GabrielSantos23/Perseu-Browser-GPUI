@@ -589,4 +589,15 @@ return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	OB.view(),
 	-- A dialog's blurred window behind it (ui/dialog.luau), over the sidebar too.
 	require("./dialog").backdrop,
+	-- Settings › Performance › Show frame counter: frames a second, measured each second.
+	ui.show(function() return M.get("dev_frames") == true end, (function()
+		local fps = ui.state("dev_fps", 0)
+		local function tick()
+			if M.peek("dev_frames") ~= true then return end
+			ui.frames.measure(function() end, { window_ms = 1000 }):after(function(r) fps:set(r.frames or 0) tick() end)
+		end
+		return K.div { absolute = true, right = 10, bottom = 10, z = 100, h = 22, px = 8, rounded = 11, items = "center", bg = c("elevated"),
+			pointer_events = false, on_mount = function() tick() end,
+			ui.text { function() return `{fps:get()} fps` end, literal = true, text_size = t("note"), weight = 600, color = c("text_secondary") } }
+	end)()),
 }

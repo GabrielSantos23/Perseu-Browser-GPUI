@@ -2047,12 +2047,13 @@ fn idle_tabs(m: &crate::bridge::Model, w: &mut web::Web, used: &mut std::collect
     if let (true, Some(after)) = (setting("memory_saver") == "1", mins("sleep_after")) {
         let keep_pins = setting("keep_pinned_awake") == "1";
         let never: Vec<String> = setting("never_sleep").split_whitespace().map(str::to_lowercase).collect();
-        let sleepy: Vec<u32> = m.tabs.iter()
+        let soon: Vec<String> = setting("sleep_soon").split_whitespace().map(str::to_lowercase).collect();
+        let sleepy: Vec<(u32, bool)> = m.tabs.iter()
             .filter(|t| t.id != m.active && !split.contains(&t.id) && w.has(t.id) && !t.audio && !(keep_pins && t.pinned))
             .filter(|t| !never.iter().any(|s| crate::links::matches(&t.url, s)))
-            .map(|t| t.id).collect();
-        for id in sleepy {
-            if idle(id, used) >= after { w.close(id) }
+            .map(|t| (t.id, soon.iter().any(|s| crate::links::matches(&t.url, s)))).collect();
+        for (id, sooner) in sleepy {
+            if idle(id, used) >= if sooner { after.min(Duration::from_secs(300)) } else { after } { w.close(id) }
         }
     }
     // Archive: on, past its time; tabs playing sound and pinned ones only when chosen, in every space or the one in front.
