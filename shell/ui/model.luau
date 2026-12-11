@@ -261,8 +261,10 @@ function M.listed(): { Tab }
 end
 function M.pins(): { Tab }
 	local out = {}
+	-- Settings › Spaces › Pinned tabs in every space; off, each space shows the pins made in it.
+	local everywhere, sp = M.pref("pins_everywhere") ~= "0", M.space:get()
 	for _, t in M.tabs:get() do
-		if t.pinned then table.insert(out, t) end
+		if t.pinned and (everywhere or t.space == sp) then table.insert(out, t) end
 	end
 	return out
 end
@@ -419,9 +421,10 @@ function M.switchSpace(i: number)
 	M.swipe:set(28 * dir)
 	anime.animate(M.swipe, { value = 0, duration = 300, ease = Tk.ease.out })
 end
--- shortcut: the name isn't the host's yet (a new space is "New space"), until Spaces has its editor.
-function M.addSpace(name: string)
-	ui.invoke("space_new")
+-- New space: named in a dialog first.
+function M.addSpace()
+	require("./dialog").ask { icon = "layout-grid", title = "New space", text = "Spaces keep their own tabs.", value = "", confirm = "Create",
+		run = function(v: string) ui.invoke("space_new", v) end }
 end
 -- The Settings page (ui/settings.luau) on `route` ("general", "appearance"…), in its own tab.
 M.settingsRoute = ui.state("settings_route", "general")

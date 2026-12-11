@@ -78,6 +78,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("archive_scope", "all"),
     ("keep_pinned_awake", "0"),
     ("never_sleep", ""),
+    ("pins_everywhere", "1"),
+    ("spaces_style", "row"),
     ("show_chats", "1"),
     ("seed", ""),
     ("text_size", "2"),

@@ -154,7 +154,7 @@ function Menus.spaces(): { any }
 	end
 	for _, it in {
 		{ label = "Profile", icon = "circle-user", keys = profiles.current, sub = profileItems() },
-		{ label = "New space", icon = "plus", run = function() M.spaceOpen:set(true) end },
+		{ label = "New space", icon = "plus", run = M.addSpace },
 		"sep",
 		{ label = "New tab", icon = "plus", keys = "Ctrl+T", run = function() M.newTab() end },
 		{ label = "New window", icon = "app-window", keys = "Ctrl+N", run = function() M.toast("One window in this rebuild") end },

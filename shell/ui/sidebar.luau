@@ -356,6 +356,16 @@ local function foot(): any
 	return K.row { w_full = true, h = 32, items = "center", shrink = 0,
 		B.panelButton { kind = "downloads", key = "foot", icon = "arrow-down-to-line", size = 28, tip = "Downloads", keys = "Ctrl+J", up = true, align = "start" },
 		K.div { grow = 1, h = 32, window_drag = true },
+		-- Settings › Spaces › Show spaces as › Menu: the space you're in, its name; a click lists them all.
+		ui.show(function() return M.pref("spaces_style") == "menu" end, (function()
+			local open = ui.state("spaces_foot_menu", false)
+			return K.menu(open, K.row { h = 26, px = 8, gap = 6, rounded = R.control, items = "center", hover = { bg = c("hover_wash") },
+				on_click = function() open:set(true) end, role = "button", label = "Spaces",
+				K.icon(function() local sp = M.spaces:get()[M.space:get()] return if sp then sp.icon else "layout-grid" end, 14, c("text")),
+				ui.text { function() local sp = M.spaces:get()[M.space:get()] return if sp then sp.name else "" end, literal = true,
+					text_size = t("label"), weight = 500, color = c("text"), truncate = true, max_w = 120 },
+				K.icon("chevrons-up-down", 12, c("text_tertiary")) }, Menus.spaces, { placement = { side = "top", align = "center", offset = 6 } })
+		end)(),
 		-- Show spaces as › Row: each space's tile, the current one filled; the fill slides between them.
 		K.row { gap = 2, items = "center", relative = true,
 			K.div { absolute = true, top = 0, left = 0, w = tile, h = tile, rounded = R.control, bg = c("active"),
@@ -366,9 +376,9 @@ local function foot(): any
 					color = function() return if M.space:get() == i then c("text") else c("text_tertiary") end,
 					context_menu = K.context(function() return Menus.spaces() end), context_menu_style = K.contextStyle,
 					K.icon(sp.icon, 14) }, sp.name))
-			end) },
+			end) }),
 		K.div { grow = 1, h = 32, window_drag = true },
-		K.iconButton { icon = "plus", tip = "New space", run = function() M.spaceOpen:set(true) end },
+		K.iconButton { icon = "plus", tip = "New space", run = M.addSpace },
 	}
 end
 

@@ -350,7 +350,20 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 archived.set(archived_json());
             });
             let m = model.clone();
-            host.action("space_new", move |_| m.borrow_mut().new_space());
+            host.action("space_new", move |v| m.borrow_mut().new_space(if let Value::Str(n) = &v { n } else { "" }));
+            // Settings › Spaces: "i|name", "i|icon:<name>", or the index to delete.
+            let m = model.clone();
+            host.action("space_edit", move |v| {
+                let Value::Str(s) = &v else { return };
+                let Some((i, what)) = s.split_once('|') else { return };
+                let Ok(i) = i.parse::<usize>() else { return };
+                match what.strip_prefix("icon:") {
+                    Some(icon) => m.borrow_mut().edit_space(i, None, Some(icon)),
+                    None => m.borrow_mut().edit_space(i, Some(what), None),
+                }
+            });
+            let m = model.clone();
+            host.action("space_delete", move |v| if let Some(i) = v.as_f64() { m.borrow_mut().delete_space(i as usize) });
             // The downloads panel (main.rs's `Act::DlOp`): "op:id", op one of pause, resume, cancel, open, show, remove,
             // delete (to the Recycle Bin) or clear.
             let dl_shared = host.shared("downloads", Value::from_json("[]").unwrap_or_default());

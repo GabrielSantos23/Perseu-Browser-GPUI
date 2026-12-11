@@ -297,6 +297,63 @@ local function generalSections(): { any }
 	}
 end
 
+---------- Spaces ----------
+local SPACE_ICONS = { "briefcase", "house", "flask-conical", "sparkle", "book-open", "code", "music", "globe", "star", "camera", "graduation-cap", "palette", "layout-grid" }
+local function spacesSections(): { any }
+	local L = require("./l10n")
+	local counts = {}
+	for _, t in M.tabs:peek() do if not t.pinned then counts[t.space] = (counts[t.space] or 0) + 1 end end
+	local spaces = M.spaces:peek()
+	local rows = {}
+	for i, sp in spaces do
+		local current = i == M.space:peek()
+		local n = counts[i] or 0
+		local open = ui.state("settings_space_menu_" .. i, false)
+		local icons = {}
+		for _, ic in SPACE_ICONS do
+			table.insert(icons, { label = ic:gsub("%-", " "), icon = ic, checked = ic == sp.icon, run = function() ui.invoke("space_edit", `{i - 1}|icon:{ic}`) end })
+		end
+		local items = {
+			{ label = "Rename…", icon = "pencil", run = function()
+				require("./dialog").ask { icon = sp.icon, title = "Rename space", value = sp.name, confirm = "Rename",
+					run = function(v: string) ui.invoke("space_edit", `{i - 1}|{v}`) end }
+			end },
+			{ label = "Icon", icon = sp.icon, sub = icons },
+		}
+		if #spaces > 1 then
+			table.insert(items, "sep")
+			table.insert(items, { label = "Delete…", icon = "trash-2", danger = true, run = function()
+				require("./dialog").ask { icon = "trash-2", title = L.f("Delete {}?", sp.name),
+					text = "Its tabs move to the space before it.", confirm = "Delete", run = function() ui.invoke("space_delete", i - 1) end }
+			end })
+		end
+		table.insert(rows, { icon = sp.icon, title = sp.name, desc = if n == 1 then "1 tab" else L.f("{} tabs", n),
+			node = K.row { gap = 6, items = "center",
+				current and K.div { h = 22, px = 8, rounded = 11, items = "center", bg = c("set_control"), K.text("Current", "small", c("text_secondary")) }
+					or smallButton("Switch", function() M.switchSpace(i) end),
+				K.menu(open, K.iconButton { icon = "ellipsis", size = 28, glyph = 14, tip = "Space options", run = function() open:set(true) end },
+					function() return items end, { w = 200, placement = { side = "bottom", align = "end", offset = 6 } }) } })
+	end
+	table.insert(rows, { btn = "New space", title = "New space", desc = "Spaces keep their own tabs.", run = M.addSpace })
+
+	local profiles = ui.shared("profiles", { current = "Default", list = { "Default" } }):peek()
+	local prows = {}
+	for _, name in profiles.list do
+		table.insert(prows, { icon = "circle-user", title = name, desc = if name == profiles.current then "This window's profile" else "Opens in its own window",
+			node = if name == profiles.current then K.div { h = 22, px = 8, rounded = 11, items = "center", bg = c("set_control"), K.text("Current", "small", c("text_secondary")) }
+				else smallButton("Open", function() ui.invoke("profile_open", name) end) })
+	end
+	table.insert(prows, { btn = "New profile", title = "New profile", desc = "Its own history, passwords, extensions and sign-ins.",
+		run = function() ui.invoke("profile_new") M.toast("Opening the new profile…") end })
+
+	return {
+		{ nil, rows },
+		{ "Pinned tabs", { { sw = "pins_everywhere", title = "Pinned tabs in every space", desc = "Off, each space shows only the tabs pinned in it." } } },
+		{ "Sidebar", { { seg = "spaces_style", title = "Show spaces as", desc = "At the foot of the sidebar.", opts = { { "row", "Icons" }, { "menu", "Menu" } } } } },
+		{ "Profiles", prows },
+	}
+end
+
 local function sections(id: string): { any }
 	local p = get("placement")
 	if id == "general" then
@@ -360,10 +417,7 @@ local function sections(id: string): { any }
 			{ "Sleeping tabs", { { link = "performance", icon = "gauge", title = "Sleeping tabs", desc = "In Performance: when idle tabs let their memory go." } } },
 		}
 	elseif id == "spaces" then
-		local rows = {}
-		for _, sp in M.spaces:get() do table.insert(rows, { info = "", title = sp.name, icon = sp.icon }) end
-		table.insert(rows, { btn = "New space", title = "New space", desc = "Spaces keep their own tabs, pins and look.", run = function() M.addSpace("New space") end })
-		return { { nil, rows } }
+		return spacesSections()
 	elseif id == "shortcuts" then
 		local function keys(list) local out = {} for _, k in list do table.insert(out, { keys = k[2], title = k[1] }) end return out end
 		return {
@@ -608,6 +662,7 @@ local function page(): any
 				elseif route == "general" then tostring(ui.shared("is_default", true):get()) .. ui.shared("download_dir", ""):get() .. M.pref("link_rules")
 					.. M.pref("custom_engine") .. #M.spaces:get() .. get("confirm_quit")
 				elseif route == "tidy_tabs" then get("archive_idle") .. #M.archived:get()
+				elseif route == "spaces" then ui.json.encode(M.spaces:get()) .. M.space:get() .. #M.tabs:get() .. ui.json.encode(ui.shared("profiles", {}):get())
 				-- Not every tick of a download: the row follows those itself.
 				elseif route == "about" then (function() local u = update:get() return `{u.ready}|{u.store}|{u.version}` end)() else ""
 			return { (if q ~= "" then "search:" .. q else route) .. "|" .. get("placement") .. get("sidebar_bar") .. "|" .. vault }

@@ -254,11 +254,32 @@ impl Model {
     }
 
     /// A new space, in front with a new tab, as egui's New space dialog left empty (overlay.rs `DKind::NewSpace`).
-    pub fn new_space(&mut self) {
+    pub fn new_space(&mut self, name: &str) {
         let color = self.spaces.len() % crate::theme::SPACE_COLORS.len();
-        self.spaces.push(("New space".into(), "sparkle".into(), color));
+        let name = if name.trim().is_empty() { "New space" } else { name.trim() };
+        self.spaces.push((name.into(), "sparkle".into(), color));
         self.space = self.spaces.len() - 1;
         self.open("", true);
+    }
+
+    /// Settings › Spaces: a space's name or icon.
+    pub fn edit_space(&mut self, i: usize, name: Option<&str>, icon: Option<&str>) {
+        let Some(sp) = self.spaces.get_mut(i) else { return };
+        if let Some(n) = name.map(str::trim).filter(|n| !n.is_empty()) { sp.0 = n.into() }
+        if let Some(ic) = icon { sp.1 = ic.into() }
+    }
+
+    /// Settings › Spaces › Delete: its tabs go to the space before it (the next, for the first); the last space stays.
+    pub fn delete_space(&mut self, i: usize) {
+        if self.spaces.len() < 2 || i >= self.spaces.len() {
+            return;
+        }
+        let to = if i == 0 { 0 } else { i - 1 };
+        self.spaces.remove(i);
+        for t in &mut self.tabs {
+            if t.space == i { t.space = to } else if t.space > i { t.space -= 1 }
+        }
+        if self.space == i { self.space = to } else if self.space > i { self.space -= 1 }
     }
 
     /// What the scripts read (`ui.shared("model")`).
@@ -303,6 +324,17 @@ mod tests {
     }
 
     #[test]
+    fn a_deleted_space_hands_its_tabs_to_the_one_before() {
+        let mut m = Model::new(vec![], vec![saved("a", 0, false), saved("b", 1, false), saved("c", 2, true)]);
+        m.delete_space(1);
+        assert_eq!(m.spaces.len(), 2);
+        assert_eq!((m.tab(2).unwrap().space, m.tab(3).unwrap().space, m.space), (0, 1, 1));
+        m.delete_space(0);
+        m.delete_space(0);
+        assert_eq!(m.spaces.len(), 1, "the last space stays");
+    }
+
+    #[test]
     fn a_pin_comes_forward_in_the_space_you_are_in() {
         let mut m = Model::new(vec![], vec![saved("a", 0, false), saved("b", 1, true)]);
         m.tab_mut(1).unwrap().pinned = true;
@@ -343,7 +375,7 @@ mod tests {
         m.select(1);
         assert_eq!((m.space, m.active), (0, 1));
         assert!(m.json().contains(r#""active":1"#));
-        m.new_space();
+        m.new_space("");
         assert_eq!(m.listed().len(), 1);
         m.select(1);
         assert_eq!(m.spaces.len(), 4);
