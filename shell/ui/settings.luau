@@ -335,13 +335,29 @@ local function sections(id: string): { any }
 				{ sw = "reduce_motion", title = "Reduce motion", desc = "Keeps dither still and shortens transitions." } } },
 		}
 	elseif id == "tidy_tabs" then
+		local archiving = get("archive_idle") == "1"
 		return {
 			{ nil, {
+				{ seg = "newtab_mode", title = "New tabs open in", desc = "Tab in the field switches between them.", opts = { { "search", "Search" }, { "ask", "Ask" }, { "last", "Last used" } } },
+				{ sw = "links_beside", title = "Open links beside their tab", desc = "A link a page opens in a new tab goes next to that page, not at the end." },
+				{ sel = "after_close", title = "After closing a tab", w = 170, opts = { { "right", "Go to the tab after" }, { "left", "Go to the tab before" }, { "recent", "Go to the last used" } } },
+				{ sw = "auto_pip", title = "Picture in picture automatically", desc = "A video playing in the tab you leave keeps playing in its own window." },
+				{ sel = "on_startup", title = "On startup", w = 170, opts = { { "last", "Your tabs from last time" }, { "pinned", "Only pinned tabs" } } } } },
+			{ "Archive", {
+				{ sw = "archive_idle", title = "Archive idle tabs", desc = "Tabs you haven't opened in a while move to the Archive, ready to open again." },
+				{ sel = "archive_after", title = "Archive after", off = not archiving, opts = { { "60", "1 hour" }, { "720", "12 hours" }, { "1440", "1 day" }, { "10080", "1 week" } } },
+				{ sw = "archive_audio", title = "Archive tabs playing sound", off = not archiving },
+				{ sw = "archive_pinned", title = "Archive pinned tabs", off = not archiving },
+				{ seg = "archive_scope", title = "Archive in", desc = "Only the space you're in, or every space.", off = not archiving, opts = { { "space", "This space" }, { "all", "All spaces" } } },
+				{ sel = "archive_keep", title = "Keep archived tabs", opts = { { "7", "1 week" }, { "30", "1 month" }, { "90", "3 months" }, { "0", "Forever" } } },
+				{ btn = "Open archive", title = "Archive", desc = (function() local n = #M.archived:get() return if n == 1 then "1 tab" else require("./l10n").f("{} tabs", n) end)(),
+					menu = M.archivedItems, run = function() return true end } } },
+			{ "Tab strip", {
 				{ sw = "scroll_tabs", title = "Scrolling tabs", desc = "With tabs along the top, they keep a readable width and the strip scrolls." },
 				{ sw = "sticky_tab", title = "Keep active tab in view" },
 				{ seg = "tab_size", title = "Tab size", opts = TAB_SIZE } } },
 			{ "Chats", { { sw = "show_chats", title = "Chats folder", desc = "Keeps every conversation you open with an AI (ChatGPT, Claude, Gemini and others) in the sidebar." } } },
-			{ "Sleeping tabs", { { sel = "sleep_after", title = "Put tabs to sleep after", desc = "A sleeping tab wakes as you open it.", opts = SLEEP } } },
+			{ "Sleeping tabs", { { link = "performance", icon = "gauge", title = "Sleeping tabs", desc = "In Performance: when idle tabs let their memory go." } } },
 		}
 	elseif id == "spaces" then
 		local rows = {}
@@ -590,7 +606,8 @@ local function page(): any
 			local vault = if route:sub(1, 9) == "passwords" then ui.json.encode(pw:get()) .. get("password_manager")
 				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get())
 				elseif route == "general" then tostring(ui.shared("is_default", true):get()) .. ui.shared("download_dir", ""):get() .. M.pref("link_rules")
-					.. M.pref("custom_engine") .. #M.spaces:get()
+					.. M.pref("custom_engine") .. #M.spaces:get() .. get("confirm_quit")
+				elseif route == "tidy_tabs" then get("archive_idle") .. #M.archived:get()
 				-- Not every tick of a download: the row follows those itself.
 				elseif route == "about" then (function() local u = update:get() return `{u.ready}|{u.store}|{u.version}` end)() else ""
 			return { (if q ~= "" then "search:" .. q else route) .. "|" .. get("placement") .. get("sidebar_bar") .. "|" .. vault }

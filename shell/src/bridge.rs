@@ -33,6 +33,12 @@ pub struct Model {
     next: u32,
     /// Tabs closed this run, newest last (Reopen closed tab, Ctrl+Shift+T).
     closed: Vec<Tab>,
+    /// Settings › Tabs › After closing a tab: "right", "left" or "recent" (the one used last).
+    pub close_to: String,
+    /// The tabs brought in front, the latest last (for `close_to` "recent").
+    pub recent: Vec<u32>,
+    /// The tab a page last opened a tab from, and that tab (`open_beside`).
+    beside: Option<(u32, u32)>,
 }
 
 impl Model {
@@ -43,7 +49,7 @@ impl Model {
 
     pub fn new(spaces: Vec<(String, String, usize)>, saved: Vec<store::SavedTab>) -> Model {
         let spaces = if spaces.is_empty() { Model::default_spaces() } else { spaces };
-        let mut m = Model { tabs: vec![], space: 0, active: 0, next: 1, spaces, closed: vec![] };
+        let mut m = Model { tabs: vec![], space: 0, active: 0, next: 1, spaces, closed: vec![], close_to: "right".into(), recent: vec![], beside: None };
         for s in saved {
             let id = m.add(&s.url, &s.title, s.space);
             let t = m.tabs.last_mut().unwrap();
@@ -56,8 +62,35 @@ impl Model {
     }
 
     /// Last run's tabs and spaces (none in a private window, as egui's).
+    /// Settings › Tabs › On startup "pinned": only the pinned tabs come back.
     pub fn load() -> Model {
-        Model::new(store::load_spaces(), if store::private() { vec![] } else { store::load_session() })
+        let mut saved = if store::private() { vec![] } else { store::load_session() };
+        let setting = |k: &str| store::load_settings().into_iter().find(|(key, _)| key == k).map(|(_, v)| v).unwrap_or_default();
+        if setting("on_startup") == "pinned" {
+            saved.retain(|t| t.pinned);
+        }
+        let mut m = Model::new(store::load_spaces(), saved);
+        if let Some(to) = Some(setting("after_close")).filter(|s| !s.is_empty()) { m.close_to = to }
+        m
+    }
+
+    /// A tab a page opened (Settings › Tabs › Open links beside their tab): after the tab in front and the tabs it
+    /// opened before, not at the end.
+    pub fn open_beside(&mut self, url: &str, front: bool) -> u32 {
+        let opener = self.active;
+        let anchor = match self.beside {
+            Some((o, last)) if o == opener && self.tab(last).is_some() => last,
+            _ => opener,
+        };
+        let id = self.open(url, front);
+        if let (Some(from), Some(at)) = (self.tabs.iter().position(|t| t.id == anchor), self.tabs.iter().position(|t| t.id == id)) {
+            if from + 1 < at {
+                let t = self.tabs.remove(at);
+                self.tabs.insert(from + 1, t);
+            }
+        }
+        if opener != 0 { self.beside = Some((opener, id)) }
+        id
     }
 
     pub fn save(&self) {
@@ -112,7 +145,13 @@ impl Model {
         if id == self.active {
             let list: Vec<u32> = self.listed().iter().map(|t| t.id).collect();
             let at = list.iter().position(|&t| t == id).unwrap_or(0);
-            self.active = list.iter().skip(at + 1).chain(list.iter().take(at).rev()).copied().find(|&t| t != id).unwrap_or(0);
+            let right = || list.iter().skip(at + 1).chain(list.iter().take(at).rev()).copied().find(|&t| t != id);
+            self.active = match self.close_to.as_str() {
+                "left" => list.iter().take(at).rev().chain(list.iter().skip(at + 1)).copied().find(|&t| t != id),
+                "recent" => self.recent.iter().rev().copied().find(|&t| t != id && list.contains(&t)).or_else(right),
+                _ => right(),
+            }
+            .unwrap_or(0);
         }
         if let Some(at) = self.tabs.iter().position(|t| t.id == id) {
             self.closed.push(self.tabs.remove(at));
@@ -245,6 +284,22 @@ mod tests {
         assert_eq!(m.spaces.len(), 3);
         assert_eq!((m.active, m.space), (2, 1));
         assert_eq!(m.tab(3).unwrap().space, 2, "a space gone falls to the last one");
+    }
+
+    #[test]
+    fn closing_goes_where_settings_say_and_pages_open_beside() {
+        let mut m = Model::new(vec![], vec![saved("a", 0, false), saved("b", 0, false), saved("c", 0, true), saved("d", 0, false)]);
+        m.close_to = "left".into();
+        m.close(3);
+        assert_eq!(m.active, 2);
+        m.close_to = "recent".into();
+        m.select(4);
+        m.recent = vec![1, 4];
+        m.close(4);
+        assert_eq!(m.active, 1);
+        let (x, y) = (m.open_beside("x", false), m.open_beside("y", false));
+        let order: Vec<u32> = m.tabs.iter().map(|t| t.id).collect();
+        assert_eq!(order, vec![1, x, y, 2], "opened beside a, in the order opened");
     }
 
     #[test]

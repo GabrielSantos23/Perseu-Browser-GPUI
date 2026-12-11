@@ -77,15 +77,20 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
 /// Where a link goes: the first rule whose site it's on (`link_rules`: "site=target" lines; a site takes its
 /// subdomains), else Settings › General › Open in. "tab", "peek" or "space:<n>".
 pub fn target(url: &str, rules: &str, otherwise: &str) -> String {
-    let host = url.split("://").nth(1).unwrap_or("").split(['/', '?', '#', ':']).next().unwrap_or("").to_lowercase();
     for line in rules.lines() {
         let Some((site, to)) = line.split_once('=') else { continue };
-        let site = site.trim().trim_start_matches("www.").to_lowercase();
-        if !site.is_empty() && (host == site || host.ends_with(&format!(".{site}"))) {
+        if matches(url, site) {
             return to.trim().to_string();
         }
     }
     otherwise.to_string()
+}
+
+/// Whether `url` is on `site` or one of its subdomains.
+pub fn matches(url: &str, site: &str) -> bool {
+    let host = url.split("://").nth(1).unwrap_or("").split(['/', '?', '#', ':']).next().unwrap_or("").to_lowercase();
+    let site = site.trim().trim_start_matches("www.").to_lowercase();
+    !site.is_empty() && (host == site || host.ends_with(&format!(".{site}")))
 }
 
 #[cfg(test)]

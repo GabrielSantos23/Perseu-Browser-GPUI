@@ -342,21 +342,11 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 Value::from_json(&serde_json::Value::Array(list).to_string()).unwrap_or_default()
             };
             let archived = host.shared("archived", archived_json());
+            let archived_idle = archived.clone();
             let (w, m) = (web.clone(), model.clone());
             host.action("tab_archive", move |v| {
                 let Some(id) = v.as_f64().map(|id| id as u32) else { return };
-                let mut model = m.borrow_mut();
-                let Some(t) = model.tab(id) else { return };
-                if !t.url.is_empty() {
-                    let mut list = store::load_archived();
-                    list.retain(|b| b.url != t.url);
-                    list.push(store::Bookmark { url: t.url.clone(), title: t.title.clone(), ..Default::default() });
-                    store::save_archived(&list);
-                }
-                model.close(id);
-                if let Some(w) = w.borrow_mut().as_mut() {
-                    w.close(id);
-                }
+                archive_tabs(&mut m.borrow_mut(), w.borrow_mut().as_mut(), &[id]);
                 archived.set(archived_json());
             });
             let m = model.clone();
@@ -463,7 +453,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // private window's pages, and its being left out of screenshots.
             crate::blocker::set_on(setting("block_trackers") == "1");
             crate::blocker::start();
-            let w_set = web.clone();
+            let (w_set, m_set) = (web.clone(), model.clone());
             host.action("setting_set", move |v| {
                 if let Value::Str(s) = &v {
                     if let Some((k, val)) = s.split_once('=') {
@@ -473,6 +463,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             "block_trackers" => crate::blocker::set_on(on),
                             "hide_location" => if let Some(w) = w_set.borrow().as_ref() { w.set_hide_location(on) },
                             "allow_screenshots" if store::private() => crate::win::exclude_from_capture(Some(HWND_MAIN.load(Ordering::Relaxed)), !on),
+                            "after_close" => m_set.borrow_mut().close_to = val.to_string(),
                             _ => {}
                         }
                     }
@@ -1269,6 +1260,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // was loading last turn and the snapshot file's time as last shown; and when the files were last looked at.
                 let mut snaps: std::collections::HashMap<u32, (Option<std::time::Instant>, Option<std::time::Instant>, bool, Option<std::time::SystemTime>)> = Default::default();
                 let mut snaps_seen = std::time::Instant::now();
+                // Settings › Tabs and Performance: when each tab was last in front, the tab that was, and the last
+                // look for tabs to put to sleep or archive.
+                let mut used: std::collections::HashMap<u32, std::time::Instant> = Default::default();
+                let (mut was_active, mut idle_seen) = (0u32, std::time::Instant::now());
                 loop {
                     zgx::timer::sleep(Duration::from_millis(16)).await;
                     let mut guard = web.borrow_mut();
@@ -1285,10 +1280,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                     if (id == a || id == b) && m.active != id { m.select(id) }
                                 }
                             }
-                            web::Event::OpenTab(u) => { m.open(&u, true); }
+                            web::Event::OpenTab(u) => { if setting("links_beside") == "1" { m.open_beside(&u, true) } else { m.open(&u, true) }; }
                             // A middle click (or Ctrl+click) on a link: a tab behind this one, said so, as nothing shows.
                             web::Event::OpenTabBehind(u) => {
-                                m.open(&u, false);
+                                if setting("links_beside") == "1" { m.open_beside(&u, false) } else { m.open(&u, false) };
                                 notes.borrow_mut().push(crate::l10n::t("Link opened in a new tab").to_string());
                             }
                             web::Event::Popup(state) => {
@@ -1478,6 +1473,28 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             m.open(&link, true);
                         }
                         crate::win::bring_forward(HWND_MAIN.load(Ordering::Relaxed));
+                    }
+                    if m.active != was_active {
+                        let now = std::time::Instant::now();
+                        used.insert(was_active, now);
+                        used.insert(m.active, now);
+                        let active = m.active;
+                        m.recent.retain(|&t| t != active);
+                        m.recent.push(active);
+                        if m.recent.len() > 64 { m.recent.remove(0); }
+                        // Settings › Tabs › Picture in picture: a video playing in the tab left keeps playing over the others.
+                        if setting("auto_pip") == "1" && m.tab(was_active).is_some_and(|t| t.audio) && SPLIT.get().is_none() {
+                            w.picture_in_picture(was_active);
+                        }
+                        was_active = m.active;
+                    }
+                    if idle_seen.elapsed() > Duration::from_secs(30) {
+                        idle_seen = std::time::Instant::now();
+                        let gone = idle_tabs(&m, w, &mut used);
+                        if !gone.is_empty() {
+                            archive_tabs(&mut m, Some(w), &gone);
+                            archived_idle.set(archived_json_now());
+                        }
                     }
                     let json = m.json();
                     if json != last_model {
@@ -1998,3 +2015,64 @@ fn window_rgba(hwnd: HWND) -> Result<(u32, u32, Vec<u8>), String> {
 
 /// Where downloads go, for Settings (`download_dir`).
 fn dl_dir_value() -> Value { Value::from_json(&serde_json::to_string(&web::download_dir().to_string_lossy()).unwrap_or_default()).unwrap_or_default() }
+
+/// Tabs put in the Archive (the sidebar's, `tab_archive`): kept with the day they went, for Settings › Tabs › Keep
+/// archived tabs (`folder` holds it: archived tabs have no folder).
+fn archive_tabs(model: &mut crate::bridge::Model, web: Option<&mut web::Web>, ids: &[u32]) {
+    let mut list = store::load_archived();
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    for &id in ids {
+        let Some(t) = model.tab(id) else { continue };
+        if !t.url.is_empty() {
+            list.retain(|b| b.url != t.url);
+            list.push(store::Bookmark { url: t.url.clone(), title: t.title.clone(), folder: now.to_string(), ..Default::default() });
+        }
+        model.close(id);
+    }
+    if let Some(w) = web {
+        ids.iter().for_each(|&id| w.close(id));
+    }
+    let keep: u64 = setting("archive_keep").parse().unwrap_or(0);
+    if keep > 0 {
+        list.retain(|b| b.folder.parse::<u64>().map_or(true, |at| now.saturating_sub(at) < keep * 86_400));
+    }
+    store::save_archived(&list);
+}
+
+fn archived_json_now() -> Value {
+    let list: Vec<_> = store::load_archived().into_iter().rev().map(|b| serde_json::json!({"url": b.url, "title": b.title})).collect();
+    Value::from_json(&serde_json::Value::Array(list).to_string()).unwrap_or_default()
+}
+
+/// Every 30 s: tabs idle past Settings › Performance's time go to sleep (their page let go), and past Settings ›
+/// Tabs › Archive's time go to the Archive (returned). The tab in front, and the other half of a split, stay.
+fn idle_tabs(m: &crate::bridge::Model, w: &mut web::Web, used: &mut std::collections::HashMap<u32, std::time::Instant>) -> Vec<u32> {
+    let now = std::time::Instant::now();
+    let split = SPLIT.get().map(|(a, b, _)| [a, b]).unwrap_or_default();
+    let idle = |id: u32, used: &mut std::collections::HashMap<u32, std::time::Instant>| now.duration_since(*used.entry(id).or_insert(now));
+    let mins = |key: &str| setting(key).parse::<u64>().ok().map(|n| Duration::from_secs(n * 60));
+    // Sleep: Memory saver on, a time chosen; pinned tabs kept awake when Settings › Performance says.
+    if let (true, Some(after)) = (setting("memory_saver") == "1", mins("sleep_after")) {
+        let keep_pins = setting("keep_pinned_awake") == "1";
+        let never: Vec<String> = setting("never_sleep").split_whitespace().map(str::to_lowercase).collect();
+        let sleepy: Vec<u32> = m.tabs.iter()
+            .filter(|t| t.id != m.active && !split.contains(&t.id) && w.has(t.id) && !t.audio && !(keep_pins && t.pinned))
+            .filter(|t| !never.iter().any(|s| crate::links::matches(&t.url, s)))
+            .map(|t| t.id).collect();
+        for id in sleepy {
+            if idle(id, used) >= after { w.close(id) }
+        }
+    }
+    // Archive: on, past its time; tabs playing sound and pinned ones only when chosen, in every space or the one in front.
+    let mut gone = vec![];
+    if let (true, Some(after)) = (setting("archive_idle") == "1", mins("archive_after")) {
+        let (audio, pinned, here) = (setting("archive_audio") == "1", setting("archive_pinned") == "1", setting("archive_scope") == "space");
+        let list: Vec<u32> = m.tabs.iter()
+            .filter(|t| t.id != m.active && !split.contains(&t.id) && (audio || !t.audio) && (pinned || !t.pinned) && (!here || t.space == m.space))
+            .map(|t| t.id).collect();
+        for id in list {
+            if idle(id, used) >= after { gone.push(id) }
+        }
+    }
+    gone
+}

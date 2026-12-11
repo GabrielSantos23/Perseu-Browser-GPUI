@@ -1094,6 +1094,16 @@ if (pw) set(pw, p);
     }
 
     /// Ctrl+Plus, Ctrl+Minus, Ctrl+0: +1, -1, 0. Returns nothing; CEF keeps the level per site.
+    /// Settings › Tabs › Picture in picture: the video playing in tab `id` goes into its own window. DevTools' evaluate
+    /// counts as a gesture, which the page's own request would need.
+    pub fn picture_in_picture(&self, id: u32) {
+        let Some(b) = self.pages.get(&id).and_then(|p| self.browser(p)) else { return };
+        let js = "(()=>{const v=[...document.querySelectorAll('video')].find(v=>!v.paused&&!v.ended&&v.readyState>2);if(v&&!document.pictureInPictureElement&&!v.disablePictureInPicture)v.requestPictureInPicture().catch(()=>{})})()";
+        let mid = NEXT_SNAP.fetch_add(1, Ordering::Relaxed);
+        let json = serde_json::json!({"id": mid, "method": "Runtime.evaluate", "params": {"expression": js, "userGesture": true}}).to_string();
+        post_task(ThreadId::UI, Some(&mut SendDevTools::new(AnyThread(b), json)));
+    }
+
     /// Ctrl+0 (`step` 0) goes back to Settings › Appearance › Zoom's size.
     pub fn zoom(&self, id: u32, step: i32) {
         self.host(id, |h| h.set_zoom_level(if step == 0 { default_zoom() } else { h.zoom_level() + 0.5 * step as f64 }));

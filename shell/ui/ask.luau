@@ -56,8 +56,11 @@ function A.send(q: string, here: boolean?)
 end
 
 -- A field opens: in Search unless the last mode is kept.
+-- Settings › Tabs › New tabs open in: Search, Ask, or the last one used (as Ask's Remember says too).
 function A.fieldOpened()
-	if M.pref("ask_remember") ~= "1" then A.mode:set(false) end
+	local mode = M.pref("newtab_mode")
+	if mode == "ask" then A.mode:set(true)
+	elseif mode ~= "last" and M.pref("ask_remember") ~= "1" then A.mode:set(false) end
 end
 -- Tab in a field flips Search and Ask (Settings may turn that off); true when it took the key.
 function A.key(e: any): boolean
