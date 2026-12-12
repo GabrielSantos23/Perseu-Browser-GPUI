@@ -1373,7 +1373,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             web::Event::OpenTab(u) => { if setting("links_beside") == "1" { m.open_beside(&u, true) } else { m.open(&u, true) }; }
                             // A middle click (or Ctrl+click) on a link: a tab behind this one, said so, as nothing shows.
                             web::Event::OpenTabBehind(u) => {
-                                if setting("links_beside") == "1" { m.open_beside(&u, false) } else { m.open(&u, false) };
+                                // Its page starts loading now, as a browser's does, not when the tab first comes to the front.
+                                let id = if setting("links_beside") == "1" { m.open_beside(&u, false) } else { m.open(&u, false) };
+                                w.open(id, &u);
                                 notes.borrow_mut().push(crate::l10n::t("Link opened in a new tab").to_string());
                             }
                             web::Event::Popup(state) => {
