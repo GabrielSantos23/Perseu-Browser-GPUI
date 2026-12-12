@@ -271,7 +271,7 @@ local function omnibox(key: string): any
 			K.icon("search", 15, c("text_tertiary")),
 			ui.input { value = query, grow = 1, placeholder = require("./l10n").wrap("Search or enter address"), placeholder_color = c("text_muted"),
 				bg = "#00000000", border = 0, px = 0, text_size = t("lead"), color = c("text"), focus = { border = 0 },
-				select_on_focus = true, label = "Address",
+				select_on_focus = true, label = "Address", on_press = function() ui.invoke("window_focus") end,
 				on_key = function(e)
 					local n = #omniRows()
 					if e.key == "ArrowDown" then hl:set(hl:peek() % math.max(n, 1) + 1) return true
@@ -299,6 +299,8 @@ B.fieldKey = "sb"
 function B.openOmni(key: string)
 	-- Settings › Appearance › Search box › Centred: the command menu in the window's middle instead.
 	if M.get("omnibox_style") == "floating" then require("./command").open() return end
+	-- The keyboard back from the page (a click on the field leaves it there): what's typed goes to the omnibox.
+	ui.invoke("window_focus")
 	query:set("")
 	hl:set(1)
 	-- perseus: through "" first, so a click opens it even when it closed on its own (the omnibox's "sometimes nothing").

@@ -276,7 +276,6 @@ end
 -- The shell's keys (egui's `key_act`): zgx serves them while our window has the keyboard, the host forwards those
 -- pressed in a page (`page_key`).
 local function address()
-	ui.invoke("window_focus")
 	if B.fieldKey == "sb" and M.collapsed() then SB.peeking:set(true) end
 	B.openOmni(B.fieldKey)
 end
