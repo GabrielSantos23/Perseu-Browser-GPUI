@@ -1400,6 +1400,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // A page coming back (a sleeping tab opened, last run's at the start): the tabs that had a page last
                 // turn, the one waking and since when, its picture in characters coming from a thread.
                 let wake = host.shared("wake", Value::from_json(r#"{"tab":0}"#).unwrap_or_default());
+                // The mouse resting on the window's edge strip while the sidebar hides (ui/sidebar.luau peeks it): seen
+                // from where the pointer is, so the page needn't be cut there (a cut showed as a grey bar on dark pages).
+                let edge_hover = host.shared("edge_hover", Value::Bool(false));
+                let mut edge_was = false;
                 let mut had: std::collections::HashSet<u32> = Default::default();
                 let mut waking: Option<(u32, std::time::Instant, bool)> = None;
                 let mut wake_last = serde_json::Value::Null;
@@ -1828,10 +1832,23 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     // ready (not white) when the cut goes.
                     let waking_id = WAKING.load(Ordering::Relaxed);
                     if let Some(&(_, r, ..)) = shown.iter().find(|s| s.0 == waking_id && waking_id != 0) { over.push((r.expand(2.0), 0.0)) }
-                    match EDGE.load(Ordering::Relaxed) {
-                        1 => over.push((Rect::from_min_max(pos2(0.0, 40.0), pos2(8.0, rc.bottom as f32 / ppp)), 0.0)),
-                        2 => { let r = rc.right as f32 / ppp; over.push((Rect::from_min_max(pos2(r - 8.0, 40.0), pos2(r, rc.bottom as f32 / ppp)), 0.0)) }
-                        _ => {}
+                    let edge_now = match EDGE.load(Ordering::Relaxed) {
+                        side @ (1 | 2) => unsafe {
+                            use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, WindowFromPoint, GA_ROOT};
+                            use windows::Win32::Graphics::Gdi::ScreenToClient;
+                            let mut at = windows::Win32::Foundation::POINT::default();
+                            let mut local = at;
+                            GetCursorPos(&mut at).is_ok() && { local = at; ScreenToClient(parent, &mut local).as_bool() }
+                                && GetAncestor(WindowFromPoint(at), GA_ROOT) == parent
+                                && (local.y as f32) >= 40.0 * ppp && local.y < rc.bottom
+                                && if side == 1 { local.x >= 0 && (local.x as f32) < 8.0 * ppp } else { local.x < rc.right && (local.x as f32) >= rc.right as f32 - 8.0 * ppp }
+                        },
+                        _ => false,
+                    };
+                    if edge_now != edge_was {
+                        edge_was = edge_now;
+                        let sh = edge_hover.clone();
+                        later.push(Box::new(move || { sh.set(Value::Bool(edge_now)); }));
                     }
                     let top = TOP_COVER.get();
                     if top > 0.5 { over.push((Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, top)), 0.0)) }

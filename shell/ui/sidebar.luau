@@ -57,6 +57,12 @@ ui.effect(function()
 	local on = M.collapsed() and not M.horizontal()
 	pcall(ui.invoke, "edge_cover", if not on then 0 elseif M.right() then 2 else 1)
 end)
+-- The same, over a page (the host sees the pointer there: the page isn't cut for the strip).
+local edgeHover = ui.shared("edge_hover", false)
+ui.effect(function()
+	local inside = edgeHover:get()
+	if inside then peekSoon(true, PEEK.INTENT) elseif not SB.peeking:peek() then peekSoon(false, 0) end
+end)
 function SB.edge(): any
 	return K.div {
 		absolute = true, top = 40, bottom = 0, w = PEEK.EDGE, z = 5,
