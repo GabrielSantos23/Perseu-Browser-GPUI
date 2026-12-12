@@ -340,9 +340,9 @@ ui.effect(function()
 end)
 ui.effect(function()
 	local k = page_key:get()
-	-- Run outside the effect: what a key reads (the tabs, the settings) mustn't make it run again on a tab switch.
-	local run = if k.n > 0 then KEYS(k.keys) else nil
-	if run then ui.after(0, run) end
+	-- Looked up and run outside the effect: what a key reads (the tabs, the settings, the keymap) mustn't make it run
+	-- again, as any setting saved did (the last key from a page, Ctrl+S, toggled the sidebar on every change).
+	if k.n > 0 then ui.after(0, function() local run = KEYS(k.keys) if run then run() end end) end
 end)
 
 -- Checks: `--layout <placement>[,<sidebar_bar>,<sidebar_side>]` starts in that layout; `--open-omni` opens the address's omnibox after 3 s, for a screenshot with no one at the keyboard.
