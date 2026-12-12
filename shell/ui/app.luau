@@ -205,7 +205,8 @@ local updateOpen = ui.computed(function()
 	return v ~= "" and v ~= updateDismissed:get()
 end)
 local updateToast = ui.popover {
-	open = updateOpen, autofocus = false, dismiss_on_backdrop = false, label = "Update ready",
+	-- Not modal (`at_caret`, as the notice): a plain popover held the whole window's presses, the page's too.
+	open = updateOpen, at_caret = true, autofocus = false, label = "Update ready",
 	anchor = ui.div { absolute = true, right = 20, bottom = 20, w = 1, h = 1, pointer_events = false },
 	placement = { side = "top", align = "end", offset = 0 },
 	w = 340, p = 14, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_OVERLAY,
