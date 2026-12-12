@@ -698,6 +698,28 @@ local function pinnedExt(e: any, where: string): any
 				ui.text { (e.name:sub(1, 1)):upper(), literal = true, text_size = t("note"), weight = 600, color = "#1A1A18" } } }, e.name)) }
 end
 
+-- The new tab's controls on the person's wallpaper (ui/tray.luau): glass, as the sidebar's player is (a wash, a white
+-- hairline), the wash in the theme's own colour so their text reads on any picture, as strong as `nt_wall_glass` says
+-- (zgx's backdrop blur draws white here, so there's none); `plain` and `plainHover` without a wallpaper.
+local ntWall = ui.shared("nt_wall", 0)
+function B.ntGlassOn(): boolean return not M.private and ntWall:get() > 0 end
+local function alpha(color: string, a: number): string
+	local hex = color:gsub("^#", "")
+	return "#" .. hex:sub(1, 6) .. string.format("%02X", math.floor(math.clamp(a, 0, 1) * 255 + 0.5))
+end
+local function glassLevel(): number return math.clamp((tonumber(M.pref("nt_wall_glass")) or 50) / 100, 0, 1) end
+function B.ntGlass(plain: string, plainHover: string?, line: any?): { [string]: any }
+	return {
+		bg = function() return if B.ntGlassOn() then alpha(ui.theme.get("ask.panel"), 0.25 + 0.6 * glassLevel()) else plain end,
+		hover = { bg = function() return if B.ntGlassOn() then alpha(ui.theme.get("ask.raised"), 0.4 + 0.55 * glassLevel()) else plainHover or plain end },
+		border = 1,
+		border_color = function()
+			if B.ntGlassOn() then return alpha("#FFFFFF", 0.10 + 0.18 * glassLevel()) end
+			return if type(line) == "function" then line() else line or "#00000000"
+		end,
+	}
+end
+
 -- The bar's tools: pinned extensions, Extensions and Downloads together on a pill a step off the bar's colour.
 function B.tools(where: string, nested: boolean?): any
 	local function any(): boolean
@@ -709,12 +731,12 @@ function B.tools(where: string, nested: boolean?): any
 			label = "Private window: nothing you do here is kept after it closes",
 			K.icon("venetian-mask", 15, function() return ui.theme.get("ask.accent") end) },
 			"Private window: nothing you do here is kept after it closes")) or nil,
-		K.row { gap = 1, p = 2, items = "center", shrink = 0, rounded = (S.bar_button + 4) / 2, bg = c("panel"),
-			border = 1, border_color = c("line"), hidden = function() return not any() end,
+		K.row(K.merge(where == "nt" and B.ntGlass(c("panel"), c("panel"), c("line")) or { bg = c("panel"), border = 1, border_color = c("line") },
+			{ gap = 1, p = 2, items = "center", shrink = 0, rounded = (S.bar_button + 4) / 2, hidden = function() return not any() end,
 			ui.each(pinnedExts, function(e) return pinnedExt(e, where) end, { key = function(e) return `{e.id}|{e.name}|{e.image}` end }),
 			ui.show(function() return M.get("extensions_button") end, B.extensionsButton(where)),
 			ui.show(function() return M.get("downloads_button") and not nested end,
-				B.panelButton { kind = "downloads", key = where, icon = "arrow-down-to-line", round = true, tip = "Downloads", keys = "Ctrl+J", align = "end" }) },
+				B.panelButton { kind = "downloads", key = where, icon = "arrow-down-to-line", round = true, tip = "Downloads", keys = "Ctrl+J", align = "end" }) })),
 	}
 end
 -- Windows' caption buttons (46 wide), close turning red.

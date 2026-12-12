@@ -37,10 +37,9 @@ local function field(placeholder: string?): any
 	local focused = ui.state("nt_focused", false)
 	local function typing(): boolean return query:get():match("%S") ~= nil end
 	local function go() take(hl:peek()) end
-	return K.row {
+	return K.row(K.merge(B.ntGlass(c("panel"), c("raised"), function() return if focused:get() then c("line_strong") else c("line") end), {
 		absolute = true, top = "36%", left = "50%", y = 70 + 86 - 23, x = -317, w = 634, h = 46, pl = 16, pr = 8, gap = 8,
-		rounded = 23, items = "center", bg = c("panel"), hover = { bg = c("raised") },
-		border = 1, border_color = function() return if focused:get() then c("line_strong") else c("line") end,
+		rounded = 23, items = "center",
 		shadow = { x = 0, y = 10, blur = 30, spread = 0, color = "#00000059" },
 		SG.pillView(pill),
 		ui.input { id = "nt_field", value = query, grow = 1, min_w = 0, placeholder = require("./l10n").wrap(SG.pillPlaceholder(pill, require("./ask").placeholder(placeholder or "Search or type a URL"))), placeholder_color = c("text_muted"),
@@ -75,7 +74,7 @@ local function field(placeholder: string?): any
 				label = function() return if require("./ask").mode:get() then "Ask AI" else "Search" end,
 				on_click = function() if require("./ask").mode:peek() then local q = query:peek() query:set("") require("./ask").send(q, true) else go() end end,
 				K.icon(function() return if require("./ask").mode:get() then "arrow-up" else "search" end, 14, c("on_ink")) }),
-	}
+	}))
 end
 
 -- Under the field while Perseus isn't Windows' default browser (the host's `is_default`) and nothing's typed: a press
@@ -84,13 +83,13 @@ local isDefault = ui.shared("is_default", true)
 local function defaultHint(): any
 	return ui.show(function() return not isDefault:get() and M.pref("default_hint") ~= "0" and query:get() == "" end,
 		K.row { absolute = true, left = 0, w_full = true, top = "36%", y = 70 + 86 - 23 + 46 + 16, justify = "center",
-			K.row { h = 30, pl = 10, pr = 4, gap = 8, rounded = 15, items = "center", bg = c("panel"), hover = { bg = c("raised") },
+			K.row(K.merge(B.ntGlass(c("panel"), c("raised")), { h = 30, pl = 10, pr = 4, gap = 8, rounded = 15, items = "center",
 				role = "button", label = "Make Perseus your default browser",
 				on_click = function() ui.invoke("default_make") M.toast("Choose Perseus in Windows' Default apps") end,
 				K.icon("compass", 14, c("text_secondary")),
 				K.text("Make Perseus your default browser", "label", c("text_secondary"), { weight = 500 }),
 				K.iconButton { icon = "x", size = 22, glyph = 12, round = true, tip = "Don't show again",
-					run = function() M.setPref("default_hint", "0") end } } })
+					run = function() M.setPref("default_hint", "0") end } })) })
 end
 
 -- The rows under the field while something is typed (the command menu's, overlay.rs `new_tab_field`).
@@ -217,15 +216,13 @@ function NT.view(): any
 		list(),
 		-- With no bar over it, the toolbar's tools sit at the page's top right.
 		K.row { absolute = true, top = 10, right = 14, gap = 4, items = "center", B.tools("nt") },
-		K.row { absolute = true, left = 14, bottom = 14, h = 28, pl = 10, pr = 12, gap = 6, rounded = 8, items = "center",
-			bg = c("raised"), opacity = 0.9, hover = { bg = c("selected") },
-			on_click = function() M.feedback() end,
-			K.icon("bug", 13, c("text_secondary")), ui.text { require("./l10n").wrap("Report bug"), text_size = t("label"), weight = 500, color = c("text_secondary") } },
+		K.row(K.merge(B.ntGlass(c("raised"), c("selected")), { absolute = true, left = 14, bottom = 14, h = 28, pl = 10, pr = 12, gap = 6, rounded = 8,
+			items = "center", on_click = function() M.feedback() end,
+			K.icon("bug", 13, c("text_secondary")), ui.text { require("./l10n").wrap("Report bug"), text_size = t("label"), weight = 500, color = c("text_secondary") } })),
 		-- The Appearance tray (ui/tray.luau), rising from the palette button.
-		K.div { absolute = true, right = 14, bottom = 14, rounded = 8, p = 1,
-			-- On a wallpaper, a ground of its own, as Report bug has.
-			bg = function() return if wall:get() > 0 then c("raised") else "#00000000" end,
-			require("./tray").button() },
+		-- On a wallpaper, glass of its own, as Report bug has.
+		K.div(K.merge(B.ntGlass("#00000000"), { absolute = true, right = 14, bottom = 14, rounded = 9,
+			require("./tray").button() })),
 	}
 end
 

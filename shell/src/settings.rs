@@ -79,10 +79,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("archive_scope", "all"),
     ("keep_pinned_awake", "0"),
     ("wake_picture", "1"),
-    // The new tab's wallpaper (ui/tray.luau): its file in the profile, how much of it shows and its dots, in percent.
+    // The new tab's wallpaper (ui/tray.luau): its file in the profile, how much of it shows, its dots and its controls' glass, in percent.
     ("nt_wallpaper", ""),
     ("nt_wall_opacity", "100"),
     ("nt_wall_dots", "50"),
+    ("nt_wall_glass", "50"),
     ("never_sleep", ""),
     ("pins_everywhere", "1"),
     ("spaces_style", "row"),

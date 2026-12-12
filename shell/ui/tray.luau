@@ -131,8 +131,8 @@ local function row(icon: string, label: string, run: () -> (), extra: any?): any
 end
 
 -- The new tab's wallpaper: a picture of the person's, chosen from their files (the host copies it into the profile,
--- `nt_wallpaper`), and two sliders for it: how much of it shows over the page and how
--- much of it shows as dots, the look of a page waking (ui/wake.luau).
+-- `nt_wallpaper`), and sliders for it: how much of it shows over the page, how
+-- much of it shows as dots, the look of a page waking (ui/wake.luau), and how frosted the new tab's controls are over it.
 local wall = ui.shared("nt_wall", 0)
 local function pickWallpaper() ui.invoke("nt_wallpaper", "?") end
 -- A slider of 0..max in percent, saved as `key` a moment after it rests (a drag writes no file a frame).
@@ -163,7 +163,8 @@ local function wallpaper(): any
 				ui.text { require("./l10n").wrap("Choose…"), literal = true, text_size = t("small"), color = c("text_tertiary") }) }),
 		ui.show(set, K.column { w_full = true, gap = 4,
 			percent("Opacity", "nt_wall_opacity", 100, 100),
-			percent("Dots", "nt_wall_dots", 100, 50) }),
+			percent("Dots", "nt_wall_dots", 100, 50),
+			percent("Glass", "nt_wall_glass", 100, 50) }),
 	}
 end
 
