@@ -8,24 +8,239 @@ local K = {}
 local c, t, S, R = Tk.c, Tk.t, Tk.size, Tk.radius
 
 ---------- Glyphs ----------
+-- An icon (ui/icon_data.luau says how one is written) is drawn as SVG markup for a moment `t` ms into its hover
+-- motion, eased back by `b` (1 while hovered, to 0 once the pointer has left): zgx moves a whole SVG, not the parts
+-- inside one, so a moving icon is markup made again each frame. At rest (`b` 0) it is one string, made once.
+local EASES: { [string]: (number) -> number } = {
+	linear = function(x) return x end,
+	["in"] = T.bezier(0.42, 0, 1, 1), out = T.bezier(0, 0, 0.58, 1), inOut = T.bezier(0.42, 0, 0.58, 1),
+	soft = T.bezier(0.25, 0.1, 0.35, 1), -- motion's own ease for opacity and path drawing
+}
+local REST = { x = 0, y = 0, rotate = 0, scale = 1, sx = 1, sy = 1, opacity = 1, draw = 1, shift = 0, fill = 0 }
+local KEYS = { "x", "y", "rotate", "scale", "sx", "sy", "opacity", "draw", "shift", "fill", "d" }
+-- A spring { k, c, m } from 0 to 1, as motion's: how long it takes to settle (ms), and where it is at a share of that.
+local function springOf(s: any): (number, (number) -> number)
+	local k, c, m = s.k or 100, s.c or 10, s.m or 1
+	local w, z = math.sqrt(k / m), c / (2 * math.sqrt(k * m))
+	local dur = math.min(3000, math.log(500) / (z * w) * 1000)
+	if z < 1 then
+		local wd = w * math.sqrt(1 - z * z)
+		return dur, function(u)
+			local t = u * dur / 1000
+			return 1 - math.exp(-z * w * t) * (math.cos(wd * t) + z * w / wd * math.sin(wd * t))
+		end
+	end
+	return dur, function(u) local t = u * dur / 1000 return 1 - math.exp(-w * t) * (1 + w * t) end
+end
+-- Path data's numbers, and the text between them, so frames with the same shape can be morphed.
+local NUM = "[%-%+]?%d*%.?%d+"
+local function splitPath(d: string): ({ string }, { number })
+	local gaps, nums, at = {}, {}, 1
+	while true do
+		local s, e = string.find(d, NUM, at)
+		if not s then break end
+		local gap = string.sub(d, at, s - 1)
+		table.insert(gaps, if gap == "" then " " else gap)
+		table.insert(nums, tonumber(string.sub(d, s, e)) :: number)
+		at = e + 1
+	end
+	table.insert(gaps, string.sub(d, at))
+	return gaps, nums
+end
+local function num(v: number): string return tostring(math.round(v * 1000) / 1000) end
+local function joinPath(gaps: { string }, nums: { number }): string
+	local out = {}
+	for i, n in nums do out[#out + 1] = gaps[i]; out[#out + 1] = num(n) end
+	out[#out + 1] = gaps[#gaps]
+	return table.concat(out)
+end
+local function lerp(a: any, b: any, s: number): any
+	if type(a) == "number" then return a + (b - a) * s end
+	local out = table.create(#a)
+	for i, v in a do out[i] = v + (b[i] - v) * s end
+	return out
+end
+-- A key's sampler: its value `t` ms into the motion, and when it is done (inf while it repeats for good).
+local function sampler(part: any, key: string): ((number) -> any, number)
+	local v = part[key]
+	local tm = (part.per and part.per[key]) or part
+	local frames = if type(v) == "table" then table.clone(v) else { REST[key], v }
+	if key == "d" then
+		for i, f in frames do local _, n = splitPath(f) frames[i] = n end
+	end
+	local n, delay, rep, times = #frames, tm.delay or 0, tm.rep or 0, tm.times
+	local ease, dur = tm.ease, tm.dur
+	local spring: ((number) -> number)?
+	if type(ease) == "table" and ease.k then
+		dur, spring = springOf(ease)
+	else
+		dur = dur or 300
+		ease = if type(ease) == "table" then T.bezier(ease[1], ease[2], ease[3], ease[4]) else EASES[ease or (if tm.dur then "inOut" else "soft")]
+	end
+	local rest = if key == "d" then frames[1] else REST[key]
+	local function at(t: number): any
+		local lt = t - delay
+		if lt < 0 then return rest end
+		if spring then return lerp(frames[1], frames[n], spring(math.min(lt / dur, 1))) end
+		local cycle, u
+		if lt >= dur * (rep + 1) then cycle, u = rep, 1 else cycle = math.floor(lt / dur); u = (lt - cycle * dur) / dur end
+		if part.yoyo and cycle % 2 == 1 then u = 1 - u end
+		local function place(i: number): number return if times then times[i] else (i - 1) / (n - 1) end
+		local i = 1
+		while i < n - 1 and u > place(i + 1) do i += 1 end
+		local a, b = place(i), place(i + 1)
+		local s = if b > a then math.clamp((u - a) / (b - a), 0, 1) else 1
+		return lerp(frames[i], frames[i + 1], ease(s))
+	end
+	return at, delay + dur * (rep + 1)
+end
+-- An icon's parts, read once: its samplers, its markup and how long its motion runs.
+local function compile(part: any): any
+	if type(part) == "string" then return { markup = part, total = 0 } end
+	local c = { s = {}, kids = {}, total = 0, o = part.o or { 12, 12 }, d = part.d }
+	for _, key in KEYS do
+		if part[key] ~= nil and (key ~= "d" or type(part.d) == "table") then
+			local at, ends = sampler(part, key)
+			c.s[key] = at
+			c.total = math.max(c.total, ends)
+		end
+	end
+	if type(part.d) == "table" then c.gaps = splitPath(part.d[1]) end
+	for _, kid in ipairs(part) do
+		local k = compile(kid)
+		table.insert(c.kids, k)
+		c.total = math.max(c.total, k.total)
+	end
+	return c
+end
+-- A glyph with no motion of its own (the Hugeicons) takes this one: a small pop.
+local function withDefault(icon: any): any
+	if type(icon) == "string" then return { scale = { 1, 1.12, 0.96, 1 }, dur = 450, icon } end
+	return icon
+end
+local compiled: { [string]: any } = {}
+local function compiledOf(name: string): any
+	local hit = compiled[name]
+	if not hit then
+		hit = compile(withDefault(ICONS[name] or ICONS["x"]))
+		compiled[name] = hit
+	end
+	return hit
+end
+local lengths: { [string]: number } = {}
+local function draw(c: any, t: number, b: number): string
+	if c.markup then return c.markup end
+	local function val(key: string): any
+		local at = c.s[key]
+		if not at then return REST[key] end
+		local rest = at(-math.huge)
+		if b == 0 then return rest end
+		return lerp(rest, at(t), b)
+	end
+	local inner
+	if c.d then
+		local d = if c.gaps then joinPath(c.gaps, val("d")) else c.d
+		local L, O, F = val("draw"), val("shift"), val("fill")
+		local attrs = ""
+		if L ~= 1 or O ~= 0 then
+			-- resvg has no pathLength, so motion's normalized dashes are scaled by the path's own length.
+			local len = lengths[d] or anime.svg.getTotalLength(d)
+			lengths[d] = len
+			attrs = ` stroke-dasharray="{num(math.max(L, 0) * len)} {num(len)}" stroke-dashoffset="{num(-O * len)}"`
+		end
+		if F > 0 then attrs ..= ` fill="currentColor" fill-opacity="{num(F)}"` end
+		inner = `<path d="{d}"{attrs}/>`
+	else
+		local out = {}
+		for i, k in c.kids do out[i] = draw(k, t, b) end
+		inner = table.concat(out)
+	end
+	local x, y, r = val("x"), val("y"), val("rotate")
+	local s = val("scale")
+	local sx, sy, op = s * val("sx"), s * val("sy"), val("opacity")
+	local tf = {}
+	if x ~= 0 or y ~= 0 then table.insert(tf, `translate({num(x)} {num(y)})`) end
+	if r ~= 0 or sx ~= 1 or sy ~= 1 then
+		local ox, oy = c.o[1], c.o[2]
+		table.insert(tf, `translate({ox} {oy})`)
+		if r ~= 0 then table.insert(tf, `rotate({num(r)})`) end
+		if sx ~= 1 or sy ~= 1 then table.insert(tf, `scale({num(sx)} {num(sy)})`) end
+		table.insert(tf, `translate({-ox} {-oy})`)
+	end
+	if #tf == 0 and op == 1 then return inner end
+	local g = "<g"
+	if #tf > 0 then g ..= ` transform="{table.concat(tf, " ")}"` end
+	if op ~= 1 then g ..= ` opacity="{num(math.clamp(op, 0, 1))}"` end
+	return `{g}>{inner}</g>`
+end
+local function wrap(body: string): string
+	return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</svg>`
+end
 local svgs: { [string]: string } = {}
 function K.svg(name: string): string
 	local hit = svgs[name]
 	if hit then
 		return hit
 	end
-	local body = ICONS[name] or ICONS["x"]
-	hit = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</svg>`
+	hit = wrap(draw(compiledOf(name), 0, 0))
 	svgs[name] = hit
 	return hit
 end
--- A Lucide glyph `size` points square, in `color` (a token, a colour, or "currentColor": its parent's text colour).
-function K.icon(name: string | (() -> string), size: number?, color: any?, extra: any?): any
+-- The glyph `t` ms into its hover motion, eased back to rest by `b` (0 at rest).
+function K.svgAt(name: string, t: number, b: number): string
+	if b == 0 then return K.svg(name) end
+	return wrap(draw(compiledOf(name), t, b))
+end
+-- How long a glyph's hover motion runs, in ms (math.huge for one that loops while hovered).
+function K.motionLength(name: string): number return compiledOf(name).total end
+
+-- A glyph's hover motion, for its control's `on_hover`: `play(inside)` starts it as the pointer comes in (unless
+-- the system asks for reduced motion) and eases it back as the pointer leaves. `name` may be a function, as K.icon's.
+local motionCount = 0
+local LOOP_MS = 600000 -- a motion that loops while hovered runs this long at most
+function K.motion(name: string | (() -> string)): any
+	motionCount += 1
+	local clock = ui.state("icon_clock_" .. motionCount, 0)
+	local back = ui.state("icon_back_" .. motionCount, 0)
+	local m = { clock = clock, back = back, name = name }
+	function m.play(inside: boolean)
+		anime.utils.remove(clock)
+		anime.utils.remove(back)
+		if inside then
+			if ui.prefers.reduced_motion:peek() then back:set(0) return end
+			local n = if type(name) == "function" then name() else name
+			local total = math.min(K.motionLength(n), LOOP_MS)
+			-- Back before it had eased home: it goes on from where it shows, not from its first frame.
+			local from = if back:peek() > 0 then math.min(clock:peek(), total) else 0
+			if from > 0 then
+				anime.animate(back, { value = 1, duration = Tk.motion.fast, ease = Tk.ease.out })
+			else
+				back:set(1)
+			end
+			clock:set(from)
+			anime.animate(clock, { value = total, duration = total - from, ease = "linear" })
+		elseif back:peek() > 0 then
+			anime.animate(back, { value = 0, duration = Tk.motion.medium, ease = Tk.ease.out })
+		end
+	end
+	return m
+end
+
+-- A glyph `size` points square, in `color` (a token, a colour, or "currentColor": its parent's text colour).
+-- `motion` (K.motion) moves it while its control is hovered; without one it stays still.
+function K.icon(name: string | (() -> string), size: number?, color: any?, extra: any?, motion: any?): any
 	local s = size or 15
 	local props: any = {
 		w = s, h = s, shrink = 0, pointer_events = false, tint = color or "currentColor",
 	}
-	if type(name) == "function" then
+	if motion then
+		props.src = function()
+			local n = if type(name) == "function" then name() else name
+			local b = motion.back:get()
+			if b == 0 then return "code:" .. K.svg(n) end
+			return "code:" .. K.svgAt(n, motion.clock:get(), b)
+		end
+	elseif type(name) == "function" then
 		props.src = function() return "code:" .. K.svg(name()) end
 	else
 		props.code = K.svg(name)
@@ -118,10 +333,19 @@ function K.iconButton(o: any): any
 		color = o.color or c("text_secondary"), hover = { bg = c("raised"), color = c("text") },
 		focus = { border = 0 }, disabled = o.disabled, on_click = o.run,
 		label = o.tip or o.icon,
-		K.icon(o.icon, o.glyph or 15, "currentColor", o.glyph_extra),
 	}
+	-- Its glyph moves while it's hovered (and not disabled), on top of the hover fill.
+	local motion = K.motion(o.icon)
+	table.insert(props, K.icon(o.icon, o.glyph or 15, "currentColor", o.glyph_extra, motion))
 	if o.extra then
 		for k, v in o.extra do props[k] = v end
+	end
+	local inner = props.on_hover
+	props.on_hover = function(inside: boolean)
+		local off = o.disabled
+		if type(off) == "function" then off = off() elseif type(off) == "table" then off = off:peek() end
+		motion.play(inside and not off)
+		if inner then inner(inside) end
 	end
 	return ui.button(K.tipProps(K.fade(props), o.tip, o.keys))
 end
@@ -181,16 +405,21 @@ function K.items(list: { any }): { any }
 					K.text(it.desc, "small", if it.disabled then c("text_faint") else c("text_muted"), { wrap = true, lines = 2 }) }
 				else K.text(it.label, "body", ink, { weight = if it.checked then 500 else 400, truncate = true, shrink = 1, min_w = 0 })
 			local rowEl: any = nil
+			local motion = it.icon and K.motion(it.icon) or nil
 			local row = ui.row {
 				w_full = true, h = tall, px = 8, gap = if it.thumb then 10 else 9, items = "center", rounded = R.sm,
 				relative = true, bg = if it.current then c("active") else nil,
 				on_mount = function(el) rowEl = el end,
-				on_hover = function(inside: boolean) if not it.disabled then slide(rowEl, inside) end end,
+				on_hover = function(inside: boolean)
+					if it.disabled then return end
+					slide(rowEl, inside)
+					if motion then motion.play(inside) end
+				end,
 				it.checked and ui.div { absolute = true, left = -3, top = (tall - 14) / 2, w = 2, h = 14, rounded = 1, bg = c("ink") } or nil,
 				it.thumb and it.thumb() or nil,
 				-- perseus: a small glyph of its own (a search engine's tile), the row's height kept.
 				it.lead and it.lead() or nil,
-				it.icon and K.icon(it.icon, 14, glyph) or nil,
+				it.icon and K.icon(it.icon, 14, glyph, nil, motion) or nil,
 				-- perseus: an image of its own (an extension's icon, `host:…`).
 				it.image and ui.image { src = it.image, w = 14, h = 14, shrink = 0, pointer_events = false } or nil,
 				label,
