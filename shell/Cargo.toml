@@ -14,11 +14,12 @@ path = "src/main.rs"
 
 [dependencies]
 # The zgx shell (`--zgx`, docs/zgx-migration-plan.md): the interface in Luau (ui/), drawn by zgx. zgx-desktop is
-# the copy in zgx-desktop/ (zgx-desktop.patch): CEF's child windows need what 0.2.1 doesn't give them.
+# the copy in zgx-desktop/ (zgx-desktop.patch): CEF's child windows need what 0.2.1 doesn't give them. zgx-gpu is the copy in
+# zgx-gpu/ (zgx-gpu.patch): on Windows it draws on the GPU a display hangs on, not the integrated one beside a card.
 zgx = "0.2.1"
 zgx-desktop = { path = "zgx-desktop" }
 zgx-script = "0.2.1"
-zgx-gpu = "0.2.1"
+zgx-gpu = { path = "zgx-gpu" }
 zgx-run = { version = "0.2.1", default-features = false }
 eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
 egui_extras = { version = "0.33", features = ["svg", "file", "image"] }
@@ -98,3 +99,4 @@ opt-level = 3
 
 [patch.crates-io]
 zgx-desktop = { path = "zgx-desktop" }
+zgx-gpu = { path = "zgx-gpu" }

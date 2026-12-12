@@ -6852,8 +6852,6 @@ checksum = "e4eacacd7a0f6e0ac0cbc1ff97f75f34c1a2733263e4784310d07972264afc86"
 [[package]]
 name = "zgx-gpu"
 version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "511d39865ac0d4da9d98e2fa6179038861e60bb44f1bf7b228a84ef415ff0f79"
 dependencies = [
  "ash",
  "block2 0.6.2",
@@ -6875,6 +6873,7 @@ dependencies = [
  "resvg 0.46.0",
  "rustc-hash 2.1.4",
  "tiny-skia",
+ "unicode-script",
  "unicode-segmentation",
  "wayland-backend",
  "wayland-client",
@@ -6886,6 +6885,7 @@ dependencies = [
  "x11rb",
  "zgx",
  "zgx-cosmic-text",
+ "zgx-harfrust",
  "zgx-text",
  "zgx-zune-jpeg",
 ]
