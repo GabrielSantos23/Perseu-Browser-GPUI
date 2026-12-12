@@ -744,7 +744,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     host.image("logo", zgx::image::ImageData::new(img.width(), img.height(), img.into_raw()).ok().map(std::sync::Arc::new));
                 }
                 host.action("profile_folder", |_| { let _ = std::process::Command::new("explorer").arg(store::profile()).spawn(); });
-                host.action("update_restart", |_| crate::updates::relaunch());
+                // Restart: the update is put in place as the window closes (main.rs `apply_on_quit`), then Perseus starts.
+                let window = cx.window.clone();
+                host.action("update_restart", move |_| { crate::updates::relaunch(); window.close() });
                 let notes = notes.clone();
                 cx.tasks.spawn(async move {
                     let mut last = String::new();

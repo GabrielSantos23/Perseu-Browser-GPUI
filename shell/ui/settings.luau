@@ -133,7 +133,7 @@ local function updatesRow(): any
 	if (u0.ready or "") ~= "" then
 		return { title = `Perseus {u0.ready} is ready to install`, desc = "It installs when you quit Perseus, or now with Restart. Your tabs come back as they were.",
 			node = K.button { h = 28, px = 12, rounded = R.control, bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"),
-				focus = { border = 0 }, label = "Restart", on_click = function() ui.invoke("update_restart") ui.invoke("window_close") end,
+				focus = { border = 0 }, label = "Restart", on_click = function() ui.invoke("update_restart") end,
 				ui.text { require("./l10n").wrap("Restart"), text_size = t("body"), weight = 600, color = "currentColor" } } }
 	end
 	if u0.store then
