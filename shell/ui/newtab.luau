@@ -182,18 +182,17 @@ local function privateView(): any
 	}
 end
 
--- The person's wallpaper (ui/tray.luau), under the swoop and the mark: the picture, its colours as strong as
--- `nt_wall_color` says, its dots over it as `nt_wall_dots` says, and the page's colour over a little of it so the mark
+-- The person's wallpaper (ui/tray.luau), under the swoop and the mark: the picture as opaque as
+-- `nt_wall_opacity` says, its dots over it as `nt_wall_dots` says, and the page's colour over a little of it so the mark
 -- and the field read on any picture.
 local wall = ui.shared("nt_wall", 0)
 local function wallpaper(): any
 	local function pct(key: string, default: number): number return (tonumber(M.pref(key)) or default) / 100 end
 	return ui.show(function() return wall:get() > 0 end, K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true,
-		pointer_events = false,
-		ui.image { src = "host:nt_wall", absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "cover",
-			saturate = function() return pct("nt_wall_color", 100) end },
+		pointer_events = false, opacity = function() return pct("nt_wall_opacity", 100) end,
+		ui.image { src = "host:nt_wall", absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "cover" },
 		ui.image { src = "host:nt_wall_dots", absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "cover",
-			saturate = function() return pct("nt_wall_color", 100) end, opacity = function() return pct("nt_wall_dots", 0) end },
+			opacity = function() return pct("nt_wall_dots", 50) end },
 		K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, bg = c("page"), opacity = 0.28 } })
 end
 
