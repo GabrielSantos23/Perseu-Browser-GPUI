@@ -273,7 +273,7 @@ fn sections(app: &App, id: &str) -> Vec<Section> {
                 SRow::Seg("tab_size", "Tab size", None, &[("long", "Long"), ("normal", "Normal"), ("short", "Short")]),
             ]),
             sec(Some("Chats"), vec![SRow::Switch("show_chats", "Chats folder", Some("Keeps every conversation you open with an AI (ChatGPT, Claude, Gemini and others) in the sidebar."))]),
-            sec(Some("Sleeping tabs"), vec![SRow::Select("sleep_after", "Put tabs to sleep after", Some("A sleeping tab wakes as you open it."), &[("15", "15 minutes"), ("60", "1 hour"), ("240", "4 hours"), ("never", "Never")])]),
+            sec(Some("Sleeping tabs"), vec![SRow::Select("sleep_after", "Put tabs to sleep after", Some("A sleeping tab wakes as you open it."), &[("5", "5 minutes"), ("15", "15 minutes"), ("60", "1 hour"), ("240", "4 hours"), ("never", "Never")])]),
         ],
         "spaces" => vec![sec(None, (0..app.spaces.len()).map(SRow::Space).chain([SRow::Button("New space", Some("Spaces keep their own tabs, pins and look."), "New space", Act::NewSpace)]).collect())],
         "shortcuts" => vec![
@@ -283,7 +283,7 @@ fn sections(app: &App, id: &str) -> Vec<Section> {
         ],
         "performance" => vec![sec(None, vec![
             SRow::Switch("memory_saver", "Memory saver", Some("Tabs you haven't used in a while give back their memory.")),
-            SRow::Select("sleep_after", "Sleep tabs after", None, &[("15", "15 minutes"), ("60", "1 hour"), ("240", "4 hours"), ("never", "Never")]),
+            SRow::Select("sleep_after", "Sleep tabs after", None, &[("5", "5 minutes"), ("15", "15 minutes"), ("60", "1 hour"), ("240", "4 hours"), ("never", "Never")]),
             SRow::Switch("dev_frames", "Show frame counter", None),
         ])],
         // The list and its controls are on the Extensions page; here, what applies everywhere.
