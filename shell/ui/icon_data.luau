@@ -1,135 +1,398 @@
 --!nocheck
--- Lucide glyph bodies (ISC licence, lucide.dev), 24-point grid, stroke 2: the original's own icon set.
+-- The shell's glyphs, 24-point grid, stroke 2, from two sets (their licences in licenses/ at the repo root):
+-- * lucide-animated (lucide-animated.com, MIT): Lucide glyphs (ISC) with a motion each, ported here from its React
+--   components. Each moves only while its button is hovered, and eases back when the pointer leaves.
+-- * Hugeicons (hugeicons.com, the free set, MIT): the glyphs lucide-animated hasn't, drawn at stroke 2. They take
+--   kit's default hover motion (a small pop).
+--
+-- An icon is markup, or a part: a table whose array holds its children (markup or parts), or a path of its own (`d`).
+-- A part moves by keys, each a number (where it goes and stays while hovered) or a list (keyframes it plays):
+--   x, y (points), rotate (degrees), scale, sx, sy (about `o`, default the centre), opacity,
+--   draw and shift (motion's pathLength and pathOffset, of a `d` part), fill (0 to 1, of a `d` part),
+--   d (a list of path data with the same numbers in the same places, morphed).
+-- Timing: dur and delay (ms), ease ("linear", "in", "out", "inOut", "soft", a cubic Bézier { x1, y1, x2, y2 } or a
+-- spring { k = stiffness, c = damping, m = mass }), times (each keyframe's place, 0 to 1), rep (repeats; math.huge
+-- while hovered), yoyo (every other repeat backwards); `per = { key = timing }` gives a key a timing of its own.
+local inf = math.huge
+-- A circle as a path that starts at its right and goes clockwise, as motion draws one.
+local function ring(cx: number, cy: number, r: number): string
+	return `M{cx + r} {cy}a{r} {r} 0 1 1 {-2 * r} 0a{r} {r} 0 1 1 {2 * r} 0`
+end
+local function rays(list: { string }): { any }
+	local out = {}
+	for i, d in list do
+		out[i] = { d = d, opacity = { 0, 1 }, delay = i * 100, dur = 300 }
+	end
+	return out
+end
+local function spread(t: { any }, items: { any }): { any }
+	for _, v in items do table.insert(t, v) end
+	return t
+end
+local spring250 = { k = 250, c = 25 }
+local spring160 = { k = 160, c = 17 }
+local sliders = { k = 100, c = 12, m = 0.4 }
+local tick = { 0, 0.4, 1 }
+local keyFlicker = function(d: string, delay: number)
+	return { d = d, opacity = { 1, 0.2, 1 }, times = { 0, 0.5, 1 }, dur = 1500, delay = delay, rep = 1, yoyo = true }
+end
+local star = function(d: string)
+	return { d = d, opacity = { 0, 1, 0, 0, 0, 0, 1 }, dur = 2000, delay = 1000 }
+end
+
 return {
-	["arrow-left"] = [[<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>]],
-	["arrow-right"] = [[<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>]],
-	["rotate-cw"] = [[<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>]],
-	["panel-left"] = [[<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>]],
-	["panel-right"] = [[<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/>]],
-	["plus"] = [[<path d="M5 12h14"/><path d="M12 5v14"/>]],
-	["x"] = [[<path d="M18 6 6 18"/><path d="m6 6 12 12"/>]],
-	["star"] = [[<path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"/>]],
-	["search"] = [[<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>]],
-	["globe"] = [[<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>]],
-	["sliders-horizontal"] = [[<line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/>]],
-	["palette"] = [[<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>]],
-	["panels-top-left"] = [[<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/>]],
-	["layout-grid"] = [[<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>]],
-	["key-round"] = [[<path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/>]],
-	["bug"] = [[<path d="m8 2 1.88 1.88"/><path d="M14.12 3.88 16 2"/><path d="M9 7.13v-1a3.003 3.003 0 1 1 6 0v1"/><path d="M12 20c-3.3 0-6-2.7-6-6v-3a4 4 0 0 1 4-4h4a4 4 0 0 1 4 4v3c0 3.3-2.7 6-6 6"/><path d="M12 20v-9"/><path d="M6.53 9C4.6 8.8 3 7.1 3 5"/><path d="M6 13H2"/><path d="M3 21c0-2.1 1.7-3.9 3.8-4"/><path d="M20.97 5c0 2.1-1.6 3.8-3.5 4"/><path d="M22 13h-4"/><path d="M17.2 17c2.1.1 3.8 1.9 3.8 4"/>]],
-	["type"] = [[<path d="M4 7V4h16v3"/><path d="M9 20h6"/><path d="M12 4v16"/>]],
-	["printer"] = [[<path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/>]],
-	["square-dashed-mouse-pointer"] = [[<path d="M12.034 12.681a.498.498 0 0 1 .647-.647l9 3.5a.5.5 0 0 1-.033.943l-3.444 1.068a1 1 0 0 0-.66.66l-1.067 3.443a.5.5 0 0 1-.943.033z"/><path d="M5 3a2 2 0 0 0-2 2"/><path d="M19 3a2 2 0 0 1 2 2"/><path d="M5 21a2 2 0 0 1-2-2"/><path d="M9 3h1"/><path d="M9 21h2"/><path d="M14 3h1"/><path d="M3 9v1"/><path d="M21 9v2"/><path d="M3 14v1"/>]],
-	["image"] = [[<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>]],
-	["arrow-up-right"] = [[<path d="M7 7h10v10"/><path d="M7 17 17 7"/>]],
-	["corner-down-left"] = [[<polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>]],
-	["volume-x"] = [[<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/>]],
-	["keyboard"] = [[<path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/>]],
-	["gauge"] = [[<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>]],
-	["puzzle"] = [[<path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"/>]],
-	["plug"] = [[<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>]],
-	["layers"] = [[<path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83z"/><path d="M2 12a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 12"/><path d="M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17"/>]],
-	["list-checks"] = [[<path d="M13 5h8"/><path d="M13 12h8"/><path d="M13 19h8"/><path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/>]],
-	["graduation-cap"] = [[<path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>]],
-	["server"] = [[<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/>]],
-	["notebook-pen"] = [[<path d="M13.4 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7.4"/><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><path d="M21.378 5.626a1 1 0 1 0-3.004-3.004l-5.01 5.012a2 2 0 0 0-.506.854l-.837 2.87a.5.5 0 0 0 .62.62l2.87-.837a2 2 0 0 0 .854-.506z"/>]],
-	["shield"] = [[<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>]],
-	["square-terminal"] = [[<path d="m7 11 2-2-2-2"/><path d="M11 13h4"/><rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>]],
-	["info"] = [[<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>]],
-	["chevron-down"] = [[<path d="m6 9 6 6 6-6"/>]],
-	["chevron-right"] = [[<path d="m9 18 6-6-6-6"/>]],
-	["chevron-up"] = [[<path d="m18 15-6-6-6 6"/>]],
-	["chevrons-up-down"] = [[<path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/>]],
-	["copy"] = [[<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>]],
-	["pin"] = [[<path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/>]],
-	["moon"] = [[<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>]],
-	["link"] = [[<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>]],
-	["code"] = [[<path d="m16 18 6-6-6-6"/><path d="m8 6-6 6 6 6"/>]],
-	["file"] = [[<path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/>]],
-	["folder"] = [[<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>]],
-	["arrow-down-to-line"] = [[<path d="M12 17V3"/><path d="m6 11 6 6 6-6"/><path d="M19 21H5"/>]],
-	["volume-2"] = [[<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>]],
-	["user"] = [[<path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/>]],
-	["settings"] = [[<path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/>]],
-	["ellipsis"] = [[<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>]],
-	["check"] = [[<path d="M20 6 9 17l-5-5"/>]],
-	["lock"] = [[<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>]],
-	["sun"] = [[<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>]],
-	["trash-2"] = [[<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>]],
-	["history"] = [[<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>]],
-	["bookmark"] = [[<path d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"/>]],
-	["eye-off"] = [[<path d="M10.585 10.587a2 2 0 0 0 2.829 2.828"/><path d="M16.681 16.673a8.717 8.717 0 0 1 -4.681 1.327c-3.6 0 -6.6 -2 -9 -6c1.272 -2.12 2.712 -3.678 4.32 -4.674m2.86 -1.146a9.055 9.055 0 0 1 1.82 -.18c3.6 0 6.6 2 9 6c-.666 1.11 -1.379 2.067 -2.138 2.87"/><path d="M3 3l18 18"/>]],
-	["mail"] = [[<rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/>]],
-	["loader-circle"] = [[<path d="M21 12a9 9 0 1 1-6.219-8.56"/>]],
-	["maximize-2"] = [[<path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/>]],
-	["music-search"] = [[<path d="M3 17a3 3 0 1 0 6 0a3 3 0 0 0 -6 0"/><path d="M9 17v-13h10v7"/><path d="M9 8h10"/><path d="M15 18a3 3 0 1 0 6 0a3 3 0 1 0 -6 0"/><path d="M20.2 20.2l1.8 1.8"/>]],
-	["player-pause"] = [[<path d="M6 6a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1z"/><path d="M14 6a1 1 0 0 1 1 -1h2a1 1 0 0 1 1 1v12a1 1 0 0 1 -1 1h-2a1 1 0 0 1 -1 -1z"/>]],
-	["player-play"] = [[<path d="M7 4v16l13 -8z"/>]],
-	["player-track-prev"] = [[<path d="M21 5v14l-8 -7l8 -7"/><path d="M10 5v14l-8 -7l8 -7"/>]],
-	["player-track-next"] = [[<path d="M3 5v14l8 -7l-8 -7"/><path d="M14 5v14l8 -7l-8 -7"/>]],
-	["volume"] = [[<path d="M15 8a5 5 0 0 1 0 8"/><path d="M17.7 5a9 9 0 0 1 0 14"/><path d="M6 15h-2a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h2l3.5 -4.5a.8 .8 0 0 1 1.5 .5v14a.8 .8 0 0 1 -1.5 .5l-3.5 -4.5"/>]],
-	["volume-3"] = [[<path d="M6 15h-2a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h2l3.5 -4.5a.8 .8 0 0 1 1.5 .5v14a.8 .8 0 0 1 -1.5 .5l-3.5 -4.5"/><path d="M16 10l4 4m0 -4l-4 4"/>]],
-	["lightbulb"] = [[<path d="M15 14c.2-1 .7-1.7 1.5-2.5 1-.9 1.5-2.2 1.5-3.5A6 6 0 0 0 6 8c0 1 .2 2.2 1.5 3.5.7.7 1.3 1.5 1.5 2.5"/><path d="M9 18h6"/><path d="M10 22h4"/>]],
-	["sparkles"] = [[<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/><path d="M20 2v4"/><path d="M22 4h-4"/><circle cx="4" cy="20" r="2"/>]],
-	["message-circle"] = [[<path d="M2.992 16.342a2 2 0 0 1 .094 1.167l-1.065 3.29a1 1 0 0 0 1.236 1.168l3.413-.998a2 2 0 0 1 1.099.092 10 10 0 1 0-4.777-4.719"/>]],
-	["sparkle"] = [[<path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z"/>]],
-	["circle-user"] = [[<circle cx="12" cy="12" r="10"/><circle cx="12" cy="10" r="3"/><path d="M7 20.662V19a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v1.662"/>]],
-	["download"] = [[<path d="M12 15V3"/><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m7 10 5 5 5-5"/>]],
-	["house"] = [[<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>]],
-	["external-link"] = [[<path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>]],
-	["pencil"] = [[<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>]],
-	["share"] = [[<path d="M12 2v13"/><path d="m16 6-4-4-4 4"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/>]],
-	["eye"] = [[<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>]],
-	["briefcase"] = [[<path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/>]],
-	["flask-conical"] = [[<path d="M14 2v6a2 2 0 0 0 .245.96l5.51 10.08A2 2 0 0 1 18 22H6a2 2 0 0 1-1.755-2.96l5.51-10.08A2 2 0 0 0 10 8V2"/><path d="M6.453 15h11.094"/><path d="M8.5 2h7"/>]],
-	["archive"] = [[<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>]],
-	["message-square"] = [[<path d="M22 17a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 21.286V5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2z"/>]],
-	["circle-arrow-down"] = [[<circle cx="12" cy="12" r="10"/><path d="M12 8v8"/><path d="m8 12 4 4 4-4"/>]],
-	["power"] = [[<path d="M12 2v10"/><path d="M18.4 6.6a9 9 0 1 1-12.77.04"/>]],
-	["app-window"] = [[<rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4"/><path d="M2 8h20"/><path d="M6 4v4"/>]],
-	["venetian-mask"] = [[<path d="M18 11c-1.5 0-2.5.5-3 2"/><path d="M4 6a2 2 0 0 0-2 2v4a5 5 0 0 0 5 5 8 8 0 0 1 5 2 8 8 0 0 1 5-2 5 5 0 0 0 5-5V8a2 2 0 0 0-2-2h-3a8 8 0 0 0-5 2 8 8 0 0 0-5-2z"/><path d="M6 11c1.5 0 2.5.5 3 2"/>]],
-	["square-pen"] = [[<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"/>]],
-	["mic"] = [[<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><rect x="9" y="2" width="6" height="13" rx="3"/>]],
-	["lock"] = [[<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>]],
-	["shield-check"] = [[<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>]],
-	["cookie"] = [[<path d="M12 2a10 10 0 1 0 10 10 4 4 0 0 1-5-5 4 4 0 0 1-5-5"/><path d="M8.5 8.5v.01"/><path d="M16 15.5v.01"/><path d="M12 12v.01"/><path d="M11 17v.01"/><path d="M7 14v.01"/>]],
-	["zap"] = [[<path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z" />]],
-	["text-cursor-input"] = [[<path d="M5 4h1a3 3 0 0 1 3 3 3 3 0 0 1 3-3h1"/><path d="M13 20h-1a3 3 0 0 1-3-3 3 3 0 0 1-3 3H5"/><path d="M5 16H4a2 2 0 0 1-2-2v-4a2 2 0 0 1 2-2h1"/><path d="M13 8h7a2 2 0 0 1 2 2v4a2 2 0 0 1-2 2h-7"/><path d="M9 7v10"/>]],
-	["map-pin-off"] = [[<path d="M12.75 7.09a3 3 0 0 1 2.16 2.16"/><path d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568"/><path d="m2 2 20 20"/><path d="M8.475 2.818A8 8 0 0 1 20 10c0 1.183-.31 2.377-.81 3.533"/><path d="M9.13 9.13a3 3 0 0 0 3.74 3.74"/>]],
-	["arrow-up"] = [[<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>]],
-	["columns-2"] = [[<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/>]],
-	["video"] = [[<path d="m16 13 5.223 3.482a.5.5 0 0 0 .777-.416V7.87a.5.5 0 0 0-.752-.432L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>]],
-	["camera"] = [[<path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/>]],
-	["book-open"] = [[<path d="M12 5v16"/><path d="M20.001 19A2 2 0 0022 17V5a2 2 0 00-1.999-2L16 3.002A5 5 0 0012 5a5 5 0 00-4-2H4a2 2 0 00-2 2v12a2 2 0 001.999 2H8a5 5 0 014 2 5 5 0 014-2z"/>]],
-	["circle-plus"] = [[<circle cx="12" cy="12" r="10"/><path d="M8 12h8"/><path d="M12 8v8"/>]],
-	["folder-plus"] = [[<path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>]],
-	["rotate-ccw"] = [[<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>]],
-	["arrow-down-up"] = [[<path d="m3 16 4 4 4-4"/><path d="M7 20V4"/><path d="m21 8-4-4-4 4"/><path d="M17 4v16"/>]],
-	["chevrons-down-up"] = [[<path d="m7 20 5-5 5 5"/><path d="m7 4 5 5 5-5"/>]],
-	["layout-template"] = [[<rect width="18" height="7" x="3" y="3" rx="1"/><rect width="9" height="7" x="3" y="14" rx="1"/><rect width="5" height="7" x="16" y="14" rx="1"/>]],
-	["play"] = [[<path d="M5 5a2 2 0 0 1 3.008-1.728l11.997 6.998a2 2 0 0 1 .003 3.458l-12 7A2 2 0 0 1 5 19z"/>]],
-	["pause"] = [[<rect x="14" y="3" width="5" height="18" rx="1"/><rect x="5" y="3" width="5" height="18" rx="1"/>]],
-	["music"] = [[<path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/>]],
-	["sun-moon"] = [[<path d="M12 8a2.83 2.83 0 0 0 4 4 4 4 0 1 1-4-4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.9 4.9 1.4 1.4"/><path d="m17.7 17.7 1.4 1.4"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.3 17.7-1.4 1.4"/><path d="m19.1 4.9-1.4 1.4"/>]],
-	["monitor"] = [[<rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/>]],
-	["pipette"] = [[<path d="m2 22 1-1h3l9-9"/><path d="M3 21v-3l9-9"/><path d="m15 6 3.4-3.4a2.1 2.1 0 1 1 3 3L18 9l.4.4a2.1 2.1 0 1 1-3 3l-3.8-3.8a2.1 2.1 0 1 1 3-3l.4.4Z"/>]],
-	["audio-lines"] = [[<path d="M2 10v3"/><path d="M6 6v11"/><path d="M10 3v18"/><path d="M14 8v7"/><path d="M18 5v13"/><path d="M22 10v3"/>]],
-	["compass"] = [[<path d="m16.24 7.76-1.804 5.411a2 2 0 0 1-1.265 1.265L7.76 16.24l1.804-5.411a2 2 0 0 1 1.265-1.265z"/><circle cx="12" cy="12" r="10"/>]],
-	["map-pin"] = [[<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/><circle cx="12" cy="10" r="3"/>]],
-	["bell"] = [[<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>]],
-	["clipboard"] = [[<rect width="8" height="4" x="8" y="2" rx="1" ry="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/>]],
-	["mouse-pointer"] = [[<path d="M12.586 12.586 19 19"/><path d="M3.688 3.037a.497.497 0 0 0-.651.651l6.5 15.999a.501.501 0 0 0 .947-.062l1.569-6.083a2 2 0 0 1 1.448-1.479l6.124-1.579a.5.5 0 0 0 .063-.947z"/>]],
-	["circle-check"] = [[<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>]],
-	["plane"] = [[<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>]],
-	["heart"] = [[<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>]],
-	["shopping-bag"] = [[<path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/>]],
-	["gamepad-2"] = [[<line x1="6" x2="10" y1="11" y2="11"/><line x1="8" x2="8" y1="9" y2="13"/><line x1="15" x2="15.01" y1="12" y2="12"/><line x1="18" x2="18.01" y1="10" y2="10"/><path d="M17.32 5H6.68a4 4 0 0 0-3.978 3.59c-.006.052-.01.101-.017.152C2.604 9.416 2 14.456 2 16a3 3 0 0 0 3 3c1 0 1.5-.5 2-1l1.414-1.414A2 2 0 0 1 9.828 16h4.344a2 2 0 0 1 1.414.586L17 18c.5.5 1 1 2 1a3 3 0 0 0 3-3c0-1.545-.604-6.584-.685-7.258-.007-.05-.011-.1-.017-.151A4 4 0 0 0 17.32 5z"/>]],
-	["sprout"] = [[<path d="M7 20h10"/><path d="M10 20c5.5-2.5.8-6.4 3-10"/><path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"/><path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"/>]],
-	["coffee"] = [[<path d="M10 2v2"/><path d="M14 2v2"/><path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/><path d="M6 2v2"/>]],
-	["rocket"] = [[<path d="M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z"/><path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/><path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>]],
-	["chart-line"] = [[<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/>]],
-	["paw-print"] = [[<circle cx="11" cy="4" r="2"/><circle cx="18" cy="8" r="2"/><circle cx="20" cy="16" r="2"/><path d="M9 10a5 5 0 0 1 5 5v3.5a3.5 3.5 0 0 1-6.84 1.045Q6.52 17.48 4.46 16.84A3.5 3.5 0 0 1 5.5 10Z"/>]],
-	["life-buoy"] = [[<circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 4.24 4.24"/><path d="m14.83 9.17 4.24-4.24"/><path d="m14.83 14.83 4.24 4.24"/><path d="m9.17 14.83-4.24 4.24"/><circle cx="12" cy="12" r="4"/>]],
-	["users"] = [[<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>]],
-	["tv"] = [[<rect width="20" height="15" x="2" y="7" rx="2" ry="2"/><polyline points="17 2 12 7 7 2"/>]],
+	-- lucide-animated
+	["archive"] = {
+		{ [[<rect width="20" height="5" x="2" y="3" rx="1"/>]], y = -1.5, ease = { k = 200, c = 25 } },
+		{ d = { "M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8", "M4 11v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V11" } },
+		{ d = { "M10 12h4", "M10 15h4" } },
+	},
+	["arrow-left"] = {
+		{ d = "m12 19-7-7 7-7", x = { 0, 3, 0 }, dur = 400 },
+		{ d = { "M19 12H5", "M19 12H10", "M19 12H5" }, dur = 400 },
+	},
+	["arrow-right"] = {
+		{ d = { "M5 12h14", "M5 12h9", "M5 12h14" }, dur = 400 },
+		{ d = "m12 5 7 7-7 7", x = { 0, -3, 0 }, dur = 400 },
+	},
+	["arrow-up"] = {
+		{ d = "m5 12 7-7 7 7", y = { 0, 3, 0 }, dur = 400 },
+		{ d = { "M12 19V5", "M12 19V10", "M12 19V5" }, dur = 400 },
+	},
+	["arrow-up-right"] = {
+		{ [[<path d="M7 7H17"/><path d="M17 7V17"/><path d="M7 17L17 7"/>]],
+			scale = { 1, 0.85, 1 }, x = { 0, -4, 0 }, y = { 0, 4, 0 }, o = { 17, 7 }, dur = 500 },
+	},
+	["audio-lines"] = {
+		[[<path d="M2 10v3"/>]],
+		{ d = { "M6 6v11", "M6 10v3", "M6 6v11" }, dur = 1500, rep = inf },
+		{ d = { "M10 3v18", "M10 9v5", "M10 3v18" }, dur = 1000, rep = inf },
+		{ d = { "M14 8v7", "M14 6v11", "M14 8v7" }, dur = 800, rep = inf },
+		{ d = { "M18 5v13", "M18 7v9", "M18 5v13" }, dur = 1500, rep = inf },
+		[[<path d="M22 10v3"/>]],
+	},
+	["bell"] = {
+		rotate = { 0, -10, 10, -10, 0 }, dur = 500,
+		[[<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>]],
+	},
+	["bookmark"] = {
+		{ d = "m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z",
+			sy = { 1, 1.3, 0.9, 1.05, 1 }, sx = { 1, 0.9, 1.1, 0.95, 1 }, dur = 600, ease = "out" },
+	},
+	["chart-line"] = {
+		[[<path d="M3 3v16a2 2 0 0 0 2 2h16"/>]],
+		{ d = "m7 13 3-3 4 4 5-5", draw = { 0, 1 }, opacity = { 0, 1 }, delay = 150, dur = 300, per = { opacity = { delay = 100 } } },
+	},
+	["check"] = {
+		{ d = "M4 12 9 17L20 6", opacity = { 0, 1 }, draw = { 0, 1 }, scale = { 0.5, 1 }, o = { 12, 11.5 }, dur = 400,
+			per = { opacity = { dur = 100 } } },
+	},
+	["chevron-down"] = { { d = "m6 9 6 6 6-6", y = { 0, 2, 0 }, times = tick, dur = 500 } },
+	["chevron-right"] = { { d = "m9 18 6-6-6-6", x = { 0, 2, 0 }, times = tick, dur = 500 } },
+	["chevron-up"] = { { d = "m18 15-6-6-6 6", y = { 0, -2, 0 }, times = tick, dur = 500 } },
+	["chevrons-down-up"] = {
+		{ d = "m7 20 5-5 5 5", y = -2, ease = spring250 },
+		{ d = "m7 4 5 5 5-5", y = 2, ease = spring250 },
+	},
+	["chevrons-up-down"] = {
+		{ d = "m7 15 5 5 5-5", y = 2, ease = spring250 },
+		{ d = "m7 9 5-5 5 5", y = -2, ease = spring250 },
+	},
+	["circle-check"] = {
+		[[<circle cx="12" cy="12" r="10"/>]],
+		{ d = "m9 12 2 2 4-4", opacity = { 0, 1 }, draw = { 0, 1 }, dur = 400, per = { opacity = { dur = 100 } } },
+	},
+	["coffee"] = {
+		{ d = "M10 2v2", y = { 0, -3 }, opacity = { 0, 1, 0 }, dur = 1500, rep = inf, delay = 40 },
+		{ d = "M14 2v2", y = { 0, -3 }, opacity = { 0, 1, 0 }, dur = 1500, rep = inf, delay = 80 },
+		{ d = "M6 2v2", y = { 0, -3 }, opacity = { 0, 1, 0 }, dur = 1500, rep = inf },
+		[[<path d="M16 8a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V9a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/>]],
+	},
+	["compass"] = {
+		[[<circle cx="12" cy="12" r="10"/>]],
+		{ [[<polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/>]], rotate = 360, ease = { k = 120, c = 15 } },
+	},
+	["copy"] = {
+		{ [[<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>]], x = -3, y = -3, ease = spring160 },
+		{ d = "M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2", x = 3, y = 3, ease = spring160 },
+	},
+	["corner-down-left"] = {
+		sx = { 1, 1.15, 1 }, x = { 0, -2, 0 }, dur = 450,
+		[[<path d="M4 15h12a4 4 0 0 0 4-4V4"/><path d="m9 20-5-5 5-5"/>]],
+	},
+	["download"] = {
+		[[<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>]],
+		{ [[<polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/>]], y = 2, ease = { k = 200, c = 10 } },
+	},
+	["external-link"] = {
+		[[<path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>]],
+		{ [[<path d="M15 3h6v6"/><path d="M10 14 21 3"/>]], scale = { 1, 0.92, 1 }, x = { 0, 2, 0 }, y = { 0, -2, 0 }, o = { 21, 3 }, dur = 500 },
+	},
+	["eye"] = {
+		{ d = "M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0",
+			sy = { 1, 0.1, 1 }, opacity = { 1, 0.3, 1 }, dur = 400 },
+		{ [[<circle cx="12" cy="12" r="3"/>]], scale = { 1, 0.3, 1 }, opacity = { 1, 0.3, 1 }, dur = 400 },
+	},
+	["eye-off"] = {
+		[[<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/>]],
+		[[<path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/>]],
+		[[<path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/>]],
+		{ d = "m2 2 20 20", draw = { 0, 2 }, opacity = { 0, 1 }, shift = { 0, 2 }, dur = 600 },
+	},
+	["folder-plus"] = {
+		[[<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>]],
+		{ d = "M12 10v6", draw = { 0, 1 }, opacity = { 0, 1 }, dur = 400, delay = 100 },
+		{ d = "M9 13h6", draw = { 0, 1 }, opacity = { 0, 1 }, dur = 400 },
+	},
+	["gauge"] = {
+		{ d = "m12 14 4-4", x = 0.5, y = 3, rotate = 72, o = { 14, 12 }, ease = spring160 },
+		[[<path d="M3.34 19a10 10 0 1 1 17.32 0"/>]],
+	},
+	["graduation-cap"] = {
+		{ y = { 0, -2, 0 }, rotate = { 0, -2, 2, 0 }, dur = 600,
+			[[<path d="M2 10l10-5 10 5-10 5z"/><path d="M6 12v5c3 3 9 3 12 0v-5"/>]],
+			{ d = "M22 10v6", rotate = { 0, 15, -10, 5, 0 }, o = { 22, 10 }, dur = 800, delay = 100 },
+		},
+	},
+	["heart"] = {
+		scale = { 1, 1.08, 1 }, dur = 450, rep = 2,
+		[[<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/>]],
+	},
+	["history"] = {
+		{ [[<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>]], rotate = -50, ease = spring250 },
+		{ d = "M12 12V7", rotate = -360, o = { 12, 12 }, dur = 600, ease = { 0.4, 0, 0.2, 1 } },
+		{ d = "M12 12l4 2", rotate = -45, o = { 12, 12 }, dur = 500 },
+	},
+	["keyboard"] = {
+		[[<rect width="20" height="16" x="2" y="4" rx="2"/>]],
+		-- motion delays each key by a random share of 0.2 s a key; these are one such draw.
+		keyFlicker("M10 8h.01", 0), keyFlicker("M12 12h.01", 90), keyFlicker("M14 8h.01", 250), keyFlicker("M16 12h.01", 120),
+		keyFlicker("M18 8h.01", 500), keyFlicker("M6 8h.01", 60), keyFlicker("M7 16h10", 700), keyFlicker("M8 12h.01", 300),
+	},
+	["layers"] = {
+		[[<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/>]],
+		-- Two springs in a row (up, then back), as one pair of keyframes.
+		{ d = "m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65", y = { 0, -9, 0 }, dur = 900 },
+		{ d = "m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65", y = { 0, -5, 0 }, dur = 900 },
+	},
+	["layout-grid"] = {
+		{ [[<rect width="7" height="7" x="3" y="3" rx="1"/>]], x = { 0, 11, 11, 0 }, times = { 0, 0.4, 0.6, 1 }, dur = 800 },
+		{ [[<rect width="7" height="7" x="14" y="3" rx="1"/>]], y = { 0, 11, 11, 0 }, times = { 0, 0.4, 0.6, 1 }, dur = 800 },
+		{ [[<rect width="7" height="7" x="14" y="14" rx="1"/>]], x = { 0, -11, -11, 0 }, times = { 0, 0.4, 0.6, 1 }, dur = 800 },
+		{ [[<rect width="7" height="7" x="3" y="14" rx="1"/>]], y = { 0, -11, -11, 0 }, times = { 0, 0.4, 0.6, 1 }, dur = 800 },
+	},
+	["link"] = {
+		{ d = "M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71", o = { 15.7, 8.3 },
+			draw = { 1, 0.97, 1, 0.97, 1 }, shift = { 0, 0.05, 0, 0.05, 0 }, rotate = { 0, -5, 0 },
+			dur = 1000, times = { 0, 0.2, 0.4, 0.6, 1 }, per = { rotate = { dur = 500 } } },
+		{ d = "M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71", o = { 8.3, 15.7 },
+			draw = { 1, 0.97, 1, 0.97, 1 }, shift = { 0, 0.05, 0, 0.05, 0 }, rotate = { 0, -5, 0 },
+			dur = 1000, times = { 0, 0.2, 0.4, 0.6, 1 }, per = { rotate = { dur = 500 } } },
+	},
+	["loader-circle"] = {
+		{ d = "M21 12a9 9 0 1 1-6.219-8.56", rotate = { 0, 360 }, o = { 12, 12 }, dur = 800, ease = "linear", rep = inf },
+	},
+	["lock"] = {
+		rotate = { -3, 1, -2, 0 }, scale = { 0.95, 1.05, 0.98, 1 }, dur = 1000, ease = { 0.4, 0, 0.2, 1 },
+		[[<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>]],
+		{ d = "M7 11V7a5 5 0 0 1 10 0v4", draw = 0.7, dur = 300, ease = { 0.4, 0, 0.2, 1 } },
+	},
+	["map-pin"] = {
+		y = { 0, -5, -3 }, times = { 0, 0.6, 1 }, dur = 500,
+		[[<path d="M20 10c0 4.993-5.539 10.193-7.399 11.799a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 16 0"/>]],
+		{ d = ring(12, 10, 3), opacity = { 0, 1 }, draw = { 0, 1 }, shift = { 0.5, 0 }, delay = 300, dur = 500,
+			per = { opacity = { dur = 100, delay = 300 } } },
+	},
+	["map-pin-off"] = {
+		y = { 0, -5, -3 }, times = { 0, 0.6, 1 }, dur = 500,
+		[[<path d="M12.75 7.09a3 3 0 0 1 2.16 2.16"/>]],
+		[[<path d="M17.072 17.072c-1.634 2.17-3.527 3.912-4.471 4.727a1 1 0 0 1-1.202 0C9.539 20.193 4 14.993 4 10a8 8 0 0 1 1.432-4.568"/>]],
+		{ d = "m2 2 20 20", opacity = { 0, 1 }, draw = { 0, 1 }, delay = 300, dur = 300, per = { opacity = { dur = 100, delay = 300 } } },
+		[[<path d="M8.475 2.818A8 8 0 0 1 20 10c0 1.183-.31 2.377-.81 3.533"/>]],
+		[[<path d="M9.13 9.13a3 3 0 0 0 3.74 3.74"/>]],
+	},
+	["maximize-2"] = {
+		{ d = "M3 16.2V21m0 0h4.8M3 21l6-6", x = -2, y = 2, ease = spring250 },
+		{ d = "M21 7.8V3m0 0h-4.8M21 3l-6 6", x = 2, y = -2, ease = spring250 },
+	},
+	["message-circle"] = {
+		scale = 1.05, rotate = { 0, -7, 7, 0 }, per = { rotate = { dur = 500 }, scale = { ease = { k = 400, c = 10 } } },
+		[[<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/>]],
+	},
+	["message-square"] = {
+		scale = 1.05, rotate = { 0, -7, 7, 0 }, per = { rotate = { dur = 500 }, scale = { ease = { k = 400, c = 10 } } },
+		[[<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>]],
+	},
+	["mic"] = {
+		[[<path d="M12 19v3"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/>]],
+		{ [[<rect width="6" height="13" x="9" y="2" rx="3"/>]], y = { 0, -3, 0, -2, 0 }, dur = 600 },
+	},
+	["moon"] = { rotate = { 0, -10, 10, -5, 5, 0 }, dur = 1200, [[<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>]] },
+	["palette"] = {
+		{ d = "M12 2a1 1 0 0 0 0 20l.25 0a1.75 1.75 0 0 0 1.4-2.8l-.3-.4a1.75 1.75 0 0 1 1.4-2.8h2.25a5 5 0 0 0 5-5 10 9 0 0 0-10-9z",
+			draw = { 0, 1 }, dur = 450, ease = { 0.65, 0, 0.35, 1 } },
+		{ [[<circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/>]], scale = { 0, 1 }, o = { 6.5, 12.5 }, delay = 450, ease = { k = 300, c = 10 } },
+		{ [[<circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/>]], scale = { 0, 1 }, o = { 8.5, 7.5 }, delay = 530, ease = { k = 300, c = 10 } },
+		{ [[<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/>]], scale = { 0, 1 }, o = { 13.5, 6.5 }, delay = 610, ease = { k = 300, c = 10 } },
+		{ [[<circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/>]], scale = { 0, 1 }, o = { 17.5, 10.5 }, delay = 690, ease = { k = 300, c = 10 } },
+	},
+	["pause"] = {
+		{ [[<rect width="4" height="16" x="6" y="4" rx="1"/>]], y = { 0, 2, 0, 0 }, times = { 0, 0.2, 0.5, 1 }, dur = 500 },
+		{ [[<rect width="4" height="16" x="14" y="4" rx="1"/>]], y = { 0, 0, 2, 0 }, times = { 0, 0.2, 0.5, 1 }, dur = 500 },
+	},
+	["play"] = {
+		{ [[<polygon points="6 3 20 12 6 21 6 3"/>]], x = { 0, -1, 2, 0 }, rotate = { 0, -10, 0, 0 }, o = { 13, 12 },
+			times = { 0, 0.2, 0.5, 1 }, dur = 500 },
+	},
+	["plus"] = { rotate = 180, ease = { k = 100, c = 15 }, [[<path d="M5 12h14"/><path d="M12 5v14"/>]] },
+	["rocket"] = {
+		x = { 0, 0, -3, 2, -2, 1, -1, 0 }, y = { 0, -3, 0, -2, -3, -1, -2, 0 },
+		times = { 0, 0.15, 0.3, 0.45, 0.6, 0.75, 0.9, 1 }, dur = 6000, rep = inf, yoyo = true,
+		{ d = {
+			"M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z",
+			"M4.5 16.5c-1.5 1.26-3 5.5-3 5.5s4.74-1 6-2.5c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z",
+			"M4.5 16.5c-1.5 1.26-2.2 4.8-2.2 4.8s3.94-0.3 5.2-1.8c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z",
+			"M4.5 16.5c-1.5 1.26-2.8 5.2-2.8 5.2s4.54-0.7 5.8-2.2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z",
+			"M4.5 16.5c-1.5 1.26-2 5-2 5s3.74-.5 5-2c.71-.84.7-2.13-.09-2.91a2.18 2.18 0 0 0-2.91-.09z",
+		}, times = { 0, 0.2, 0.5, 0.8, 1 }, dur = 2000, ease = { 0.4, 0, 0.2, 1 }, rep = inf },
+		[[<path d="m12 15-3-3a22 22 0 0 1 2-3.95A12.88 12.88 0 0 1 22 2c0 2.72-.78 7.5-6 11a22.35 22.35 0 0 1-4 2z"/>]],
+		[[<path d="M9 12H4s.55-3.03 2-4c1.62-1.08 5 0 5 0"/><path d="M12 15v5s3.03-.55 4-2c1.08-1.62 0-5 0-5"/>]],
+	},
+	["rotate-ccw"] = { rotate = -50, ease = spring250, [[<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>]] },
+	["rotate-cw"] = { rotate = 50, ease = spring250, [[<path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>]] },
+	["search"] = { x = { 0, 0, -3, 0 }, y = { 0, -4, 0, 0 }, dur = 1000, [[<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>]] },
+	["server"] = {
+		{ [[<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><line x1="6" x2="10" y1="6" y2="6"/>]],
+			y = { 0, 12, 12, 0 }, times = { 0, 0.35, 0.65, 1 }, dur = 900, rep = 1 },
+		{ [[<rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="10" y1="18" y2="18"/>]],
+			y = { 0, -12, -12, 0 }, times = { 0, 0.35, 0.65, 1 }, dur = 900, rep = 1 },
+	},
+	["settings"] = {
+		rotate = 180, ease = { k = 50, c = 10 },
+		[[<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>]],
+	},
+	["shield-check"] = {
+		[[<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>]],
+		{ d = "m9 12 2 2 4-4", opacity = { 0, 1 }, draw = { 0, 1 }, scale = { 0.5, 1 }, o = { 12, 12 }, dur = 400,
+			per = { opacity = { dur = 100 } } },
+	},
+	["sliders-horizontal"] = {
+		{ d = { "M21 4H14", "M21 4H10" }, ease = sliders },
+		{ d = { "M10 4H3", "M5 4H3" }, ease = sliders },
+		{ d = { "M21 12H12", "M21 12H18" }, ease = sliders },
+		{ d = { "M8 12H3", "M13 12H3" }, ease = sliders },
+		{ d = { "M3 20H12", "M3 20H4" }, ease = sliders },
+		{ d = { "M16 20H21", "M8 20H21" }, ease = sliders },
+		{ d = { "M14 2V6", "M9 2V6" }, ease = sliders },
+		{ d = { "M8 10V14", "M14 10V14" }, ease = sliders },
+		{ d = { "M16 18V22", "M8 18V22" }, ease = sliders },
+	},
+	["sparkles"] = {
+		{ d = "M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z",
+			y = { 0, -1, 0, 0 }, fill = 1, dur = 1000 },
+		star("M20 3v4"), star("M22 5h-4"), star("M4 17v2"), star("M5 18H3"),
+	},
+	["square-pen"] = {
+		[[<path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>]],
+		{ d = "M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z",
+			rotate = { -0.5, 0.5, -0.5 }, x = { 0, -1, 1.5, 0 }, y = { 0, 1.5, -1, 0 }, o = { 14.9, 9.1 }, dur = 800 },
+	},
+	["sun"] = spread({ [[<circle cx="12" cy="12" r="4"/>]] }, rays({
+		"M12 2v2", "m19.07 4.93-1.41 1.41", "M20 12h2", "m17.66 17.66 1.41 1.41",
+		"M12 20v2", "m6.34 17.66-1.41 1.41", "M2 12h2", "m4.93 4.93 1.41 1.41",
+	})),
+	["sun-moon"] = spread({
+		{ [[<path d="M12 8a2.83 2.83 0 0 0 4 4 4 4 0 1 1-4-4"/>]], rotate = { 0, -5, 5, -2, 2, 0 }, dur = 1500 },
+	}, rays({
+		"M12 2v2", "M12 20v2", "m4.9 4.9 1.4 1.4", "m17.7 17.7 1.4 1.4",
+		"M2 12h2", "M20 12h2", "m6.3 17.7-1.4 1.4", "m19.1 4.9-1.4 1.4",
+	})),
+	["user"] = {
+		{ d = ring(12, 8, 5), draw = { 0, 1 }, shift = { 1, 0 }, scale = { 0.5, 1 }, o = { 12, 8 },
+			per = { scale = { ease = { k = 550, c = 30 } } } },
+		{ d = "M20 21a8 8 0 0 0-16 0", draw = { 0, 1 }, opacity = { 0, 1 }, shift = { 1, 0 }, delay = 200, dur = 400 },
+	},
+	["users"] = {
+		[[<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>]],
+		{ d = "M22 21v-2a4 4 0 0 0-3-3.87", x = { -6, 0 }, delay = 100, ease = { k = 200, c = 13 } },
+		{ d = "M16 3.13a4 4 0 0 1 0 7.75", x = { -6, 0 }, delay = 100, ease = { k = 200, c = 13 } },
+	},
+	["x"] = {
+		{ d = "M18 6 6 18", opacity = { 0, 1 }, draw = { 0, 1 } },
+		{ d = "m6 6 12 12", opacity = { 0, 1 }, draw = { 0, 1 }, delay = 200 },
+	},
+	["zap"] = {
+		{ d = "M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z",
+			opacity = { 0, 1 }, draw = { 0, 1 }, dur = 600, per = { opacity = { dur = 100 } } },
+	},
+
+	-- Hugeicons (free), drawn at kit's stroke 2
+	["app-window"] = [[<path d="M3.49609 9L20.4961 9"/><path d="M18.25 5.8125V6M18.5 6C18.5 6.13807 18.3881 6.25 18.25 6.25C18.1119 6.25 18 6.13807 18 6C18 5.86193 18.1119 5.75 18.25 5.75C18.3881 5.75 18.5 5.86193 18.5 6Z"/><path d="M15.25 5.8125V6M15.5 6C15.5 6.13807 15.3881 6.25 15.25 6.25C15.1119 6.25 15 6.13807 15 6C15 5.86193 15.1119 5.75 15.25 5.75C15.3881 5.75 15.5 5.86193 15.5 6Z"/><path d="M12.25 5.8125V6M12.5 6C12.5 6.13807 12.3881 6.25 12.25 6.25C12.1119 6.25 12 6.13807 12 6C12 5.86193 12.1119 5.75 12.25 5.75C12.3881 5.75 12.5 5.86193 12.5 6Z"/><path d="M3 12C3 7.75736 3 5.63604 4.31802 4.31802C5.63604 3 7.75736 3 12 3C16.2426 3 18.364 3 19.682 4.31802C21 5.63604 21 7.75736 21 12C21 16.2426 21 18.364 19.682 19.682C18.364 21 16.2426 21 12 21C7.75736 21 5.63604 21 4.31802 19.682C3 18.364 3 16.2426 3 12Z"/>]], -- Hugeicons AppWindow
+	["arrow-down-to-line"] = [[<path d="M12 16V3"/><path d="M6 21H18"/><path d="M7 12C7 12 10.6824 17 12 17C13.3176 17 17 12 17 12"/>]], -- Hugeicons ArrowDownToLine
+	["arrow-down-up"] = [[<path d="M7 4V20"/><path d="M17 19L17 4"/><path d="M10 6.99998C10 6.99998 7.79053 4.00001 6.99998 4C6.20942 3.99999 4 7 4 7"/><path d="M20 17C20 17 17.7905 20 17 20C16.2094 20 14 17 14 17"/>]], -- Hugeicons ArrowUpDown
+	["book-open"] = [[<path d="M7.99978 3.5H6.60021C4.43183 3.5 3.34764 3.5 2.67399 4.17362C2.00034 4.84724 2.00029 5.93144 2.00021 8.09982L2 13.3998C1.99992 15.5684 1.99987 16.6526 2.67353 17.3263C3.34719 18 4.43146 18 6.6 18H8.95042C10.4329 18 11.7092 19.0464 11.9999 20.5V5.5C11.0556 4.24097 9.99989 3.5 7.99978 3.5Z"/><path d="M16.0001 3.5H17.3997C19.5681 3.5 20.6523 3.5 21.3259 4.17362C21.9996 4.84724 21.9996 5.93144 21.9997 8.09982L21.9999 13.3998C22 15.5684 22 16.6526 21.3264 17.3263C20.6527 18 19.5684 18 17.3999 18H15.0495C13.567 18 12.2907 19.0464 12 20.5V5.5C12.9443 4.24097 14 3.5 16.0001 3.5Z"/>]], -- Hugeicons BookOpen01
+	["briefcase"] = [[<path d="M2.00127 8.5L1.99911 13.997C1.99782 17.2979 1.99717 18.9484 3.02235 19.974C4.04754 20.9996 5.69801 20.9996 8.99895 20.9997L15 20.9998C18.2994 20.9999 19.949 21 20.9741 19.9751C21.9992 18.9502 21.9996 17.3005 22.0002 14.0012L22.0013 8.5"/><path d="M8.49857 6.5C8.49857 5.09554 8.49857 4.39331 8.83563 3.88886C8.98154 3.67048 9.16904 3.48298 9.38743 3.33706C9.89187 3 10.5941 3 11.9986 3C13.403 3 14.1053 3 14.6097 3.33706C14.8281 3.48298 15.0156 3.67048 15.1615 3.88886C15.4986 4.39331 15.4986 5.09554 15.4986 6.5"/><path d="M3.99885 6.5L19.998 6.50016C21.1024 6.50023 21.998 7.39582 21.9981 8.5003C21.998 10.7093 20.2068 12.5005 17.9978 12.5006H5.99901C3.79005 12.5004 1.99876 10.7091 1.99866 8.50013C1.99876 7.39568 2.8944 6.50007 3.99885 6.5Z"/><path d="M9.99857 12.5V13.5C9.99857 13.965 9.99857 14.1975 10.0497 14.3882C10.1884 14.9059 10.5927 15.3102 11.1103 15.4489C11.3011 15.5 11.5336 15.5 11.9986 15.5C12.4636 15.5 12.696 15.5 12.8868 15.4489C13.4044 15.3102 13.8088 14.9059 13.9475 14.3882C13.9986 14.1975 13.9986 13.965 13.9986 13.5V12.5"/>]], -- Hugeicons Briefcase01
+	["bug"] = [[<path d="M3.01309 4.99084C2.89323 6.05084 3.55249 8.42285 6.48923 8.42285"/><path d="M17.5951 8.38081C18.8357 8.57881 21.1132 7.49881 20.9957 5.00281"/><path d="M20.9928 20.9989C21.0528 19.9429 20.1777 17.5549 17.599 17.4229"/><path d="M6.45163 17.4708C5.65013 17.2308 3.01306 18.3348 3.01306 20.9988"/><path d="M9.3299 6.11884C9.35388 5.09884 9.84533 2.99884 12.0029 2.99884C13.9208 2.99884 14.5861 4.61884 14.676 6.11884M6.26131 9.41884C6.38118 8.63884 7.29216 6.81484 9.36586 6.63484C11.4635 6.55564 14.3403 6.58684 14.8797 6.67084C15.5869 6.73377 17.2951 7.43884 17.7506 9.41884C17.9124 10.4388 17.8285 11.8788 17.8524 12.7188C17.8165 13.5588 17.9207 15.2623 17.7565 16.1388C17.6367 17.0988 16.9894 18.4668 16.1024 19.3068C14.7838 20.7228 11.1639 22.2108 8.03534 19.4508C6.41713 17.8908 6.30925 16.3788 6.18939 15.7788C6.15725 15.4571 6.15875 13.8763 6.16541 12.3588C6.14144 11.046 6.17235 9.78063 6.26131 9.41884Z"/><path d="M3.01306 12.8988H5.9498"/><path d="M20.9929 12.8988L18.1161 12.8988"/><path d="M12.0033 16.4988L12.0033 20.2788"/>]], -- Hugeicons Bug01
+	["camera"] = [[<path d="M12.6974 3.5H11.303C10.5884 3.5 10.2311 3.5 9.91067 3.612C9.71499 3.68039 9.53113 3.77879 9.36568 3.90367C9.09474 4.10816 8.89655 4.40544 8.50018 5L8.50017 5.00001C8.29717 5.30453 7.99794 5.75337 7.87867 5.87871C7.58314 6.18927 7.19563 6.39666 6.77329 6.47029C6.60284 6.5 6.41985 6.5 6.05387 6.5C5.07379 6.5 4.58376 6.5 4.18307 6.61342C3.18074 6.89716 2.39734 7.68055 2.1136 8.68289C2.00018 9.08357 2.00018 9.57361 2.00018 10.5537V14.5C2.00018 17.3284 2.00018 18.7426 2.87886 19.6213C3.75754 20.5 5.17176 20.5 8.00018 20.5H16.0002C18.8286 20.5 20.2428 20.5 21.1215 19.6213C22.0002 18.7426 22.0002 17.3284 22.0002 14.5V10.5537C22.0002 9.57361 22.0002 9.08357 21.8868 8.68289C21.603 7.68055 20.8196 6.89716 19.8173 6.61342C19.4166 6.5 18.9266 6.5 17.9465 6.5C17.5805 6.5 17.3975 6.5 17.2271 6.47029C16.8047 6.39666 16.4172 6.18927 16.1217 5.87871C16.0024 5.75336 15.7032 5.30451 15.5002 5C15.1038 4.40544 14.9056 4.10816 14.6347 3.90367C14.4692 3.77879 14.2854 3.68039 14.0897 3.612C13.7693 3.5 13.412 3.5 12.6974 3.5Z"/><path d="M16.0002 13C16.0002 15.2091 14.2093 17 12.0002 17C9.79104 17 8.00018 15.2091 8.00018 13C8.00018 10.7909 9.79104 9 12.0002 9C14.2093 9 16.0002 10.7909 16.0002 13Z"/><path d="M19.1252 9.5H19.0002M19.2502 9.5C19.2502 9.63807 19.1383 9.75 19.0002 9.75C18.8621 9.75 18.7502 9.63807 18.7502 9.5C18.7502 9.36193 18.8621 9.25 19.0002 9.25C19.1383 9.25 19.2502 9.36193 19.2502 9.5Z"/>]], -- Hugeicons Camera01
+	["circle-arrow-down"] = [[<circle cx="12" cy="12" r="10"/><path d="M16 10.5C16 10.5 13.054 13.5 12 13.5C10.9459 13.5 8 10.5 8 10.5"/>]], -- Hugeicons CircleArrowDown01
+	["circle-plus"] = [[<circle cx="12" cy="12" r="10"/><path d="M12 8V12M12 12V16M12 12H16M12 12H8"/>]], -- Hugeicons CirclePlus
+	["circle-user"] = [[<path d="M18.4984 19.1511C17.3377 17.4018 15.2947 16.2009 12.9313 16.0569L11.9984 16C11.6652 16.0083 11.3547 16.0194 11.0617 16.0325C8.71722 16.1376 6.66598 17.3796 5.5 19.1511"/><path d="M14.9961 10C14.9961 11.6569 13.6529 13 11.9961 13C10.3392 13 8.99609 11.6569 8.99609 10C8.99609 8.34315 10.3392 7 11.9961 7C13.6529 7 14.9961 8.34315 14.9961 10Z"/><path d="M22 12C22 17.5228 17.5228 22 12 22C6.47715 22 2 17.5228 2 12C2 6.47715 6.47715 2 12 2C17.5228 2 22 6.47715 22 12Z"/>]], -- Hugeicons UserCircle
+	["clipboard"] = [[<path d="M17.0235 3.03358L16.0689 2.77924C13.369 2.05986 12.019 1.70018 10.9555 2.31074C9.89196 2.9213 9.53023 4.26367 8.80678 6.94841L7.78366 10.7452C7.0602 13.4299 6.69848 14.7723 7.3125 15.8298C7.92652 16.8874 9.27651 17.247 11.9765 17.9664L12.9311 18.2208C15.631 18.9401 16.981 19.2998 18.0445 18.6893C19.108 18.0787 19.4698 16.7363 20.1932 14.0516L21.2163 10.2548C21.9398 7.57005 22.3015 6.22768 21.6875 5.17016C21.0735 4.11264 19.7235 3.75295 17.0235 3.03358Z"/><path d="M16.8538 7.43306C16.8538 8.24714 16.1901 8.90709 15.3714 8.90709C14.5527 8.90709 13.889 8.24714 13.889 7.43306C13.889 6.61898 14.5527 5.95904 15.3714 5.95904C16.1901 5.95904 16.8538 6.61898 16.8538 7.43306Z"/><path d="M12 20.9463L11.0477 21.2056C8.35403 21.9391 7.00722 22.3059 5.94619 21.6833C4.88517 21.0608 4.52429 19.6921 3.80253 16.9547L2.78182 13.0834C2.06006 10.346 1.69918 8.97731 2.31177 7.89904C2.84167 6.96631 4 7.00027 5.5 7.00015"/>]], -- Hugeicons Clipboard
+	["code"] = [[<path d="M16 6.99998L19.0664 9.64296C20.3554 10.7541 21 11.3096 21 12C21 12.6903 20.3555 13.2459 19.0664 14.357L16 17"/><path d="M8 6.99998L4.93365 9.64296C3.64455 10.7541 3 11.3096 3 12C3 12.6903 3.64455 13.2459 4.93365 14.357L8 17"/>]], -- Hugeicons Code
+	["columns-2"] = [[<path d="M3.89124 3.89124C5.28249 2.5 7.52166 2.5 12 2.5C16.4783 2.5 18.7175 2.5 20.1088 3.89124C21.5 5.28249 21.5 7.52166 21.5 12C21.5 16.4783 21.5 18.7175 20.1088 20.1088C18.7175 21.5 16.4783 21.5 12 21.5C7.52166 21.5 5.28249 21.5 3.89124 20.1088C2.5 18.7175 2.5 16.4783 2.5 12C2.5 7.52166 2.5 5.28249 3.89124 3.89124Z"/><path d="M12 2.5V21.5"/>]], -- Hugeicons Layout2Column
+	["cookie"] = [[<path d="M12.0579 22C16.9725 22 21.0638 18.4937 21.9416 13.8586C22.1996 12.4967 21.5931 12.5686 20.3101 12.3438C19.3996 12.1844 18.5498 11.5667 18.2333 10.588C18.0178 9.9216 17.9376 9.89475 17.2352 9.86554C15.7861 9.80529 14.625 8.2689 15.2032 7.02602C15.419 6.56236 15.412 6.50892 15.0078 6.19448C14.3005 5.6443 13.9706 4.6166 14.0978 3.62604C14.2347 2.5591 14.3147 2.1747 13.1854 2.05455C7.45657 1.44501 2 6.0196 2 11.9948C2 17.5205 6.50308 22 12.0579 22Z"/><path d="M12.0078 18L11.9988 18"/><path d="M10 6L9 7"/><path d="M17 14L16 15"/><path d="M7 15L8 16"/><path d="M11.125 12H11M11.25 12C11.25 12.1381 11.1381 12.25 11 12.25C10.8619 12.25 10.75 12.1381 10.75 12C10.75 11.8619 10.8619 11.75 11 11.75C11.1381 11.75 11.25 11.8619 11.25 12Z"/><path d="M6.125 10H6M6.25 10C6.25 10.1381 6.13807 10.25 6 10.25C5.86193 10.25 5.75 10.1381 5.75 10C5.75 9.86193 5.86193 9.75 6 9.75C6.13807 9.75 6.25 9.86193 6.25 10Z"/>]], -- Hugeicons Cookie
+	["ellipsis"] = [[<path d="M12 12H12.5M19 12H19.5M5 12H5.5M12 13C12.5523 13 13 12.5523 13 12C13 11.4477 12.5523 11 12 11C11.4477 11 11 11.4477 11 12C11 12.5523 11.4477 13 12 13ZM19 13C19.5523 13 20 12.5523 20 12C20 11.4477 19.5523 11 19 11C18.4477 11 18 11.4477 18 12C18 12.5523 18.4477 13 19 13ZM5 13C5.55228 13 6 12.5523 6 12C6 11.4477 5.55228 11 5 11C4.44772 11 4 11.4477 4 12C4 12.5523 4.44772 13 5 13Z"/>]], -- Hugeicons Ellipsis
+	["file"] = [[<path d="M8 7L16 7"/><path d="M8 11L12 11"/><path d="M13 21.5V21C13 18.1716 13 16.7574 13.8787 15.8787C14.7574 15 16.1716 15 19 15H19.5M20 13.3431V10C20 6.22876 20 4.34315 18.8284 3.17157C17.6569 2 15.7712 2 12 2C8.22877 2 6.34315 2 5.17157 3.17157C4 4.34314 4 6.22876 4 10L4 14.5442C4 17.7892 4 19.4117 4.88607 20.5107C5.06508 20.7327 5.26731 20.9349 5.48933 21.1139C6.58831 22 8.21082 22 11.4558 22C12.1614 22 12.5141 22 12.8372 21.886C12.9044 21.8623 12.9702 21.835 13.0345 21.8043C13.3436 21.6564 13.593 21.407 14.0919 20.9081L18.8284 16.1716C19.4065 15.5935 19.6955 15.3045 19.8478 14.9369C20 14.5694 20 14.1606 20 13.3431Z"/>]], -- Hugeicons File01
+	["flask-conical"] = [[<path d="M14.4973 2V8.25401C14.4973 8.72617 14.7093 9.1734 15.0747 9.47239L15.7421 10.0184C18.4717 12.2518 20.2277 15.4577 20.6397 18.9604C20.8301 20.5784 19.5659 22 17.9368 22H6.05789C4.42876 22 3.16459 20.5784 3.35494 18.9604C3.76702 15.4577 5.52295 12.2518 8.25261 10.0184L8.91998 9.47239C9.28541 9.1734 9.49734 8.72617 9.49734 8.25401V2"/><path d="M7.99707 2H15.9971"/><path d="M5.49707 14.0183C5.74095 14.0063 5.99072 14 6.24707 14C9.99707 14 13.7471 17 17.4971 17C18.2729 17 18.9332 16.9384 19.4971 16.8334"/>]], -- Hugeicons FlaskConical
+	["folder"] = [[<path d="M13.6656 6.49446H16C18.8284 6.49446 20.2426 6.49446 21.1213 7.37314C22 8.25182 22 9.66603 22 12.4945V14.5C22 17.3284 22 18.7426 21.1213 19.6213C20.2426 20.5 18.8284 20.5 16 20.5H8C5.17157 20.5 3.75736 20.5 2.87868 19.6213C2 18.7426 2 17.3284 2 14.5V8.99183C2 6.65409 2 5.48521 2.61604 4.67881C2.7778 4.46706 2.96706 4.2778 3.17881 4.11604C3.98521 3.5 5.15409 3.5 7.49183 3.5C8.16633 3.5 8.50358 3.5 8.81392 3.60442C8.8976 3.63257 8.97932 3.66623 9.05854 3.70518C9.35239 3.84965 9.59179 4.08719 10.0706 4.56227L10.8483 5.33389C11.4254 5.9066 11.714 6.19295 12.08 6.3437C12.446 6.49446 12.8525 6.49446 13.6656 6.49446Z"/>]], -- Hugeicons Folder01
+	["gamepad-2"] = [[<path d="M11 13H13"/><path d="M12 9V3"/><path d="M20.1526 20.9174C22.0143 20.3289 22.5597 16.7547 21.3708 12.9344C20.1819 9.11398 17.709 6.49405 15.8474 7.08259C14.6972 7.44619 14.6438 8.86174 13.6968 9.378C13.473 9.5 13.1595 9.5 12.5324 9.5H11.4676C10.8405 9.5 10.527 9.5 10.3032 9.378C9.35625 8.86174 9.30278 7.44619 8.15264 7.08259C6.29102 6.49405 3.8181 9.11398 2.62922 12.9344C1.44035 16.7547 1.98573 20.3289 3.84736 20.9174C5.20631 21.347 6.891 20.067 8.16417 17.8583C9.01333 16.3851 9.39787 16 11.1039 16H12.8961C14.6021 16 14.9867 16.3851 15.8358 17.8583C17.109 20.067 18.7937 21.347 20.1526 20.9174Z"/>]], -- Hugeicons GameController01
+	["globe"] = [[<path d="M12.5 19L12.5 22"/><path d="M10.5 22H14.5"/><circle cx="7" cy="7" r="7" transform="matrix(-1 0 0 1 20.5 2)"/><path d="M8.5 4C9.15431 4.0385 9.49236 4.35899 10.0735 4.97301C11.1231 6.08206 12.1727 6.1746 12.8724 5.80492C13.922 5.2504 13.04 4.35221 14.2719 3.86409C15.0748 3.54595 15.1868 2.68026 14.7399 2"/><path d="M20 10C18.5 10 18.2338 11.2468 17 11C14.5 10.5 13.7916 11.0589 13.7916 12.2511C13.7916 13.4432 13.7916 13.4432 13.2717 14.3373C12.9335 14.9189 12.8153 15.5004 13.4894 16"/><path d="M6.5 2C4.64864 3.79995 3.5 6.3082 3.5 9.08251C3.5 14.5598 7.97715 19 13.5 19C16.2255 19 18.6962 17.9187 20.5 16.165"/>]], -- Hugeicons Globe
+	["house"] = [[<path d="M3 11.9896V14.5C3 17.7998 3 19.4497 4.02513 20.4749C5.05025 21.5 6.70017 21.5 10 21.5H14C17.2998 21.5 18.9497 21.5 19.9749 20.4749C21 19.4497 21 17.7998 21 14.5V11.9896C21 10.3083 21 9.46773 20.6441 8.74005C20.2882 8.01237 19.6247 7.49628 18.2976 6.46411L16.2976 4.90855C14.2331 3.30285 13.2009 2.5 12 2.5C10.7991 2.5 9.76689 3.30285 7.70242 4.90855L5.70241 6.46411C4.37533 7.49628 3.71179 8.01237 3.3559 8.74005C3 9.46773 3 10.3083 3 11.9896Z"/>]], -- Hugeicons Home01
+	["image"] = [[<circle cx="7.5" cy="7.5" r="1.5"/><path d="M2.5 12C2.5 7.52166 2.5 5.28249 3.89124 3.89124C5.28249 2.5 7.52166 2.5 12 2.5C16.4783 2.5 18.7175 2.5 20.1088 3.89124C21.5 5.28249 21.5 7.52166 21.5 12C21.5 16.4783 21.5 18.7175 20.1088 20.1088C18.7175 21.5 16.4783 21.5 12 21.5C7.52166 21.5 5.28249 21.5 3.89124 20.1088C2.5 18.7175 2.5 16.4783 2.5 12Z"/><path d="M5 21C9.37246 15.775 14.2741 8.88406 21.4975 13.5424"/>]], -- Hugeicons Image01
+	["info"] = [[<circle cx="12" cy="11.9999" r="10"/><path d="M12 15.9999L12 11.9999"/><path d="M11.875 8.24994L12 8.24994M11.75 8.24994C11.75 8.11187 11.8619 7.99994 12 7.99994C12.1381 7.99994 12.25 8.11187 12.25 8.24994C12.25 8.38801 12.1381 8.49994 12 8.49994C11.8619 8.49994 11.75 8.38801 11.75 8.24994Z"/>]], -- Hugeicons Info
+	["key-round"] = [[<path d="M15 15.5C18.5899 15.5 21.5 12.5899 21.5 9C21.5 5.41015 18.5899 2.5 15 2.5C11.4101 2.5 8.5 5.41015 8.5 9C8.5 9.41773 8.5394 9.82625 8.6147 10.2221C8.75737 10.972 8.82871 11.347 8.75558 11.5844C8.68245 11.8217 8.47202 12.032 8.05118 12.4526L3.67253 16.8283C3.094 17.4064 2.80474 17.6955 2.65237 18.0631C2.5 18.4308 2.5 18.8398 2.5 19.6576V21.5H6V19.5H8V17.5H10L11.5526 15.9485C11.9729 15.5286 12.183 15.3186 12.4201 15.2456C12.6572 15.1726 13.0316 15.2436 13.7806 15.3858C14.1756 15.4608 14.5832 15.5 15 15.5Z"/><path d="M18 7.5C18 8.32843 17.3284 9 16.5 9C15.6716 9 15 8.32843 15 7.5C15 6.67157 15.6716 6 16.5 6C17.3284 6 18 6.67157 18 7.5Z"/>]], -- Hugeicons KeyRound
+	["layout-template"] = [[<path d="M17.7458 2.49963C19.3896 2.49963 20.2115 2.49963 20.7646 2.95361C20.8659 3.03672 20.9588 3.12958 21.0419 3.23085C21.4958 3.78402 21.4958 4.60589 21.4958 6.24963C21.4958 7.89338 21.4958 8.71525 21.0419 9.26842C20.9588 9.36969 20.8659 9.46255 20.7646 9.54566C20.2115 9.99963 19.3896 9.99963 17.7458 9.99963L6.74585 9.99963C5.10211 9.99963 4.28024 9.99963 3.72706 9.54565C3.62579 9.46255 3.53294 9.36969 3.44983 9.26842C2.99585 8.71525 2.99585 7.89337 2.99585 6.24963C2.99585 4.60589 2.99585 3.78402 3.44983 3.23085C3.53294 3.12958 3.62579 3.03672 3.72706 2.95361C4.28024 2.49963 5.10211 2.49963 6.74585 2.49963L17.7458 2.49963Z"/><path d="M17.7459 13.9998C19.3898 13.9997 20.2117 13.9997 20.7649 14.4537C20.8661 14.5368 20.959 14.6296 21.0421 14.7308C21.4961 15.284 21.4961 16.106 21.4961 17.7499C21.4961 19.3936 21.4961 20.2155 21.0421 20.7687C20.959 20.87 20.8662 20.9628 20.765 21.0459C20.2118 21.4999 19.3899 21.4999 17.7461 21.4999L15.7458 21.5C14.1019 21.5 13.28 21.5001 12.7268 21.046C12.6256 20.963 12.5327 20.8701 12.4496 20.7689C11.9956 20.2157 11.9956 19.3938 11.9956 17.7499C11.9956 16.1061 11.9956 15.2842 12.4496 14.731C12.5327 14.6298 12.6255 14.537 12.7267 14.4539C13.2799 13.9999 14.1018 13.9999 15.7456 13.9998L17.7459 13.9998Z"/><path d="M5.24559 13.9999C5.94314 13.9999 6.29192 13.9999 6.57574 14.0859C7.21509 14.2798 7.71542 14.7801 7.9093 15.4195C7.99536 15.7033 7.99536 16.0521 7.99536 16.7496V18.7505C7.99536 19.4481 7.99536 19.7968 7.9093 20.0806C7.71542 20.72 7.2151 21.2203 6.57576 21.4142C6.29195 21.5003 5.94317 21.5003 5.24563 21.5003C4.54807 21.5003 4.19929 21.5003 3.91548 21.4142C3.27612 21.2203 2.77579 20.72 2.58191 20.0807C2.49585 19.7968 2.49585 19.4481 2.49585 18.7505L2.49585 16.7496C2.49585 16.0521 2.49585 15.7033 2.58191 15.4195C2.77579 14.7802 3.27611 14.2798 3.91545 14.086C4.19926 13.9999 4.54804 13.9999 5.24559 13.9999Z"/>]], -- Hugeicons LayoutTemplate
+	["life-buoy"] = [[<path d="M21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 7.02944 7.02944 3 12 3C16.9706 3 21 7.02944 21 12Z"/><path d="M17 12C17 14.7614 14.7614 17 12 17C9.23858 17 7 14.7614 7 12C7 9.23858 9.23858 7 12 7C14.7614 7 17 9.23858 17 12Z"/><path d="M12 7V3M12 17V21M17 12H21M7 12H3"/><path d="M14.8965 3.47625C15.63 2.57541 16.7478 2 18 2C20.2091 2 22 3.79086 22 6C22 7.25222 21.4246 8.37005 20.5238 9.1035M20.5238 14.8965C21.4246 15.63 22 16.7478 22 18C22 20.2091 20.2091 22 18 22C16.7478 22 15.63 21.4246 14.8965 20.5238M9.1035 20.5238C8.37005 21.4246 7.25222 22 6 22C3.79086 22 2 20.2091 2 18C2 16.7478 2.57541 15.63 3.47625 14.8965M3.47625 9.1035C2.57541 8.37005 2 7.25222 2 6C2 3.79086 3.79086 2 6 2C7.25222 2 8.37005 2.57541 9.1035 3.47625"/>]], -- Hugeicons Lifebuoy
+	["lightbulb"] = [[<path d="M18.9961 9C18.9961 10.9476 18.2007 12.7095 16.917 13.9785C16.5411 14.35 16.3532 14.5357 16.3363 14.553C15.6101 15.2943 15.4889 15.5876 15.4796 16.6252C15.4793 16.6494 15.48 16.7344 15.4812 16.9043C15.4817 16.9799 15.482 17.0176 15.4812 17.0495C15.4549 18.1098 14.6056 18.9652 13.5456 18.999C13.5137 19 13.4759 19 13.4004 19H10.6207C10.5309 19 10.486 19 10.4481 18.9986C9.40314 18.9589 8.56516 18.1209 8.52547 17.0759C8.52402 17.038 8.52402 16.9931 8.52402 16.9033C8.52402 16.7241 8.52402 16.6345 8.52348 16.6059C8.50393 15.5845 8.38589 15.3019 7.67314 14.5701C7.65312 14.5495 7.46075 14.3594 7.07601 13.9792C5.79184 12.7102 4.99609 10.948 4.99609 9C4.99609 5.13401 8.1301 2 11.9961 2C15.8621 2 18.9961 5.13401 18.9961 9Z"/><path d="M9.99609 19V20C9.99609 21.1046 10.8915 22 11.9961 22C13.1007 22 13.9961 21.1046 13.9961 20V19"/><path d="M8.49609 16H15.4961"/>]], -- Hugeicons Lightbulb
+	["list-checks"] = [[<path d="M10.9961 6L20.9961 6"/><path d="M10.9961 12L20.9961 12"/><path d="M10.9961 18L20.9961 18"/><path d="M2.99609 7.39286C2.99609 7.39286 3.99609 8.04466 4.49609 9C4.49609 9 5.99609 5.25 7.99609 4"/><path d="M2.99609 18.3929C2.99609 18.3929 3.99609 19.0447 4.49609 20C4.49609 20 5.99609 16.25 7.99609 15"/>]], -- Hugeicons ListChecks
+	["mail"] = [[<path d="M21.5 7.99976L14.0518 11.5596C12.747 12.1468 11.253 12.1468 9.94818 11.5596L2.5 7.99976"/><path d="M9 4H15C18.2998 4 19.9497 4 20.9749 5.02513C22 6.05025 22 7.70017 22 11V13C22 16.2998 22 17.9497 20.9749 18.9749C19.9497 20 18.2998 20 15 20H9C5.70017 20 4.05025 20 3.02513 18.9749C2 17.9497 2 16.2998 2 13V11C2 7.70017 2 6.05025 3.02513 5.02513C4.05025 4 5.70017 4 9 4Z"/>]], -- Hugeicons Mail01
+	["monitor"] = [[<path d="M15.9922 21H13.9922H9.99219H7.99219"/><path d="M15.9922 3H7.99219C5.16376 3 3.74955 3 2.87087 3.87868C1.99219 4.75736 1.99219 6.17157 1.99219 9V11C1.99219 13.8284 1.99219 15.2426 2.87087 16.1213C3.74955 17 5.16376 17 7.99219 17H15.9922C18.8206 17 20.2348 17 21.1135 16.1213C21.9922 15.2426 21.9922 13.8284 21.9922 11V9C21.9922 6.17157 21.9922 4.75736 21.1135 3.87868C20.2348 3 18.8206 3 15.9922 3Z"/><path d="M10.4922 21V17M13.4922 17V21"/>]], -- Hugeicons Monitor
+	["mouse-pointer"] = [[<path d="M4.493 8.22584L7.3576 16.157C7.85185 17.5255 8.09898 18.2097 8.45163 18.4775C8.93592 18.8454 9.59296 18.8809 10.1135 18.5674C10.4925 18.339 10.8108 17.6854 11.4474 16.3781C11.5819 16.1019 11.6491 15.9638 11.7432 15.892C11.8724 15.7934 12.0411 15.7644 12.1953 15.8144C12.3077 15.8509 12.4165 15.9588 12.634 16.1747L15.868 19.3847C16.5124 20.0242 16.8345 20.344 17.2109 20.4472C17.4673 20.5176 17.7377 20.5176 17.994 20.4472C18.3704 20.344 18.6926 20.0242 19.3369 19.3847C19.9997 18.7268 20.3311 18.3979 20.4377 18.011C20.5103 17.7477 20.5103 17.4694 20.4377 17.2061C20.3311 16.8192 19.9997 16.4903 19.3369 15.8325L16.3056 12.8237C15.9966 12.517 15.8422 12.3637 15.8204 12.1917C15.8092 12.1033 15.8217 12.0134 15.8564 11.9314C15.924 11.772 16.1142 11.6671 16.4945 11.4574C18.3667 10.4251 19.3028 9.90888 19.4553 9.25667C19.5323 8.92777 19.497 8.58233 19.3552 8.27612C19.0742 7.6689 18.0534 7.35574 16.0119 6.72943L8.16285 4.32144C5.67046 3.55681 4.42426 3.17449 3.79009 3.84919C3.15592 4.52388 3.60162 5.75787 4.493 8.22584Z"/>]], -- Hugeicons MousePointer
+	["music"] = [[<circle cx="9.49249" cy="17" r="4"/><path d="M14.2425 3C14.2425 2.58579 13.9067 2.25 13.4925 2.25C13.0783 2.25 12.7425 2.58579 12.7425 3H13.4925H14.2425ZM16.6211 11.5356C16.3647 11.8608 16.4204 12.3324 16.7457 12.5889C17.0709 12.8454 17.5425 12.7897 17.799 12.4644L17.2101 12L16.6211 11.5356ZM13.4925 3H12.7425C12.7425 4.29862 13.4137 5.20585 14.1893 5.8847C14.5723 6.21986 14.9965 6.5139 15.3975 6.78012C15.8128 7.0558 16.1867 7.2914 16.5387 7.54556C17.2554 8.06308 17.6329 8.4914 17.7213 8.97169C17.8076 9.44028 17.66 10.2182 16.6211 11.5356L17.2101 12L17.799 12.4644C18.9287 11.0318 19.4007 9.80972 19.1965 8.70019C18.9945 7.60235 18.1715 6.87442 17.4168 6.32944C17.033 6.05235 16.6033 5.78013 16.2271 5.53042C15.8367 5.27126 15.4816 5.02232 15.1772 4.75593C14.5782 4.23165 14.2425 3.70138 14.2425 3H13.4925ZM13.4925 3H12.7425V17H13.4925H14.2425V3H13.4925Z" fill="currentColor"/>]], -- Hugeicons Music
+	["music-search"] = [[<path d="M2.50003 8.18677C2.60409 6.08705 2.9154 4.77792 3.84667 3.84664C4.77795 2.91537 6.08708 2.60406 8.1868 2.5M21.5 8.18677C21.396 6.08705 21.0847 4.77792 20.1534 3.84664C19.2221 2.91537 17.913 2.60406 15.8133 2.5M15.8133 21.5C17.913 21.3959 19.2221 21.0846 20.1534 20.1534C21.0847 19.2221 21.396 17.9129 21.5 15.8132M8.18679 21.5C6.08708 21.3959 4.77795 21.0846 3.84667 20.1534C2.9154 19.2221 2.60409 17.9129 2.50003 15.8132"/><path d="M12 7V17M8.00006 9V15M16.0001 15V9"/>]], -- Hugeicons VoiceId
+	["notebook-pen"] = [[<path d="M9.99219 11H13.4922M9.99219 7H16.9922"/><path d="M5.99219 6H2.99219M5.99219 12H2.99219M5.99219 18H2.99219"/><path d="M8.99219 21.9388C7.41097 21.8363 6.39738 21.562 5.66376 20.8284C4.49219 19.6569 4.49219 17.7712 4.49219 14V10C4.49219 6.22877 4.49219 4.34315 5.66376 3.17158C6.83533 2 8.72096 2 12.4922 2H12.9922C16.7634 2 18.649 2 19.8206 3.17157C20.9922 4.34315 20.9922 6.22877 20.9922 10V10.5"/><path d="M19.856 14.4393L20.5511 15.1317C21.1392 15.7174 21.1392 16.6672 20.5511 17.2529L16.9093 20.9485C16.6228 21.2338 16.2563 21.4262 15.8581 21.5003L13.601 21.9883C13.2446 22.0653 12.9273 21.7502 13.0036 21.395L13.4841 19.1598C13.5584 18.7631 13.7516 18.3981 14.0381 18.1128L17.7262 14.4393C18.3143 13.8536 19.2679 13.8536 19.856 14.4393Z"/>]], -- Hugeicons NotebookPen
+	["panel-left"] = [[<path d="M11 3H13C16.7712 3 18.6569 3 19.8284 4.17157C21 5.34315 21 7.22876 21 11V13C21 16.7712 21 18.6569 19.8284 19.8284C18.6569 21 16.7712 21 13 21H11C7.22876 21 5.34315 21 4.17157 19.8284C3 18.6569 3 16.7712 3 13V11C3 7.22876 3 5.34315 4.17157 4.17157C5.34315 3 7.22876 3 11 3Z"/><path d="M9 3.5V20.5"/>]], -- Hugeicons PanelLeft
+	["panel-right"] = [[<path d="M11 3H13C16.7712 3 18.6569 3 19.8284 4.17157C21 5.34315 21 7.22876 21 11V13C21 16.7712 21 18.6569 19.8284 19.8284C18.6569 21 16.7712 21 13 21H11C7.22876 21 5.34315 21 4.17157 19.8284C3 18.6569 3 16.7712 3 13V11C3 7.22876 3 5.34315 4.17157 4.17157C5.34315 3 7.22876 3 11 3Z"/><path d="M15 3.5V20.5"/>]], -- Hugeicons PanelRight
+	["panels-top-left"] = [[<path d="M2.49219 12C2.49219 7.52166 2.49219 5.28249 3.88343 3.89124C5.27467 2.5 7.51384 2.5 11.9922 2.5C16.4705 2.5 18.7097 2.5 20.1009 3.89124C21.4922 5.28249 21.4922 7.52166 21.4922 12C21.4922 16.4783 21.4922 18.7175 20.1009 20.1088C18.7097 21.5 16.4705 21.5 11.9922 21.5C7.51384 21.5 5.27467 21.5 3.88343 20.1088C2.49219 18.7175 2.49219 16.4783 2.49219 12Z"/><path d="M2.49219 9H21.4922"/><path d="M7.99219 21.5V9"/>]], -- Hugeicons PanelsTopLeft
+	["paw-print"] = [[<circle cx="8.49219" cy="6" r="2"/><circle cx="2" cy="2" r="2" transform="matrix(-1 0 0 1 17.4922 4)"/><circle cx="3.99219" cy="11" r="2"/><circle cx="2" cy="2" r="2" transform="matrix(-1 0 0 1 21.9922 9)"/><path d="M7.31094 20C6.65469 20 6.10417 19.7604 5.65938 19.2813C5.21458 18.8021 4.99219 18.2361 4.99219 17.5833C4.99219 16.8611 5.25104 16.2292 5.76875 15.6875C6.28646 15.1458 6.80052 14.6111 7.31094 14.0833C7.73385 13.6528 8.09844 13.184 8.40469 12.6771C8.71094 12.1701 9.07552 11.6944 9.49844 11.25C9.81927 10.8889 10.1911 10.5903 10.6141 10.3542C11.037 10.1181 11.4964 10 11.9922 10C12.488 10 12.9474 10.1111 13.3703 10.3333C13.7932 10.5556 14.1651 10.8472 14.4859 11.2083C14.8943 11.6528 15.2552 12.1319 15.5688 12.6458C15.8823 13.1597 16.2505 13.6389 16.6734 14.0833C17.1839 14.6111 17.6979 15.1458 18.2156 15.6875C18.7333 16.2292 18.9922 16.8611 18.9922 17.5833C18.9922 18.2361 18.7698 18.8021 18.325 19.2813C17.8802 19.7604 17.3297 20 16.6734 20C15.8859 20 15.1057 19.9375 14.3328 19.8125C13.5599 19.6875 12.7797 19.625 11.9922 19.625C11.2047 19.625 10.4245 19.6875 9.65156 19.8125C8.87865 19.9375 8.09844 20 7.31094 20Z"/>]], -- Hugeicons PawPrint
+	["pencil"] = [[<path d="M6 22V13.6944C6 12.1287 6 11.3459 6.21454 10.6077C6.42908 9.86948 6.84589 9.21812 7.6795 7.91542L10.3359 3.76419C11.0885 2.58806 11.4648 2 12 2C12.5352 2 12.9115 2.58806 13.6641 3.76419L16.3205 7.91542C17.1541 9.21812 17.5709 9.86948 17.7855 10.6077C18 11.3459 18 12.1287 18 13.6944V22"/><path d="M7 11C7.63152 11.3231 8.4887 11.9732 9.28009 11.9991C10.2988 12.0324 10.9868 11.1372 12 11.1372C13.0132 11.1372 13.7012 12.0324 14.7199 11.9991C15.5113 11.9732 16.3685 11.3231 17 11"/><path d="M12 12L12 22"/><path d="M10 5H14"/>]], -- Hugeicons Pencil
+	["pin"] = [[<path d="M3 21L8 16"/><path d="M13.2585 18.8714C9.51516 18.0215 5.97844 14.4848 5.12853 10.7415C4.99399 10.1489 4.92672 9.85266 5.12161 9.37197C5.3165 8.89129 5.55457 8.74255 6.03071 8.44509C7.10705 7.77265 8.27254 7.55888 9.48209 7.66586C11.1793 7.81598 12.0279 7.89104 12.4512 7.67048C12.8746 7.44991 13.1622 6.93417 13.7376 5.90269L14.4664 4.59604C14.9465 3.73528 15.1866 3.3049 15.7513 3.10202C16.316 2.89913 16.6558 3.02199 17.3355 3.26771C18.9249 3.84236 20.1576 5.07505 20.7323 6.66449C20.978 7.34417 21.1009 7.68401 20.898 8.2487C20.6951 8.8134 20.2647 9.05346 19.4039 9.53358L18.0672 10.2792C17.0376 10.8534 16.5229 11.1406 16.3024 11.568C16.0819 11.9955 16.162 12.8256 16.3221 14.4859C16.4399 15.7068 16.2369 16.88 15.5555 17.9697C15.2577 18.4458 15.1088 18.6839 14.6283 18.8786C14.1477 19.0733 13.8513 19.006 13.2585 18.8714Z"/>]], -- Hugeicons Pin
+	["pipette"] = [[<path d="M15.5857 12.4629L9.90583 18.1429C9.86061 18.1881 9.838 18.2107 9.81549 18.2325C9.27093 18.7605 8.5893 19.1253 7.84793 19.2855C7.8173 19.2922 7.78588 19.2984 7.72322 19.311L7.51632 19.3524C6.82433 19.4908 6.1888 19.8309 5.68981 20.3299L5.44056 20.5791C4.88026 21.1394 3.97184 21.1394 3.41154 20.5791C2.85124 20.0188 2.85123 19.1104 3.41154 18.5501L3.66075 18.3009C4.15976 17.8018 4.49989 17.1663 4.63827 16.4742L4.67961 16.2675C4.6921 16.205 4.69837 16.1736 4.70497 16.1431C4.86518 15.4015 5.23007 14.7197 5.75822 14.175C5.77999 14.1526 5.80253 14.13 5.84763 14.0849L11.5278 8.40491"/><path d="M11.1675 7.79965L16.1891 12.8213C16.7834 13.4156 17.7469 13.4156 18.3412 12.8213C18.9355 12.227 18.9355 11.2635 18.3412 10.6692L13.3196 5.64751C12.7253 5.05321 11.7618 5.05321 11.1675 5.64751C10.5732 6.2418 10.5732 7.20535 11.1675 7.79965Z"/><path d="M14.0655 5.86916L16.0946 3.8401C17.2152 2.71948 19.032 2.71948 20.1526 3.8401C21.2732 4.96072 21.2732 6.7776 20.1526 7.89822L18.1236 9.92727"/>]], -- Hugeicons Pipette
+	["plane"] = [[<path d="M10.637 16.8238L20.3868 7.07406C20.7794 6.68143 21 6.1489 21 5.59363C21 4.43735 20.0626 3.5 18.9064 3.5C18.3511 3.5 17.8186 3.72058 17.4259 4.11321L7.67619 13.863H5.63905C5.2648 13.863 5.07768 13.863 4.89646 13.8971C4.7879 13.9176 4.68124 13.9471 4.57761 13.9854C4.40465 14.0494 4.24419 14.1457 3.92328 14.3382C3.34739 14.6837 3.05945 14.8565 3.01249 15.0613C2.98553 15.1788 3.00255 15.3021 3.06032 15.408C3.16096 15.5924 3.48493 15.6807 4.13286 15.8574L7.67619 16.8238L8.64256 20.3671C8.81926 21.0151 8.90762 21.339 9.09202 21.4397C9.19787 21.4975 9.3212 21.5145 9.43874 21.4875C9.6435 21.4406 9.81626 21.1526 10.1618 20.5767C10.3543 20.2558 10.4506 20.0954 10.5146 19.9224C10.5529 19.8188 10.5824 19.7121 10.6029 19.6035C10.637 19.4223 10.637 19.2352 10.637 18.861V16.8238Z"/><path d="M17.5 10V17.9457C17.5 18.6356 17.3125 19.3125 16.9575 19.9041C16.5581 20.5698 15.5727 20.5029 15.2669 19.7893L13 14.5"/><path d="M14.5 7H6.55434C5.86444 7 5.18751 7.1875 4.59592 7.54245C3.93025 7.94186 3.99713 8.92734 4.71066 9.23314L10 11.5"/>]], -- Hugeicons Plane
+	["player-pause"] = [[<path d="M4 7C4 5.58579 4 4.87868 4.43934 4.43934C4.87868 4 5.58579 4 7 4C8.41421 4 9.12132 4 9.56066 4.43934C10 4.87868 10 5.58579 10 7V17C10 18.4142 10 19.1213 9.56066 19.5607C9.12132 20 8.41421 20 7 20C5.58579 20 4.87868 20 4.43934 19.5607C4 19.1213 4 18.4142 4 17V7Z"/><path d="M14 7C14 5.58579 14 4.87868 14.4393 4.43934C14.8787 4 15.5858 4 17 4C18.4142 4 19.1213 4 19.5607 4.43934C20 4.87868 20 5.58579 20 7V17C20 18.4142 20 19.1213 19.5607 19.5607C19.1213 20 18.4142 20 17 20C15.5858 20 14.8787 20 14.4393 19.5607C14 19.1213 14 18.4142 14 17V7Z"/>]], -- Hugeicons Pause
+	["player-play"] = [[<path d="M18.8906 12.846C18.5371 14.189 16.8667 15.138 13.5257 17.0361C10.296 18.8709 8.6812 19.7884 7.37983 19.4196C6.8418 19.2671 6.35159 18.9776 5.95624 18.5787C5 17.6139 5 15.7426 5 12C5 8.2574 5 6.3861 5.95624 5.42132C6.35159 5.02245 6.8418 4.73288 7.37983 4.58042C8.6812 4.21165 10.296 5.12907 13.5257 6.96393C16.8667 8.86197 18.5371 9.811 18.8906 11.154C19.0365 11.7084 19.0365 12.2916 18.8906 12.846Z"/>]], -- Hugeicons Play
+	["player-track-next"] = [[<path d="M15.9351 12.6258C15.6807 13.8374 14.327 14.7077 11.6198 16.4481C8.67528 18.3411 7.20303 19.2876 6.01052 18.9229C5.60662 18.7994 5.23463 18.5823 4.92227 18.2876C4 17.4178 4 15.6118 4 12C4 8.38816 4 6.58224 4.92227 5.71235C5.23463 5.41773 5.60662 5.20057 6.01052 5.07707C7.20304 4.71243 8.67528 5.6589 11.6198 7.55186C14.327 9.29233 15.6807 10.1626 15.9351 11.3742C16.0216 11.7865 16.0216 12.2135 15.9351 12.6258Z"/><path d="M20 5V19"/>]], -- Hugeicons Next
+	["player-track-prev"] = [[<path d="M8.06492 12.6258C8.31931 13.8374 9.67295 14.7077 12.3802 16.4481C15.3247 18.3411 16.797 19.2876 17.9895 18.9229C18.3934 18.7994 18.7654 18.5823 19.0777 18.2876C20 17.4178 20 15.6118 20 12C20 8.38816 20 6.58224 19.0777 5.71235C18.7654 5.41773 18.3934 5.20057 17.9895 5.07707C16.797 4.71243 15.3247 5.6589 12.3802 7.55186C9.67295 9.29233 8.31931 10.1626 8.06492 11.3742C7.97836 11.7865 7.97836 12.2135 8.06492 12.6258Z"/><path d="M4 4L4 20"/>]], -- Hugeicons Previous
+	["plug"] = [[<path d="M8.99219 2V7"/><path d="M14.9922 2V7"/><path d="M11.9922 18V22"/><path d="M4.99219 7H18.9922"/><path d="M5.99219 7V10C5.99219 11.5913 6.36697 12.8748 7.49219 14C7.65233 14.1601 7.76562 14.3859 7.84506 14.6545C8.30611 16.2131 8.53663 16.9924 8.83026 17.3246C9.05337 17.577 9.17826 17.6703 9.48358 17.8127C9.88539 18 10.3743 18 11.3522 18H12.6322C13.6498 18 14.1586 18 14.5762 17.7945C14.8784 17.6458 15.0317 17.5238 15.2443 17.2625C15.5381 16.9015 15.7109 16.1498 16.0564 14.6464C16.0987 14.462 16.1566 14.3208 16.2348 14.2426C17.36 13.1174 17.9922 11.5913 17.9922 10V7H5.99219Z"/>]], -- Hugeicons Plug
+	["power"] = [[<path d="M18.7083 6C20.1334 7.59227 21 9.69494 21 12C21 16.9706 16.9706 21 12 21C7.02944 21 3 16.9706 3 12C3 9.69494 3.86656 7.59227 5.29168 6"/><path d="M12 3V12"/>]], -- Hugeicons Power
+	["printer"] = [[<path d="M17 17H18.6667C19.9128 17 20.5359 17 21 16.7321C21.304 16.5565 21.5565 16.304 21.732 16C22 15.5359 22 14.9128 22 13.6667C22 11.1744 22 9.9282 21.4641 9C21.113 8.39192 20.6081 7.88697 20 7.5359C19.0718 7 17.8256 7 15.3333 7H8.66667C6.17436 7 4.9282 7 4 7.5359C3.39192 7.88697 2.88697 8.39192 2.5359 9C2 9.9282 2 11.1744 2 13.6667C2 14.9128 2 15.5359 2.26795 16C2.44349 16.304 2.69596 16.5565 3 16.7321C3.4641 17 4.08718 17 5.33333 17H7"/><path d="M17 7V5C17 3.58579 17 2.87868 16.5607 2.43934C16.1213 2 15.4142 2 14 2H10C8.58579 2 7.87868 2 7.43934 2.43934C7 2.87868 7 3.58579 7 5V7"/><path d="M17 14V19C17 20.4142 17 21.1213 16.5607 21.5607C16.1213 22 15.4142 22 14 22H10C8.58579 22 7.87868 22 7.43934 21.5607C7 21.1213 7 20.4142 7 19V14H17Z"/><path d="M18.8748 10.25H18.7498M18.9998 10.25C18.9998 10.3881 18.8879 10.5 18.7498 10.5C18.6117 10.5 18.4998 10.3881 18.4998 10.25C18.4998 10.1119 18.6117 10 18.7498 10C18.8879 10 18.9998 10.1119 18.9998 10.25Z"/>]], -- Hugeicons Printer
+	["puzzle"] = [[<path d="M12.828 6.00096C12.9388 5.68791 12.999 5.35099 12.999 5C12.999 3.34315 11.6559 2 9.99904 2C8.34219 2 6.99904 3.34315 6.99904 5C6.99904 5.35099 7.05932 5.68791 7.17008 6.00096C4.88532 6.0093 3.66601 6.09039 2.87772 6.87868C2.08951 7.66689 2.00836 8.88603 2 11.1704C2.31251 11.06 2.64876 11 2.99904 11C4.6559 11 5.99904 12.3431 5.99904 14C5.99904 15.6569 4.6559 17 2.99904 17C2.64876 17 2.31251 16.94 2 16.8296C2.00836 19.114 2.08951 20.3331 2.87772 21.1213C3.66593 21.9095 4.88508 21.9907 7.16941 21.999C7.05908 21.6865 6.99904 21.3503 6.99904 21C6.99904 19.3431 8.34219 18 9.99904 18C11.6559 18 12.999 19.3431 12.999 21C12.999 21.3503 12.939 21.6865 12.8287 21.999C15.113 21.9907 16.3322 21.9095 17.1204 21.1213C17.9086 20.333 17.9897 19.1137 17.9981 16.829C18.3111 16.9397 18.648 17 18.999 17C20.6559 17 21.999 15.6569 21.999 14C21.999 12.3431 20.6559 11 18.999 11C18.648 11 18.3111 11.0603 17.9981 11.171C17.9897 8.88627 17.9086 7.66697 17.1204 6.87868C16.3321 6.09039 15.1128 6.0093 12.828 6.00096Z"/>]], -- Hugeicons Puzzle
+	["share"] = [[<path d="M8 7C8 7 10.1958 4.28386 11.4044 3.23889C11.5987 3.0709 11.8169 2.99152 12.0337 3.00072C12.2282 3.00897 12.4215 3.08844 12.5958 3.23912C13.8041 4.28428 16 7 16 7M12.0337 4L12.0337 15"/><path d="M8 11C6.59987 11 5.8998 11 5.36502 11.2725C4.89462 11.5122 4.51217 11.8946 4.27248 12.365C4 12.8998 4 13.5999 4 15V16C4 18.357 4 19.5355 4.73223 20.2678C5.46447 21 6.64298 21 9 21H15C17.357 21 18.5355 21 19.2678 20.2678C20 19.5355 20 18.357 20 16V15C20 13.5999 20 12.8998 19.7275 12.365C19.4878 11.8946 19.1054 11.5122 18.635 11.2725C18.1002 11 17.4001 11 16 11"/>]], -- Hugeicons Share03
+	["shield"] = [[<path d="M18.7088 3.49534C16.8165 2.55382 14.5009 2 12 2C9.4991 2 7.1835 2.55382 5.29116 3.49534C4.36318 3.95706 3.89919 4.18792 3.4496 4.91378C3 5.63965 3 6.34248 3 7.74814V11.2371C3 16.9205 7.54236 20.0804 10.173 21.4338C10.9067 21.8113 11.2735 22 12 22C12.7265 22 13.0933 21.8113 13.8269 21.4338C16.4576 20.0804 21 16.9205 21 11.2371L21 7.74814C21 6.34249 21 5.63966 20.5504 4.91378C20.1008 4.18791 19.6368 3.95706 18.7088 3.49534Z"/>]], -- Hugeicons Shield01
+	["shopping-bag"] = [[<path d="M3.32352 13.0113C3.6739 10.009 4.18586 7.75784 4.66063 6.15851C5.04994 4.84711 5.24459 4.19141 6.04283 3.5957C6.84107 3 7.65697 3 9.28876 3H14.7113C16.3431 3 17.159 3 17.9572 3.5957C18.7554 4.19141 18.9501 4.84711 19.3394 6.15851C19.8142 7.75784 20.3261 10.009 20.6765 13.0113C21.0895 16.5497 21.2959 18.3189 20.1027 19.6594C18.9095 21 16.9758 21 13.1084 21H10.8916C7.02422 21 5.09052 21 3.89731 19.6594C2.70411 18.3189 2.91058 16.5497 3.32352 13.0113Z"/><path d="M9 7C9 8.65685 10.3431 10 12 10C13.6569 10 15 8.65685 15 7"/>]], -- Hugeicons ShoppingBag01
+	["sparkle"] = [[<path d="M10.5279 7.13967C11.3077 5.71322 11.6977 5 11.9958 5C12.294 5 12.6839 5.71322 13.4638 7.13967C14.2665 8.60787 15.3392 9.69316 16.8489 10.52C18.2778 11.3026 18.9922 11.6938 18.9922 11.9923C18.9922 12.2908 18.2773 12.6825 16.8475 13.4658C15.3808 14.2693 14.2966 15.3432 13.4706 16.8545C12.6889 18.2848 12.298 19 11.9998 19C11.7017 19 11.3104 18.2844 10.5279 16.853C9.7252 15.3848 8.65247 14.2995 7.14272 13.4727C5.70903 12.6875 4.99219 12.2949 4.99219 11.9964C4.99219 11.6978 5.70903 11.3052 7.14272 10.52C8.65247 9.69316 9.7252 8.60787 10.5279 7.13967Z"/>]], -- Hugeicons Sparkle
+	["sprout"] = [[<path d="M19.9922 21C18.1679 18.5711 15.2635 17 11.9922 17C8.72085 17 5.81643 18.5711 3.99219 21"/><path d="M16.4922 7.5L15.5277 8.46447C14.9315 9.06067 14.6334 9.35877 14.37 9.6689C13.0154 11.264 12.1953 13.2439 12.0252 15.3297C11.9922 15.7353 11.9922 16.1568 11.9922 17"/><path d="M18.9922 9.44563C19.1547 9.33473 19.3092 9.20719 19.4534 9.06301C21.3384 7.17794 20.9614 3.03078 20.9614 3.03078C20.9614 3.03078 16.8142 2.65376 14.9292 4.53884C13.6799 5.78815 13.6799 7.81369 14.9292 9.06301"/><path d="M7.49219 7.5L8.45666 8.46447C9.05286 9.06067 9.35096 9.35877 9.61434 9.6689C10.969 11.264 11.7891 13.2439 11.9591 15.3297C11.9922 15.7353 11.9922 16.1568 11.9922 17"/><path d="M9.0552 9.06301C7.80588 10.3123 5.78034 10.3123 4.53102 9.06301C2.64595 7.17794 3.02296 3.03078 3.02296 3.03078C3.02296 3.03078 7.17013 2.65376 9.0552 4.53884C9.19938 4.68301 9.32692 4.83753 9.43782 5"/>]], -- Hugeicons Sprout
+	["square-dashed-mouse-pointer"] = [[<path d="M18.5497 12.6605L14.5274 11.0865C12.0984 10.136 10.8839 9.6608 10.2685 10.2763C9.65299 10.8918 10.1282 12.1062 11.0787 14.5352L12.6526 18.5575C13.5605 20.8775 14.0144 22.0375 14.7344 21.9991C15.4544 21.9606 15.7846 20.75 16.4449 18.3288C16.6415 17.6079 16.7398 17.2475 16.9897 16.9976C17.2397 16.7476 17.6001 16.6493 18.321 16.4527C20.7422 15.7924 21.9528 15.4622 21.9913 14.7422C22.0297 14.0222 20.8697 13.5683 18.5497 12.6605Z"/><path d="M10.4922 20.995C9.80835 20.995 9.59234 20.995 9.59234 20.995M5.79219 2.25143C4.75295 2.44471 3.9881 2.78657 3.38343 3.39124C2.77876 3.99591 2.43689 4.76076 2.24361 5.8M17.1922 2.25143C18.2314 2.44471 18.9963 2.78657 19.6009 3.39124C20.2056 3.99591 20.5475 4.76076 20.7408 5.8M13.3922 2.00495C12.8078 2 12.1761 2 11.4922 2C10.8083 2 10.1766 2 9.59217 2.00495M1.99714 9.6C1.99219 10.1844 1.99219 10.8161 1.99219 11.5C1.99219 12.1839 1.99219 12.8156 1.99714 13.4001M2.24361 17.2C2.43689 18.2392 2.77876 19.0041 3.38343 19.6088C3.9881 20.2134 4.75295 20.5553 5.79219 20.7486"/><path d="M20.9883 10.5V9.59961"/>]], -- Hugeicons SquareDashedMousePointer
+	["square-terminal"] = [[<path d="M7.49219 7.5L8.71873 8.55719C9.23437 9.00163 9.49219 9.22386 9.49219 9.5C9.49219 9.77614 9.23437 9.99836 8.71873 10.4428L7.49219 11.5"/><path d="M11.4922 12.5H15.4922"/><path d="M11.9922 21C15.7419 21 17.6168 21 18.9311 20.0451C19.3556 19.7367 19.7289 19.3634 20.0373 18.9389C20.9922 17.6246 20.9922 15.7497 20.9922 12C20.9922 8.25027 20.9922 6.3754 20.0373 5.06107C19.7289 4.6366 19.3556 4.26331 18.9311 3.95491C17.6168 3 15.7419 3 11.9922 3C8.24246 3 6.36759 3 5.05326 3.95491C4.62879 4.26331 4.2555 4.6366 3.9471 5.06107C2.99219 6.3754 2.99219 8.25027 2.99219 12C2.99219 15.7497 2.99219 17.6246 3.9471 18.9389C4.2555 19.3634 4.62879 19.7367 5.05326 20.0451C6.36759 21 8.24246 21 11.9922 21Z"/>]], -- Hugeicons SquareTerminal
+	["star"] = [[<path d="M12.7972 2.90494C13.2554 3.57043 13.9479 4.70769 14.6514 6.04507C15.1942 7.07701 15.4657 7.59298 15.8551 7.86959C16.2444 8.14621 16.812 8.2313 17.9472 8.40149C19.5204 8.63736 20.6806 8.89214 21.3467 9.05516C21.735 9.15017 21.9976 9.50036 21.9976 9.9001C21.9976 10.1262 21.9127 10.344 21.7606 10.5113C21.0637 11.2777 20.3487 12.0836 19.4701 12.961C18.605 13.8249 18.1724 14.2569 18.0253 14.7261C17.8781 15.1954 17.9834 15.7792 18.1939 16.9469C18.3735 17.9433 18.5569 19.1306 18.6921 20.4219C18.7528 21.0024 18.2921 21.5 17.7085 21.5C17.6522 21.5 17.5967 21.4962 17.542 21.4824C17.0502 21.3578 15.919 20.7845 14.1246 19.7243C13.0722 19.1025 12.5461 18.7917 11.9993 18.7917C11.4526 18.7917 10.9265 19.1026 9.87427 19.7244C8.08025 20.7845 6.94977 21.3578 6.45797 21.4824C6.40334 21.4962 6.34784 21.5 6.29148 21.5C5.70788 21.5 5.24716 21.0024 5.30793 20.4219C5.44314 19.1306 5.6265 17.9433 5.80612 16.9469C6.01661 15.7792 6.12186 15.1954 5.97471 14.7261C5.82756 14.2569 5.395 13.8249 4.52987 12.961C3.65132 12.0836 2.93633 11.2777 2.23944 10.5113C2.08729 10.344 2.00244 10.1262 2.00244 9.9001C2.00244 9.50036 2.265 9.15017 2.65328 9.05516C3.31945 8.89214 4.4796 8.63736 6.05284 8.40149C7.18801 8.2313 7.75559 8.14621 8.14498 7.86958C8.53437 7.59295 8.80577 7.07698 9.34859 6.04505C10.0521 4.70768 10.7445 3.57044 11.2026 2.90495C11.3825 2.64364 11.6827 2.5 11.9999 2.5C12.3171 2.5 12.6173 2.64364 12.7972 2.90494Z"/>]], -- Hugeicons Star
+	["text-cursor-input"] = [[<path d="M9 6V18M9 6C9 4.89543 9.89543 4 11 4M9 6C9 4.89543 8.10457 4 7 4M9 18C9 19.1046 9.89543 20 11 20M9 18C9 19.1046 8.10457 20 7 20"/><path d="M12 8H18C19.8856 8 20.8284 8 21.4142 8.58579C22 9.17157 22 10.1144 22 12C22 13.8856 22 14.8284 21.4142 15.4142C20.8284 16 19.8856 16 18 16H12M6 16C4.11438 16 3.17157 16 2.58579 15.4142C2 14.8284 2 13.8856 2 12C2 10.1144 2 9.17157 2.58579 8.58579C3.17157 8 4.11438 8 6 8"/>]], -- Hugeicons InputCursorText
+	["trash-2"] = [[<path d="M18.8516 16.3743L19.5 6H4.5L5.14839 16.3743C5.315 19.0401 5.39831 20.373 6.26426 21.1865C7.13021 22 8.46571 22 11.1367 22H12.8633C15.5343 22 16.8698 22 17.7357 21.1865C18.6017 20.373 18.685 19.0401 18.8516 16.3743Z"/><path d="M16 6H21M16 6L15.3778 4.34082C15.0007 3.33524 14.8122 2.83245 14.4402 2.50292C14.3213 2.39765 14.1904 2.3069 14.0501 2.2326C13.6109 2 13.074 2 12 2C10.926 2 10.3891 2 9.9499 2.2326C9.8096 2.3069 9.67865 2.39765 9.55982 2.50292C9.18783 2.83245 8.99928 3.33524 8.62219 4.34082L8 6M16 6H8M3 6H8"/><path d="M9.5 11V17M14.5 11V17"/>]], -- Hugeicons Delete02
+	["tv"] = [[<path d="M2 14C2 10.2288 2 8.34315 3.17157 7.17157C4.34315 6 6.22876 6 10 6H14C17.7712 6 19.6569 6 20.8284 7.17157C22 8.34315 22 10.2288 22 14C22 17.7712 22 19.6569 20.8284 20.8284C19.6569 22 17.7712 22 14 22H10C6.22876 22 4.34315 22 3.17157 20.8284C2 19.6569 2 17.7712 2 14Z"/><path d="M9 3L12 6L16 2"/>]], -- Hugeicons Tv01
+	["type"] = [[<path d="M15 21H9"/><path d="M12 3.00001V21.0008M12 3.00001C13.3874 3.00001 15.1695 3.03055 16.5884 3.17649C17.1885 3.2382 17.4886 3.26906 17.7541 3.37791C18.3066 3.60429 18.7518 4.10063 18.9194 4.67681C19 4.95382 19 5.26992 19 5.90215M12 3.00001C10.6126 3.00001 8.83047 3.03055 7.41161 3.17649C6.8115 3.2382 6.51144 3.26906 6.24586 3.37791C5.69344 3.60429 5.24816 4.10063 5.08057 4.67681C5 4.95382 5 5.26992 5 5.90215"/>]], -- Hugeicons Type
+	["venetian-mask"] = [[<path d="M18 11C17 11 15.5 11.5 15 13"/><path d="M6 11C7 11 8.5 11.5 9 13"/><path d="M17.7639 7C19.0061 7 20.1516 6.36389 20.8115 5.33205C20.9377 5.13484 21.1479 5 21.382 5C21.7233 5 22 5.2767 22 5.61803V11C22 14.3137 19.3137 17 16 17C14.8423 17 13.7346 17.4087 12.7938 18.5954C12.5997 18.8402 12.3124 19 12 19C11.6876 19 11.4003 18.8402 11.2062 18.5954C10.2654 17.4087 9.15771 17 8 17C4.68629 17 2 14.3137 2 11V5.61803C2 5.2767 2.2767 5 2.61803 5C2.85213 5 3.06235 5.13484 3.18848 5.33205C3.84841 6.36389 4.99393 7 6.23607 7H8.26393C9.46609 7 10.5777 7.59582 11.2463 8.56956C11.4197 8.82218 11.6936 9 12 9C12.3064 9 12.5803 8.82218 12.7537 8.56956C13.4223 7.59582 14.5339 7 15.7361 7H17.7639Z"/>]], -- Hugeicons VenetianMask
+	["video"] = [[<path d="M2 11C2 7.70017 2 6.05025 3.02513 5.02513C4.05025 4 5.70017 4 9 4H10C13.2998 4 14.9497 4 15.9749 5.02513C17 6.05025 17 7.70017 17 11V13C17 16.2998 17 17.9497 15.9749 18.9749C14.9497 20 13.2998 20 10 20H9C5.70017 20 4.05025 20 3.02513 18.9749C2 17.9497 2 16.2998 2 13V11Z"/><path d="M17 8.90585L17.1259 8.80196C19.2417 7.05623 20.2996 6.18336 21.1498 6.60482C22 7.02628 22 8.42355 22 11.2181V12.7819C22 15.5765 22 16.9737 21.1498 17.3952C20.2996 17.8166 19.2417 16.9438 17.1259 15.198L17 15.0941"/><circle cx="11.5" cy="9.5" r="1.5"/>]], -- Hugeicons Video01
+	["volume"] = [[<path d="M14 14.8135V9.18646C14 6.04126 14 4.46866 13.0747 4.0773C12.1494 3.68593 11.0603 4.79793 8.88232 7.02192C7.75439 8.17365 7.11085 8.42869 5.50604 8.42869C4.10257 8.42869 3.40084 8.42869 2.89675 8.77262C1.85035 9.48655 2.00852 10.882 2.00852 12C2.00852 13.118 1.85035 14.5134 2.89675 15.2274C3.40084 15.5713 4.10257 15.5713 5.50604 15.5713C7.11085 15.5713 7.75439 15.8264 8.88232 16.9781C11.0603 19.2021 12.1494 20.3141 13.0747 19.9227C14 19.5313 14 17.9587 14 14.8135Z"/><path d="M17 9C17.6254 9.81968 18 10.8634 18 12C18 13.1366 17.6254 14.1803 17 15"/><path d="M20 7C21.2508 8.36613 22 10.1057 22 12C22 13.8943 21.2508 15.6339 20 17"/>]], -- Hugeicons VolumeHigh
+	["volume-2"] = [[<path d="M14 14.8135V9.18646C14 6.04126 14 4.46866 13.0747 4.0773C12.1494 3.68593 11.0603 4.79793 8.88232 7.02192C7.75439 8.17365 7.11085 8.42869 5.50604 8.42869C4.10257 8.42869 3.40084 8.42869 2.89675 8.77262C1.85035 9.48655 2.00852 10.882 2.00852 12C2.00852 13.118 1.85035 14.5134 2.89675 15.2274C3.40084 15.5713 4.10257 15.5713 5.50604 15.5713C7.11085 15.5713 7.75439 15.8264 8.88232 16.9781C11.0603 19.2021 12.1494 20.3141 13.0747 19.9227C14 19.5313 14 17.9587 14 14.8135Z"/><path d="M17 9C17.6254 9.81968 18 10.8634 18 12C18 13.1366 17.6254 14.1803 17 15"/><path d="M20 7C21.2508 8.36613 22 10.1057 22 12C22 13.8943 21.2508 15.6339 20 17"/>]], -- Hugeicons VolumeHigh
+	["volume-3"] = [[<path d="M14 14.8135V9.18646C14 6.04126 14 4.46866 13.0747 4.0773C12.1494 3.68593 11.0603 4.79793 8.88232 7.02192C7.75439 8.17365 7.11085 8.42869 5.50604 8.42869C4.10257 8.42869 3.40084 8.42869 2.89675 8.77262C1.85035 9.48655 2.00852 10.882 2.00852 12C2.00852 13.118 1.85035 14.5134 2.89675 15.2274C3.40084 15.5713 4.10257 15.5713 5.50604 15.5713C7.11085 15.5713 7.75439 15.8264 8.88232 16.9781C11.0603 19.2021 12.1494 20.3141 13.0747 19.9227C14 19.5313 14 17.9587 14 14.8135Z"/><path d="M18 10L22 14M18 14L22 10"/>]], -- Hugeicons VolumeMute02
+	["volume-x"] = [[<path d="M14 14.8135V9.18646C14 6.04126 14 4.46866 13.0747 4.0773C12.1494 3.68593 11.0603 4.79793 8.88232 7.02192C7.75439 8.17365 7.11085 8.42869 5.50604 8.42869C4.10257 8.42869 3.40084 8.42869 2.89675 8.77262C1.85035 9.48655 2.00852 10.882 2.00852 12C2.00852 13.118 1.85035 14.5134 2.89675 15.2274C3.40084 15.5713 4.10257 15.5713 5.50604 15.5713C7.11085 15.5713 7.75439 15.8264 8.88232 16.9781C11.0603 19.2021 12.1494 20.3141 13.0747 19.9227C14 19.5313 14 17.9587 14 14.8135Z"/><path d="M18 10L22 14M18 14L22 10"/>]], -- Hugeicons VolumeX
 }
