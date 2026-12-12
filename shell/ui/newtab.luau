@@ -182,6 +182,21 @@ local function privateView(): any
 	}
 end
 
+-- The person's wallpaper (ui/tray.luau), under the swoop and the mark: the picture, its colours as strong as
+-- `nt_wall_color` says, its dots over it as `nt_wall_dots` says, and the page's colour over a little of it so the mark
+-- and the field read on any picture.
+local wall = ui.shared("nt_wall", 0)
+local function wallpaper(): any
+	local function pct(key: string, default: number): number return (tonumber(M.pref(key)) or default) / 100 end
+	return ui.show(function() return wall:get() > 0 end, K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true,
+		pointer_events = false,
+		ui.image { src = "host:nt_wall", absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "cover",
+			saturate = function() return pct("nt_wall_color", 100) end },
+		ui.image { src = "host:nt_wall_dots", absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "cover",
+			saturate = function() return pct("nt_wall_color", 100) end, opacity = function() return pct("nt_wall_dots", 0) end },
+		K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, bg = c("page"), opacity = 0.28 } })
+end
+
 function NT.view(): any
 	if M.private then
 		arrive:set(0)
@@ -190,6 +205,7 @@ function NT.view(): any
 		end
 	end
 	return K.div { w_full = true, h_full = true, relative = true, overflow = "hidden",
+		not M.private and wallpaper() or nil,
 		ui.show(function() return ready:get() == M.active:get() end, K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, pointer_events = false,
 			ui.image { src = "host:nt_swoop", absolute = true, left = 0, top = 0, w_full = true, h_full = true, pointer_events = false },
 			not M.private and ui.image { src = "host:nt_mark", absolute = true, top = "36%", left = "50%", y = -75, x = -75, w = 150, h = 150,
@@ -207,7 +223,10 @@ function NT.view(): any
 			on_click = function() M.feedback() end,
 			K.icon("bug", 13, c("text_secondary")), ui.text { require("./l10n").wrap("Report bug"), text_size = t("label"), weight = 500, color = c("text_secondary") } },
 		-- The Appearance tray (ui/tray.luau), rising from the palette button.
-		K.div { absolute = true, right = 14, bottom = 14, require("./tray").button() },
+		K.div { absolute = true, right = 14, bottom = 14, rounded = 8, p = 1,
+			-- On a wallpaper, a ground of its own, as Report bug has.
+			bg = function() return if wall:get() > 0 then c("raised") else "#00000000" end,
+			require("./tray").button() },
 	}
 end
 
@@ -227,6 +246,12 @@ do
 		end
 		ui.after(3000, function() step(1) end)
 	end
+end
+
+-- `--nt-wall <file>`: that picture as the wallpaper 2 s in, as choosing it does.
+do
+	local at = table.find(ui.args or {}, "--nt-wall")
+	if at and ui.args[at + 1] then ui.after(2000, function() ui.invoke("nt_wallpaper", ui.args[at + 1]) end) end
 end
 
 return NT

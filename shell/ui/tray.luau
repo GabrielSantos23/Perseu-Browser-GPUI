@@ -130,6 +130,48 @@ local function row(icon: string, label: string, run: () -> (), extra: any?): any
 		K.div { grow = 1 }, extra }
 end
 
+-- The new tab's wallpaper: a picture of the person's, chosen from their files (the host copies it into the profile,
+-- `nt_wallpaper`), and two sliders for it: its colours' strength (0 grey, 100 as it is, 200 twice as strong) and how
+-- much of it shows as dots, the look of a page waking (ui/wake.luau).
+local wall = ui.shared("nt_wall", 0)
+local function pickWallpaper()
+	ui.open_files({ title = "Choose a wallpaper", filters = { { "Images", { "png", "jpg", "jpeg", "webp", "gif", "bmp" } } } }):after(function(files)
+		local f = files and files[1]
+		if f and f.path then ui.invoke("nt_wallpaper", f.path) end
+	end, function() end)
+end
+-- A slider of 0..max in percent, saved as `key` a moment after it rests (a drag writes no file a frame).
+local function percent(label: string, key: string, max: number, default: number): any
+	local value = ui.state("tray_" .. key, tonumber(M.pref(key)) or default)
+	local saving: any = nil
+	ui.effect(function()
+		local v = math.floor(value:get() + 0.5)
+		if tostring(v) == M.peek(key) then return end
+		if saving then saving() end
+		saving = ui.after(250, function() saving = nil M.setPref(key, tostring(v)) end)
+	end)
+	local L = require("./l10n").wrap
+	return K.row { w_full = true, h = 32, gap = 12, items = "center",
+		ui.text { L(label), literal = true, w = 64, text_size = t("small"), color = c("text_secondary") },
+		ui.slider { label = label, value = value, min = 0, max = max, step = 1, grow = 1 },
+		ui.text { function() return `{math.floor(value:get() + 0.5)}%` end, w = 40, text_size = t("small"), color = c("text_secondary"),
+			align = "right", tabular = true } }
+end
+local function wallpaper(): any
+	local set = function() return wall:get() > 0 end
+	return K.column { w_full = true, gap = 8,
+		row("image", "Wallpaper", pickWallpaper, K.row { gap = 6, items = "center",
+			ui.show(set, ui.image { src = "host:nt_wall", w = 34, h = 22, rounded = 5, fit = "cover" }),
+			ui.show(set, K.iconButton { icon = "x", size = 24, glyph = 12, tip = "Remove wallpaper",
+				run = function() ui.invoke("nt_wallpaper", "") end }),
+			ui.show(function() return not set() end,
+				ui.text { require("./l10n").wrap("Choose…"), literal = true, text_size = t("small"), color = c("text_tertiary") }) }),
+		ui.show(set, K.column { w_full = true, gap = 4,
+			percent("Colours", "nt_wall_color", 200, 100),
+			percent("Dots", "nt_wall_dots", 100, 0) }),
+	}
+end
+
 local function body(): any
 	local presets = { w_full = true, gap = 10 }
 	for r = 0, 1 do
@@ -153,6 +195,7 @@ local function body(): any
 				ui.text { require("./l10n").wrap(function() return "#" .. seedHex() end), text_size = t("body"), weight = 500, color = c("text") } },
 			K.row { w_full = true, gap = 12, items = "center",
 				ui.text { require("./l10n").wrap("Text"), literal = true, w = 64, text_size = t("small"), color = c("text_secondary") }, sizes() } }),
+		not M.private and wallpaper() or nil,
 		row("settings", "Appearance settings", function() TR.open:set(false) M.openSettings("appearance") end,
 			K.div { h = 18, px = 6, rounded = 4, border = 1, border_color = c("line_strong"), items = "center",
 				ui.text { require("./l10n").wrap("Ctrl ,"), literal = true, text_size = 10.5, color = c("text_muted") } }),

@@ -251,6 +251,62 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             }
             // The new tab whose mark is drawn: ui/newtab.luau shows the pictures once they are there.
             let nt_ready = host.shared("nt_ready", 0.0);
+            // The new tab's wallpaper (ui/tray.luau): the person's picture copied into the profile, then on a thread the
+            // picture and its dots (as a waking page's), shown as `host:nt_wall` and `host:nt_wall_dots`; `nt_wall` counts
+            // each one made (0: none).
+            {
+                let wall = host.shared("nt_wall", 0.0);
+                let (wall_host, tasks) = (host.clone(), cx.tasks.clone());
+                let made = std::rc::Rc::new(std::cell::Cell::new(0.0));
+                let load = std::rc::Rc::new(move |path: Option<PathBuf>| {
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    std::thread::spawn(move || { let _ = tx.send(path.and_then(|p| wallpaper(&p))); });
+                    let (h, wall, made) = (wall_host.clone(), wall.clone(), made.clone());
+                    tasks.spawn(async move {
+                        let pics = loop {
+                            match rx.try_recv() {
+                                Ok(pics) => break pics,
+                                Err(std::sync::mpsc::TryRecvError::Empty) => zgx::timer::sleep(Duration::from_millis(40)).await,
+                                Err(_) => break None,
+                            }
+                        };
+                        let data = |img: image::RgbaImage| zgx::image::ImageData::new(img.width(), img.height(), img.into_raw()).ok().map(std::sync::Arc::new);
+                        match pics {
+                            Some((plain, dots)) => {
+                                h.image("nt_wall", data(plain));
+                                h.image("nt_wall_dots", data(dots));
+                                made.set(made.get() + 1.0);
+                                wall.set(made.get().into());
+                            }
+                            None => { wall.set(0.0.into()); }
+                        }
+                    });
+                });
+                let saved = setting("nt_wallpaper");
+                if !saved.is_empty() && std::path::Path::new(&saved).is_file() { load(Some(PathBuf::from(saved))) }
+                host.action("nt_wallpaper", move |v| {
+                    let Value::Str(from) = &v else { return };
+                    let from = from.to_string();
+                    if store::private() { return }
+                    let old = setting("nt_wallpaper");
+                    // Only a wallpaper of ours is let go, whatever the settings file says.
+                    let ours = |p: &str| std::path::Path::new(p).parent() == Some(store::profile().as_path()) && std::path::Path::new(p).file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("wallpaper-"));
+                    if from.is_empty() {
+                        save_setting("nt_wallpaper", "");
+                        if ours(&old) { let _ = std::fs::remove_file(&old); }
+                        load(None);
+                        return;
+                    }
+                    // A file of its own, named anew each time so the old one can go while the new one shows.
+                    let ext = std::path::Path::new(&from).extension().and_then(|e| e.to_str()).unwrap_or("png").to_lowercase();
+                    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+                    let to = store::profile().join(format!("wallpaper-{stamp}.{ext}"));
+                    if std::fs::copy(&from, &to).is_err() { return }
+                    save_setting("nt_wallpaper", &to.to_string_lossy());
+                    if ours(&old) && std::path::Path::new(&old) != to { let _ = std::fs::remove_file(&old); }
+                    load(Some(to));
+                });
+            }
             // Settings › Appearance › Theme › System: Windows' app mode, looked at every 2 s (ui/model.luau `followSystem`).
             {
                 let sys = host.shared("system_light", Value::Bool(crate::win::apps_light()));
@@ -2243,11 +2299,26 @@ fn idle_tabs(m: &crate::bridge::Model, w: &mut web::Web, used: &mut std::collect
     gone
 }
 
-/// A page's last picture as dots (ui/wake.luau), the "Dots" look: the picture in cells of `CELL` pixels, each its
-/// colour a little darker, a round dot in the middle of each, brighter and bigger where the picture is light.
-fn dot_picture(path: &std::path::Path) -> Option<image::RgbaImage> {
-    const CELL: u32 = 5;
+/// The new tab's wallpaper from its file: the picture no larger than a big screen, and its dots (`dots`, brighter than a
+/// waking page's: a picture to look at, not a stand-in). `None` when it isn't a picture.
+fn wallpaper(path: &std::path::Path) -> Option<(image::RgbaImage, image::RgbaImage)> {
     let img = image::open(path).ok()?;
+    let img = if img.width() > 2560 || img.height() > 1600 { img.resize(2560, 1600, image::imageops::FilterType::Triangle) } else { img };
+    // Dots from a picture about a screen wide, so they come out about the size a waking page's do.
+    let dots = dots(&img.resize(1920, 1200, image::imageops::FilterType::Triangle), 0.9);
+    Some((img.into_rgba8(), dots))
+}
+
+/// A page's last picture as dots (ui/wake.luau), the "Dots" look.
+fn dot_picture(path: &std::path::Path) -> Option<image::RgbaImage> {
+    // Dimmed well down: a quiet stand-in while the page loads, not a picture to look at.
+    Some(dots(&image::open(path).ok()?, 0.42))
+}
+
+/// `img` in cells of `CELL` pixels, each its colour a little darker, a round dot in the middle of each, brighter and
+/// bigger where the picture is light; all of it times `level`.
+fn dots(img: &image::DynamicImage, level: f32) -> image::RgbaImage {
+    const CELL: u32 = 5;
     let (w, h) = (img.width().min(2400), img.height().min(1600));
     let (cols, rows) = (w / CELL, h / CELL);
     let small = img.resize_exact(cols.max(1), rows.max(1), image::imageops::FilterType::Triangle).into_rgb8();
@@ -2267,14 +2338,23 @@ fn dot_picture(path: &std::path::Path) -> Option<image::RgbaImage> {
                     // The dot's edge softened over a pixel.
                     let k = (radius + 0.5 - d).clamp(0.0, 1.0);
                     let mix = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * k) as u8;
-                    // Dimmed well down: a quiet stand-in while the page loads, not a picture to look at.
-                    let low = |v: u8| (v as f32 * 0.42) as u8;
+                    let low = |v: u8| (v as f32 * level) as u8;
                     out.put_pixel(cx * CELL + x, cy * CELL + y, image::Rgba([low(mix(dim(r), lift(r))), low(mix(dim(g), lift(g))), low(mix(dim(b), lift(b))), 255]));
                 }
             }
         }
     }
-    Some(out)
+    out
+}
+
+#[test]
+fn a_wallpaper_comes_with_its_dots() {
+    let path = std::env::temp_dir().join("perseus_wallpaper_test.png");
+    image::RgbImage::from_pixel(40, 20, image::Rgb([200, 100, 50])).save(&path).unwrap();
+    let (plain, dots) = wallpaper(&path).unwrap();
+    assert_eq!((plain.width(), plain.height()), (40, 20));
+    assert!(dots.width() > 0 && dots.get_pixel(2, 2).0[0] > dots.get_pixel(0, 0).0[0], "the dots lit in their cells");
+    assert!(wallpaper(&std::env::temp_dir().join("perseus_no_such_wallpaper.png")).is_none());
 }
 
 #[test]
