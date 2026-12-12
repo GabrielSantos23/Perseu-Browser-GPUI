@@ -346,6 +346,15 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 host.action(name, move |v| if let (Value::Str(url), Some(w)) = (&v, web.borrow().as_ref()) { go(w, model.borrow().active, url) });
             }
             let (w, m) = (web.clone(), model.clone());
+            // The page menu's Picture in Picture: the video under "x,y" in the tab in front, in its own window or back.
+            {
+                let (w, m) = (web.clone(), model.clone());
+                host.action("page_pip", move |v| {
+                    let Value::Str(at) = &v else { return };
+                    let mut xy = at.split(',').map(|n| n.trim().parse::<i32>().unwrap_or(0));
+                    if let Some(w) = w.borrow().as_ref() { w.picture_in_picture(m.borrow().active, Some((xy.next().unwrap_or(0), xy.next().unwrap_or(0)))) }
+                });
+            }
             host.action("page_inspect", move |v| {
                 let Value::Str(at) = &v else { return };
                 let mut xy = at.split(',').map(|n| n.trim().parse::<i32>().unwrap_or(0));
@@ -1468,7 +1477,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             web::Event::ContextMenu(state, pm) if w.id_of(&state) == Some(m.active) => {
                                 keys_n += 1.0;
                                 let v = serde_json::json!({"n": keys_n, "link": pm.link, "src": pm.src, "selection": pm.selection, "title": pm.title,
-                                    "clean": web::clean_link(&pm.link), "x": pm.x, "y": pm.y});
+                                    "clean": web::clean_link(&pm.link), "x": pm.x, "y": pm.y, "video": pm.video});
                                 let (page_menu, v) = (page_menu.clone(), Value::from_json(&v.to_string()).unwrap_or_default());
                                 later.push(Box::new(move || { page_menu.set(v); }));
                             }
@@ -1709,7 +1718,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         if m.recent.len() > 64 { m.recent.remove(0); }
                         // Settings › Tabs › Picture in picture: a video playing in the tab left keeps playing over the others.
                         if setting("auto_pip") == "1" && m.tab(was_active).is_some_and(|t| t.audio) && SPLIT.get().is_none() {
-                            w.picture_in_picture(was_active);
+                            w.picture_in_picture(was_active, None);
                         }
                         was_active = m.active;
                     }

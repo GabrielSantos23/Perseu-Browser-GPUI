@@ -1098,11 +1098,17 @@ if (pw) set(pw, p);
     }
 
     /// Ctrl+Plus, Ctrl+Minus, Ctrl+0: +1, -1, 0. Returns nothing; CEF keeps the level per site.
-    /// Settings › Tabs › Picture in picture: the video playing in tab `id` goes into its own window. DevTools' evaluate
-    /// counts as a gesture, which the page's own request would need.
-    pub fn picture_in_picture(&self, id: u32) {
+    /// Settings › Tabs › Picture in picture: the video playing in tab `id` goes into its own window; `at`, the page
+    /// menu's Picture in Picture: the video under that point, or back out of its window if it's in one. DevTools'
+    /// evaluate counts as a gesture, which the page's own request would need.
+    pub fn picture_in_picture(&self, id: u32, at: Option<(i32, i32)>) {
         let Some(b) = self.pages.get(&id).and_then(|p| self.browser(p)) else { return };
-        let js = "(()=>{const v=[...document.querySelectorAll('video')].find(v=>!v.paused&&!v.ended&&v.readyState>2);if(v&&!document.pictureInPictureElement&&!v.disablePictureInPicture)v.requestPictureInPicture().catch(()=>{})})()";
+        let pick = match at {
+            Some((x, y)) => format!("document.elementsFromPoint({x},{y}).find(e=>e.tagName==='VIDEO')||[...document.querySelectorAll('video')].find(v=>!v.paused)"),
+            None => "[...document.querySelectorAll('video')].find(v=>!v.paused&&!v.ended&&v.readyState>2)".into(),
+        };
+        let toggle = if at.is_some() { "if(v&&document.pictureInPictureElement===v){document.exitPictureInPicture().catch(()=>{});return}" } else { "" };
+        let js = format!("(()=>{{const v={pick};{toggle}if(v&&!document.pictureInPictureElement&&!v.disablePictureInPicture)v.requestPictureInPicture().catch(()=>{{}})}})()");
         let mid = NEXT_SNAP.fetch_add(1, Ordering::Relaxed);
         let json = serde_json::json!({"id": mid, "method": "Runtime.evaluate", "params": {"expression": js, "userGesture": true}}).to_string();
         post_task(ThreadId::UI, Some(&mut SendDevTools::new(AnyThread(b), json)));
@@ -1595,6 +1601,7 @@ wrap_context_menu_handler! {
             }
             let image = params.has_image_contents() == 1;
             push(Event::ContextMenu(self.state.clone(), PageMenu {
+                video: params.media_type() == ContextMenuMediaType::VIDEO,
                 link: userfree(&params.link_url()),
                 src: if image { userfree(&params.source_url()) } else { String::new() },
                 selection: userfree(&params.selection_text()),
@@ -1612,6 +1619,8 @@ wrap_context_menu_handler! {
 /// Where a page was right-clicked and on what (the shell's page menu).
 #[derive(Clone, Debug, Default)]
 pub struct PageMenu {
+    /// On a video: the menu offers Picture in Picture (Chromium's own menu, which had it, isn't shown).
+    pub video: bool,
     pub link: String,
     pub src: String,
     pub selection: String,

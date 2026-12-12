@@ -43,6 +43,10 @@ local function items(): { any }
 		table.insert(out, { label = "Copy as Markdown", icon = "copy", run = copy(`[{text}]({m.clean})`) })
 		table.insert(out, "sep")
 	end
+	if m.video then
+		table.insert(out, { label = "Picture in Picture", icon = "picture-in-picture", run = function() ui.invoke("page_pip", `{m.x},{m.y}`) end })
+		table.insert(out, "sep")
+	end
 	if (m.src or "") ~= "" then
 		table.insert(out, { label = "Open Image in New Tab", icon = "image", run = opened(m.src) })
 		table.insert(out, { label = "Download Image", icon = "arrow-down-to-line", run = function() ui.invoke("page_download", m.src) end })
