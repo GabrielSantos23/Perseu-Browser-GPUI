@@ -196,39 +196,27 @@ local notice = ui.popover {
 	end,
 }
 
--- An update found and staged: a toast at the window's bottom right asks to restart into it; × puts it away until the
--- next version (Settings › About and the menu still offer it).
+-- An update found and staged: a toast at the window's bottom right says it installs on quit, with Restart to take it
+-- now (the person's reference: one row, the icon, two lines, the button).
 local update = ui.shared("update", { ready = "" })
-local updateDismissed = ui.state("update_dismissed", "")
-local updateOpen = ui.computed(function()
-	local v = update:get().ready or ""
-	return v ~= "" and v ~= updateDismissed:get()
-end)
+local updateOpen = ui.computed(function() return (update:get().ready or "") ~= "" end)
 local updateToast = ui.popover {
 	-- Not modal (`at_caret`, as the notice): a plain popover held the whole window's presses, the page's too.
 	open = updateOpen, at_caret = true, autofocus = false, label = "Update ready",
 	anchor = ui.div { absolute = true, right = 20, bottom = 20, w = 1, h = 1, pointer_events = false },
 	placement = { side = "top", align = "end", offset = 0 },
-	w = 340, p = 14, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_OVERLAY,
+	w = 360, pl = 14, pr = 10, py = 10, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line"), shadow = K.SHADOW_OVERLAY,
 	build = function()
 		local L = require("./l10n")
-		return K.row { w_full = true, gap = 12, items = "start",
-			K.div { w = 32, h = 32, rounded = 16, shrink = 0, items = "center", justify = "center", bg = c("raised"),
-				K.icon("circle-arrow-down", 16, c("accent")) },
+		return K.row { w_full = true, gap = 10, items = "center",
+			K.icon("circle-arrow-down", 16, c("text_secondary")),
 			K.column { grow = 1, min_w = 0, gap = 2,
 				K.text(L.wrap(function() return L.f("Perseus {} is ready", update:get().ready or "") end), "label", c("text"), { weight = 600 }),
-				K.text("Restart to finish updating. Your tabs come back.", "small", c("text_secondary"), { wrap = true, w_full = true }),
-				K.row { gap = 8, mt = 10,
-					K.button { h = 30, px = 12, rounded = 15, items = "center", label = "Restart now", bg = c("text"), color = c("page"),
-						hover = { bg = c("text_secondary") }, focus = { border = 0 },
-						on_click = function() ui.invoke("update_restart") end,
-						ui.text { L.wrap("Restart now"), text_size = t("label"), weight = 500, color = "currentColor" } },
-					K.button { h = 30, px = 12, rounded = 15, items = "center", label = "Later", bg = "transparent", color = c("text_secondary"),
-						hover = { bg = c("raised"), color = c("text") }, focus = { border = 0 },
-						on_click = function() updateDismissed:set(update:peek().ready or "") end,
-						ui.text { L.wrap("Later"), text_size = t("label"), weight = 500, color = "currentColor" } } } },
-			K.iconButton { icon = "x", size = 24, glyph = 13, tip = "Close",
-				run = function() updateDismissed:set(update:peek().ready or "") end } }
+				K.text("It installs when you quit.", "small", c("text_secondary"), { wrap = true, w_full = true }) },
+			K.button { h = 30, px = 12, rounded = R.control, items = "center", shrink = 0, label = "Restart", bg = c("selected"), color = c("text"),
+				hover = { bg = c("active") }, focus = { border = 0 },
+				on_click = function() ui.invoke("update_restart") end,
+				ui.text { L.wrap("Restart"), text_size = t("label"), weight = 500, color = "currentColor" } } }
 	end,
 }
 
