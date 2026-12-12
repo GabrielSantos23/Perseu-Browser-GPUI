@@ -5485,6 +5485,14 @@ impl Host {
                 }
                 if size.width > 0 && size.height > 0 {
                     self.presentation.expose();
+                    // perseus: minimised by the app, restored by the system (the taskbar): the window has a size
+                    // again, so it's shown, and its animations run again.
+                    if self.state.minimized {
+                        self.state.minimized = false;
+                        self.context
+                            .ui
+                            .set_presented(self.state.visible && !self.native_occluded);
+                    }
                 }
                 let scale = self.scale_factor;
                 let viewport = self.context.viewport.with_untracked(|viewport| *viewport);
