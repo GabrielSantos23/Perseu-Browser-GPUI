@@ -597,6 +597,7 @@ local function sections(id: string): { any }
 				{ sw = "memory_saver", title = "Memory saver", desc = "Tabs you haven't used in a while go to sleep and give back their memory. A sleeping tab wakes as you open it." },
 				{ sel = "sleep_after", title = "Sleep tabs after", off = not saving, opts = SLEEP },
 				{ sw = "keep_pinned_awake", title = "Keep pinned tabs awake", off = not saving },
+				{ sw = "wake_picture", title = "Show a picture while a tab wakes", desc = "The page's last picture, in dots, until it has loaded." },
 				{ btn = "Sleep now", title = "Put other tabs to sleep", desc = "Every tab but the one you're on, now.",
 					run = function() ui.invoke("tab_sleep_others", M.active:peek()) M.toast("Other tabs asleep", "moon") end } } },
 			{ "Never put to sleep", siteList("never_sleep", "Sites that keep running, like music or chat.") },

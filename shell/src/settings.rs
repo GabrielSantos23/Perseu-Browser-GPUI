@@ -78,6 +78,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("archive_pinned", "0"),
     ("archive_scope", "all"),
     ("keep_pinned_awake", "0"),
+    ("wake_picture", "1"),
     ("never_sleep", ""),
     ("pins_everywhere", "1"),
     ("spaces_style", "row"),

@@ -1574,7 +1574,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         let a = m.active;
                         let url = m.tab(a).map(|t| t.url.clone()).unwrap_or_default();
                         let path = crate::snapshot_path(&url);
-                        if w.has(a) && !had.contains(&a) && waking.is_none() && url.starts_with("http") && !store::private() && path.exists() {
+                        if w.has(a) && !had.contains(&a) && waking.is_none() && url.starts_with("http") && !store::private() && setting("wake_picture") != "0" && path.exists() {
                             WAKING.store(a, Ordering::Relaxed);
                             waking = Some((a, std::time::Instant::now(), false));
                             wake_shot = None;

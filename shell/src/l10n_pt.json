@@ -931,6 +931,8 @@
  "Reset all": "Redefinir tudo",
  "Tabs you haven't used in a while go to sleep and give back their memory. A sleeping tab wakes as you open it.": "Abas que você não usa há algum tempo dormem e devolvem a memória. Uma aba dormindo acorda quando você a abre.",
  "Keep pinned tabs awake": "Manter abas fixadas acordadas",
+ "Show a picture while a tab wakes": "Mostrar uma imagem enquanto a aba acorda",
+ "The page's last picture, in dots, until it has loaded.": "A última imagem da página, em pontos, até ela carregar.",
  "Sleep now": "Dormir agora",
  "Put other tabs to sleep": "Pôr as outras abas para dormir",
  "Every tab but the one you're on, now.": "Todas as abas menos a atual, agora.",
