@@ -286,7 +286,11 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 if !saved.is_empty() && std::path::Path::new(&saved).is_file() { load(Some(PathBuf::from(saved))) }
                 host.action("nt_wallpaper", move |v| {
                     let Value::Str(from) = &v else { return };
-                    let from = from.to_string();
+                    // "?": the person picks it here (a dialog from the script's side closes the tray and its answer with it).
+                    let from = if from.as_ref() == "?" {
+                        let Some(p) = crate::ext::pick_image(Some(HWND_MAIN.load(Ordering::Relaxed))) else { return };
+                        p.to_string_lossy().into_owned()
+                    } else { from.to_string() };
                     if store::private() { return }
                     let old = setting("nt_wallpaper");
                     // Only a wallpaper of ours is let go, whatever the settings file says.

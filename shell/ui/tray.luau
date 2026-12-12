@@ -134,12 +134,7 @@ end
 -- `nt_wallpaper`), and two sliders for it: its colours' strength (0 grey, 100 as it is, 200 twice as strong) and how
 -- much of it shows as dots, the look of a page waking (ui/wake.luau).
 local wall = ui.shared("nt_wall", 0)
-local function pickWallpaper()
-	ui.open_files({ title = "Choose a wallpaper", filters = { { "Images", { "png", "jpg", "jpeg", "webp", "gif", "bmp" } } } }):after(function(files)
-		local f = files and files[1]
-		if f and f.path then ui.invoke("nt_wallpaper", f.path) end
-	end, function() end)
-end
+local function pickWallpaper() ui.invoke("nt_wallpaper", "?") end
 -- A slider of 0..max in percent, saved as `key` a moment after it rests (a drag writes no file a frame).
 local function percent(label: string, key: string, max: number, default: number): any
 	local value = ui.state("tray_" .. key, tonumber(M.pref(key)) or default)
