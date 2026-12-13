@@ -175,7 +175,7 @@ export const en = {
     "When you import from another browser, Perseus reads that browser’s bookmarks, history and list of extensions from its folder on your PC. It does not read that browser’s passwords or cookies. What it brings over stays on your PC like the rest.",
   "privacy.usage.title": "Usage",
   "privacy.usage.p1":
-    "Perseus asks during setup (or once, if you set it up before it asked) whether it may share anonymous usage. Nothing is sent unless you switch it on. If you do, it sends:",
+    'Perseus asks during setup whether it may share anonymous usage. Nothing is sent unless you switch it on. If you used Perseus before version 0.1.34, it was switched on for you, and Perseus told you once, with a button to turn it off. While it is on, Perseus sends:',
   "privacy.usage.active": '<strong><code>active</code></strong>, at most once a day while Perseus is running, so we know how many people use it and keep using it.',
   "privacy.usage.counts": '<strong><code>usage</code></strong>: how many times each command, setting and part of the interface was used, by its name, such as <code>command:pip</code> or <code>setting:theme=dark</code>. Never what you typed, searched or visited, and never a setting’s value unless it is a short word like <code>dark</code> or <code>1</code>.',
   "privacy.usage.health": '<strong><code>started</code></strong>, <strong><code>memory</code></strong>, <strong><code>updated</code></strong> and script errors: how long the window took to open, how much memory Perseus holds and in how many processes, which version an update came from and whether it went well, and where in the interface’s code an error happened, with any address or file path taken out.',
@@ -184,7 +184,7 @@ export const en = {
   "privacy.usage.p3":
     'The signals go to <a href="https://posthog.com">PostHog</a>, on its EU cloud, which processes them for us as our processor. Like any request on the internet, they come from your IP address. We don’t keep it: PostHog is set to discard it. PostHog keeps the signals for {months} months, and then deletes them.',
   "privacy.usage.p4":
-    'We send them on the basis of your consent (Article 6(1)(a) of the GDPR). You can withdraw it at any time in Settings, Privacy, and from then on nothing more is sent; what is waiting to be sent is dropped. Perseus also sends nothing if <code>DO_NOT_TRACK=1</code> is set. Builds of Perseus made from the source code send nothing either: only official releases have the key it takes.',
+    'For those who switched it on, we send them on the basis of your consent (Article 6(1)(a) of the GDPR); for those who used Perseus before 0.1.34 and kept it on, on our legitimate interest in knowing how Perseus is used so we can improve it (Article 6(1)(f)). Either way you can turn it off at any time in Settings, Privacy, and from then on nothing more is sent; what is waiting to be sent is dropped. Perseus also sends nothing if <code>DO_NOT_TRACK=1</code> is set. Builds of Perseus made from the source code send nothing either: only official releases have the key it takes.',
   "privacy.usage.code":
     'The code that sends all of this is <a href="{github}/blob/main/shell/src/telemetry.rs">shell/src/telemetry.rs</a>.',
   "privacy.crash.title": "Crash reports",

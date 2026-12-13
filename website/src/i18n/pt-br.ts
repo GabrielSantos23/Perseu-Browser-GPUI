@@ -171,7 +171,7 @@ export const ptBR: Record<TranslationKey, string> = {
     "Ao importar de outro navegador, o Perseus lê os favoritos, o histórico e a lista de extensões desse navegador na pasta dele no seu PC. Ele não lê as senhas nem os cookies desse navegador. O que é trazido fica no seu PC como o resto.",
   "privacy.usage.title": "Uso",
   "privacy.usage.p1":
-    "O Perseus pergunta na configuração inicial (ou uma vez, se você configurou antes de ele perguntar) se pode compartilhar o uso anônimo. Nada é enviado se você não ligar. Se ligar, ele envia:",
+    'O Perseus pergunta na configuração inicial se pode compartilhar o uso anônimo. Nada é enviado se você não ligar. Se você usava o Perseus antes da versão 0.1.34, a opção foi ligada para você, e o Perseus avisou uma vez, com um botão para desligar. Enquanto está ligada, o Perseus envia:',
   "privacy.usage.active": '<strong><code>active</code></strong>, no máximo uma vez por dia enquanto o Perseus está aberto, para sabermos quantas pessoas o usam e continuam usando.',
   "privacy.usage.counts": '<strong><code>usage</code></strong>: quantas vezes cada comando, configuração e parte da interface foi usado, pelo nome, como <code>command:pip</code> ou <code>setting:theme=dark</code>. Nunca o que você digitou, pesquisou ou visitou, e nunca o valor de uma configuração, a menos que seja uma palavra curta como <code>dark</code> ou <code>1</code>.',
   "privacy.usage.health": '<strong><code>started</code></strong>, <strong><code>memory</code></strong>, <strong><code>updated</code></strong> e erros de script: quanto tempo a janela levou para abrir, quanta memória o Perseus ocupa e em quantos processos, de qual versão veio uma atualização e se ela deu certo, e em que ponto do código da interface um erro aconteceu, sem endereços nem caminhos de arquivo.',
@@ -180,7 +180,7 @@ export const ptBR: Record<TranslationKey, string> = {
   "privacy.usage.p3":
     'Os sinais vão para o <a href="https://posthog.com">PostHog</a>, na nuvem da UE, que os processa por nós como operador. Como qualquer requisição na internet, eles saem do seu endereço IP. Nós não o guardamos: o PostHog está configurado para descartá-lo. O PostHog guarda os sinais por {months} meses e depois os apaga.',
   "privacy.usage.p4":
-    'Enviamos com base no seu consentimento (Art. 7º, I da LGPD e Art. 6(1)(a) do GDPR). Você pode retirá-lo a qualquer momento em Configurações, Privacidade, e a partir daí nada mais é enviado; o que estava esperando para ser enviado é descartado. O Perseus também não envia nada se <code>DO_NOT_TRACK=1</code> estiver definido. Versões compiladas a partir do código-fonte também não enviam nada: só as versões oficiais têm a chave necessária.',
+    'Para quem ligou, enviamos com base no seu consentimento (Art. 7º, I da LGPD e Art. 6(1)(a) do GDPR); para quem usava o Perseus antes da 0.1.34 e manteve ligado, com base no nosso legítimo interesse em saber como o Perseus é usado para melhorá-lo (Art. 7º, IX da LGPD e Art. 6(1)(f) do GDPR). Em qualquer caso, você pode desligar a qualquer momento em Configurações, Privacidade, e a partir daí nada mais é enviado; o que estava esperando para ser enviado é descartado. O Perseus também não envia nada se <code>DO_NOT_TRACK=1</code> estiver definido. Versões compiladas a partir do código-fonte também não enviam nada: só as versões oficiais têm a chave necessária.',
   "privacy.usage.code":
     'O código que envia tudo isso é o <a href="{github}/blob/main/shell/src/telemetry.rs">shell/src/telemetry.rs</a>.',
   "privacy.crash.title": "Relatórios de falhas",
