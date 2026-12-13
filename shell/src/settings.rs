@@ -69,7 +69,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // A search engine added in Settings › General › Search: "name|https://…%s".
     ("custom_engine", ""),
     ("links_beside", "1"),
-    ("after_close", "right"),
+    ("after_close", "recent"),
+    ("after_close_v2", "0"),
     ("auto_pip", "0"),
     // Help improve Perseus (telemetry.rs): asked in setup, off until then.
     ("telemetry_crashes", "0"),

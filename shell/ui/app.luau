@@ -594,6 +594,11 @@ ui.after(0, function()
 		M.setPref("omnibox_style", "floating")
 		M.setPref("omnibox_v2", "1")
 	end
+	-- Settings › Tabs › After closing a tab: once, the last used tab for everyone, whatever was saved.
+	if M.pref("after_close_v2") ~= "1" then
+		M.setPref("after_close", "recent")
+		M.setPref("after_close_v2", "1")
+	end
 end)
 
 -- Help improve Perseus (telemetry.rs), in a build that can send and outside private windows: the window has shown;

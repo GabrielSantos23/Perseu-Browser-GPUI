@@ -101,16 +101,18 @@ SB.preview = tabPreview
 SB.TabRow = ui.component(function(p: any)
 	local id = p.id
 	local hot = ui.use_state(false)
+	-- Under the pointer: a press on the mute or close button doesn't bring the tab to the front first.
+	local onButton = ui.use_state(false)
 	local function tb(): any return M.tab(id) or { title = "", host = "", kind = "web", fav = "858379" } end
 	local function on(): boolean return M.active:get() == id end
 	local preview = tabPreview(id)
 	return K.row(K.merge({
 		w_full = true, h = S.row, px = 7, gap = 8, items = "center", shrink = 0, relative = true,
 		rounded = function() return if on() then R.md else R.sm end,
-		bg = function() return if on() then c("active") elseif hot:get() then c("raised") else "#00000000" end,
+		bg = function() return if on() then c("active") elseif hot:get() or onButton:get() then c("raised") else "#00000000" end,
 		border = 1, border_color = function() return if on() then c("line_active") else "#00000000" end,
 		on_hover = function(inside: boolean) hot:set(inside) end,
-		on_press = function() M.activate(id) end,
+		on_press = function() if not onButton:peek() then M.activate(id) end end,
 		on_aux_click = function(e) if e.button == "middle" then M.middle(id) end end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
 		layout = "height", layout_enter = true, layout_duration = Tk.motion.medium, layout_clip = true,
@@ -120,17 +122,20 @@ SB.TabRow = ui.component(function(p: any)
 		ui.text { require("./l10n").wrap(function() return tb().title end), text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true,
 			weight = function() return if on() then 500 else 400 end,
 			color = function() return if on() then c("text") elseif tb().asleep then c("text_asleep") else c("text_tab") end },
-		K.icon("moon", 12, c("text_asleep"), { hidden = function() return not tb().asleep or hot:get() or on() end }),
+		K.icon("moon", 12, c("text_asleep"), { hidden = function() return not tb().asleep or hot:get() or onButton:get() or on() end }),
 		-- Its sound, when it plays or is muted: a click mutes it or gives it back.
 		K.button(K.tipProps({ w = 18, h = 18, px = 0, py = 0, rounded = 5, bg = "#00000000", shrink = 0,
 			color = function() return if tb().muted then c("text_muted") else c("audio") end,
 			hover = { bg = c("selected") }, focus = { border = 0 }, justify = "center", label = "Mute tab",
 			hidden = function() return not (tb().audio or tb().muted) end, on_click = function() M.mute(id) end,
+			on_hover = function(inside: boolean) onButton:set(inside) end,
 			K.icon(function() return if tb().muted then "volume-x" else "volume-2" end, 12) }, "Mute tab")),
 		-- Inline actions pull in 3 points each side (18-point boxes, 12-point glyphs).
 		K.button(K.tipProps({ w = 18, h = 18, px = 0, py = 0, mr = -3, rounded = 5, bg = "#00000000", color = c("text_muted"),
 			hover = { bg = c("selected"), color = c("text") }, focus = { border = 0 }, justify = "center", label = "Close tab",
-			hidden = function() return not (hot:get() or on()) end, on_click = function() M.close(id) end,
+			-- Kept while it's under the pointer itself: the row's hover ends as the pointer goes onto it.
+			hidden = function() return not (hot:get() or onButton:get() or on()) end, on_click = function() onButton:set(false) M.close(id) end,
+			on_hover = function(inside: boolean) onButton:set(inside) end,
 			K.icon("x", 12) }, "Close tab", "Ctrl+W")),
 	}, if preview then { tooltip = preview, tooltip_delay = 800, tooltip_placement = { side = "right", align = "start", offset = 10 } } else {}))
 end)

@@ -1413,6 +1413,12 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     });
                 }
                 *web.borrow_mut() = Some(Web::with_wake(Box::new(wake), Some(parent.0 as isize)));
+                // Tabs muted when the browser last closed stay muted: their pages start that way as they load.
+                if let Some(w) = web.borrow_mut().as_mut() {
+                    for t in model.borrow().tabs.iter().filter(|t| t.muted) {
+                        w.set_muted(t.id, true);
+                    }
+                }
                 let (mut last, mut last_model, mut n, mut keys_n, mut toast_n) = (String::new(), String::new(), 0.0, 0.0, 0.0);
                 // The new tab in front (its id, when it came, when its mark was last drawn) and the light's clock.
                 let mut newtab: Option<(u32, std::time::Instant, std::time::Instant)> = None;
