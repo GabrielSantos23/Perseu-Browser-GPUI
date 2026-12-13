@@ -4,7 +4,8 @@
 //!
 //! EasyList and EasyPrivacy ship in assets/adblock (CC BY-SA 3.0, easylist.to). uBlock's lists and its scriptlet
 //! resources (GPL-3.0) aren't shipped: they're downloaded into the profile, as Ask does, from the same addresses, and
-//! every list is fetched again when its copy is four days old.
+//! each list is fetched again when it says it expires (`! Expires:`; uBO's quick fixes, where YouTube's answers land,
+//! last 8 hours), else at four days. While the browser is open this is checked every hour.
 //!
 //! The browser process builds two engines from the lists: the network rules, which it keeps (engine.dat), and what
 //! pages need (engine_cosmetic.dat), which each renderer reads to answer its frames' cosmetic rules. A renderer so
@@ -51,10 +52,23 @@ pub fn start() {
             Some(engine) => *ENGINE.write().unwrap() = Some(Arc::new(engine)),
             None => install(),
         }
-        if refresh() {
-            install();
+        loop {
+            if refresh() {
+                install();
+            }
+            std::thread::sleep(Duration::from_secs(3600));
         }
     });
+}
+
+/// How long a list's copy lasts: its `! Expires: 8 hours` / `5 days` header (at least an hour), else four days.
+fn lifetime(text: &str) -> Duration {
+    text.lines().take(30).find_map(|l| {
+        let mut w = l.strip_prefix("! Expires:")?.split_whitespace();
+        let n: u64 = w.next()?.parse().ok()?;
+        let unit = if w.next()?.starts_with("hour") { 3600 } else { 24 * 3600 };
+        Some(Duration::from_secs((n * unit).max(3600)))
+    }).unwrap_or(STALE)
 }
 
 /// engine.dat, when both engines are there and nothing they were built from (the lists, the resources, this build's
@@ -82,7 +96,10 @@ fn install() {
 
 /// Fetches the lists whose copies are missing or four days old; whether any came.
 fn refresh() -> bool {
-    let fresh = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| SystemTime::now().duration_since(t).unwrap_or_default() < STALE);
+    let fresh = |p: &PathBuf| {
+        let head = std::fs::File::open(p).ok().map(|f| { let mut h = String::new(); let _ = f.take(4096).read_to_string(&mut h); h }).unwrap_or_default();
+        std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| SystemTime::now().duration_since(t).unwrap_or_default() < lifetime(&head))
+    };
     let agent = ureq::AgentBuilder::new().timeout(Duration::from_secs(30)).build();
     let mut got = false;
     for (name, url) in LISTS.iter().copied().chain([("resources.json", RESOURCES)]) {
@@ -231,6 +248,14 @@ mod tests {
         for l in ["||ads.example.com^", "@@||cdn.example.com^$script", "! a comment"] {
             assert!(!super::cosmetic_line(l), "{l}");
         }
+    }
+
+    #[test]
+    fn a_list_lasts_as_long_as_it_says() {
+        assert_eq!(super::lifetime("! Title: x\n! Expires: 8 hours\n"), super::Duration::from_secs(8 * 3600));
+        assert_eq!(super::lifetime("! Expires: 5 days (update frequency)\n"), super::Duration::from_secs(5 * 24 * 3600));
+        assert_eq!(super::lifetime("! Expires: 0 hours\n"), super::Duration::from_secs(3600));
+        assert_eq!(super::lifetime("||ads.example^\n"), super::STALE);
     }
 
     #[test]
