@@ -157,8 +157,8 @@ export const ptBR: Record<TranslationKey, string> = {
   "privacy.title": "Privacidade",
   "privacy.description": "O que o Perseus guarda no seu PC e as poucas coisas que ele envia.",
   "privacy.lede":
-    "Perseus não tem contas nem anúncios. Sua navegação fica no seu PC. A única coisa que contamos é quantas pessoas usam o Perseus, anonimamente, e só se você disser sim.",
-  "privacy.updated": "Última atualização em 28 de novembro de 2026",
+    "O Perseus não tem contas nem anúncios. Sua navegação fica no seu PC. Só se você disser sim, ele compartilha o uso anônimo e relatórios de falhas, e nunca os sites que você visita nem o que você digita.",
+  "privacy.updated": "Atualizado em 13 de dezembro de 2026",
   "privacy.who.title": "Com quem falar",
   "privacy.who.body":
     'Perseus é grátis e de código aberto. O projeto Perseus é responsável pelos poucos dados descritos aqui. Dúvidas vão para <a href="mailto:{email}">{email}</a>.',
@@ -169,26 +169,30 @@ export const ptBR: Record<TranslationKey, string> = {
     "Você pode apagar tudo em Configurações, Limpar dados de navegação, ou excluindo essa pasta. As janelas privadas mantêm cookies e histórico apenas na memória e os esquecem quando são fechadas.",
   "privacy.local.p3":
     "Ao importar de outro navegador, o Perseus lê os favoritos, o histórico e a lista de extensões desse navegador na pasta dele no seu PC. Ele não lê as senhas nem os cookies desse navegador. O que é trazido fica no seu PC como o resto.",
-  "privacy.usage.title": "Contagens de uso",
+  "privacy.usage.title": "Uso",
   "privacy.usage.p1":
-    "Para saber quantas pessoas usam o Perseus, ele pergunta na primeira vez que você o abre se pode enviar um sinal anônimo. Nada é enviado sem o seu sim. Se você aceitar, ele envia:",
-  "privacy.usage.installed": '<strong><code>installed</code></strong>, uma vez.',
-  "privacy.usage.active": '<strong><code>active_day</code></strong>, no máximo uma vez por dia enquanto o Perseus está aberto.',
+    "O Perseus pergunta na configuração inicial (ou uma vez, se você configurou antes de ele perguntar) se pode compartilhar o uso anônimo. Nada é enviado se você não ligar. Se ligar, ele envia:",
+  "privacy.usage.active": '<strong><code>active</code></strong>, no máximo uma vez por dia enquanto o Perseus está aberto, para sabermos quantas pessoas o usam e continuam usando.',
+  "privacy.usage.counts": '<strong><code>usage</code></strong>: quantas vezes cada comando, configuração e parte da interface foi usado, pelo nome, como <code>command:pip</code> ou <code>setting:theme=dark</code>. Nunca o que você digitou, pesquisou ou visitou, e nunca o valor de uma configuração, a menos que seja uma palavra curta como <code>dark</code> ou <code>1</code>.',
+  "privacy.usage.health": '<strong><code>started</code></strong>, <strong><code>memory</code></strong>, <strong><code>updated</code></strong> e erros de script: quanto tempo a janela levou para abrir, quanta memória o Perseus ocupa e em quantos processos, de qual versão veio uma atualização e se ela deu certo, e em que ponto do código da interface um erro aconteceu, sem endereços nem caminhos de arquivo.',
   "privacy.usage.p2":
-    "Cada um leva o nome do sinal e exatamente três fatos: a versão do Perseus (<code>app_version</code>), a versão do Windows (<code>os_version</code>) e o tipo de processador (<code>arch</code>, como <code>x86_64</code>). Mais dois campos dizem ao PostHog para não criar um perfil e não deduzir uma localização. Não há ID: cada sinal recebe um novo número aleatório, então dois nunca podem ser ligados. Nada sobre os sites que você visita, o que digita ou suas abas vai nisso.",
+    "Cada um leva a versão do Perseus, a versão do Windows e um ID aleatório criado no seu PC quando você ligou a opção. O ID não diz nada sobre você ou seu PC; só nos deixa distinguir uma instalação da outra, para contar pessoas em vez de sinais. Mais dois campos dizem ao PostHog para não criar um perfil e não deduzir uma localização. Nada é enviado de uma janela anônima.",
   "privacy.usage.p3":
-    'Os sinais vão para o <a href="https://posthog.com">PostHog</a>, na nuvem da UE, que os processa para nós como operador. Como qualquer requisição na internet, eles partem do seu endereço IP. Não o guardamos: o PostHog está configurado para descartá-lo. O PostHog mantém os sinais por {months} meses e depois os apaga.',
+    'Os sinais vão para o <a href="https://posthog.com">PostHog</a>, na nuvem da UE, que os processa por nós como operador. Como qualquer requisição na internet, eles saem do seu endereço IP. Nós não o guardamos: o PostHog está configurado para descartá-lo. O PostHog guarda os sinais por {months} meses e depois os apaga.',
   "privacy.usage.p4":
-    'Enviamos esses sinais com base no seu consentimento (Artigo 6(1)(a) do GDPR). Você pode retirá-lo a qualquer momento em Configurações, Privacidade, e a partir daí nada mais é enviado. O Perseus também não envia nada se <code>DO_NOT_TRACK=1</code> estiver definido. Versões do Perseus feitas a partir do código-fonte também não enviam nada: só as versões oficiais têm a chave necessária.',
+    'Enviamos com base no seu consentimento (Art. 7º, I da LGPD e Art. 6(1)(a) do GDPR). Você pode retirá-lo a qualquer momento em Configurações, Privacidade, e a partir daí nada mais é enviado; o que estava esperando para ser enviado é descartado. O Perseus também não envia nada se <code>DO_NOT_TRACK=1</code> estiver definido. Versões compiladas a partir do código-fonte também não enviam nada: só as versões oficiais têm a chave necessária.',
   "privacy.usage.code":
-    'O código que envia isso é <a href="{github}/blob/main/app/src/telemetry.rs">app/src/telemetry.rs</a>, e é tudo.',
+    'O código que envia tudo isso é o <a href="{github}/blob/main/shell/src/telemetry.rs">shell/src/telemetry.rs</a>.',
   "privacy.crash.title": "Relatórios de falhas",
   "privacy.crash.p1":
-    "Se o Perseus travar, o Windows ou o Perseus grava um relatório no seu PC. Na próxima vez que você abrir o Perseus, ele pergunta se pode enviar um resumo desse relatório para nós, sempre, independentemente da sua escolha sobre contagens de uso. Nada é enviado sem você clicar em Enviar.",
+    "Os relatórios de falhas têm uma opção própria, também desligada até você ligar, na configuração inicial ou em Configurações, Privacidade. Vale a partir da próxima vez que o Perseus abrir.",
   "privacy.crash.p2":
-    "O resumo diz onde no código do Perseus ocorreu a falha: o tipo de falha, o arquivo e a linha ou os endereços de código e nomes de funções envolvidos e as partes do app em que estão, as versões do Perseus e do Windows e o tipo de processador. A mensagem que acompanha a falha nunca é enviada, porque pode citar o que o Perseus estava processando; apenas qual de alguns tipos fixos de erro foi. Ele vai para o PostHog como as contagens de uso, sem ID e sem IP guardado, e fica guardado pelo mesmo tempo. Usamos isso só para encontrar e corrigir o problema, com base no seu consentimento, dado ao clicar em Enviar.",
+    "Quando o próprio Perseus falha, o relatório diz só onde no código: o arquivo e a linha, e qual parte do Perseus estava rodando. A mensagem da falha nunca é enviada, porque pode citar o que o Perseus estava processando. Vai para o PostHog como os sinais de uso, e é guardado pelo mesmo tempo.",
   "privacy.crash.p3":
-    "Quando um resumo não pode ser enviado, o Perseus oferece Relatar… no lugar. Isso abre um e-mail novo para nós no seu app de e-mail com o relatório completo anexado, para você ler tudo e acrescentar ou descartar antes de enviar. Depois de enviado, é um e-mail para nós como qualquer outro (veja abaixo).",
+    'Quando o Chromium, o motor dentro do Perseus, falha, ele grava um relatório (um minidump) e o envia para o <a href="https://sentry.io">Sentry</a>, que o processa por nós. Um minidump tem o código que estava rodando e uma pequena parte da memória do processo que falhou, o que pode incluir trechos da página que esse processo mostrava. Usamos isso só para achar e corrigir a falha, e o Sentry o apaga depois de 90 dias. No máximo cinco são enviados por dia.',
+  "privacy.feedback.title": "O feedback que você envia",
+  "privacy.feedback.body":
+    "Enviar feedback, e a única pergunta que o Perseus faz depois de duas semanas de uso, enviam só o que você escreve, com o mesmo ID aleatório se o uso estiver ligado. Um relato de bug também leva o processador, a memória e a versão do Windows deste PC e a versão do Perseus, como o formulário diz. Vai para o PostHog e é guardado pelo mesmo tempo que o resto.",
   "privacy.else.title": "O que mais o Perseus envia, e para quem",
   "privacy.else.intro":
     "Um navegador precisa falar com a internet. Estas são as outras vezes em que o Perseus faz isso sozinho:",

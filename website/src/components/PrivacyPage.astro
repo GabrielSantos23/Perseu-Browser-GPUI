@@ -1,5 +1,5 @@
 ---
-// What the browser sends, and to whom. Keep it true to app/src/telemetry.rs
+// What the browser sends, and to whom. Keep it true to shell/src/telemetry.rs
 // and to everything else the browser does on its own: change this page in the
 // same change as the code.
 import Doc from '../layouts/Doc.astro';
@@ -34,8 +34,9 @@ const vars = { email: EMAIL, months: RETENTION_MONTHS, github: GITHUB ?? '' };
     <h2>{t(lang, 'privacy.usage.title')}</h2>
     <p>{t(lang, 'privacy.usage.p1')}</p>
     <ul>
-      <li set:html={t(lang, 'privacy.usage.installed')} />
       <li set:html={t(lang, 'privacy.usage.active')} />
+      <li set:html={t(lang, 'privacy.usage.counts')} />
+      <li set:html={t(lang, 'privacy.usage.health')} />
     </ul>
     <p set:html={t(lang, 'privacy.usage.p2')} />
     <p set:html={t(lang, 'privacy.usage.p3', vars)} />
@@ -50,6 +51,9 @@ const vars = { email: EMAIL, months: RETENTION_MONTHS, github: GITHUB ?? '' };
     <p>{t(lang, 'privacy.crash.p1')}</p>
     <p set:html={t(lang, 'privacy.crash.p2')} />
     <p set:html={t(lang, 'privacy.crash.p3')} />
+
+    <h2>{t(lang, 'privacy.feedback.title')}</h2>
+    <p set:html={t(lang, 'privacy.feedback.body')} />
 
     <h2>{t(lang, 'privacy.else.title')}</h2>
     <p>{t(lang, 'privacy.else.intro')}</p>

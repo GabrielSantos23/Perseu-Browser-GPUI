@@ -161,8 +161,8 @@ export const en = {
   "privacy.title": "Privacy",
   "privacy.description": "What Perseus keeps on your PC, and the few things it sends.",
   "privacy.lede":
-    "Perseus has no accounts and no ads. Your browsing stays on your PC. The one thing we count is how many people use Perseus, anonymously, and only if you say yes.",
-  "privacy.updated": "Last updated 28 November 2026",
+    "Perseus has no accounts and no ads. Your browsing stays on your PC. Only if you say yes, it shares anonymous usage and crash reports, and never the sites you visit or what you type.",
+  "privacy.updated": "Last updated 13 December 2026",
   "privacy.who.title": "Who to ask",
   "privacy.who.body":
     'Perseus is free and open source. The Perseus project is responsible for the little data described here. Questions go to <a href="mailto:{email}">{email}</a>.',
@@ -173,26 +173,30 @@ export const en = {
     "You can delete it under Settings, Clear browsing data, or by deleting that folder. Private windows keep their cookies and history in memory only, and forget them when they close.",
   "privacy.local.p3":
     "When you import from another browser, Perseus reads that browser’s bookmarks, history and list of extensions from its folder on your PC. It does not read that browser’s passwords or cookies. What it brings over stays on your PC like the rest.",
-  "privacy.usage.title": "Usage counts",
+  "privacy.usage.title": "Usage",
   "privacy.usage.p1":
-    "To know how many people use Perseus, it asks the first time you open it whether it may send an anonymous signal. Nothing is sent unless you say yes. If you do, it sends:",
-  "privacy.usage.installed": '<strong><code>installed</code></strong>, once.',
-  "privacy.usage.active": '<strong><code>active_day</code></strong>, at most once a day while Perseus is running.',
+    "Perseus asks during setup (or once, if you set it up before it asked) whether it may share anonymous usage. Nothing is sent unless you switch it on. If you do, it sends:",
+  "privacy.usage.active": '<strong><code>active</code></strong>, at most once a day while Perseus is running, so we know how many people use it and keep using it.',
+  "privacy.usage.counts": '<strong><code>usage</code></strong>: how many times each command, setting and part of the interface was used, by its name, such as <code>command:pip</code> or <code>setting:theme=dark</code>. Never what you typed, searched or visited, and never a setting’s value unless it is a short word like <code>dark</code> or <code>1</code>.',
+  "privacy.usage.health": '<strong><code>started</code></strong>, <strong><code>memory</code></strong>, <strong><code>updated</code></strong> and script errors: how long the window took to open, how much memory Perseus holds and in how many processes, which version an update came from and whether it went well, and where in the interface’s code an error happened, with any address or file path taken out.',
   "privacy.usage.p2":
-    "Each carries the name of the signal and exactly three facts: Perseus’s version (<code>app_version</code>), Windows’s version (<code>os_version</code>) and the kind of processor (<code>arch</code>, such as <code>x86_64</code>). Two more fields tell PostHog not to make a profile of it and not to work out a location. There is no ID: every signal gets a new random one, so no two can be tied together. Nothing about the sites you visit, what you type or your tabs is ever in it.",
+    "Each carries Perseus’s version, Windows’s version and a random ID made on your PC when you switched this on. The ID says nothing about you or your PC; it only lets us tell one install from another, to count people rather than signals. Two more fields tell PostHog not to make a profile of it and not to work out a location. Nothing is ever sent from a private window.",
   "privacy.usage.p3":
     'The signals go to <a href="https://posthog.com">PostHog</a>, on its EU cloud, which processes them for us as our processor. Like any request on the internet, they come from your IP address. We don’t keep it: PostHog is set to discard it. PostHog keeps the signals for {months} months, and then deletes them.',
   "privacy.usage.p4":
-    'We send them on the basis of your consent (Article 6(1)(a) of the GDPR). You can withdraw it at any time in Settings, Privacy, and from then on nothing at all is sent. Perseus also sends nothing if <code>DO_NOT_TRACK=1</code> is set. Builds of Perseus made from the source code send nothing either: only official releases have the key it takes.',
+    'We send them on the basis of your consent (Article 6(1)(a) of the GDPR). You can withdraw it at any time in Settings, Privacy, and from then on nothing more is sent; what is waiting to be sent is dropped. Perseus also sends nothing if <code>DO_NOT_TRACK=1</code> is set. Builds of Perseus made from the source code send nothing either: only official releases have the key it takes.',
   "privacy.usage.code":
-    'The code that sends these is <a href="{github}/blob/main/app/src/telemetry.rs">app/src/telemetry.rs</a>, and it is all of it.',
+    'The code that sends all of this is <a href="{github}/blob/main/shell/src/telemetry.rs">shell/src/telemetry.rs</a>.',
   "privacy.crash.title": "Crash reports",
   "privacy.crash.p1":
-    "If Perseus crashes, Windows or Perseus writes a report on your PC. The next time you open Perseus, it asks whether to send a summary of it to us, every time, whatever you chose about usage counts. Nothing is sent unless you press Send.",
+    "Crash reports are a switch of their own, also off until you turn it on, during setup or in Settings, Privacy. It counts from the next time Perseus starts.",
   "privacy.crash.p2":
-    "The summary says where in Perseus’s code it crashed: the kind of crash, the file and line or the code addresses and function names involved and the parts of the app they are in, the versions of Perseus and Windows, and the kind of processor. The message a crash comes with is never sent, because it can quote what Perseus was working on; only which of a few fixed kinds of error it was. It goes to PostHog like the usage counts, with no ID and no IP address kept, and is kept as long. We use it only to find and fix the problem, on the basis of your consent, given by pressing Send.",
+    "When Perseus itself fails, the report says only where in its code: the file and line, and which part of Perseus was running. The message a failure comes with is never sent, because it can quote what Perseus was working on. It goes to PostHog like the usage signals, and is kept as long.",
   "privacy.crash.p3":
-    "Where a summary can’t be sent, Perseus offers Report… instead. That opens a new mail to us in your mail app with the whole crash report attached, so you can read all of it, and add to it or leave it, before you send it yourself. Once sent, it is an email to us like any other (see below).",
+    'When Chromium, the engine inside Perseus, crashes, it writes a crash report (a minidump) and sends it to <a href="https://sentry.io">Sentry</a>, which processes it for us. A minidump holds the code that was running and a small part of the crashed process’s memory, which can include fragments of the page that process showed. We use it only to find and fix the crash, and Sentry deletes it after 90 days. At most five are sent a day.',
+  "privacy.feedback.title": "Feedback you send",
+  "privacy.feedback.body":
+    "Send feedback, and the one question Perseus asks after two weeks of use, send only what you write, with the same random ID if usage is on. A bug report also carries this PC’s processor, memory and Windows version and Perseus’s version, as the form says. It goes to PostHog and is kept as long as the rest.",
   "privacy.else.title": "What else Perseus sends, and to whom",
   "privacy.else.intro": "A browser has to talk to the internet. These are the other times Perseus does so on its own:",
   "privacy.else.sites":
