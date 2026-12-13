@@ -315,6 +315,8 @@ local function KEYS(keys: string): (() -> ())?
 	local n = tonumber(keys:match("^ctrl%+([1-9])$"))
 	return if n then digit(n) else nil
 end
+-- Each command run is counted by its name (telemetry.rs).
+for id, run in RUN do RUN[id] = function(...) pcall(ui.invoke, "track", "command:" .. id) return run(...) end end
 for _, sc in M.SHORTCUTS do
 	for slot = 1, 3 do
 		ui.command { id = sc[1] .. "#" .. slot, title = sc[2], menu = "Tabs", key = function() return M.keysOf(sc[1])[slot] end, run = RUN[sc[1]] }
@@ -576,6 +578,29 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 }
 -- The first run has the whole window (ui/onboarding.luau); the browser comes in once it's done.
 local OB = require("./onboarding")
+-- Help improve Perseus (telemetry.rs), in a build that can send and outside private windows: the window has shown;
+-- who set up before setup asked is asked once (Cancel is a no, kept); on the 14th day of use, one question, once.
+do
+	local tel = ui.shared("telemetry", { ready = false, survey = false }):peek()
+	ui.after(0, function() pcall(ui.invoke, "telemetry_shown") end)
+	if tel.ready then
+		local D = require("./dialog")
+		ui.after(20000, function()
+			if M.pref("onboarded") == "1" and M.pref("telemetry_asked") ~= "1" then
+				M.setPref("telemetry_asked", "1")
+				D.ask { icon = "shield", title = "Help improve Perseus?", confirm = "Share",
+					text = "Send crash reports and anonymous usage: which features get used and how fast Perseus runs. Never the sites you visit or what you type. Change it in Settings › Privacy.",
+					run = function() M.setPref("telemetry_crashes", "1") M.setPref("telemetry_usage", "1") end }
+			elseif tel.survey then
+				M.setPref("survey_done", "1")
+				D.ask { icon = "message-square", title = "One question", confirm = "Send", value = "",
+					text = "What's one thing Perseus should do better?",
+					run = function(v) if (v:gsub("%s", "")) ~= "" then ui.invoke("feedback_send", "survey\n" .. v) M.toast("Thanks, it's sent", "check") end end }
+			end
+		end)
+	end
+end
+
 return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	ui.show(function() return not OB.on:get() end, main),
 	OB.view(),

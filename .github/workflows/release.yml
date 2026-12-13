@@ -92,7 +92,12 @@ jobs:
       # The browser is the shell (zgx by default, egui with --egui): it takes perseus.exe's place in the bundle xtask laid out (CEF and its
       # resources), and the gpui build's updater starts it after installing the zip.
       - name: Build the shell
+        env:
+          # Help improve Perseus (shell/src/telemetry.rs): crash reports from Chromium go to Sentry once this secret is set.
+          PERSEUS_CRASH_URL: ${{ secrets.PERSEUS_CRASH_URL }}
         run: |
+          # The PostHog project the gpui build sends to (xtask/telemetry.json): a key that can only send events.
+          export ORBIT_POSTHOG_KEY=$(jq -r .posthog_key xtask/telemetry.json) ORBIT_POSTHOG_HOST=$(jq -r .posthog_host xtask/telemetry.json)
           (cd shell && cargo build --release --locked)
           cp shell/target/release/perseus-shell.exe target/release-bundle/Perseus/perseus.exe
           # The zgx interface is Luau read at run time from ui/ beside the exe (zgx_host.rs ui_dir).

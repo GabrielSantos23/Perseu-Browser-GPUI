@@ -608,10 +608,19 @@ local function sections(id: string): { any }
 	elseif id == "extensions" then
 		return extensionSections()
 	elseif id == "privacy" then
-		return { { nil, {
+		local sections = { { nil, {
 			{ sw = "block_trackers", title = "Block trackers and ads", desc = "Sites can still ask to be allowed." },
 			{ sw = "https_only", title = "Always use secure connections" },
 			{ btn = "Clear", title = "Clear browsing data", desc = "History and cookies.", run = clearData } } } }
+		-- Help improve Perseus (telemetry.rs): only in a build that can send, and never in a private window.
+		if ui.shared("telemetry", { ready = false }):get().ready then
+			table.insert(sections, { "Help improve Perseus", {
+				{ sw = "telemetry_crashes", title = "Send crash reports", desc = "Where Perseus broke, so it gets fixed. From the next start." },
+				{ sw = "telemetry_usage", title = "Share anonymous usage", desc = "Which features get used and how fast Perseus runs, with a random ID. Never the sites you visit or what you type." },
+				{ btn = "Open", title = "What's sent", desc = "Every detail, on Perseus's privacy page.",
+					run = function() ui.invoke("tab_open", "https://perseus-browser.vercel.app/privacy") end } } })
+		end
+		return sections
 	elseif id == "private_browsing" then
 		return {
 			{ nil, { { btn = "New private window", title = "Private windows", desc = "Nothing in them is saved: no history, no cookies, no cache.", run = function() ui.invoke("private_window") end } } },

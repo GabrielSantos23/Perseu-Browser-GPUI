@@ -14,7 +14,13 @@ local words = ui.state("feedback_words", "")
 local shown = ui.state("feedback_shown", 0)
 
 local PLACEHOLDER = { bug = "What happened, and what did you expect?", idea = "What would make Perseus better?", other = "What's on your mind?" }
-local NOTE = {
+-- A build that can send (telemetry.rs) sends it from here; one that can't opens it as a GitHub issue.
+local direct = ui.shared("telemetry", { ready = false }):peek().ready
+local NOTE = if direct then {
+	bug = "Bug reports also include this device's details (processor, memory, Windows) and the browser's version.",
+	idea = "Only what you write is sent.",
+	other = "Only what you write is sent.",
+} else {
 	bug = "Bug reports also include this device's details (processor, memory, Windows) and the browser's version. It opens as an issue on GitHub, ready to send.",
 	idea = "It opens as an issue on GitHub, ready to send.",
 	other = "It opens as an issue on GitHub, ready to send.",
@@ -33,7 +39,13 @@ local function empty(): boolean return (words:get():gsub("%s", "")) == "" end
 local function send()
 	if (words:peek():gsub("%s", "")) == "" then return end
 	open:set(false)
-	ui.invoke("feedback_open", kind:peek() .. "\n" .. words:peek())
+	if direct then
+		ui.invoke("feedback_send", kind:peek() .. "\n" .. words:peek())
+		words:set("")
+		require("./model").toast("Thanks, it's sent", "check")
+	else
+		ui.invoke("feedback_open", kind:peek() .. "\n" .. words:peek())
+	end
 end
 
 function F.open(k: string?)

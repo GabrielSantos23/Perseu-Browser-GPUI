@@ -14,7 +14,7 @@ local data = ui.shared("onboarding", { on = false, page = "splash", sources = {}
 local PAL = Tk.build(false, "stone")
 local function P(k: string): string return PAL[k] or "#FF00FFFF" end
 local TILE_ON = "#302F2CFF"
-local STEPS = { "language", "theme", "layout", "address", "browsers", "features", "ready" }
+local STEPS = { "language", "theme", "layout", "address", "browsers", "features", "improve", "ready" }
 local function stepOf(p: string): number
 	if p == "importing" then p = "browsers" end
 	return table.find(STEPS, p) or 0
@@ -83,7 +83,7 @@ local function go(to: string)
 end
 local function backOf(p: string): string?
 	return ({ theme = "language", layout = "theme", address = "layout", browsers = "address", importing = "browsers",
-		features = if started:peek() then "importing" else "browsers", ready = "features" })[p]
+		features = if started:peek() then "importing" else "browsers", improve = "features", ready = "improve" })[p]
 end
 local function startImport()
 	local ids = {}
@@ -94,6 +94,8 @@ local function startImport()
 	return true
 end
 local function finish()
+	-- Setup asked about Help improve Perseus: the one-time dialog (app.luau) never does.
+	setKey("telemetry_asked", "1")
 	closed:set(true)
 	ui.invoke("onb_finish")
 end
@@ -108,7 +110,7 @@ local function primary()
 		return
 	end
 	local nxt = ({ splash = "language", language = "theme", theme = "layout", layout = "address", address = "browsers",
-		importing = "features", features = "ready" })[p]
+		importing = "features", features = "improve", improve = "ready" })[p]
 	if nxt then go(nxt) end
 end
 
@@ -494,6 +496,27 @@ function PAGES.importing(): any
 end
 
 -- 06 Features: a few switches on the left, the browser on the right showing what each does.
+-- Rows of switches (features, improve): each a setting's title, a line under it, and its switch.
+local function switches(rows: { any }, isOn: (string) -> boolean, w: number): any
+	local list = { gap = 6, w = w, shrink = 0 }
+	for _, r in rows do
+		local hot = fresh("feat", false)
+		table.insert(list, ui.row { w = w, h = 56, rounded = 12, px = 14, items = "center", gap = 10,
+			bg = function() return if hot:get() then P("selected") else P("elevated") end, on_hover = function(i) hot:set(i) end,
+			on_click = function()
+				local key, on = r[1], isOn(r[1])
+				if key == "bookmarks_bar" then setKey(key, if on then "never" else "always") else setKey(key, if on then "0" else "1") end
+			end,
+			ui.column { grow = 1, gap = 5, min_w = 0, txt(r[2], 13, P("text"), { weight = 500 }), txt(r[3], 11.5, P("text_tertiary"), { truncate = true }) },
+			ui.div { w = 32, h = 18, rounded = 9, relative = true, shrink = 0, pointer_events = false,
+				bg = ui.tween(ui.computed(function() return isOn(r[1]) end), { from = P("active"), to = P("accent"), duration = 200 }),
+				ui.div { absolute = true, left = 2, top = 2, w = 14, h = 14, rounded = 7,
+					x = ui.tween(ui.computed(function() return isOn(r[1]) end), { from = 0, to = 14, duration = 200 }),
+					bg = ui.tween(ui.computed(function() return isOn(r[1]) end), { from = P("text_muted"), to = P("on_accent"), duration = 200 }) } } })
+	end
+	return ui.column(list)
+end
+
 function PAGES.features(): any
 	local rows = {
 		{ "block_trackers", "Block ads and trackers", "Faster pages, less tracking." },
@@ -507,28 +530,26 @@ function PAGES.features(): any
 	end
 	local eased = {}
 	for _, r in rows do eased[r[1]] = ui.computed(function() return isOn(r[1]) end) end
-	local list = { gap = 6, w = 330, shrink = 0 }
-	for _, r in rows do
-		local hot = fresh("feat", false)
-		table.insert(list, ui.row { w = 330, h = 56, rounded = 12, px = 14, items = "center", gap = 10,
-			bg = function() return if hot:get() then P("selected") else P("elevated") end, on_hover = function(i) hot:set(i) end,
-			on_click = function()
-				local key, on = r[1], isOn(r[1])
-				if key == "bookmarks_bar" then setKey(key, if on then "never" else "always") else setKey(key, if on then "0" else "1") end
-			end,
-			ui.column { grow = 1, gap = 5, min_w = 0, txt(r[2], 13, P("text"), { weight = 500 }), txt(r[3], 11.5, P("text_tertiary"), { truncate = true }) },
-			ui.div { w = 32, h = 18, rounded = 9, relative = true, shrink = 0, pointer_events = false,
-				bg = ui.tween(ui.computed(function() return isOn(r[1]) end), { from = P("active"), to = P("accent"), duration = 200 }),
-				ui.div { absolute = true, left = 2, top = 2, w = 14, h = 14, rounded = 7,
-					x = ui.tween(ui.computed(function() return isOn(r[1]) end), { from = 0, to = 14, duration = 200 }),
-					bg = ui.tween(ui.computed(function() return isOn(r[1]) end), { from = P("text_muted"), to = P("on_accent"), duration = 200 }) } } })
-	end
 	return ui.column { gap = 0, heading("A few things worth turning on", "Each one is in Settings later."),
-		ui.row { gap = 24, items = "start", ui.column(list),
+		ui.row { gap = 24, items = "start", switches(rows, isOn, 330),
 			dyn(function() return `{pref("placement")}|{pref("sidebar_bar")}` end, function()
 				return mock { place = pref("placement"), side = sideAddress(), w = 736 - 330 - 24, h = 4 * 62 - 6, ads = true,
 					blocked = eased.block_trackers, bar = eased.bookmarks_bar, chats = eased.show_chats, sleep = eased.memory_saver }
 			end) } }
+end
+
+-- Help improve Perseus (telemetry.rs): both off until switched on; what each sends, and what never goes.
+function PAGES.improve(): any
+	local rows = {
+		{ "telemetry_crashes", "Send crash reports", "Where Perseus broke, so it gets fixed." },
+		{ "telemetry_usage", "Share anonymous usage", "Which features get used, and how fast it runs." },
+	}
+	return ui.column { gap = 0, heading("Help improve Perseus", "Both are off unless you switch them on."),
+		ui.row { gap = 24, items = "start", switches(rows, function(k) return pref(k) == "1" end, 360),
+			ui.column { gap = 10, w = 736 - 360 - 24, pt = 6,
+				txt("Never sent", 13, P("text"), { weight = 500 }),
+				txt("The sites you visit, what you search or type, your passwords, and anything from a private window.", 12, P("text_tertiary"), { wrap = true }),
+				txt("Change either one any time in Settings › Privacy.", 12, P("text_tertiary"), { wrap = true }) } } }
 end
 
 -- Ready: the headline and a recap of what setup did on the left; the planet on the right.
@@ -662,7 +683,7 @@ end
 -- Each step slides in from the side it comes from (420 ms, outQuint) as it fades in.
 local function body(): any
 	local views = {}
-	for _, p in { "splash", "language", "theme", "layout", "address", "browsers", "importing", "features", "ready" } do
+	for _, p in { "splash", "language", "theme", "layout", "address", "browsers", "importing", "features", "improve", "ready" } do
 		views[p] = function()
 			if p == "splash" then
 				return ui.div { w_full = true, h_full = true, on_click = function() go("language") end, window_drag = true }

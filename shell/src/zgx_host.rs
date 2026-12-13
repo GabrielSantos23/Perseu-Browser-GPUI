@@ -119,8 +119,23 @@ fn secure(url: String) -> String {
 /// The shell's own Settings page, as its tab keeps it.
 const SETTINGS_URL: &str = "perseus://settings";
 
+/// The host's actions, each counted by its name as the interface asks for it (telemetry.rs, while usage is shared),
+/// never with what it carries.
+trait Counted {
+    fn counted(&self, name: &str, action: impl Fn(Value) + 'static);
+}
+impl Counted for ScriptHost {
+    fn counted(&self, name: &str, action: impl Fn(Value) + 'static) {
+        let key = format!("ui:{name}");
+        self.action(name, move |v| {
+            crate::telemetry::count(&key);
+            action(v)
+        });
+    }
+}
+
 /// A setting as Settings saved it, else its default (settings.rs `DEFAULTS`).
-fn setting(key: &str) -> String {
+pub(crate) fn setting(key: &str) -> String {
     let saved = store::saved_setting(key);
     saved.or_else(|| crate::settings::DEFAULTS.iter().find(|(k, _)| *k == key).map(|(_, v)| v.to_string())).unwrap_or_default()
 }
@@ -167,22 +182,33 @@ pub fn run(url: Option<String>, shot: Option<String>) {
         })
         .run(move |cx| {
             let host = ScriptHost::new(&cx.ui.runtime, script.clone()).app_id("perseus").args(std::env::args().skip(1).collect::<Vec<String>>());
-            host.on_error(|m| eprintln!("ui: {m}"));
+            host.on_error(|m| { eprintln!("ui: {m}"); crate::telemetry::script_error(&m) });
+            // Help improve Perseus (telemetry.rs): what the scripts count, and what the person sends.
+            host.shared("telemetry", Value::from_json(&serde_json::json!({ "ready": crate::telemetry::ready(), "survey": crate::telemetry::survey_due() }).to_string()).unwrap_or_default());
+            host.action("track", |v| if let Value::Str(s) = &v { crate::telemetry::count(s) });
+            let shown = std::cell::Cell::new(false);
+            host.action("telemetry_shown", move |_| if !shown.replace(true) { crate::telemetry::shown() });
+            host.counted("feedback_send", |v| {
+                let Value::Str(s) = &v else { return };
+                let (kind, text) = s.split_once('\n').unwrap_or(("other", s));
+                let details = if kind == "bug" { crate::feedback::details() } else { String::new() };
+                crate::telemetry::feedback(kind, text, &details);
+            });
             let window = cx.window.clone();
-            host.action("window_minimize", move |_| window.set_minimized(true));
+            host.counted("window_minimize", move |_| window.set_minimized(true));
             let (window, maximized) = (cx.window.clone(), cx.maximized.clone());
-            host.action("window_toggle_maximize", move |_| window.set_maximized(!maximized.with_untracked(|m| *m)));
+            host.counted("window_toggle_maximize", move |_| window.set_maximized(!maximized.with_untracked(|m| *m)));
             let window = cx.window.clone();
-            host.action("window_close", move |_| window.close());
+            host.counted("window_close", move |_| window.close());
             // A drag begun on the address (ui/bar.luau): Windows moves the window from here, as from its title bar.
-            host.action("window_move", |_| unsafe {
+            host.counted("window_move", |_| unsafe {
                 use windows::Win32::UI::WindowsAndMessaging::{SendMessageW, HTCAPTION, WM_NCLBUTTONDOWN};
                 let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
                 SendMessageW(HWND(HWND_MAIN.load(Ordering::Relaxed) as _), WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
             });
-            host.action("edge_cover", |v| EDGE.store(v.as_f64().unwrap_or(0.0) as u8, Ordering::Relaxed));
+            host.counted("edge_cover", |v| EDGE.store(v.as_f64().unwrap_or(0.0) as u8, Ordering::Relaxed));
             let window = cx.window.clone();
-            host.action("window_glass", move |v| window.set_glass(matches!(v, Value::Bool(true)).then(zgx_desktop::Glass::default)));
+            host.counted("window_glass", move |v| window.set_glass(matches!(v, Value::Bool(true)).then(zgx_desktop::Glass::default)));
             host.window_chrome(cx.window_info.titlebar_area.clone(), cx.window_info.controls.clone());
             host.window_state(&cx.ui);
             host.window_size(cx.viewport.clone());
@@ -210,7 +236,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // A theme change's picture of the window (ui/swipe.luau): zgx takes none on Windows (its
                 // `on_snapshot` is macOS's), so the host does, as `host:swipe_shot`.
                 let shot_host = host.clone();
-                host.action("window_shot", move |_| {
+                host.counted("window_shot", move |_| {
                     let hwnd = HWND(HWND_MAIN.load(Ordering::Relaxed) as _);
                     let img = if hwnd.0.is_null() { None } else { window_rgba(hwnd).ok() };
                     shot_host.image("swipe_shot", img.and_then(|(w, h, rgba)| zgx::image::ImageData::new(w, h, rgba).ok()).map(std::sync::Arc::new));
@@ -227,7 +253,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let suggestions = host.shared("suggestions", Value::from_json(r#"{"q":"","history":[],"searches":[]}"#).unwrap_or_default());
             {
                 let (asked, suggester) = (asked.clone(), suggester.clone());
-                host.action("suggest", move |v| {
+                host.counted("suggest", move |v| {
                     let Value::Str(q) = &v else { return };
                     let q = q.trim().to_string();
                     let asks = setting("suggestions") != "0" && !q.is_empty() && !crate::search::is_address(&q)
@@ -242,7 +268,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             {
                 let hit = host.shared("bang_hit", Value::from_json(r#"{"word":"","name":"","n":0}"#).unwrap_or_default());
                 let n = std::cell::Cell::new(0u64);
-                host.action("bang_check", move |v| {
+                host.counted("bang_check", move |v| {
                     let Value::Str(w) = &v else { return };
                     n.set(n.get() + 1);
                     let name = crate::search::find_bang(w).map(|b| b.name).unwrap_or("");
@@ -284,7 +310,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 });
                 let saved = setting("nt_wallpaper");
                 if !saved.is_empty() && std::path::Path::new(&saved).is_file() { load(Some(PathBuf::from(saved))) }
-                host.action("nt_wallpaper", move |v| {
+                host.counted("nt_wallpaper", move |v| {
                     let Value::Str(from) = &v else { return };
                     // "?": the person picks it here (a dialog from the script's side closes the tray and its answer with it).
                     let from = if from.as_ref() == "?" {
@@ -350,21 +376,21 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // "" (its shortcut): the one playing, or the first.
             {
                 let (w, m) = (web.clone(), model.clone());
-                host.action("page_pip", move |v| {
+                host.counted("page_pip", move |v| {
                     let Value::Str(at) = &v else { return };
                     let mut xy = at.split(',').map(|n| n.trim().parse::<i32>().ok());
                     let at = match (xy.next().flatten(), xy.next().flatten()) { (Some(x), Some(y)) => Some((x, y)), _ => None };
                     if let Some(w) = w.borrow().as_ref() { w.picture_in_picture(m.borrow().active, at, true) }
                 });
             }
-            host.action("page_inspect", move |v| {
+            host.counted("page_inspect", move |v| {
                 let Value::Str(at) = &v else { return };
                 let mut xy = at.split(',').map(|n| n.trim().parse::<i32>().unwrap_or(0));
                 if let Some(w) = w.borrow().as_ref() { w.inspect(m.borrow().active, xy.next().unwrap_or(0), xy.next().unwrap_or(0)) }
             });
             // Ask › Gemini: "here\n<question>" in the tab in front, "tab\n<question>" in a new one.
             let (w, m) = (web.clone(), model.clone());
-            host.action("ask_gemini", move |v| {
+            host.counted("ask_gemini", move |v| {
                 let Value::Str(s) = &v else { return };
                 let (place, q) = s.split_once('\n').unwrap_or(("tab", s));
                 let url = "https://gemini.google.com/app".to_string();
@@ -380,7 +406,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 GEMINI.with_borrow_mut(|g| *g = Some((id, q.to_string(), std::time::Instant::now())));
             });
             let (w, m) = (web.clone(), model.clone());
-            host.action("page_open", move |v| {
+            host.counted("page_open", move |v| {
                 let Value::Str(typed) = &v else { return };
                 let url = secure(crate::search::to_url(typed, &setting("search_engine")));
                 let mut m = m.borrow_mut();
@@ -393,17 +419,17 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
             });
             let m = model.clone();
-            host.action("tab_new", move |_| { m.borrow_mut().open("", true); });
+            host.counted("tab_new", move |_| { m.borrow_mut().open("", true); });
             let m = model.clone();
             // What's typed or an address: a search becomes its engine's address.
-            host.action("tab_open", move |v| if let Value::Str(url) = &v { m.borrow_mut().open(&secure(crate::search::to_url(url, &setting("search_engine"))), true); });
+            host.counted("tab_open", move |v| if let Value::Str(url) = &v { m.borrow_mut().open(&secure(crate::search::to_url(url, &setting("search_engine"))), true); });
             // The extensions (the toolbar menu, egui's `extensions_menu`; Settings › Extensions): every one added, pinned
             // first, published again whenever one is added, turned on or off, pinned or removed (EXT_DIRTY).
             let ext_shared = host.shared("extensions", Value::from_json("[]").unwrap_or_default());
             EXT_DIRTY.store(true, Ordering::Relaxed);
             // Whether a change waits for a restart (EXT_RESTART), told at once so the scripts can say so after ext_set.
             let ext_restart = host.shared("ext_restart", Value::Bool(false));
-            host.action("ext_set", move |v| {
+            host.counted("ext_set", move |v| {
                 // "on:id", "off:id", "pin:id", "unpin:id" or "remove:id".
                 let Value::Str(s) = &v else { return };
                 let Some((op, id)) = s.split_once(':') else { return };
@@ -412,19 +438,19 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             // Restart to apply changes: this window closes and main.rs starts the browser again once it has gone.
             let window = cx.window.clone();
-            host.action("restart", move |_| { crate::RESTART.store(true, Ordering::Relaxed); window.close(); });
+            host.counted("restart", move |_| { crate::RESTART.store(true, Ordering::Relaxed); window.close(); });
             let m = model.clone();
             // The Extensions page's Options: the extension's own settings page, in a tab.
-            host.action("ext_options", move |v| {
+            host.counted("ext_options", move |v| {
                 let Value::Str(id) = &v else { return };
                 let Some(e) = crate::ext::installed().into_iter().find(|e| e.id.as_str() == &**id) else { return };
                 if let Some(o) = e.options.as_ref() { m.borrow_mut().open(&e.page(o), true); }
             });
             let m = model.clone();
-            host.action("tab_select", move |v| if let Some(id) = v.as_f64() { m.borrow_mut().select(id as u32) });
+            host.counted("tab_select", move |v| if let Some(id) = v.as_f64() { m.borrow_mut().select(id as u32) });
             // The shell's own pages beside Settings (`perseus://history`): its tab in front, or a new one.
             let m = model.clone();
-            host.action("own_open", move |v| {
+            host.counted("own_open", move |v| {
                 let Value::Str(name) = &v else { return };
                 let url = format!("perseus://{}", &**name);
                 let mut m = m.borrow_mut();
@@ -435,7 +461,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             // Settings (ui/settings.luau): its tab in front, or a new one. A `perseus://` tab is the shell's own page.
             let m = model.clone();
-            host.action("settings_open", move |_| {
+            host.counted("settings_open", move |_| {
                 let mut m = m.borrow_mut();
                 match m.tabs.iter().find(|t| t.url.starts_with(SETTINGS_URL)).map(|t| t.id) {
                     Some(id) => m.select(id),
@@ -443,7 +469,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
             });
             let (w, m) = (web.clone(), model.clone());
-            host.action("tab_close", move |v| {
+            host.counted("tab_close", move |v| {
                 let Some(id) = v.as_f64().map(|id| id as u32) else { return };
                 m.borrow_mut().close(id);
                 if let Some(w) = w.borrow_mut().as_mut() {
@@ -458,18 +484,18 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let archived = host.shared("archived", archived_json());
             let archived_idle = archived.clone();
             let (w, m) = (web.clone(), model.clone());
-            host.action("tab_archive", move |v| {
+            host.counted("tab_archive", move |v| {
                 let Some(id) = v.as_f64().map(|id| id as u32) else { return };
                 archive_tabs(&mut m.borrow_mut(), w.borrow_mut().as_mut(), &[id]);
                 archived.set(archived_json());
             });
             let m = model.clone();
             // Settings › Keyboard shortcuts: the keys the shell answers in a page too (ui/app.luau sends them).
-            host.action("shell_keys", |v| if let Value::Str(s) = &v { *web::SHELL_KEYS.lock().unwrap() = s.split_whitespace().map(str::to_string).collect() });
-            host.action("space_new", move |v| m.borrow_mut().new_space(if let Value::Str(n) = &v { n } else { "" }));
+            host.counted("shell_keys", |v| if let Value::Str(s) = &v { *web::SHELL_KEYS.lock().unwrap() = s.split_whitespace().map(str::to_string).collect() });
+            host.counted("space_new", move |v| m.borrow_mut().new_space(if let Value::Str(n) = &v { n } else { "" }));
             // Settings › Spaces: "i|name", "i|icon:<name>", or the index to delete.
             let m = model.clone();
-            host.action("space_edit", move |v| {
+            host.counted("space_edit", move |v| {
                 let Value::Str(s) = &v else { return };
                 let Some((i, what)) = s.split_once('|') else { return };
                 let Ok(i) = i.parse::<usize>() else { return };
@@ -482,11 +508,11 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
             });
             let m = model.clone();
-            host.action("space_delete", move |v| if let Some(i) = v.as_f64() { m.borrow_mut().delete_space(i as usize) });
+            host.counted("space_delete", move |v| if let Some(i) = v.as_f64() { m.borrow_mut().delete_space(i as usize) });
             // The downloads panel (main.rs's `Act::DlOp`): "op:id", op one of pause, resume, cancel, open, show, remove,
             // delete (to the Recycle Bin) or clear.
             let dl_shared = host.shared("downloads", Value::from_json("[]").unwrap_or_default());
-            host.action("dl", |v| {
+            host.counted("dl", |v| {
                 let Value::Str(s) = &v else { return };
                 let (op, id) = s.split_once(':').unwrap_or((s, "0"));
                 let id: u32 = id.parse().unwrap_or(0);
@@ -507,35 +533,35 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             {
                 let shown = host.shared("download_dir", dl_dir_value());
                 let sh = shown.clone();
-                host.action("download_dir_pick", move |_| {
+                host.counted("download_dir_pick", move |_| {
                     let Some(dir) = crate::ext::pick_folder(Some(HWND_MAIN.load(Ordering::Relaxed))) else { return };
                     save_setting("download_dir", &dir.to_string_lossy());
                     sh.set(dl_dir_value());
                 });
-                host.action("download_dir_reset", move |_| {
+                host.counted("download_dir_reset", move |_| {
                     save_setting("download_dir", "");
                     shown.set(dl_dir_value());
                 });
             }
-            host.action("downloads_open", |_| { let _ = std::process::Command::new("explorer").arg(web::download_dir()).spawn(); });
+            host.counted("downloads_open", |_| { let _ = std::process::Command::new("explorer").arg(web::download_dir()).spawn(); });
             let m = model.clone();
-            host.action("space_select", move |v| if let Some(i) = v.as_f64() { m.borrow_mut().select_space(i as usize) });
+            host.counted("space_select", move |v| if let Some(i) = v.as_f64() { m.borrow_mut().select_space(i as usize) });
 
             // The tab menu's and the keys' (phase 4).
             let id_of = |v: &Value| v.as_f64().map(|id| id as u32);
             let m = model.clone();
-            host.action("tab_reopen", move |_| { m.borrow_mut().reopen(); });
+            host.counted("tab_reopen", move |_| { m.borrow_mut().reopen(); });
             let m = model.clone();
-            host.action("tab_duplicate", move |v| if let Some(id) = id_of(&v) { m.borrow_mut().duplicate(id); });
+            host.counted("tab_duplicate", move |v| if let Some(id) = id_of(&v) { m.borrow_mut().duplicate(id); });
             let m = model.clone();
-            host.action("tab_pin", move |v| if let Some(id) = id_of(&v) { m.borrow_mut().toggle_pin(id) });
+            host.counted("tab_pin", move |v| if let Some(id) = id_of(&v) { m.borrow_mut().toggle_pin(id) });
             let m = model.clone();
-            host.action("tab_cycle", move |v| m.borrow_mut().cycle(matches!(v, Value::Bool(true))));
+            host.counted("tab_cycle", move |v| m.borrow_mut().cycle(matches!(v, Value::Bool(true))));
             // The tab switcher (ui/switcher.luau): while it is up, Ctrl let go is watched for here, the page may have
             // the keyboard; it comes as `ctrl_up`.
             {
                 let ctrl_up = host.shared("ctrl_up", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
-                host.action("switcher_watch", |v| SWITCHER_WATCH.store(matches!(v, Value::Bool(true)), Ordering::Relaxed));
+                host.counted("switcher_watch", |v| SWITCHER_WATCH.store(matches!(v, Value::Bool(true)), Ordering::Relaxed));
                 cx.tasks.spawn(async move {
                     let mut n = 0.0;
                     loop {
@@ -554,9 +580,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 });
             }
             let m = model.clone();
-            host.action("tab_nth", move |v| if let Some(n) = v.as_f64() { m.borrow_mut().nth(n as usize) });
+            host.counted("tab_nth", move |v| if let Some(n) = v.as_f64() { m.borrow_mut().nth(n as usize) });
             let (w, m) = (web.clone(), model.clone());
-            host.action("tab_mute", move |v| {
+            host.counted("tab_mute", move |v| {
                 let Some(id) = id_of(&v) else { return };
                 let mut m = m.borrow_mut();
                 let Some(t) = m.tab_mut(id) else { return };
@@ -566,7 +592,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
             });
             let (w, m) = (web.clone(), model.clone());
-            host.action("tab_close_others", move |v| {
+            host.counted("tab_close_others", move |v| {
                 let Some(id) = id_of(&v) else { return };
                 let gone = m.borrow_mut().close_others(id);
                 if let Some(w) = w.borrow_mut().as_mut() {
@@ -574,7 +600,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
             });
             host.shared("show_sidebar", Value::Bool(setting("show_sidebar") != "0"));
-            host.action("sidebar_set", |v| save_setting("show_sidebar", if matches!(v, Value::Bool(true)) { "1" } else { "0" }));
+            host.counted("sidebar_set", |v| save_setting("show_sidebar", if matches!(v, Value::Bool(true)) { "1" } else { "0" }));
             // The layout (ui/model.luau's placement, sidebar_bar, sidebar_side), kept in the profile's settings.
             let layout = ["placement", "sidebar_bar", "sidebar_side"].map(setting).join(",");
             host.shared("layout", Value::Str(layout.into()));
@@ -586,10 +612,11 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             crate::blocker::set_on(setting("block_trackers") == "1");
             crate::blocker::start();
             let (w_set, m_set) = (web.clone(), model.clone());
-            host.action("setting_set", move |v| {
+            host.counted("setting_set", move |v| {
                 if let Value::Str(s) = &v {
                     if let Some((k, val)) = s.split_once('=') {
                         save_setting(k, val);
+                        crate::telemetry::setting_changed(k, val);
                         let on = val == "1" || val == "true";
                         match k {
                             "block_trackers" => crate::blocker::set_on(on),
@@ -605,7 +632,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // edits them and sends them back whole.
             let marks = host.shared("bookmarks", Value::from_json(&bookmarks_json(&host)).unwrap_or_default());
             let (marks_loop, marks_loop_host, marks_host) = (marks.clone(), host.clone(), host.clone());
-            host.action("bookmarks_set", move |v| {
+            host.counted("bookmarks_set", move |v| {
                 let Ok(j) = serde_json::from_str::<serde_json::Value>(&v.to_json()) else { return };
                 let s = |o: &serde_json::Value, k: &str| o.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
                 if let Some(list) = j.get("marks").and_then(|m| m.as_array()) {
@@ -619,18 +646,18 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
                 marks.set(Value::from_json(&bookmarks_json(&marks_host)).unwrap_or_default());
             });
-            host.action("card", |v| {
+            host.counted("card", |v| {
                 if let Value::Str(s) = &v {
                     let n: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect();
                     if n.len() >= 3 { CARD.set((n[0], n[1], n[2])) }
                     CARD_TOP.set(n.get(3).is_none_or(|r| *r != 0.0));
                 }
             });
-            host.action("top_cover", |v| TOP_COVER.set(v.as_f64().unwrap_or(0.0) as f32));
+            host.counted("top_cover", |v| TOP_COVER.set(v.as_f64().unwrap_or(0.0) as f32));
             // Split view (main.rs `Act::Split`): the tab in front beside tab `v`, both web pages; `split_share` drags the
             // handle; `unsplit` goes back to one page.
             let m = model.clone();
-            host.action("split", move |v| {
+            host.counted("split", move |v| {
                 let m = m.borrow();
                 let web = |id: u32| m.tab(id).is_some_and(|t| t.url.starts_with("http") || t.url.starts_with("file:"));
                 // ui/menus.luau says so when it isn't two web pages.
@@ -638,22 +665,22 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     SPLIT.set(Some((m.active, id, 0.5)));
                 }
             });
-            host.action("split_share", |v| if let (Some((a, b, _)), Some(x)) = (SPLIT.get(), v.as_f64()) { SPLIT.set(Some((a, b, (x as f32).clamp(0.2, 0.8)))) });
-            host.action("unsplit", |_| SPLIT.set(None));
-            host.action("split_preview", |v| SPLIT_PREVIEW.set(matches!(v, Value::Bool(true))));
+            host.counted("split_share", |v| if let (Some((a, b, _)), Some(x)) = (SPLIT.get(), v.as_f64()) { SPLIT.set(Some((a, b, (x as f32).clamp(0.2, 0.8)))) });
+            host.counted("unsplit", |_| SPLIT.set(None));
+            host.counted("split_preview", |v| SPLIT_PREVIEW.set(matches!(v, Value::Bool(true))));
             // The page menu's "Open Link in Split View": the link in a tab beside the page it's on.
             let m = model.clone();
-            host.action("split_link", move |v| {
+            host.counted("split_link", move |v| {
                 let Value::Str(url) = &v else { return };
                 let mut m = m.borrow_mut();
                 let front = m.active;
                 let id = m.open(&secure(url.to_string()), false);
                 SPLIT.set(Some((front, id, 0.5)));
             });
-            host.action("modal_cover", |v| MODAL.store(matches!(v, Value::Bool(true)), Ordering::Relaxed));
+            host.counted("modal_cover", |v| MODAL.store(matches!(v, Value::Bool(true)), Ordering::Relaxed));
             // ui/wake.luau has faded the picture: the page shows.
-            host.action("wake_done", |_| WAKING.store(0, Ordering::Relaxed));
-            host.action("sidebar_cover", |v| {
+            host.counted("wake_done", |_| WAKING.store(0, Ordering::Relaxed));
+            host.counted("sidebar_cover", |v| {
                 let cover = match &v {
                     Value::Str(s) => {
                         let n: Vec<f32> = s.split(',').filter_map(|x| x.parse().ok()).collect();
@@ -679,7 +706,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             }
             // A tab asleep keeps its place and lets its page go; it loads again in front.
             let (w, m) = (web.clone(), model.clone());
-            host.action("tab_sleep", move |v| {
+            host.counted("tab_sleep", move |v| {
                 let Some(id) = id_of(&v) else { return };
                 // The tab in front goes behind the next one first (a middle click on the pin in front unloads it).
                 let mut m = m.borrow_mut();
@@ -689,7 +716,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
             });
             let (w, m) = (web.clone(), model.clone());
-            host.action("tab_sleep_others", move |v| {
+            host.counted("tab_sleep_others", move |v| {
                 let Some(id) = id_of(&v) else { return };
                 let m = m.borrow();
                 if let Some(w) = w.borrow_mut().as_mut() {
@@ -700,41 +727,41 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // "id,space": Move to space.
             let m = model.clone();
             let m2 = model.clone();
-            host.action("tab_place", move |v| {
+            host.counted("tab_place", move |v| {
                 let Value::Str(s) = &v else { return };
                 if let Some((id, target)) = s.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) {
                     m2.borrow_mut().place(id, target);
                 }
             });
-            host.action("tab_move", move |v| {
+            host.counted("tab_move", move |v| {
                 let Value::Str(s) = &v else { return };
                 if let Some((id, space)) = s.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) {
                     m.borrow_mut().move_to(id, space);
                 }
             });
             let (w, m) = (web.clone(), model.clone());
-            host.action("page_zoom", move |v| if let (Some(step), Some(w)) = (v.as_f64(), w.borrow().as_ref()) { w.zoom(m.borrow().active, step as i32) });
+            host.counted("page_zoom", move |v| if let (Some(step), Some(w)) = (v.as_f64(), w.borrow().as_ref()) { w.zoom(m.borrow().active, step as i32) });
             // Find in page (ui/find.luau, overlay.rs `draw_find`): "f" or "b" and the text, the next match either way (a
             // new text starts over); empty, or `page_find_stop`, clears the marks. The count is the page's `found`.
             let (w, m) = (web.clone(), model.clone());
-            host.action("page_find", move |v| {
+            host.counted("page_find", move |v| {
                 let Value::Str(s) = &v else { return };
                 let (dir, text) = s.split_once('\n').unwrap_or(("f", s));
                 if let Some(w) = w.borrow().as_ref() { w.find(m.borrow().active, text, dir != "b") }
             });
             let (w, m) = (web.clone(), model.clone());
-            host.action("page_find_stop", move |_| if let Some(w) = w.borrow().as_ref() { w.stop_finding(m.borrow().active) });
+            host.counted("page_find_stop", move |_| if let Some(w) = w.borrow().as_ref() { w.stop_finding(m.borrow().active) });
             // The page's source in a new tab (Ctrl+U), as egui's Act::ViewSource.
             let m = model.clone();
-            host.action("page_source", move |_| {
+            host.counted("page_source", move |_| {
                 let mut m = m.borrow_mut();
                 let url = m.tab(m.active).map(|t| t.url.clone()).filter(|u| u.starts_with("http") || u.starts_with("file:"));
                 if let Some(url) = url { m.open(&format!("view-source:{url}"), true); }
             });
             let (w, m) = (web.clone(), model.clone());
-            host.action("page_devtools", move |_| if let Some(w) = w.borrow().as_ref() { w.devtools(m.borrow().active) });
+            host.counted("page_devtools", move |_| if let Some(w) = w.borrow().as_ref() { w.devtools(m.borrow().active) });
             // The keyboard comes back to our window (from a page's), for the address field.
-            host.action("window_focus", |_| unsafe { let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(HWND(HWND_MAIN.load(Ordering::Relaxed) as _))); });
+            host.counted("window_focus", |_| unsafe { let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(HWND(HWND_MAIN.load(Ordering::Relaxed) as _))); });
             // Sites' asks, one at a time: the first is `permission` (ticket 0 for none) until it is answered.
             let asks: Rc<RefCell<std::collections::VecDeque<(u64, String, String)>>> = Rc::default();
             let permission = host.shared("permission", Value::from_json(NO_ASK).unwrap_or_default());
@@ -756,7 +783,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // An extension's popup (main.rs Act::ExtOpen): its page fitted to what it shows, over the page's top right;
             // a press anywhere else, or it closing itself, closes it. Without a popup, its options in a tab.
             let (m, wb, pop, nt, anchor) = (model.clone(), web.clone(), ext_pop.clone(), notes.clone(), ext_anchor.clone());
-            host.action("ext_open", move |v| {
+            host.counted("ext_open", move |v| {
                 let Value::Str(v) = &v else { return };
                 // "id" or "id\nright\nbottom": the button it hangs under, in window points.
                 let mut parts = v.split('\n');
@@ -776,7 +803,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             // Boost (boost.rs): every site's own CSS and JavaScript as `boosts`; `boost_set` saves one site's.
             let boosts = host.shared("boosts", Value::from_json(&crate::boost::all()).unwrap_or_default());
-            host.action("boost_set", move |v| {
+            host.counted("boost_set", move |v| {
                 let Value::Str(v) = &v else { return };
                 let Ok(b) = serde_json::from_str::<serde_json::Value>(v) else { return };
                 let s = |k: &str| b.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -788,7 +815,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             });
             // Share (the site menu): Windows' share sheet for "url\ntitle".
             let nt = notes.clone();
-            host.action("share", move |v| {
+            host.counted("share", move |v| {
                 let Value::Str(v) = &v else { return };
                 let (url, title) = v.split_once('\n').unwrap_or((v, ""));
                 if let Err(e) = crate::win::share(HWND_MAIN.load(Ordering::Relaxed), title, url) {
@@ -797,7 +824,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
             });
             let (wb, pop) = (web.clone(), ext_pop.clone());
-            host.action("ext_popup_close", move |_| if pop.take().is_some() { if let Some(w) = wb.borrow_mut().as_mut() { w.close(crate::EXT_POPUP) } });
+            host.counted("ext_popup_close", move |_| if pop.take().is_some() { if let Some(w) = wb.borrow_mut().as_mut() { w.close(crate::EXT_POPUP) } });
             // Updates (updates.rs): looked up a minute in and every six hours; Settings › About checks now and says
             // what it found; an update waiting installs on quit, or now with Restart. Shared as `update`.
             {
@@ -806,7 +833,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // `--update-ready`: an update that looks staged, for looking at its toast (egui's `--demo update`).
                 if std::env::args().any(|a| a == "--update-ready") { crate::updates::pretend("0.1.16") }
                 else if !store::private() { crate::updates::start(web::wake_ui) }
-                host.action("update_check", |_| crate::updates::check_now(web::wake_ui));
+                host.counted("update_check", |_| crate::updates::check_now(web::wake_ui));
                 // Settings › About: what this copy is, for its version block (and Copy).
                 host.shared("about", Value::from_json(&serde_json::json!({"version": crate::updates::VERSION, "chromium": crate::feedback::chromium(),
                     "os": crate::feedback::os(), "build": crate::feedback::build(), "commit": crate::feedback::commit(),
@@ -814,10 +841,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 if let Ok(img) = image::load_from_memory(include_bytes!("../assets/perseus.png")).map(|i| i.to_rgba8()) {
                     host.image("logo", zgx::image::ImageData::new(img.width(), img.height(), img.into_raw()).ok().map(std::sync::Arc::new));
                 }
-                host.action("profile_folder", |_| { let _ = std::process::Command::new("explorer").arg(store::profile()).spawn(); });
+                host.counted("profile_folder", |_| { let _ = std::process::Command::new("explorer").arg(store::profile()).spawn(); });
                 // Restart: the update is put in place as the window closes (main.rs `apply_on_quit`), then Perseus starts.
                 let window = cx.window.clone();
-                host.action("update_restart", move |_| { crate::updates::relaunch(); window.close() });
+                host.counted("update_restart", move |_| { crate::updates::relaunch(); window.close() });
                 let notes = notes.clone();
                 cx.tasks.spawn(async move {
                     let mut last = String::new();
@@ -839,14 +866,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // Send feedback (feedback.rs): "kind\nwords" opens the project's new issue with them (a bug's with this
             // device's details) in a tab, for the person to send.
             let m = model.clone();
-            host.action("feedback_open", move |v| {
+            host.counted("feedback_open", move |v| {
                 let Value::Str(s) = &v else { return };
                 let (kind, words) = s.split_once('\n').unwrap_or(("other", s));
                 let details = if kind == "bug" { crate::feedback::details() } else { String::new() };
                 m.borrow_mut().open(&crate::feedback::issue_url(kind, words, &details), true);
             });
             // Settings' buttons (settings.rs's Acts, main.rs's handlers).
-            host.action("default_make", |_| { std::thread::spawn(crate::default_browser::make_default); });
+            host.counted("default_make", |_| { std::thread::spawn(crate::default_browser::make_default); });
             // Profiles (store.rs): the default and the others, as `profiles`; each opens in its own window, a new
             // one starts at its setup.
             let profiles_json = || serde_json::json!({"current": crate::store::profile_name().unwrap_or_else(|| "Default".into()),
@@ -860,14 +887,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 }
                 let _ = c.spawn();
             };
-            host.action("profile_open", move |v| if let Value::Str(n) = &v {
+            host.counted("profile_open", move |v| if let Value::Str(n) = &v {
                 if n == "Default" || crate::store::valid_profile(n) { open_profile(n) }
             });
-            host.action("profile_new", move |_| if let Some(n) = crate::store::new_profile() {
+            host.counted("profile_new", move |_| if let Some(n) = crate::store::new_profile() {
                 profiles.set(Value::from_json(&profiles_json()).unwrap_or_default());
                 open_profile(&n);
             });
-            host.action("private_window", |_| if let Ok(exe) = std::env::current_exe() { let _ = std::process::Command::new(exe).args(["--zgx", "--private"]).spawn(); });
+            host.counted("private_window", |_| if let Ok(exe) = std::env::current_exe() { let _ = std::process::Command::new(exe).args(["--zgx", "--private"]).spawn(); });
             // Setup (ui/onboarding.luau): the browsers here with their marks, the sky's frames as they're painted, the
             // import's rows.
             let onb_sources = crate::import::sources();
@@ -891,21 +918,21 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             {
                 // Read off the UI thread (a big history takes a while); taken in the loop (`take_found`).
                 let tx = import_tx.clone();
-                host.action("import_from", move |v| {
+                host.counted("import_from", move |v| {
                     let Value::Str(id) = &v else { return };
                     let picked: Vec<_> = crate::import::sources().into_iter().filter(|s| s.id == &**id).collect();
                     crate::zgx_onboarding::read(picked, false, tx.clone());
                 });
                 // Setup's import: the browsers ticked, "chrome,edge", a row each.
                 let (tx, jobs) = (import_tx.clone(), onb_jobs.clone());
-                host.action("onb_import", move |v| {
+                host.counted("onb_import", move |v| {
                     let Value::Str(ids) = &v else { return };
                     let picked: Vec<_> = crate::import::sources().into_iter().filter(|s| ids.split(',').any(|i| i == s.id)).collect();
                     *jobs.borrow_mut() = picked.iter().map(|s| crate::zgx_onboarding::Job { id: s.id, name: s.name, state: "queued", pages: 0, marks: 0, error: String::new() }).collect();
                     crate::zgx_onboarding::read(picked, true, tx.clone());
                 });
                 // Open Perseus: setup is done for this profile, and the window grows to a browser's round its centre.
-                host.action("onb_finish", move |_| {
+                host.counted("onb_finish", move |_| {
                     ONBOARDING.store(false, Ordering::Relaxed);
                     if !std::env::args().any(|a| a.starts_with("--onboarding")) { save_setting("onboarded", "1"); }
                     let hwnd = HWND(HWND_MAIN.load(Ordering::Relaxed) as _);
@@ -968,14 +995,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let asked: Rc<RefCell<String>> = Rc::default();
                 {
                     let (query, asked) = (query.clone(), asked.clone());
-                    host.action("history_query", move |v| {
+                    host.counted("history_query", move |v| {
                         let Value::Str(q) = &v else { return };
                         *asked.borrow_mut() = q.to_string();
                         query(q);
                     });
                 }
                 let (h, query) = (history.clone(), query.clone());
-                host.action("history_forget", move |v| {
+                host.counted("history_forget", move |v| {
                     let Value::Str(url) = &v else { return };
                     h.borrow_mut().forget(url);
                     h.borrow_mut().save();
@@ -984,7 +1011,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             }
             {
                 let (history, notes, w) = (history.clone(), notes.clone(), web.clone());
-                host.action("data_clear", move |_| {
+                host.counted("data_clear", move |_| {
                     let mut h = history.borrow_mut();
                     h.clear();
                     h.save();
@@ -996,7 +1023,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // Off this thread: the load waits on Chromium (main.rs Act::ExtFolder).
                 let jobs: std::sync::Arc<std::sync::Mutex<Vec<String>>> = Default::default();
                 let done = jobs.clone();
-                host.action("ext_folder", move |_| {
+                host.counted("ext_folder", move |_| {
                     let Some(dir) = crate::ext::pick_folder(Some(HWND_MAIN.load(Ordering::Relaxed))) else { return };
                     let jobs = jobs.clone();
                     std::thread::spawn(move || {
@@ -1022,7 +1049,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             {
                 // Remove from Chats: its open tab goes too.
                 let (chats, m, sh) = (chats.clone(), model.clone(), chats_shared.clone());
-                host.action("chat_forget", move |v| {
+                host.counted("chat_forget", move |v| {
                     let Value::Str(url) = &v else { return };
                     let url = url.to_string();
                     let ids: Vec<u32> = m.borrow().tabs.iter().filter(|t| t.url == url).map(|t| t.id).collect();
@@ -1044,7 +1071,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let song_shared = host.shared("song", Value::from_json(r#"{"tab":0}"#).unwrap_or_default());
             {
                 let (web, model, p) = (web.clone(), model.clone(), player.clone());
-                host.action("player_do", move |v| {
+                host.counted("player_do", move |v| {
                     let Value::Str(s) = &v else { return };
                     let Some((what, id)) = s.split_once(':') else { return };
                     let Ok(id) = id.parse::<u32>() else { return };
@@ -1055,7 +1082,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 });
                 let sc = song.clone();
                 let song = song.clone();
-                host.action("song_identify", move |v| {
+                host.counted("song_identify", move |v| {
                     let Some(id) = v.as_f64().map(|n| n as u32) else { return };
                     {
                         let mut s = song.lock().unwrap();
@@ -1079,17 +1106,17 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         web::wake_ui();
                     });
                 });
-                host.action("song_clear", move |_| *sc.lock().unwrap() = None);
+                host.counted("song_clear", move |_| *sc.lock().unwrap() = None);
             }
             // An extension's own window (zgx_extwin.rs), its frame drawn by ui/extwin.luau from `ext_window`.
             let extwin: Rc<RefCell<crate::zgx_extwin::ExtWin>> = Rc::default();
             let ext_window = host.shared("ext_window", Value::from_json(r#"{"open":false}"#).unwrap_or_default());
             {
                 let (x, wb) = (extwin.clone(), web.clone());
-                host.action("ext_window_close", move |_| if let Some(w) = wb.borrow_mut().as_mut() { x.borrow_mut().close(w, true) });
+                host.counted("ext_window_close", move |_| if let Some(w) = wb.borrow_mut().as_mut() { x.borrow_mut().close(w, true) });
                 // As a tab the page goes on talking to the extension: its window isn't said to be closed.
                 let (x, web, model) = (extwin.clone(), web.clone(), model.clone());
-                host.action("ext_window_tab", move |_| {
+                host.counted("ext_window_tab", move |_| {
                     let url = x.borrow().win.as_ref().map(|w| w.1.clone());
                     if let Some(w) = web.borrow_mut().as_mut() { x.borrow_mut().close(w, false) }
                     if let Some(url) = url { model.borrow_mut().open(&url, true); }
@@ -1100,12 +1127,12 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let code_offer = host.shared("code_offer", Value::from_json(r#"{"tab":0}"#).unwrap_or_default());
             {
                 let (c, web, model) = (codes.clone(), web.clone(), model.clone());
-                host.action("code_fill", move |_| {
+                host.counted("code_fill", move |_| {
                     let active = model.borrow().active;
                     if let Some(w) = web.borrow().as_ref() { c.borrow_mut().fill(w, active, &setting("code_mail_action")) }
                 });
                 let codes = codes.clone();
-                host.action("code_dismiss", move |_| codes.borrow_mut().dismiss());
+                host.counted("code_dismiss", move |_| codes.borrow_mut().dismiss());
             }
             // Adding from the Chrome Web Store (main.rs Act::InstallExt and its answers): the job, and whether it is
             // to be pinned; ui/install.luau shows it from `install`.
@@ -1154,7 +1181,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let site_logins = host.shared("site_logins", Value::from_json(r#"{"site":"","logins":[]}"#).unwrap_or_default());
             {
                 let (vault, offer, login_offer, notes) = (vault.clone(), offer.clone(), login_offer.clone(), notes.clone());
-                host.action("login_answer", move |v| {
+                host.counted("login_answer", move |v| {
                     let Value::Str(s) = &v else { return };
                     let Some((_, origin, _, pass, update)) = offer.borrow_mut().take() else { return };
                     login_offer.set(Value::from_json(r#"{"n":0,"tab":0}"#).unwrap_or_default());
@@ -1170,7 +1197,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             {
                 // A saved account filled into the page in front, only on its own site.
                 let (vault, model, web) = (vault.clone(), model.clone(), web.clone());
-                host.action("login_fill", move |v| {
+                host.counted("login_fill", move |v| {
                     let i = v.as_f64().unwrap_or(-1.0) as usize;
                     let m = model.borrow();
                     let here = m.tab(m.active).and_then(|t| crate::passwords::origin(&t.url));
@@ -1181,7 +1208,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             }
             {
                 let vault = vault.clone();
-                host.action("pw_delete", move |v| {
+                host.counted("pw_delete", move |v| {
                     let i = v.as_f64().unwrap_or(-1.0) as usize;
                     let mut vt = vault.borrow_mut();
                     if i < vt.logins.len() { vt.logins.remove(i); vt.save(); }
@@ -1189,7 +1216,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             }
             {
                 let vault = vault.clone();
-                host.action("pw_never_remove", move |v| {
+                host.counted("pw_never_remove", move |v| {
                     let i = v.as_f64().unwrap_or(-1.0) as usize;
                     let mut vt = vault.borrow_mut();
                     if i < vt.never.len() { vt.never.remove(i); vt.save(); }
@@ -1197,7 +1224,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             }
             {
                 let (vault, copied) = (vault.clone(), copied.clone());
-                host.action("pw_copy", move |v| {
+                host.counted("pw_copy", move |v| {
                     let i = v.as_f64().unwrap_or(-1.0) as usize;
                     let Some(pass) = vault.borrow().logins.get(i).map(|l| l.pass.clone()) else { return };
                     let (copied, hwnd) = (copied.clone(), HWND_MAIN.load(Ordering::Relaxed));
@@ -1213,7 +1240,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             {
                 // Each saved password asked of Have I Been Pwned by its hash's first five characters (passwords.rs).
                 let (vault, check) = (vault.clone(), check.clone());
-                host.action("pw_check", move |_| {
+                host.counted("pw_check", move |_| {
                     if check.lock().unwrap().running { return }
                     let passes: Vec<String> = vault.borrow().logins.iter().map(|l| l.pass.clone()).collect();
                     check.lock().unwrap().running = true;
@@ -1237,7 +1264,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // Settings › Passwords › Password manager: picking one whose extension isn't added adds it from the
                 // Web Store (main.rs's `Act::Set("password_manager")`).
                 let start = start_install.clone();
-                host.action("manager_pick", move |v| {
+                host.counted("manager_pick", move |v| {
                     let Value::Str(id) = &v else { return };
                     let id: &str = id;
                     save_setting("password_manager", id);
@@ -1252,14 +1279,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             {
                 // The toolbar's +, on a Store page: its extension.
                 let (start, m) = (start_install.clone(), model.clone());
-                host.action("ext_install", move |_| {
+                host.counted("ext_install", move |_| {
                     let found = m.borrow().tab(m.borrow().active).and_then(|t| crate::ext::store_id(&t.url).map(|id| (id, t.title.trim_end_matches(" - Chrome Web Store").trim().to_string())));
                     if let Some((id, name)) = found { start(id, if name.is_empty() { "the extension".into() } else { name }) }
                 });
             }
             {
                 let install = install.clone();
-                host.action("install_answer", move |v| {
+                host.counted("install_answer", move |v| {
                     let Some(job) = install.borrow().clone() else { return };
                     // Answered once: a second press (or a close while it goes in) must not put it in twice or throw
                     // away the folder being moved, so the job leaves Asking at once (shown as "Adding").
@@ -1289,7 +1316,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             {
                 // Done (pinned if asked), Close, or a question left: it ends.
                 let install = install.clone();
-                host.action("install_close", move |v| {
+                host.counted("install_close", move |v| {
                     let Some(job) = install.borrow_mut().take() else { return };
                     let p = job.lock().unwrap().clone();
                     match p.stage {
@@ -1309,7 +1336,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let grab_shared = host.shared("grab", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
             {
                 let (web, model, grab, notes) = (web.clone(), model.clone(), grab.clone(), notes.clone());
-                host.action("grab_start", move |_| {
+                host.counted("grab_start", move |_| {
                     let m = model.borrow();
                     let Some(t) = m.tabs.iter().find(|t| t.id == m.active) else { return };
                     let web = web.borrow();
@@ -1325,7 +1352,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             {
                 let (grab, notes) = (grab.clone(), notes.clone());
                 // "x,y,w,h" as fractions of the picture, or nothing to put it away.
-                host.action("grab_take", move |v| {
+                host.counted("grab_take", move |v| {
                     GRAB_SHOWN.store(false, Ordering::Relaxed);
                     let Some((_, site, Some(img))) = grab.borrow_mut().take() else { return };
                     let Value::Str(s) = &v else { return };

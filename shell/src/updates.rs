@@ -269,12 +269,13 @@ pub fn relaunching() -> bool { RELAUNCH.load(Ordering::Relaxed) && STAGED.lock()
 /// Updates up to 0.1.32 copied the new `ui` folder into the old one (PowerShell's Copy-Item puts a folder inside one
 /// of the same name), so the interface stayed the old one and the new one sat in `ui\ui`: its files go up a level,
 /// over the old, and the extra folder goes. Run at start, before the interface is read.
-pub fn unnest_ui() {
-    if let Some(ui) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("ui"))) { unnest(&ui) }
+/// Whether there was one.
+pub fn unnest_ui() -> bool {
+    std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("ui"))).is_some_and(|ui| unnest(&ui))
 }
-fn unnest(ui: &Path) {
+fn unnest(ui: &Path) -> bool {
     let inner = ui.join("ui");
-    if !inner.join("app.luau").is_file() { return }
+    if !inner.join("app.luau").is_file() { return false }
     fn up(from: &Path, to: &Path) -> std::io::Result<()> {
         std::fs::create_dir_all(to)?;
         for e in std::fs::read_dir(from)? {
@@ -286,6 +287,7 @@ fn unnest(ui: &Path) {
     }
     // Only once every file is up does the copy go: a failure leaves it to try again next start.
     if up(&inner, ui).is_ok() { let _ = std::fs::remove_dir_all(&inner); }
+    true
 }
 
 /// As the browser quits: hands the staged update to a script that waits for this process and CEF's helpers to exit,

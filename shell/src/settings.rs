@@ -69,6 +69,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("links_beside", "1"),
     ("after_close", "right"),
     ("auto_pip", "0"),
+    // Help improve Perseus (telemetry.rs): asked in setup, off until then.
+    ("telemetry_crashes", "0"),
+    ("telemetry_usage", "0"),
+    ("telemetry_asked", "0"),
+    ("survey_done", "0"),
     ("on_startup", "last"),
     ("newtab_mode", "search"),
     ("archive_idle", "0"),
