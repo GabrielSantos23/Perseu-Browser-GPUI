@@ -147,8 +147,9 @@ pub struct History {
 fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
 
 impl History {
+    /// A private window has none: it neither sees the profile's history (suggestions, the History page) nor adds to it.
     pub fn load() -> History {
-        let visits = read("history.txt").lines().filter_map(|l| {
+        let visits = if private() { String::new() } else { read("history.txt") }.lines().filter_map(|l| {
             let mut f = l.split('\t');
             Some(Visit { url: f.next()?.into(), title: f.next()?.into(), visits: f.next()?.parse().ok()?, last: f.next()?.parse().ok()? })
         }).collect();
@@ -157,6 +158,9 @@ impl History {
 
     /// A page was opened (or its title came in): counted once per address change.
     pub fn record(&mut self, url: &str, title: &str, new_visit: bool) {
+        if private() {
+            return;
+        }
         if !(url.starts_with("http://") || url.starts_with("https://")) {
             return;
         }
