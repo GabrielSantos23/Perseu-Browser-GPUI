@@ -166,5 +166,12 @@ jobs:
           AWS_DEFAULT_REGION: auto
         run: |
           [ -n "$R2_BUCKET" ] || { echo "No R2 secrets: skipped"; exit 0; }
-          aws s3 cp "Perseus-$VERSION-windows-x64-setup.exe" "s3://$R2_BUCKET/$VERSION/Perseus-$VERSION-windows-x64-setup.exe" \
-            --endpoint-url "https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com" --checksum-algorithm CRC32
+          # R2 turns away many parts of one file at once ("Reduce your concurrent request rate"): two at a time, and
+          # three tries.
+          aws configure set default.s3.max_concurrent_requests 2
+          for try in 1 2 3; do
+            aws s3 cp "Perseus-$VERSION-windows-x64-setup.exe" "s3://$R2_BUCKET/$VERSION/Perseus-$VERSION-windows-x64-setup.exe" \
+              --endpoint-url "https://${{ secrets.R2_ACCOUNT_ID }}.r2.cloudflarestorage.com" --checksum-algorithm CRC32 && exit 0
+            echo "Upload failed (try $try)"; sleep $((try * 20))
+          done
+          exit 1
