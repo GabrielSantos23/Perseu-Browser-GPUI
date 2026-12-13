@@ -266,8 +266,30 @@ pub fn relaunch() { RELAUNCH.store(true, Ordering::Relaxed); }
 
 pub fn relaunching() -> bool { RELAUNCH.load(Ordering::Relaxed) && STAGED.lock().unwrap_or_else(|e| e.into_inner()).is_some() }
 
+/// Updates up to 0.1.32 copied the new `ui` folder into the old one (PowerShell's Copy-Item puts a folder inside one
+/// of the same name), so the interface stayed the old one and the new one sat in `ui\ui`: its files go up a level,
+/// over the old, and the extra folder goes. Run at start, before the interface is read.
+pub fn unnest_ui() {
+    if let Some(ui) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("ui"))) { unnest(&ui) }
+}
+fn unnest(ui: &Path) {
+    let inner = ui.join("ui");
+    if !inner.join("app.luau").is_file() { return }
+    fn up(from: &Path, to: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(to)?;
+        for e in std::fs::read_dir(from)? {
+            let e = e?;
+            let dest = to.join(e.file_name());
+            if e.file_type()?.is_dir() { up(&e.path(), &dest)? } else { std::fs::copy(e.path(), &dest)?; }
+        }
+        Ok(())
+    }
+    // Only once every file is up does the copy go: a failure leaves it to try again next start.
+    if up(&inner, ui).is_ok() { let _ = std::fs::remove_dir_all(&inner); }
+}
+
 /// As the browser quits: hands the staged update to a script that waits for this process and CEF's helpers to exit,
-/// copies it over the install folder and, after Restart, starts the new version.
+/// copies it over the install folder (robocopy, which merges folders) and, after Restart, starts the new version.
 pub fn apply_on_quit() {
     let Some((_, source)) = STAGED.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
     let Some(target) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return };
@@ -277,7 +299,7 @@ pub fn apply_on_quit() {
     let script = format!(
         "Start-Transcript -Path '{log}' -Force; Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
          Get-Process perseus -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{target}\\*' }} | Wait-Process -Timeout 30; \
-         Start-Sleep -Seconds 1; Copy-Item -Path '{source}\\*' -Destination '{target}' -Recurse -Force{start}",
+         Start-Sleep -Seconds 1; robocopy '{source}' '{target}' /E /R:3 /W:1 /NP /NFL /NDL{start}",
         pid = std::process::id(),
         source = q(&source),
         target = q(&target),
@@ -304,6 +326,24 @@ pub fn apply_on_quit() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_ui_folder_copied_into_itself_comes_up_a_level() {
+        let ui = std::env::temp_dir().join(format!("perseus-unnest-{}", std::process::id())).join("ui");
+        let _ = std::fs::remove_dir_all(&ui);
+        std::fs::create_dir_all(ui.join("ui/tests")).unwrap();
+        std::fs::write(ui.join("app.luau"), "old").unwrap();
+        std::fs::write(ui.join("kept.luau"), "kept").unwrap();
+        std::fs::write(ui.join("ui/app.luau"), "new").unwrap();
+        std::fs::write(ui.join("ui/tests/t.luau"), "test").unwrap();
+        unnest(&ui);
+        assert_eq!(std::fs::read_to_string(ui.join("app.luau")).unwrap(), "new");
+        assert_eq!(std::fs::read_to_string(ui.join("kept.luau")).unwrap(), "kept");
+        assert_eq!(std::fs::read_to_string(ui.join("tests/t.luau")).unwrap(), "test");
+        assert!(!ui.join("ui").exists());
+        unnest(&ui); // nothing nested: nothing changes
+        assert_eq!(std::fs::read_to_string(ui.join("app.luau")).unwrap(), "new");
+    }
 
     #[test]
     fn versions_compare_as_numbers() {
