@@ -6,7 +6,7 @@ local M = {}
 
 M.DEFAULTS = {
 	placement = "sidebar", sidebar_bar = "sidebar", sidebar_side = "left", show_sidebar = true, expand_on_hover = true,
-	theme = "dark", tint = "sage", seed = "", text_size = 2, window = "solid", omnibox_style = "docked",
+	theme = "dark", tint = "sage", seed = "", text_size = 2, window = "solid", omnibox_style = "floating",
 	show_full_url = false, bookmarks_bar = "never", downloads_button = true,
 	extensions_button = true, zoom = "100", reduce_motion = false, search_engine = "google", suggestions = true,
 	links_open = "tab", confirm_quit = true, warn_quit = false, language = "en", tab_size = "normal", scroll_tabs = true,
@@ -285,11 +285,12 @@ function M.update(id: number, fields: { [string]: any })
 end
 
 M.toastText = ui.state("toast_text", "")
--- A short notice, a small pill at the window's bottom middle (ui/app.luau shows it, as Ask's toasts look).
+-- A short notice, a small pill at the window's bottom middle (ui/app.luau shows it, as Ask's toasts look); `corner`
+-- "top" hangs it from the top right instead, under the bar (a link copied, a link opened behind).
 M.notice = ui.state("notice", { n = 0, text = "" })
-function M.toast(text: string, icon: string?)
+function M.toast(text: string, icon: string?, corner: string?)
 	local n = M.notice:peek().n + 1
-	M.notice:set({ n = n, text = text, icon = icon })
+	M.notice:set({ n = n, text = text, icon = icon, corner = corner })
 	ui.after(2600, function() if M.notice:peek().n == n then M.notice:set({ n = n, text = "" }) end end)
 end
 -- The same pill with no icon while something is under the pointer (a bookmark's address); `nil` takes it away.

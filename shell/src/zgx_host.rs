@@ -1480,7 +1480,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 // Its page starts loading now, as a browser's does, not when the tab first comes to the front.
                                 let id = if setting("links_beside") == "1" { m.open_beside(&u, false) } else { m.open(&u, false) };
                                 w.open(id, &u);
-                                notes.borrow_mut().push(crate::l10n::t("Link opened in a new tab").to_string());
+                                // In English: the interface translates it, and knows it by these words (ui/app.luau).
+                                notes.borrow_mut().push("Link opened in a new tab".into());
                             }
                             web::Event::Popup(state) => {
                                 let id = m.open("", true);

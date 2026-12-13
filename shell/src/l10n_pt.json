@@ -998,8 +998,9 @@
 	"Only what you write is sent.": "Só o que você escreve é enviado.",
 	"Bug reports also include this device's details (processor, memory, Windows) and the browser's version.": "Relatos de bug também levam os dados deste aparelho (processador, memória, Windows) e a versão do navegador.",
 	"Thanks, it's sent": "Obrigado, foi enviado",
-	"Help improve Perseus?": "Ajudar a melhorar o Perseus?",
-	"Send crash reports and anonymous usage: which features get used and how fast Perseus runs. Never the sites you visit or what you type. Change it in Settings › Privacy.": "Enviar relatórios de falhas e uso anônimo: quais recursos são usados e a velocidade do Perseus. Nunca os sites que você visita nem o que você digita. Mude em Configurações › Privacidade.",
 	"One question": "Uma pergunta",
-	"What's one thing Perseus should do better?": "O que o Perseus deveria fazer melhor?"
+	"What's one thing Perseus should do better?": "O que o Perseus deveria fazer melhor?",
+	"Perseus now shares anonymous usage": "O Perseus agora compartilha o uso anônimo",
+	"Keep on": "Manter ligado",
+	"Which features get used and how fast Perseus runs, to make it better. Never the sites you visit or what you type. Change it any time in Settings › Privacy.": "Quais recursos são usados e a velocidade do Perseus, para melhorá-lo. Nunca os sites que você visita nem o que você digita. Mude quando quiser em Configurações › Privacidade."
 }

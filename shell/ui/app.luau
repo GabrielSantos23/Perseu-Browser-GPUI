@@ -154,7 +154,8 @@ ui.effect(function()
 end)
 ui.effect(function()
 	local t = toast:get()
-	if t.n > 0 then M.toast(t.text) end
+	-- A link opened behind (the host's note) shows at the top right, by the tabs it went to.
+	if t.n > 0 then M.toast(t.text, nil, if t.text == "Link opened in a new tab" then "top" else nil) end
 end)
 
 -- The notice (M.toast): a popup, so it shows over the page, hung from the window's bottom middle.
@@ -170,13 +171,15 @@ ui.effect(function()
 	end
 	noticeShown = text
 end)
-local noticeOpen = ui.computed(function() return M.notice:get().text ~= "" and not noticeReopen:get() end)
+local noticeOpen = ui.computed(function() return M.notice:get().text ~= "" and M.notice:get().corner ~= "top" and not noticeReopen:get() end)
+local cornerOpen = ui.computed(function() return M.notice:get().text ~= "" and M.notice:get().corner == "top" and not noticeReopen:get() end)
 -- A popover that takes no focus and lets presses through (`at_caret`): a popup, so it shows over the page (an
 -- in-window layer stayed under the page's window), from a point at the window's bottom centre.
-local notice = ui.popover {
-	open = noticeOpen, at_caret = true, autofocus = false, label = "Notice",
-	anchor = ui.div { absolute = true, left = "50%", bottom = 64, w = 1, h = 1, pointer_events = false },
-	placement = { side = "top", align = "center", offset = 0 },
+local function noticeAt(open: any, anchor: any, placement: any): any
+	return ui.popover {
+	open = open, at_caret = true, autofocus = false, label = "Notice",
+	anchor = anchor,
+	placement = placement,
 	-- The pill is the popup itself: a popup's window can come out wider than its text (Windows draws its outline).
 	-- Its width is the text's, measured: left to zgx, a long toast's window came out a third short and cut it.
 	w = function()
@@ -194,7 +197,13 @@ local notice = ui.popover {
 			ui.text { require("./l10n").wrap(function() return M.notice:get().text end), text_size = t("label"), weight = 500, color = c("text"),
 				wrap = false, shrink = 0 } }
 	end,
-}
+	}
+end
+local notice = noticeAt(noticeOpen, ui.div { absolute = true, left = "50%", bottom = 64, w = 1, h = 1, pointer_events = false },
+	{ side = "top", align = "center", offset = 0 })
+-- The top right one, under the window's buttons.
+local cornerNotice = noticeAt(cornerOpen, ui.div { absolute = true, right = 14, top = 50, w = 1, h = 1, pointer_events = false },
+	{ side = "bottom", align = "end", offset = 0 })
 
 -- An update found and staged: a toast at the window's bottom right says it installs on quit, with Restart to take it
 -- now (the person's reference: one row, the icon, two lines, the button).
@@ -281,7 +290,7 @@ local RUN = {
 	bookmark = BM.toggle,
 	copy_link = function()
 		local t = M.activeTab()
-		if t and t.url ~= "" then ui.clipboard.write(t.url) M.toast("Link copied") end
+		if t and t.url ~= "" then ui.clipboard.write(t.url) M.toast("Link copied", nil, "top") end
 	end,
 	bookmarks_bar = function() BM.setMode(if BM.mode:peek() == "always" or (BM.mode:peek() == "" and BM.shown()) then "never" else "always") end,
 	find = function() require("./find").toggle() end,
@@ -561,6 +570,7 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 			sidebar = function() return ui.div {} end }) }),
 	bubble,
 	notice,
+	cornerNotice,
 	updateToast,
 	CM.view,
 	require("./dialog").view,
@@ -578,8 +588,17 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 }
 -- The first run has the whole window (ui/onboarding.luau); the browser comes in once it's done.
 local OB = require("./onboarding")
+-- Settings › Appearance › Search box: once, a click on the address opens the command menu for everyone.
+ui.after(0, function()
+	if M.pref("omnibox_v2") ~= "1" then
+		M.setPref("omnibox_style", "floating")
+		M.setPref("omnibox_v2", "1")
+	end
+end)
+
 -- Help improve Perseus (telemetry.rs), in a build that can send and outside private windows: the window has shown;
--- who set up before setup asked is asked once (Cancel is a no, kept); on the 14th day of use, one question, once.
+-- who set up before setup asked has anonymous usage switched on and is told so once, with Turn off beside it; on the
+-- 14th day of use, one question, once.
 do
 	local tel = ui.shared("telemetry", { ready = false, survey = false }):peek()
 	ui.after(0, function() pcall(ui.invoke, "telemetry_shown") end)
@@ -588,9 +607,10 @@ do
 		ui.after(20000, function()
 			if M.pref("onboarded") == "1" and M.pref("telemetry_asked") ~= "1" then
 				M.setPref("telemetry_asked", "1")
-				D.ask { icon = "shield", title = "Help improve Perseus?", confirm = "Share",
-					text = "Send crash reports and anonymous usage: which features get used and how fast Perseus runs. Never the sites you visit or what you type. Change it in Settings › Privacy.",
-					run = function() M.setPref("telemetry_crashes", "1") M.setPref("telemetry_usage", "1") end }
+				M.setPref("telemetry_usage", "1")
+				D.ask { icon = "shield", title = "Perseus now shares anonymous usage", confirm = "Turn off", cancel = "Keep on",
+					text = "Which features get used and how fast Perseus runs, to make it better. Never the sites you visit or what you type. Change it any time in Settings › Privacy.",
+					run = function() M.setPref("telemetry_usage", "0") end }
 			elseif tel.survey then
 				M.setPref("survey_done", "1")
 				D.ask { icon = "message-square", title = "One question", confirm = "Send", value = "",

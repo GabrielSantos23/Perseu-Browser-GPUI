@@ -19,12 +19,13 @@ ui.effect(function()
 	if shot:peek() ~= "" then ui.invoke("modal_cover", false) shot:set("") end
 end)
 
--- opts: icon, title, text, confirm (the action's label), value (a name to type, else no field), run(value).
+-- opts: icon, title, text, confirm (the action's label), cancel (the other's, "Cancel"), value (a name to type, else
+-- no field), run(value).
 function D.ask(opts: any)
 	done = opts.run
 	value:set(opts.value or "")
 	spec:set({ n = spec:peek().n + 1, icon = opts.icon or "folder", title = opts.title, text = opts.text or "",
-		confirm = opts.confirm or "OK", input = opts.value ~= nil, kind = opts.kind })
+		confirm = opts.confirm or "OK", cancel = opts.cancel or "Cancel", input = opts.value ~= nil, kind = opts.kind })
 	ui.invoke("window_focus")
 	open:set(false)
 	ui.invoke("window_shot")
@@ -139,7 +140,7 @@ D.view = ui.popover {
 				color = c("text"), text_size = t("field"), select_on_focus = true, label = s.title, focus = { border = 0 },
 				on_mount = function(el) el:focus() end, on_key = keys } or nil,
 			K.row { w_full = true, gap = 8, justify = "end",
-				pill("Cancel", false, function() open:set(false) end),
+				pill(s.cancel or "Cancel", false, function() open:set(false) end),
 				pill(s.confirm, true, take, K.icon("corner-down-left", 12, c("on_ink"))) } }
 	end,
 }

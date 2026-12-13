@@ -17,7 +17,9 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("theme", "dark"),
     ("tint", "sage"),
     ("window", "solid"),
-    ("omnibox_style", "docked"),
+    ("omnibox_style", "floating"),
+    // Once: the click on the address opens the command menu for everyone, whatever was saved before (app.luau).
+    ("omnibox_v2", "0"),
     ("show_full_url", "0"),
     ("bookmarks_bar", "always"),
     ("assistant_button", "1"),
