@@ -291,6 +291,8 @@ local RUN = {
 	print = function() ui.invoke("page_print") end,
 	source = function() ui.invoke("page_source") end,
 	devtools = function() ui.invoke("page_devtools") end,
+	-- The tab's video in its own window, or back (ui.invoke "page_pip" with no point).
+	pip = function() ui.invoke("page_pip", "") end,
 	sidebar = function() M.flip("show_sidebar") end,
 	-- Settings › Appearance › Search box: under the address (In the bar) or the command menu (Centred).
 	address = address,

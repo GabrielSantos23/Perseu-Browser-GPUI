@@ -346,13 +346,15 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 host.action(name, move |v| if let (Value::Str(url), Some(w)) = (&v, web.borrow().as_ref()) { go(w, model.borrow().active, url) });
             }
             let (w, m) = (web.clone(), model.clone());
-            // The page menu's Picture in Picture: the video under "x,y" in the tab in front, in its own window or back.
+            // The page menu's Picture in Picture: the video under "x,y" in the tab in front, in its own window or back;
+            // "" (its shortcut): the one playing, or the first.
             {
                 let (w, m) = (web.clone(), model.clone());
                 host.action("page_pip", move |v| {
                     let Value::Str(at) = &v else { return };
-                    let mut xy = at.split(',').map(|n| n.trim().parse::<i32>().unwrap_or(0));
-                    if let Some(w) = w.borrow().as_ref() { w.picture_in_picture(m.borrow().active, Some((xy.next().unwrap_or(0), xy.next().unwrap_or(0)))) }
+                    let mut xy = at.split(',').map(|n| n.trim().parse::<i32>().ok());
+                    let at = match (xy.next().flatten(), xy.next().flatten()) { (Some(x), Some(y)) => Some((x, y)), _ => None };
+                    if let Some(w) = w.borrow().as_ref() { w.picture_in_picture(m.borrow().active, at, true) }
                 });
             }
             host.action("page_inspect", move |v| {
@@ -1718,7 +1720,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         if m.recent.len() > 64 { m.recent.remove(0); }
                         // Settings › Tabs › Picture in picture: a video playing in the tab left keeps playing over the others.
                         if setting("auto_pip") == "1" && m.tab(was_active).is_some_and(|t| t.audio) && SPLIT.get().is_none() {
-                            w.picture_in_picture(was_active, None);
+                            w.picture_in_picture(was_active, None, false);
                         }
                         was_active = m.active;
                     }

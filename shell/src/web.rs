@@ -1099,16 +1099,20 @@ if (pw) set(pw, p);
 
     /// Ctrl+Plus, Ctrl+Minus, Ctrl+0: +1, -1, 0. Returns nothing; CEF keeps the level per site.
     /// Settings › Tabs › Picture in picture: the video playing in tab `id` goes into its own window; `at`, the page
-    /// menu's Picture in Picture: the video under that point, or back out of its window if it's in one. DevTools'
-    /// evaluate counts as a gesture, which the page's own request would need.
-    pub fn picture_in_picture(&self, id: u32, at: Option<(i32, i32)>) {
+    /// menu's Picture in Picture: the video under that point. `toggle` (the menu, the shortcut): a video already in its
+    /// window comes back. DevTools' evaluate counts as a gesture, which the page's own request would need.
+    pub fn picture_in_picture(&self, id: u32, at: Option<(i32, i32)>, toggle: bool) {
         let Some(b) = self.pages.get(&id).and_then(|p| self.browser(p)) else { return };
         let pick = match at {
             Some((x, y)) => format!("document.elementsFromPoint({x},{y}).find(e=>e.tagName==='VIDEO')||[...document.querySelectorAll('video')].find(v=>!v.paused)"),
+            None if toggle => "[...document.querySelectorAll('video')].find(v=>!v.paused&&!v.ended)||document.querySelector('video')".into(),
             None => "[...document.querySelectorAll('video')].find(v=>!v.paused&&!v.ended&&v.readyState>2)".into(),
         };
-        let toggle = if at.is_some() { "if(v&&document.pictureInPictureElement===v){document.exitPictureInPicture().catch(()=>{});return}" } else { "" };
+        let toggle = if toggle { "if(document.pictureInPictureElement){document.exitPictureInPicture().catch(()=>{});return}" } else { "" };
         let js = format!("(()=>{{const v={pick};{toggle}if(v&&!document.pictureInPictureElement&&!v.disablePictureInPicture)v.requestPictureInPicture().catch(()=>{{}})}})()");
+        // Chromium makes the window but leaves it hidden unless the page itself was just pressed (DevTools' gesture lets
+        // the request through, not the window): a new one shows here, without the keyboard.
+        show_new_pip_window();
         let mid = NEXT_SNAP.fetch_add(1, Ordering::Relaxed);
         let json = serde_json::json!({"id": mid, "method": "Runtime.evaluate", "params": {"expression": js, "userGesture": true}}).to_string();
         post_task(ThreadId::UI, Some(&mut SendDevTools::new(AnyThread(b), json)));
@@ -1614,6 +1618,55 @@ wrap_context_menu_handler! {
             1
         }
     }
+}
+
+/// Our windows of Chromium's class now (`show_new_pip_window` tells a new one from them).
+fn chromium_windows() -> Vec<isize> {
+    use windows::core::BOOL;
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetClassNameW, GetWindowThreadProcessId};
+    unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL {
+        let out = &mut *(l.0 as *mut Vec<isize>);
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        let mut name = [0u16; 32];
+        let n = GetClassNameW(h, &mut name) as usize;
+        if pid == std::process::id() && String::from_utf16_lossy(&name[..n]) == "Chrome_WidgetWin_1" { out.push(h.0 as isize) }
+        true.into()
+    }
+    let mut out = Vec::new();
+    unsafe { let _ = EnumWindows(Some(each), LPARAM(&mut out as *mut _ as isize)); }
+    out
+}
+
+/// Each picture-in-picture request: a newer one ends the last one's watch (`show_new_pip_window`).
+static PIP_ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// A picture-in-picture window Chromium makes (always on top, not there before) kept shown for 5 s: it shows it and
+/// hides it again unless the page itself was just pressed. A window that was there (a video brought back) isn't new,
+/// so it isn't shown again, and the next request ends this watch.
+fn show_new_pip_window() {
+    let before = chromium_windows();
+    let asked = PIP_ASKED.fetch_add(1, Ordering::Relaxed) + 1;
+    std::thread::spawn(move || {
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindowLongW, IsWindow, IsWindowVisible, ShowWindowAsync, GWL_EXSTYLE, SW_SHOWNOACTIVATE, WS_EX_TOPMOST};
+        let mut pip: Option<isize> = None;
+        for _ in 0..100 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            if PIP_ASKED.load(Ordering::Relaxed) != asked { return }
+            if pip.is_none() {
+                pip = chromium_windows().into_iter().filter(|h| !before.contains(h))
+                    .find(|&h| unsafe { GetWindowLongW(HWND(h as _), GWL_EXSTYLE) } as u32 & WS_EX_TOPMOST.0 != 0);
+            }
+            let Some(h) = pip else { continue };
+            let hwnd = HWND(h as _);
+            unsafe {
+                if !IsWindow(Some(hwnd)).as_bool() { return } // closed
+                if !IsWindowVisible(hwnd).as_bool() { let _ = ShowWindowAsync(hwnd, SW_SHOWNOACTIVATE); }
+            }
+        }
+    });
 }
 
 /// Where a page was right-clicked and on what (the shell's page menu).

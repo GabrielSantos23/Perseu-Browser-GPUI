@@ -44,7 +44,7 @@ local function items(): { any }
 		table.insert(out, "sep")
 	end
 	if m.video then
-		table.insert(out, { label = "Picture in Picture", icon = "picture-in-picture", run = function() ui.invoke("page_pip", `{m.x},{m.y}`) end })
+		table.insert(out, { label = "Picture in Picture", icon = "picture-in-picture", keys = "Ctrl+Shift+P", run = function() ui.invoke("page_pip", `{m.x},{m.y}`) end })
 		table.insert(out, "sep")
 	end
 	if (m.src or "") ~= "" then

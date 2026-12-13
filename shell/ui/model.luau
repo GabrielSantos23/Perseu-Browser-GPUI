@@ -502,6 +502,7 @@ M.SHORTCUTS = {
 	{ "zoom_out", "Zoom out", "Page", { "ctrl+-" } }, { "zoom_reset", "Actual size", "Page", { "ctrl+0" } },
 	{ "print", "Print", "Page", { "ctrl+p" } }, { "source", "View page source", "Page", { "ctrl+u" } },
 	{ "devtools", "Developer tools", "Page", { "f12", "ctrl+shift+i", "ctrl+i" } },
+	{ "pip", "Picture in picture", "Page", { "ctrl+shift+p" } },
 	{ "sidebar", "Toggle sidebar", "Window", { "ctrl+s" } }, { "address", "Open the address", "Window", { "ctrl+l" } },
 	{ "command", "Command menu", "Window", { "ctrl+k" } }, { "settings", "Settings", "Window", { "ctrl+," } },
 	{ "history", "History", "Window", { "ctrl+h", "ctrl+y" } }, { "downloads", "Downloads folder", "Window", { "ctrl+shift+y" } },
