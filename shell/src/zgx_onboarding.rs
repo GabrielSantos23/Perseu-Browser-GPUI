@@ -1,5 +1,5 @@
 //! The first run in the zgx shell (onboarding.rs's setup; ui/onboarding.luau draws it): whether it's due, the
-//! pictures it shows (the sky's frames, the browsers' marks) and the import of the browsers ticked, off the UI thread.
+//! pictures it shows (its light, the mark, the browsers' marks) and the import of the browsers ticked, off the UI thread.
 use crate::import::{self, Found, Source};
 use std::sync::mpsc;
 
@@ -55,30 +55,32 @@ pub fn mark(id: &str) -> Option<(u32, u32, Vec<u8>)> {
     crate::win::exe_icon(&import::exe(id)?, 64).map(|i| rgba(&i))
 }
 
-/// The splash's entrance frame by frame (0..ENTER_FRAMES), then Ready's sky as frame ENTER_FRAMES, painted across a
-/// few threads; each one wakes the UI.
-pub fn paint_sky() -> mpsc::Receiver<(usize, u32, u32, Vec<u8>)> {
-    let ground = crate::theme::Palette::build(false, "stone", None)[crate::theme::C::window];
-    let (tx, rx) = mpsc::channel();
-    let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(2, 8));
-    let last = (crate::sky::ENTER_FRAMES - 1) as f32;
-    let (w, h) = WINDOW;
-    for k in 0..threads {
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            for i in (k..crate::sky::ENTER_FRAMES).step_by(threads) {
-                let (iw, ih, px) = rgba(&crate::sky::render_at(&crate::sky::SPLASH, w, h, ground, i as f32 / last));
-                let _ = tx.send((i, iw, ih, px));
-                crate::web::wake_ui();
-            }
-            if k == 0 {
-                let (iw, ih, px) = rgba(&crate::sky::render(&crate::sky::READY, w, h, ground));
-                let _ = tx.send((crate::sky::ENTER_FRAMES, iw, ih, px));
-                crate::web::wake_ui();
-            }
-        });
+/// Setup's pictures: `spot`, the light falling from above the window's top (white, its strength in the alpha, a
+/// little noise against banding), and the mark as a white figure, `mark` and `mark_happy`.
+pub fn pictures() -> Vec<(&'static str, (u32, u32, Vec<u8>))> {
+    let (w, h) = (WINDOW.0 as u32, WINDOW.1 as u32);
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    let mut seed = 0x9E37_79B9u32;
+    for y in 0..h {
+        for x in 0..w {
+            let dx = (x as f32 - w as f32 / 2.0) / (w as f32 * 0.42);
+            let dy = (y as f32 + h as f32 * 0.12) / (h as f32 * 0.62);
+            let d = (dx * dx + dy * dy).sqrt();
+            let glow = (1.0 - d).max(0.0).powf(1.8) * 0.13;
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            let a = (glow * 255.0 + (seed % 100) as f32 / 100.0 - 0.5).clamp(0.0, 255.0) as u8;
+            px.extend_from_slice(&[255, 255, 255, a]);
+        }
     }
-    rx
+    let mut out = vec![("spot", (w, h, px))];
+    for (name, png) in [("mark", &include_bytes!("../assets/mark.png")[..]), ("mark_happy", &include_bytes!("../assets/mark_happy.png")[..])] {
+        if let Ok(img) = image::load_from_memory(png).map(|i| i.to_rgba8()) {
+            out.push((name, (img.width(), img.height(), img.into_raw())));
+        }
+    }
+    out
 }
 
 /// What an import says as it goes: `job` its row in setup, `None` from Settings; `got` none yet as it starts.
@@ -113,11 +115,10 @@ pub struct Job {
     pub error: String,
 }
 
-pub fn json(on: bool, page: &str, sources: &[Source], marked: &[&str], jobs: &[Job], sky: usize) -> String {
+pub fn json(on: bool, page: &str, sources: &[Source], marked: &[&str], jobs: &[Job]) -> String {
     let sources: Vec<_> = sources.iter().map(|s| serde_json::json!({"id": s.id, "name": s.name, "mark": marked.contains(&s.id)})).collect();
     let jobs: Vec<_> = jobs.iter().map(|j| serde_json::json!({"id": j.id, "name": j.name, "state": j.state, "pages": j.pages, "marks": j.marks, "error": j.error, "mark": marked.contains(&j.id)})).collect();
-    serde_json::json!({"on": on, "page": page, "sources": sources, "jobs": jobs, "sky": sky, "frames": crate::sky::ENTER_FRAMES,
-        "sky_w": WINDOW.0, "sky_h": WINDOW.1, "system": crate::l10n::system()}).to_string()
+    serde_json::json!({"on": on, "page": page, "sources": sources, "jobs": jobs, "system": crate::l10n::system()}).to_string()
 }
 
 /// A look at the import's rows (`--onboarding=importing`): one done, one going, the rest queued.

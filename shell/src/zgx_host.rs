@@ -908,10 +908,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             let onb_page = crate::zgx_onboarding::start_page();
             // `--onboarding=importing`: rows as an import shows them, nothing read.
             let onb_jobs: Rc<RefCell<Vec<crate::zgx_onboarding::Job>>> = Rc::new(RefCell::new(if onb_page == "importing" { crate::zgx_onboarding::demo_jobs(&onb_sources) } else { vec![] }));
-            let mut last_onb = crate::zgx_onboarding::json(first_run, &onb_page, &onb_sources, &onb_marked, &[], 0);
+            let mut last_onb = crate::zgx_onboarding::json(first_run, &onb_page, &onb_sources, &onb_marked, &[]);
             let onb_shared = host.shared("onboarding", Value::from_json(&last_onb).unwrap_or_default());
-            let sky_rx = first_run.then(crate::zgx_onboarding::paint_sky);
-            let mut sky_n = 0usize;
+            // Setup's light from above and the mark, its two faces.
+            if first_run {
+                for (name, (w, h, px)) in crate::zgx_onboarding::pictures() {
+                    host.image(name, zgx::image::ImageData::new(w, h, px).ok().map(std::sync::Arc::new));
+                }
+            }
             let (import_tx, import_rx) = std::sync::mpsc::channel::<crate::zgx_onboarding::Heard>();
             let sources: Vec<_> = crate::import::sources().iter().map(|s| serde_json::json!({"id": s.id, "name": s.name})).collect();
             host.shared("import_sources", Value::from_json(&serde_json::Value::Array(sources).to_string()).unwrap_or_default());
@@ -2084,13 +2088,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         later.push(Box::new(move || { sh.set(v); }));
                         last_install = json;
                     }
-                    // Setup: the sky's frames as they come, the imports as they go.
-                    if let Some(rx) = &sky_rx {
-                        while let Ok((i, sw, sh, px)) = rx.try_recv() {
-                            icon_host.image(&format!("sky{i}"), zgx::image::ImageData::new(sw, sh, px).ok().map(std::sync::Arc::new));
-                            sky_n += 1;
-                        }
-                    }
+                    // Setup: the imports as they go.
                     while let Ok(heard) = import_rx.try_recv() {
                         let state = match heard.got {
                             None => ("active", 0, 0, String::new()),
@@ -2118,7 +2116,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         }
                     }
                     if ONBOARDING.load(Ordering::Relaxed) || last_onb.contains("\"on\":true") {
-                        let json = crate::zgx_onboarding::json(ONBOARDING.load(Ordering::Relaxed), &onb_page, &onb_sources, &onb_marked, &onb_jobs.borrow(), sky_n);
+                        let json = crate::zgx_onboarding::json(ONBOARDING.load(Ordering::Relaxed), &onb_page, &onb_sources, &onb_marked, &onb_jobs.borrow());
                         if json != last_onb {
                             let (sh, v) = (onb_shared.clone(), Value::from_json(&json).unwrap_or_default());
                             later.push(Box::new(move || { sh.set(v); }));

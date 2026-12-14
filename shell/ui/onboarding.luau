@@ -1,15 +1,16 @@
 --!nocheck
--- The first run (onboarding.rs, Ask's setup): its own 880 × 580 window over the browser. The splash (the sky's
--- eclipse alone), then the language, the theme, where the tabs and the address go, the browsers to bring history and
--- bookmarks from, a few features worth switching on, and Ready with the planet at the right. Every choice shows on a
--- small drawing of the browser that changes with it. The host (src/zgx_onboarding.rs) paints the sky, gives the
--- browsers' marks as `host:brw_<id>`, reads the imports off the UI thread and grows the window once it's done.
+-- The first run: its own 880 × 580 window over the browser, dark, lit from above. The mark alone in the middle, then
+-- it steps to the left and Welcome comes in beside it (the language); then a step a page, its words on the left and
+-- what it sets on the right (the theme, where the tabs and the address go, the browsers to bring history and bookmarks
+-- from, a few features, Help improve Perseus), and You're all set with the mark smiling. The host
+-- (src/zgx_onboarding.rs) gives the light as `host:spot`, the mark as `host:mark` and `host:mark_happy`, the browsers'
+-- marks as `host:brw_<id>`, reads the imports off the UI thread and grows the window once it's done.
 local Tk = require("./tokens")
 local K = require("./kit")
 local M = require("./model")
 
 local O = {}
-local data = ui.shared("onboarding", { on = false, page = "splash", sources = {}, jobs = {}, sky = 0, frames = 29 })
+local data = ui.shared("onboarding", { on = false, page = "splash", sources = {}, jobs = {} })
 -- Setup keeps Ask's dark stone, whatever the browser will wear.
 local PAL = Tk.build(false, "stone")
 local function P(k: string): string return PAL[k] or "#FF00FFFF" end
@@ -21,7 +22,7 @@ local function stepOf(p: string): number
 end
 
 local closed = ui.state("onb_closed", false)
--- `--onboarding=still`: the splash, held (a look at it); `importing`: its rows as the host made them up.
+-- `--onboarding=still`: the mark alone, held (a look at it); `importing`: its rows as the host made them up.
 local still = data:peek().page == "still"
 local page = ui.state("onb_page", if still then "splash" else data:peek().page or "splash")
 local demoImport = data:peek().page == "importing"
@@ -133,28 +134,66 @@ local function fresh(name: string, v: any): any
 	return ui.state(`onb_{name}_{serial}`, v)
 end
 
--- kit/button's text button: 32 high, 12 across, r 8; the primary in the board's ink.
+-- The two columns: a step's words on the left, what it sets on the right.
+local LW, RW = 300, 404
+-- The mark's size, the body's top and height (under the bar, over the footer).
+local MW, MH = 190, 161
+local TOP, BODY_H = 50, 580 - 50 - 68
+
+-- A text button: 32 high, 12 across, r 8.
 local function button(label: any, tone: string, run: () -> (), enabled: any?): any
 	local on = function() return enabled == nil or (if type(enabled) == "function" then enabled() else enabled) end
 	local hot = fresh("btn", false)
-	local bg = function()
-		local h = hot:get() and on()
-		if tone == "primary" then return if h then P("text_body") else P("text") end
-		if tone == "secondary" then return if h then P("selected") else P("raised") end
-		return if h then P("raised") else "#00000000"
-	end
-	local fg = if tone == "primary" then P("on_ink") elseif tone == "secondary" then P("text") else P("text_secondary")
-	return ui.div { h = 32, px = 12, rounded = 8, items = "center", justify = "center", shrink = 0, bg = bg,
+	return ui.div { h = 32, px = 12, rounded = 8, items = "center", justify = "center", shrink = 0,
+		bg = function() return if hot:get() and on() then P("raised") else "#00000000" end,
 		opacity = function() return if on() then 1 else 0.4 end, on_hover = function(i) hot:set(i) end,
 		on_click = function() if on() then run() end end, role = "button", label = if type(label) == "string" then label else nil,
-		txt(label, 13, fg, { weight = if tone == "ghost" then 400 else 500 }) }
+		txt(label, 13, P("text_secondary")) }
 end
 
--- A step's heading (kit.luau `K.heading`): 24, semibold, and the line under it.
-local function heading(title: string, body: string?): any
-	return ui.column { gap = 8, pb = 22, shrink = 0,
-		txt(title, 24, P("text"), { weight = 600 }),
-		body and txt(body, 14, P("text_secondary")) or nil }
+-- A key as a keycap.
+local function keycap(k: string, dim: boolean?): any
+	return ui.div { h = 22, px = 7, rounded = 6, items = "center", justify = "center", shrink = 0,
+		bg = if dim then P("window") else P("raised"), border = 1, border_color = P("line_strong"),
+		txt(k, 11, if dim then P("text_tertiary") else P("text_secondary"), { weight = 500, literal = true }) }
+end
+
+-- A step's words: the chip naming what it's about, the title, a line or two under it.
+local function intro(chip: string, title: string, body: string?): any
+	return ui.column { w = LW, gap = 0, shrink = 0,
+		ui.row { pb = 14, ui.div { h = 22, px = 8, rounded = 6, bg = P("raised"), items = "center",
+			txt(chip, 11.5, P("text_secondary"), { weight = 500 }) } },
+		txt(title, 30, P("text"), { weight = 600, wrap = true }),
+		body and ui.div { pt = 12, w = LW, txt(body, 14, P("text_secondary"), { wrap = true }) } or nil }
+end
+
+-- A step: its words on the left, `right` (a list of nodes) on the right, both centred down the body.
+local function split(left: any, right: { any }): any
+	local col = { w = RW, gap = 8, shrink = 0 }
+	for _, n in right do table.insert(col, n) end
+	return ui.row { w_full = true, h = BODY_H, px = 56, items = "center", gap = 0,
+		left, ui.div { grow = 1 }, ui.column(col) }
+end
+
+-- A row to pick: a radio (or a checkbox), with what it is and a line under it; picked, it fills and ticks.
+local function option(o: any): any
+	local on = ui.computed(o.on)
+	local hot = fresh("opt", false)
+	local round = (o.role or "radio") == "radio"
+	return ui.row { w = o.w or RW, h = o.h or 48, rounded = 12, px = 14, gap = 12, items = "center", shrink = 0,
+		role = o.role or "radio", label = o.title, checked = function() return on:get() end,
+		opacity = o.opacity,
+		bg = function() return if on:get() then TILE_ON elseif hot:get() then P("selected") else P("elevated") end,
+		border = 1, border_color = ui.tween(on, { from = P("line"), to = P("line_strong"), duration = 200 }),
+		on_hover = function(i) hot:set(i) end, on_click = o.pick,
+		o.lead,
+		ui.column { grow = 1, gap = 4, min_w = 0,
+			txt(o.title, 13, P("text"), { weight = 500, literal = o.literal, truncate = true }),
+			o.detail and txt(o.detail, 11.5, P("text_tertiary"), { literal = o.literal, truncate = true }) or nil },
+		ui.div { w = 16, h = 16, rounded = if round then 8 else 5, items = "center", justify = "center", shrink = 0, border = 1,
+			border_color = ui.tween(on, { from = P("line_strong"), to = P("text"), duration = 200 }),
+			bg = ui.tween(on, { from = "#00000000", to = P("text"), duration = 200 }),
+			ui.div { opacity = ui.tween(on, { from = 0, to = 1, duration = 200 }), K.icon("check", 11, P("on_ink")) } } }
 end
 
 -- A browser's mark (kit.luau `K.logo`): its picture, Chrome's, Edge's and Arc's on a white plate; else its initial.
@@ -315,148 +354,137 @@ local function mock(o: any): any
 	return ui.div(outer)
 end
 
--- A choice on a card: the drawing, a title and a line under it; picked, it fills and ticks.
-local function choice(o: any): any
-	local on = ui.computed(o.on)
-	local hot = fresh("hot", false)
-	local pw, ph = o.w - 28, o.h - 80
-	return ui.column { w = o.w, h = o.h, rounded = 14, p = 12, gap = 0, shrink = 0, role = "radio", label = o.title,
-		checked = function() return on:get() end,
-		bg = function() return if on:get() then TILE_ON elseif hot:get() then P("selected") else P("elevated") end,
-		on_hover = function(i) hot:set(i) end, on_click = o.pick,
-		ui.div { w = pw + 4, h = ph + 4, rounded = 12, p = 0.5, border = 1.5, shrink = 0, items = "center", justify = "center",
-			border_color = ui.tween(on, { from = "#00000000", to = P("text"), duration = 200 }),
-			o.illo(pw, ph) },
-		ui.row { w_full = true, pt = 12, pl = 2, items = "center", gap = 8,
-			ui.column { grow = 1, gap = 5, min_w = 0,
-				txt(o.title, 13, P("text"), { weight = 500, literal = o.literal }),
-				txt(o.detail, 11.5, P("text_tertiary"), { literal = o.literal, truncate = true }) },
-			ui.div { w = 16, h = 16, rounded = 8, items = "center", justify = "center", shrink = 0, border = 1,
-				border_color = ui.tween(on, { from = P("line_strong"), to = P("text"), duration = 200 }),
-				bg = ui.tween(on, { from = "#00000000", to = P("text"), duration = 200 }),
-				ui.div { opacity = ui.tween(on, { from = 0, to = 1, duration = 200 }), K.icon("check", 11, P("on_ink")) } } } }
-end
--- Cards side by side across the page.
-local function cardRow(n: number, h: number, each: (number, number) -> any): any
-	local w = (736 - 12 * (n - 1)) / n
-	local row = { gap = 12, shrink = 0 }
-	for i = 1, n do table.insert(row, each(i, w)) end
-	return ui.row(row)
-end
-
 ---------- The steps ----------
 local PAGES = {}
-
--- 01 Language: the interface in English or Portuguese, each card written in its own.
-function PAGES.language(): any
-	local langs = {
-		{ "en", "English", "The interface in English", { "New tab", "Bookmarks", "History", "Settings" } },
-		{ "pt", "Português", "A interface em português", { "Nova aba", "Favoritos", "Histórico", "Configurações" } },
-	}
-	return ui.column { gap = 0, heading("Choose your language", "Websites keep their own language."),
-		cardRow(2, 270, function(i, w)
-			local l = langs[i]
-			return choice { w = w, h = 270, title = l[2], detail = l[3], literal = true,
-				on = function() return language() == l[1] end, pick = function() setKey("language", l[1]) end,
-				illo = function(pw, ph) return dyn(look, function()
-					return mock { place = pref("placement"), side = true, w = pw, h = ph, words = l[4] } end) end }
-		end) }
+-- The drawing over a step's choices.
+local PH = 168
+local function pal(): (any, any)
+	local tint = pref("tint") ~= "" and pref("tint") or "stone"
+	return Tk.build(false, tint), Tk.build(true, tint)
 end
 
--- 02 Theme: dark, light or following Windows, each drawn in it; the tints under.
+-- 01 Welcome: the mark at the left (the layer over the steps), the welcome and the language at the right.
+-- A pick makes the mark smile a moment.
+local cheer = ui.state("onb_cheer", false)
+local cheers = 0
+local function smile()
+	cheers += 1
+	local n = cheers
+	cheer:set(true)
+	ui.after(900, function() if n == cheers then cheer:set(false) end end)
+end
+function PAGES.language(): any
+	local langs = { { "en", "English", "The interface in English" }, { "pt", "Português", "A interface em português" } }
+	local right = {
+		txt("Welcome to Perseus", 30, P("text"), { weight = 600 }),
+		ui.div { pb = 14, w = RW, txt("Setup takes a minute, and every choice can change later in Settings.", 14, P("text_secondary"), { wrap = true }) },
+		txt("Language", 13, P("text"), { weight = 500 }),
+	}
+	for _, l in langs do
+		table.insert(right, option { title = l[2], detail = l[3], literal = true,
+			on = function() return language() == l[1] end,
+			pick = function() if language() ~= l[1] then smile() end setKey("language", l[1]) end })
+	end
+	table.insert(right, ui.div { pt = 2, txt("Websites keep their own language.", 12, P("text_tertiary")) })
+	return split(ui.div { w = LW, h = 1 }, right)
+end
+
+-- 02 Theme: the browser drawn in it over dark, light and following Windows; the tints under.
 function PAGES.theme(): any
 	local opts = { { "dark", "Dark", "Easy on the eyes at night" }, { "light", "Light", "Bright and clear by day" }, { "system", "System", "Follows Windows" } }
 	local SWATCH = { stone = "#A3A199", slate = "#6E88AA", sage = "#6C9173", sand = "#99835C", rose = "#A7787A", iris = "#8680A8", ember = "#A47C66", mono = "#4A4A4A" }
-	local swatches = { gap = 8, items = "center" }
+	local swatches = { gap = 6, items = "center" }
 	for _, tn in Tk.TINTS do
 		local on = function() return (pref("tint") ~= "" and pref("tint") or "stone") == tn[1] end
-		table.insert(swatches, K.div { w = 26, h = 26, rounded = 13, items = "center", justify = "center", border = 1.5, label = tn[2],
+		table.insert(swatches, K.div { w = 24, h = 24, rounded = 12, items = "center", justify = "center", border = 1.5, label = tn[2],
 			border_color = function() return if on() then P("text") else "#00000000" end, tooltip = K.tip(tn[2]),
-			on_click = function() setKey("tint", tn[1]) end, K.div { w = 20, h = 20, rounded = 10, bg = SWATCH[tn[1]] } })
+			on_click = function() setKey("tint", tn[1]) end, K.div { w = 18, h = 18, rounded = 9, bg = SWATCH[tn[1]] } })
 	end
-	return ui.column { gap = 0, heading("Pick a theme", "Change it any time in Settings › Appearance."),
-		cardRow(3, 222, function(i, w)
-			local op = opts[i]
-			return choice { w = w, h = 222, title = op[2], detail = op[3],
-				on = function() return (pref("theme") ~= "" and pref("theme") or "dark") == op[1] end,
-				pick = function() setKey("theme", op[1]) end,
-				illo = function(pw, ph) return dyn(look, function()
-					local tint = pref("tint") ~= "" and pref("tint") or "stone"
-					local dark, light = Tk.build(false, tint), Tk.build(true, tint)
-					local base = { place = pref("placement"), side = sideAddress(), w = pw, h = ph }
-					local function with(pal) local m = table.clone(base) m.pal = pal return mock(m) end
-					if op[1] == "dark" then return with(dark) end
-					if op[1] == "light" then return with(light) end
-					-- Half and half.
-					return ui.div { w = pw, h = ph, relative = true,
-						ui.div { absolute = true, left = 0, top = 0, w = pw / 2, h = ph, overflow = "hidden", with(dark) },
-						ui.div { absolute = true, left = pw / 2, top = 0, w = pw / 2, h = ph, overflow = "hidden",
-							ui.div { absolute = true, left = -pw / 2, top = 0, with(light) } } }
-				end) end }
+	local right = {
+		dyn(look, function()
+			local dark, light = pal()
+			local base = { place = pref("placement"), side = sideAddress(), w = RW, h = PH }
+			local function with(p) local m = table.clone(base) m.pal = p return mock(m) end
+			local th = pref("theme") ~= "" and pref("theme") or "dark"
+			if th == "dark" then return with(dark) end
+			if th == "light" then return with(light) end
+			-- Half and half.
+			return ui.div { w = RW, h = PH, relative = true,
+				ui.div { absolute = true, left = 0, top = 0, w = RW / 2, h = PH, overflow = "hidden", with(dark) },
+				ui.div { absolute = true, left = RW / 2, top = 0, w = RW / 2, h = PH, overflow = "hidden",
+					ui.div { absolute = true, left = -RW / 2, top = 0, with(light) } } }
 		end),
-		ui.row { w = 736, pt = 18, items = "center", txt("Tint", 13, P("text"), { weight = 500 }), ui.div { grow = 1 }, ui.row(swatches) } }
+		ui.div { h = 4 },
+	}
+	for _, op in opts do
+		table.insert(right, option { h = 44, title = op[2], detail = op[3],
+			on = function() return (pref("theme") ~= "" and pref("theme") or "dark") == op[1] end,
+			pick = function() setKey("theme", op[1]) end })
+	end
+	table.insert(right, ui.row { w = RW, pt = 4, items = "center", txt("Tint", 13, P("text"), { weight = 500 }), ui.div { grow = 1 }, ui.row(swatches) })
+	return split(intro("Appearance", "Pick a theme", "Change it any time in Settings › Appearance."), right)
 end
 
 -- 03 Layout: the tabs down the side, along the top, or sharing one bar with the address.
 function PAGES.layout(): any
 	local opts = { { "sidebar", "Sidebar", "Tabs and the address down the left." }, { "docked", "Tabs on top", "A tab strip along the top." },
 		{ "compact", "Compact", "The address and tabs in one bar." } }
-	return ui.column { gap = 0, heading("Where your tabs live", "Down the side, or along the top."),
-		cardRow(3, 222, function(i, w)
-			local op = opts[i]
-			return choice { w = w, h = 222, title = op[2], detail = op[3],
-				on = function() return pref("placement") == op[1] end, pick = function() setKey("placement", op[1]) end,
-				illo = function(pw, ph) return dyn(look, function()
-					return mock { place = op[1], side = op[1] == "sidebar" and pref("sidebar_bar") ~= "page", w = pw, h = ph } end) end }
-		end) }
+	local right = {
+		dyn(look, function() return mock { place = pref("placement"), side = sideAddress(), w = RW, h = PH } end),
+		ui.div { h = 4 },
+	}
+	for _, op in opts do
+		table.insert(right, option { h = 44, title = op[2], detail = op[3],
+			on = function() return pref("placement") == op[1] end, pick = function() setKey("placement", op[1]) end })
+	end
+	return split(intro("Tabs", "Where your tabs live", "Down the side, or along the top."), right)
 end
 
 -- 04 Address: with the tabs in the sidebar, or over the page as most browsers have it.
 function PAGES.address(): any
 	local opts = { { "side", "In sidebar", "Above your tabs, always in reach." }, { "top", "On top of the page", "Over the page, as most browsers have it." } }
-	return ui.column { gap = 0, heading("Where the address goes", "In the sidebar with your tabs, or on top of the page."),
-		cardRow(2, 270, function(i, w)
-			local op = opts[i]
-			return choice { w = w, h = 270, title = op[2], detail = op[3],
-				on = function() return (op[1] == "side") == sideAddress() end,
-				pick = function()
-					if op[1] == "side" then setKey("placement", "sidebar") setKey("sidebar_bar", "sidebar") else setKey("sidebar_bar", "page") end
-				end,
-				illo = function(pw, ph) return dyn(look, function()
-					if op[1] == "side" then return mock { place = "sidebar", side = true, w = pw, h = ph } end
-					return mock { place = pref("placement"), side = false, w = pw, h = ph }
-				end) end }
-		end) }
+	local right = {
+		dyn(look, function() return mock { place = pref("placement"), side = sideAddress(), w = RW, h = PH } end),
+		ui.div { h = 4 },
+	}
+	for _, op in opts do
+		table.insert(right, option { h = 44, title = op[2], detail = op[3],
+			on = function() return (op[1] == "side") == sideAddress() end,
+			pick = function()
+				if op[1] == "side" then setKey("placement", "sidebar") setKey("sidebar_bar", "sidebar") else setKey("sidebar_bar", "page") end
+			end })
+	end
+	return split(intro("Address", "Where the address goes", "In the sidebar with your tabs, or on top of the page."), right)
 end
 
--- 05 Import: the browsers on this PC, three to a row; a press ticks one.
+-- 05 Import: the browsers on this PC, a row each (two to a row when there are many); a press ticks one.
 function PAGES.browsers(): any
 	local list = sources()
+	local left = intro("Import", "Bring your browsing with you", "History and bookmarks from the browsers on this PC.")
 	if #list == 0 then
-		return ui.column { gap = 0, heading("Bring your browsing with you"),
-			txt("No other browser found on this PC. You can import later from Settings.", 14, P("text_secondary")) }
+		return split(left, { txt("No other browser found on this PC. You can import later from Settings.", 14, P("text_secondary"), { wrap = true }) })
 	end
-	local tileW = (736 - 16) / 3
-	local grid = { gap = 8, wrap = true, w = 736 }
+	local many = #list > 5
+	local tiles = {}
 	for _, s in list do
-		local on = function() return picked:get()[s.id] == true end
-		local hot = fresh("tile", false)
-		table.insert(grid, ui.row { w = tileW, h = 56, rounded = 14, px = 14, gap = 12, items = "center", shrink = 0, role = "checkbox", label = s.name,
-			checked = on, opacity = function() return if started:get() then 0.5 else 1 end,
-			bg = function() return if on() then TILE_ON elseif hot:get() and not started:get() then P("selected") else P("elevated") end,
-			on_hover = function(i) hot:set(i) end,
-			on_click = function()
+		table.insert(tiles, option { role = "checkbox", w = if many then (RW - 6) / 2 else RW, title = s.name, literal = true,
+			detail = function() return if started:get() and picked:get()[s.id] then "Importing now" else "History and bookmarks" end,
+			lead = logo(s, 22, false), opacity = function() return if started:get() then 0.5 else 1 end,
+			on = function() return picked:get()[s.id] == true end,
+			pick = function()
 				if started:peek() then return end
 				local t = table.clone(picked:peek())
 				t[s.id] = if t[s.id] then nil else true
 				picked:set(t)
-			end,
-			logo(s, 22, false),
-			ui.column { gap = 4, grow = 1, min_w = 0,
-				txt(s.name, 13, P("text"), { weight = 500, literal = true }),
-				txt(function() return if started:get() and on() then "Importing now" else "History and bookmarks" end, 11.5, P("text_tertiary"), { truncate = true }) } })
+			end })
 	end
-	return ui.column { gap = 0, ui.div { pb = 2, heading("Bring your browsing with you") }, ui.row(grid) }
+	-- A row each, or two to a row.
+	local rows = {}
+	local per = if many then 2 else 1
+	for i = 1, #tiles, per do
+		table.insert(rows, ui.row { gap = 6, tiles[i], tiles[i + 1] and per == 2 and tiles[i + 1] or nil })
+	end
+	return split(left, rows)
 end
 
 -- A job's line: what it's doing, what came over, or why it couldn't.
@@ -474,49 +502,50 @@ local function jobBar(j: any): any
 	local k = fresh("job", false)
 	ui.after(0, function() k:set(true) end)
 	return ui.div { h = 3, rounded = 2, bg = P("active"), w_full = true, overflow = "hidden",
-		ui.div { h = 3, rounded = 2, bg = P("ink"), w = ui.tween(k, { from = 0, to = 0.9 * (736 - 54), duration = 2400, ease = Tk.ease.out }) } }
+		ui.div { h = 3, rounded = 2, bg = P("ink"), w = ui.tween(k, { from = 0, to = 0.9 * (RW - 54), duration = 2400, ease = Tk.ease.out }) } }
 end
 
 -- The import running: a row a browser, with its progress and what came over.
 function PAGES.importing(): any
-	return ui.column { gap = 0, w = 736, ui.div { pb = 6, heading("Importing in the background") },
+	return split(intro("Import", "Importing in the background", "It finishes on its own, so you can keep going."), {
 		ui.each(ui.computed(jobs), function(j)
 			local corner = if j.state == "queued" then txt("Queued", 12, P("text_muted"))
 				elseif j.state == "active" then txt("…", 12, P("text_secondary"), { literal = true })
 				elseif j.state == "done" then ui.row { gap = 6, items = "center", K.icon("check", 14, P("done")), txt("Done", 12, P("done")) }
 				else txt("Failed", 12, P("error"))
-			local i = table.find(data:peek().jobs or {}, j) or 0
-			return ui.row { w = 736, h = 72, gap = 14, items = "center", border = 1, border_sides = { 0, 0, 1, 0 }, border_color = P("line"),
-				logo(j, 40, true),
+			return ui.row { w = RW, h = 64, gap = 14, items = "center", border = 1, border_sides = { 0, 0, 1, 0 }, border_color = P("line"),
+				logo(j, 32, true),
 				ui.column { grow = 1, gap = 6, min_w = 0,
 					ui.row { w_full = true, items = "center", txt(j.name, 14, P("text"), { weight = 500, literal = true }), ui.div { grow = 1 }, corner },
 					j.state == "active" and jobBar(j) or nil,
 					jobDetail(j) ~= "" and txt(jobDetail(j), 12, P("text_tertiary"), { literal = j.state == "done" or j.state == "failed", truncate = true }) or nil } }
-		end, { key = function(j) return `{j.id}{j.state}` end }) }
+		end, { key = function(j) return `{j.id}{j.state}` end }) })
 end
 
--- 06 Features: a few switches on the left, the browser on the right showing what each does.
 -- Rows of switches (features, improve): each a setting's title, a line under it, and its switch.
-local function switches(rows: { any }, isOn: (string) -> boolean, w: number): any
-	local list = { gap = 6, w = w, shrink = 0 }
+local function switches(rows: { any }, isOn: (string) -> boolean): any
+	local list = { gap = 6, w = RW, shrink = 0 }
 	for _, r in rows do
 		local hot = fresh("feat", false)
-		table.insert(list, ui.row { w = w, h = 56, rounded = 12, px = 14, items = "center", gap = 10,
+		local on = ui.computed(function() return isOn(r[1]) end)
+		table.insert(list, ui.row { w = RW, h = 48, rounded = 12, px = 14, items = "center", gap = 10, role = "switch", label = r[2],
+			checked = function() return on:get() end, border = 1, border_color = P("line"),
 			bg = function() return if hot:get() then P("selected") else P("elevated") end, on_hover = function(i) hot:set(i) end,
 			on_click = function()
-				local key, on = r[1], isOn(r[1])
-				if key == "bookmarks_bar" then setKey(key, if on then "never" else "always") else setKey(key, if on then "0" else "1") end
+				local key, now = r[1], isOn(r[1])
+				if key == "bookmarks_bar" then setKey(key, if now then "never" else "always") else setKey(key, if now then "0" else "1") end
 			end,
-			ui.column { grow = 1, gap = 5, min_w = 0, txt(r[2], 13, P("text"), { weight = 500 }), txt(r[3], 11.5, P("text_tertiary"), { truncate = true }) },
+			ui.column { grow = 1, gap = 4, min_w = 0, txt(r[2], 13, P("text"), { weight = 500 }), txt(r[3], 11.5, P("text_tertiary"), { truncate = true }) },
 			ui.div { w = 32, h = 18, rounded = 9, relative = true, shrink = 0, pointer_events = false,
-				bg = ui.tween(ui.computed(function() return isOn(r[1]) end), { from = P("active"), to = P("accent"), duration = 200 }),
+				bg = ui.tween(on, { from = P("active"), to = P("accent"), duration = 200 }),
 				ui.div { absolute = true, left = 2, top = 2, w = 14, h = 14, rounded = 7,
-					x = ui.tween(ui.computed(function() return isOn(r[1]) end), { from = 0, to = 14, duration = 200 }),
-					bg = ui.tween(ui.computed(function() return isOn(r[1]) end), { from = P("text_muted"), to = P("on_accent"), duration = 200 }) } } })
+					x = ui.tween(on, { from = 0, to = 14, duration = 200 }),
+					bg = ui.tween(on, { from = P("text_muted"), to = P("on_accent"), duration = 200 }) } } })
 	end
 	return ui.column(list)
 end
 
+-- 06 Features: the browser showing what each does, the switches under it.
 function PAGES.features(): any
 	local rows = {
 		{ "block_trackers", "Block ads and trackers", "Faster pages, less tracking." },
@@ -530,118 +559,108 @@ function PAGES.features(): any
 	end
 	local eased = {}
 	for _, r in rows do eased[r[1]] = ui.computed(function() return isOn(r[1]) end) end
-	return ui.column { gap = 0, heading("A few things worth turning on", "Each one is in Settings later."),
-		ui.row { gap = 24, items = "start", switches(rows, isOn, 330),
-			dyn(function() return `{pref("placement")}|{pref("sidebar_bar")}` end, function()
-				return mock { place = pref("placement"), side = sideAddress(), w = 736 - 330 - 24, h = 4 * 62 - 6, ads = true,
-					blocked = eased.block_trackers, bar = eased.bookmarks_bar, chats = eased.show_chats, sleep = eased.memory_saver }
-			end) } }
+	return split(intro("Features", "A few things worth turning on", "Each one is in Settings later."), {
+		dyn(function() return `{pref("placement")}|{pref("sidebar_bar")}` end, function()
+			return mock { place = pref("placement"), side = sideAddress(), w = RW, h = 150, ads = true,
+				blocked = eased.block_trackers, bar = eased.bookmarks_bar, chats = eased.show_chats, sleep = eased.memory_saver }
+		end),
+		ui.div { h = 4 },
+		switches(rows, isOn) })
 end
 
--- Help improve Perseus (telemetry.rs): both off until switched on; what each sends, and what never goes.
+-- Help improve Perseus (telemetry.rs): both off until switched on, and what never goes, a card each.
 function PAGES.improve(): any
 	local rows = {
 		{ "telemetry_crashes", "Send crash reports", "Where Perseus broke, so it gets fixed." },
 		{ "telemetry_usage", "Share anonymous usage", "Which features get used, and how fast it runs." },
 	}
-	return ui.column { gap = 0, heading("Help improve Perseus", "Both are off unless you switch them on."),
-		ui.row { gap = 24, items = "start", switches(rows, function(k) return pref(k) == "1" end, 360),
-			ui.column { gap = 10, w = 736 - 360 - 24, pt = 6,
-				txt("Never sent", 13, P("text"), { weight = 500 }),
-				txt("The sites you visit, what you search or type, your passwords, and anything from a private window.", 12, P("text_tertiary"), { wrap = true }),
-				txt("Change either one any time in Settings › Privacy.", 12, P("text_tertiary"), { wrap = true }) } } }
+	local cards = { gap = 8 }
+	for _, c in { { "globe", "Sites you visit", "Never sent." }, { "keyboard", "What you type", "Never sent." }, { "eye-off", "Private windows", "Nothing from them." } } do
+		table.insert(cards, ui.column { w = (RW - 16) / 3, h = 100, p = 12, gap = 0, rounded = 12, bg = P("elevated"), border = 1, border_color = P("line"), shrink = 0,
+			ui.div { w = 24, h = 24, rounded = 7, bg = P("raised"), items = "center", justify = "center", K.icon(c[1], 13, P("text_secondary")) },
+			ui.div { grow = 1 },
+			txt(c[2], 12.5, P("text"), { weight = 500, wrap = true }),
+			ui.div { pt = 3, txt(c[3], 11, P("text_tertiary"), { truncate = true }) } })
+	end
+	return split(intro("Privacy", "Help improve Perseus", "Both are off unless you switch them on. Change either one any time in Settings › Privacy."), {
+		ui.row { w = RW, justify = "center", pb = 6,
+			ui.div { w = 84, h = 84, items = "center", justify = "center", relative = true,
+				K.icon("shield", 84, P("text_faint")),
+				ui.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, items = "center", justify = "center", K.icon("lock", 26, P("text")) } } },
+		switches(rows, function(k) return pref(k) == "1" end),
+		ui.div { h = 4 },
+		ui.row(cards) })
 end
 
--- Ready: the headline and a recap of what setup did on the left; the planet on the right.
+-- You're all set: the mark smiling with its tick, and the keys worth knowing.
 function PAGES.ready(): any
-	local function row(lead: any, title: string, detail: string, literal: boolean?): any
-		return ui.row { w = 392, h = 52, gap = 12, items = "center", border = 1, border_sides = { 0, 0, 1, 0 }, border_color = P("line_subtle"),
-			lead, ui.column { grow = 1, gap = 5, min_w = 0, txt(title, 13, P("text"), { weight = 500, literal = literal, truncate = true }),
-				txt(detail, 12, P("text_tertiary"), { literal = literal, truncate = true }) } }
+	local keys = { { { "Ctrl", "T" }, "Open a new tab" }, { { "Ctrl", "L" }, "Search or type an address" },
+		{ { "Ctrl", "Shift", "T" }, "Reopen a closed tab" }, { { "Ctrl", "Shift", "C" }, "Copy the page's link" } }
+	local list = { gap = 10, pt = 24 }
+	for _, k in keys do
+		local caps = { gap = 4, w = 150, justify = "end", items = "center" }
+		for _, c in k[1] do table.insert(caps, keycap(c)) end
+		table.insert(list, ui.row { gap = 14, items = "center", ui.row(caps), ui.div { w = 240, txt(k[2], 13, P("text_secondary")) } })
 	end
-	local function glyph(name: string): any
-		return ui.div { w = 28, h = 28, rounded = 8, bg = P("group"), items = "center", justify = "center", shrink = 0, K.icon(name, 14, P("text_secondary")) }
-	end
-	return dyn(function()
-		local st = look()
-		for _, j in jobs() do st ..= j.state end
-		return st
-	end, function()
-		local theme = ({ light = "Light", system = "System" })[pref("theme")] or "Dark"
-		local place = ({ docked = "Tabs on top", compact = "Compact" })[pref("placement")] or "Sidebar"
-		local col = { gap = 0, justify = "center", h = 580 - 50 - 68 - 22,
-			ui.div { pb = 30, txt("You're all set.", 48, P("text"), { weight = 600 }) },
-			row(glyph("palette"), `{theme} · {place}`, "Change it any time in Settings › Appearance."),
-			row(glyph("globe"), if language() == "pt" then "Português" else "English", "Websites keep their own language.") }
-		local done = {}
-		for _, j in jobs() do if j.state == "done" then table.insert(done, j) end end
-		if #done == 0 then
-			table.insert(col, row(glyph("download"), "Nothing imported", "Settings › General imports from another browser any time"))
-		end
-		for _, j in done do table.insert(col, row(logo(j, 28, true), j.name, jobDetail(j), true)) end
-		return ui.column(col)
-	end)
+	return ui.column { w_full = true, h = BODY_H, items = "center", justify = "center", gap = 0,
+		ui.div { w = 120, h = 102, relative = true,
+			ui.image { src = "host:mark_happy", w = 120, h = 102, pointer_events = false },
+			ui.div { absolute = true, right = -6, bottom = -4, w = 30, h = 30, rounded = 15, bg = P("done"), border = 3, border_color = P("window"),
+				items = "center", justify = "center", K.icon("check", 14, "#FFFFFFFF") } },
+		ui.div { pt = 22, txt("You're all set", 30, P("text"), { weight = 600 }) },
+		ui.div { pt = 8, txt("These are the keys to remember.", 14, P("text_secondary")) },
+		ui.column(list) }
 end
 
 ---------- The window ----------
--- The sky: the splash's entrance at the shader's 12 fps, then settled; Ready's with the planet.
-local frame = ui.state("onb_frame", -1)
-local entered = ui.state("onb_entered", false)
-ui.effect(function()
-	local d = data:get()
-	if entered:peek() or (d.sky or 0) < (d.frames or 29) + 1 then return end
-	ui.after(0, function()
-		entered:set(true)
-		local last = (d.frames or 29) - 1
-		if M.get("reduce_motion") then frame:set(last) return end
-		local function step()
-			if frame:peek() >= last then return end
-			frame:set(frame:peek() + 1)
-			ui.after(83, step)
-		end
-		step()
-		-- The splash moves on by itself once its entrance has played and held a moment (welcome.luau `SPLASH_MS`).
-		ui.after(3600, function() if page:peek() == "splash" and not still then go("language") end end)
+-- The mark alone holds a moment (a press moves on), then Welcome.
+ui.after(0, function()
+	ui.after(if M.get("reduce_motion") then 400 else 1700, function()
+		if page:peek() == "splash" and not still then go("language") end
 	end)
 end)
-local function sky(): any
-	local d = data:peek()
-	local w, h = d.sky_w or 880, d.sky_h or 580
-	return ui.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, items = "center", justify = "center", pointer_events = false,
-		ui.div { w = w, h = h, relative = true,
-			ui.show(function() return frame:get() >= 0 end, ui.image { absolute = true, left = 0, top = 0, w = w, h = h,
-				src = function() return `host:sky{math.max(frame:get(), 0)}` end,
-				opacity = ui.tween(ui.computed(function() return page:get() == "splash" end), { from = 0, to = 1, duration = 420 }) }),
-			ui.show(function() return entered:get() end, ui.image { absolute = true, left = 0, top = 0, w = w, h = h, src = `host:sky{d.frames or 29}`,
-				opacity = ui.tween(ui.computed(function() return page:get() == "ready" end), { from = 0, to = 1, duration = 900 }) }) } }
+
+-- The mark over the steps: in the middle alone, at the left beside Welcome, gone after; smiling a moment on a pick.
+local function markLayer(): any
+	local shown = ui.state("onb_mark_in", false)
+	ui.after(0, function() shown:set(true) end)
+	local left = ui.computed(function() return page:get() ~= "splash" end)
+	local here = ui.computed(function() return shown:get() and (page:get() == "splash" or page:get() == "language") end)
+	return ui.div { absolute = true, top = TOP + (BODY_H - MH) / 2, w = MW, h = MH, pointer_events = false,
+		left = ui.tween(left, { from = (880 - MW) / 2, to = 56 + (LW - MW) / 2, duration = 700, ease = Tk.ease.out }),
+		y = ui.tween(shown, { from = 14, to = 0, duration = 700, ease = Tk.ease.out }),
+		opacity = ui.tween(here, { from = 0, to = 1, duration = 500, ease = Tk.ease.out }),
+		ui.image { src = function() return if cheer:get() then "host:mark_happy" else "host:mark" end, w = MW, h = MH, pointer_events = false } }
 end
 
-local function titleBar(): any
-	local strip = { gap = 4, items = "center" }
+local function topBar(): any
+	return ui.row { w_full = true, h = TOP, px = 14, items = "center", window_drag = true, shrink = 0,
+		ui.div { grow = 1, h = TOP, window_drag = true },
+		K.div { w = 26, h = 26, rounded = 13, items = "center", justify = "center", bg = P("raised"), hover = { bg = P("selected") },
+			label = "Close", role = "button", on_click = function() ui.invoke("window_close") end, K.icon("x", 13, P("text_secondary")) } }
+end
+
+-- Where setup is: a dash a step, the current one long and lit; a reached one takes you back to it.
+local function dashes(): any
+	local strip = { gap = 6, items = "center", role = "list", label = "Setup steps" }
 	for i = 1, #STEPS do
-		local hot = fresh("seg", false)
-		table.insert(strip, ui.div { w = 20, h = 13, items = "center", justify = "center", on_hover = function(v) hot:set(v) end,
+		local cur = ui.computed(function() return stepOf(page:get()) == i end)
+		table.insert(strip, ui.div { h = 16, items = "center", justify = "center", role = "button",
+			label = require("./l10n").f("Step {} of {}", i, #STEPS),
 			on_click = function()
 				if i <= reached:peek() and i ~= stepOf(page:peek()) then
 					go(if STEPS[i] == "browsers" and started:peek() then "importing" else STEPS[i])
 				end
 			end,
-			ui.div { w = 20, h = 3, rounded = 2, pointer_events = false,
+			ui.div { h = 3, rounded = 2, pointer_events = false,
+				w = ui.tween(cur, { from = 14, to = 30, duration = 300, ease = Tk.ease.out }),
+				shadow = function() return if cur:get() then { { x = 0, y = 0, blur = 6, color = "#FFFFFF59" } } else {} end,
 				bg = function()
-					local cur = stepOf(page:get())
-					return if i == cur then P("text_tertiary") elseif i <= reached:get() then P("text_faint") else P("line_strong")
+					if cur:get() then return P("text") end
+					return if i <= reached:get() then P("text_tertiary") else P("line_strong")
 				end } })
 	end
-	return ui.row { w_full = true, h = 50, px = 14, items = "center", window_drag = true, shrink = 0,
-		K.div { w = 26, h = 26, rounded = 6, items = "center", justify = "center", hover = { bg = P("raised") }, label = "Close",
-			on_click = function() ui.invoke("window_close") end, K.icon("x", 14, P("text_tertiary")) },
-		ui.div { grow = 1, h = 50, window_drag = true },
-		ui.row(strip),
-		ui.div { grow = 1, h = 50, window_drag = true },
-		ui.div { opacity = ui.tween(ui.computed(function() return page:get() ~= "ready" end), { from = 0, to = 1, duration = 200 }),
-			K.div { h = 22, px = 6, rounded = 5, items = "center", hover = { bg = P("raised") },
-				on_click = function() if page:peek() ~= "ready" then go("ready") end end,
-				txt("Skip setup", 13, P("text_muted")) } } }
+	return ui.row(strip)
 end
 
 local function footer(): any
@@ -657,6 +676,8 @@ local function footer(): any
 		for _, v in picked:get() do if v then return true end end
 		return false
 	end
+	local hot = fresh("go", false)
+	local backHot = fresh("back", false)
 	-- The import's quiet status in the middle, while it runs and after, until Ready.
 	local status = ui.show(function() return started:get() and ({ browsers = true, importing = true, features = true })[page:get()] == true end,
 		ui.row { gap = 8, items = "center",
@@ -670,14 +691,26 @@ local function footer(): any
 						return 56 * sum / #js
 					end } },
 			txt(function() return if importDone() then "Imported" else "Importing" end, 11, P("text_tertiary")) })
-	return ui.row { w_full = true, h = 68, px = 14, items = "center", shrink = 0, relative = true,
-		ui.show(back, button("Back", "secondary", function() local b = backOf(page:peek()) if b then go(b) end end)),
+	return ui.row { w_full = true, h = 68, px = 20, gap = 14, items = "center", shrink = 0, relative = true,
+		ui.div { w = 32, h = 32, shrink = 0,
+			ui.show(back, ui.div { w = 32, h = 32, rounded = 16, items = "center", justify = "center", role = "button", label = "Back",
+				bg = function() return if backHot:get() then P("selected") else P("raised") end, on_hover = function(i) backHot:set(i) end,
+				on_click = function() local b = backOf(page:peek()) if b then go(b) end end,
+				K.icon("arrow-left", 15, P("text_secondary")) }) },
+		dashes(),
 		ui.div { grow = 1 },
 		ui.div { absolute = true, left = 0, right = 0, top = 0, bottom = 0, items = "center", justify = "center", pointer_events = false, status },
 		ui.row { gap = 8, items = "center",
 			ui.show(function() return page:get() == "browsers" and not started:get() and #sources() > 0 end,
 				button("Skip", "ghost", function() go("features") end)),
-			button(label, "primary", primary, enabled) } }
+			ui.show(function() return page:get() ~= "ready" and page:get() ~= "browsers" end,
+				button("Skip setup", "ghost", function() go("ready") end)),
+			ui.row { h = 36, pl = 14, pr = 7, gap = 10, rounded = 10, items = "center", shrink = 0, role = "button", label = "Continue",
+				border = 1, border_color = P("line"),
+				bg = function() return if hot:get() and enabled() then P("selected") else P("raised") end,
+				opacity = function() return if enabled() then 1 else 0.4 end, on_hover = function(i) hot:set(i) end,
+				on_click = function() if enabled() then primary() end end,
+				txt(label, 14, P("text"), { weight = 500 }), keycap("Enter", true) } } }
 end
 
 -- Each step slides in from the side it comes from (420 ms, outQuint) as it fades in.
@@ -691,7 +724,7 @@ local function body(): any
 			local k = fresh("in", false)
 			ui.after(0, function() k:set(true) end)
 			local d = dir:peek()
-			return ui.column { w_full = true, grow = 1, min_h = 0, pl = 72, pt = 22, gap = 0,
+			return ui.column { w_full = true, grow = 1, min_h = 0, gap = 0,
 				opacity = ui.tween(k, { from = 0, to = 1, duration = 420, ease = Tk.ease.out }),
 				x = ui.tween(k, { from = 18 * d, to = 0, duration = 420, ease = Tk.ease.out }),
 				PAGES[p]() }
@@ -710,9 +743,11 @@ function O.view(): any
 			if e.key == "Escape" and page:peek() ~= "splash" then local b = backOf(page:peek()) if b then go(b) end return true end
 			return false
 		end,
-		sky(),
+		ui.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, items = "center", pointer_events = false,
+			ui.image { src = "host:spot", w = 880, h = 580, pointer_events = false } },
+		markLayer(),
 		ui.column { absolute = true, left = 0, top = 0, right = 0, bottom = 0, gap = 0,
-			ui.div { opacity = ui.tween(chrome, { from = 0, to = 1, duration = 420 }), w_full = true, titleBar() },
+			ui.div { opacity = ui.tween(chrome, { from = 0, to = 1, duration = 420 }), w_full = true, topBar() },
 			ui.column { grow = 1, min_h = 0, w_full = true, body() },
 			ui.div { opacity = ui.tween(chrome, { from = 0, to = 1, duration = 420 }), w_full = true, footer() } } })
 end
