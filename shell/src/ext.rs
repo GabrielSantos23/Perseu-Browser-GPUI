@@ -21,6 +21,19 @@ pub const STORE_HOME: &str = "https://chromewebstore.google.com/";
 
 pub fn root() -> PathBuf { crate::store::profile().join("extensions") }
 
+/// The ad blocker that comes with Perseus, as Helium brings uBlock Origin: uBO Lite (the full uBlock is Manifest V2,
+/// which this Chromium no longer loads), unpacked to `extensions/ubol` beside the exe by scripts/fetch-ubol.sh. It's
+/// listed with the others, on while Settings › Block trackers and ads is, and in its place blocker.rs stands aside.
+pub fn bundled_dir() -> Option<PathBuf> {
+    let dir = std::env::current_exe().ok()?.parent()?.join("extensions").join("ubol");
+    dir.join("manifest.json").is_file().then_some(dir)
+}
+
+pub fn is_bundled(info: &Info) -> bool { bundled_dir().is_some_and(|d| d == info.dir) }
+
+/// Settings › Block trackers and ads, as saved (on unless switched off).
+fn blocking() -> bool { crate::store::load_settings().into_iter().find(|(k, _)| k == "block_trackers").is_none_or(|(_, v)| v != "0") }
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Info {
     /// Chromium's id: from the manifest's key, else from the folder's path.
@@ -144,6 +157,10 @@ pub fn installed() -> Vec<Info> {
         .inspect(|i| bridge_manager(i))
         .collect();
     all.sort_by_key(|i| i.name.to_lowercase());
+    if let Some(mut ubol) = bundled_dir().and_then(|d| info(&d).ok()) {
+        ubol.enabled = blocking();
+        all.insert(0, ubol);
+    }
     all
 }
 
@@ -199,6 +216,10 @@ fn is_staging(p: &Path) -> bool { p.file_name().is_some_and(|n| { let n = n.to_s
 pub fn enabled_dirs() -> Vec<PathBuf> { installed().into_iter().filter(|i| i.enabled).map(|i| i.dir).collect() }
 
 pub fn set_enabled(info: &Info, on: bool) {
+    // The bundled one follows Settings › Block trackers and ads; whoever switches it saves that.
+    if is_bundled(info) {
+        return;
+    }
     let folder = info.dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut list: Vec<String> = disabled().into_iter().filter(|f| *f != folder).collect();
     if !on {
@@ -209,6 +230,9 @@ pub fn set_enabled(info: &Info, on: bool) {
 }
 
 pub fn remove(info: &Info) {
+    if is_bundled(info) {
+        return;
+    }
     set_enabled(info, true);
     let _ = std::fs::remove_dir_all(&info.dir);
 }

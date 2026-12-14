@@ -102,6 +102,8 @@ jobs:
           cp shell/target/release/perseus-shell.exe target/release-bundle/Perseus/perseus.exe
           # The zgx interface is Luau read at run time from ui/ beside the exe (zgx_host.rs ui_dir).
           cp -r shell/ui target/release-bundle/Perseus/ui
+          # The ad blocker, uBO Lite, loaded as one of the browser's extensions (shell/src/ext.rs bundled_dir).
+          bash scripts/fetch-ubol.sh target/release-bundle/Perseus/extensions/ubol
 
       # Before the zip, so the updaters install the signed exe too.
       - name: Sign the browser

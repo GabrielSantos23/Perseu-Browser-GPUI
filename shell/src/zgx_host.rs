@@ -87,6 +87,11 @@ static EXT_RESTART: AtomicBool = AtomicBool::new(false);
 /// applied in the running browser over the DevTools pipe as in the egui shell (`Act::ExtToggle`).
 fn ext_change(op: &str, id: &str) {
     let Some(e) = crate::ext::installed().into_iter().find(|e| e.id == id) else { return };
+    // The bundled ad blocker can't be removed: switched off instead, and that is Settings › Block trackers and ads.
+    let op = if crate::ext::is_bundled(&e) && op == "remove" { "off" } else { op };
+    if crate::ext::is_bundled(&e) && (op == "on" || op == "off") {
+        save_setting("block_trackers", if op == "on" { "1" } else { "0" });
+    }
     match op {
         "on" | "off" => crate::ext::set_enabled(&e, op == "on"),
         "pin" | "unpin" => crate::ext::set_pinned(id, op == "pin"),
@@ -619,7 +624,13 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         crate::telemetry::setting_changed(k, val);
                         let on = val == "1" || val == "true";
                         match k {
-                            "block_trackers" => crate::blocker::set_on(on),
+                            "block_trackers" => {
+                                crate::blocker::set_on(on);
+                                // uBO Lite, when it came with Perseus, loaded or unloaded with the switch.
+                                if let Some(e) = crate::ext::installed().into_iter().find(crate::ext::is_bundled) {
+                                    ext_change(if on { "on" } else { "off" }, &e.id);
+                                }
+                            }
                             "hide_location" => if let Some(w) = w_set.borrow().as_ref() { w.set_hide_location(on) },
                             "allow_screenshots" if store::private() => crate::win::exclude_from_capture(Some(HWND_MAIN.load(Ordering::Relaxed)), !on),
                             "after_close" => m_set.borrow_mut().close_to = val.to_string(),

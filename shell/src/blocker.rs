@@ -46,6 +46,9 @@ fn dir() -> PathBuf { crate::store::profile().join("adblock") }
 /// Takes the engine the last run left, or builds it off the UI thread from what's on disk (a second or so; until then
 /// nothing is blocked), then fetches the lists that are missing or old and builds it again with them.
 pub fn start() {
+    if crate::ext::bundled_dir().is_some() {
+        return;
+    }
     std::thread::spawn(|| {
         let _ = std::fs::create_dir_all(dir());
         match saved() {
@@ -154,7 +157,9 @@ fn build_lists(trust: bool, cosmetic: bool) -> Engine {
 fn resources() -> Vec<Resource> { std::fs::read_to_string(dir().join("resources.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() }
 
 /// Settings › Block trackers and ads. Renderers learn it from a file beside the lists, read as each frame starts.
+/// With uBO Lite beside the exe (ext.rs `bundled_dir`) it does the blocking, and this stays off.
 pub fn set_on(on: bool) {
+    let on = on && crate::ext::bundled_dir().is_none();
     ON.store(on, Ordering::Relaxed);
     let off = dir().join("off");
     if on {

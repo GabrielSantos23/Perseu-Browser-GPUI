@@ -454,7 +454,13 @@ pub fn boot() -> Option<()> {
     };
     HIDE_LOCATION.store(private && hide_location_saved(), Ordering::Relaxed);
     // A private window loads them only when Settings › Extensions allows it.
-    let extensions = if private && !private_extensions_saved() { vec![] } else { crate::ext::enabled_dirs().iter().map(|d| d.to_string_lossy().into_owned()).collect() };
+    // A private window without its own extensions still blocks ads: the bundled uBO Lite comes along (ext.rs).
+    let dirs = if private && !private_extensions_saved() {
+        crate::ext::installed().into_iter().filter(|i| i.enabled && crate::ext::is_bundled(i)).map(|i| i.dir).collect()
+    } else {
+        crate::ext::enabled_dirs()
+    };
+    let extensions: Vec<String> = dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect();
     let mut app = ShellApp::new(extensions);
     (initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) == 1).then_some(())
 }
