@@ -35,7 +35,7 @@ base64 = "0.22"
 # Reading other browsers' history to import it. Windows has no SQLite of its own, so it is built in.
 rusqlite = { version = "0.32", features = ["bundled"] }
 # The ad blocker, as Ask's: Brave's matcher, threaded (no `single-thread`), and the shipped lists' gzip.
-adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
+adblock = { version = "0.13.7", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling", "css-validation"] }
 flate2 = "1"
 # Naming the song that plays (song_id): SongRec's signature, asked of Shazam.
 chfft = "0.3"
