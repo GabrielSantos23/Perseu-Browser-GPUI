@@ -114,8 +114,30 @@ pub fn start(ui_unnested: bool) {
 /// The window has shown: how long that took from the process's start.
 pub fn shown() {
     if let Some(ms) = since_start_ms() {
-        event("started", json!({ "ms": ms }));
+        event("started", json!({ "ms": ms, "gpus": gpus() }));
     }
+}
+
+/// The GPUs, in DXGI's low-power order (zgx-gpu's), each with how many displays hang on it: the interface draws on the
+/// first that has one (zgx-gpu `display_adapter_ids`), so a report of it drawing on the wrong GPU can be read here.
+fn gpus() -> Vec<serde_json::Value> {
+    use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory2, IDXGIAdapter1, IDXGIFactory6, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_CREATE_FACTORY_FLAGS, DXGI_GPU_PREFERENCE_MINIMUM_POWER};
+    let mut out = Vec::new();
+    // SAFETY: plain DXGI queries on a factory made here.
+    unsafe {
+        let Ok(factory) = CreateDXGIFactory2::<IDXGIFactory6>(DXGI_CREATE_FACTORY_FLAGS(0)) else { return out };
+        for index in 0..8 {
+            let Ok(adapter) = factory.EnumAdapterByGpuPreference::<IDXGIAdapter1>(index, DXGI_GPU_PREFERENCE_MINIMUM_POWER) else { break };
+            let Ok(d) = adapter.GetDesc1() else { continue };
+            if d.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+                continue;
+            }
+            let displays = (0..).take_while(|&i| adapter.EnumOutputs(i).is_ok()).count();
+            let name = String::from_utf16_lossy(&d.Description).trim_end_matches('\0').to_string();
+            out.push(json!({ "name": name, "vendor": format!("{:04x}", d.VendorId), "vram_mb": d.DedicatedVideoMemory / 1_048_576, "displays": displays }));
+        }
+    }
+    out
 }
 
 /// As the browser quits: what's waiting goes now.
@@ -313,5 +335,13 @@ mod tests {
         let s = super::now_iso();
         assert_eq!(s.len(), 20);
         assert!(s.starts_with("20") && s.ends_with('Z') && &s[10..11] == "T", "{s}");
+    }
+
+
+    #[test]
+    fn gpus_have_names() {
+        let gpus = super::gpus();
+        println!("{gpus:?}");
+        assert!(gpus.iter().all(|g| g["name"].as_str().is_some_and(|n| !n.is_empty() && !n.contains('\0'))));
     }
 }
