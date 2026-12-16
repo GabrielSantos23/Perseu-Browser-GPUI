@@ -300,7 +300,9 @@ function K.fade(props: any): any
 	local lit = props.hover and props.hover.bg
 	if not lit then return props end
 	fadeCount += 1
-	local hot = ui.state("hover_fade_" .. fadeCount, false)
+	-- `props.hot`: a state the caller also lights (the window's corner lights Close, ui/app.luau).
+	local hot = props.hot or ui.state("hover_fade_" .. fadeCount, false)
+	props.hot = nil
 	table.insert(fadeHots, hot)
 	local hover = table.clone(props.hover)
 	hover.bg = nil

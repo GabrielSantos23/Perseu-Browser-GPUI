@@ -581,6 +581,8 @@ function B.sidebarAddress(): any
 	return omniPopover(key, pill, 560)
 end
 
+-- Close's hover, lit too by the window's corner beside it (ui/app.luau `closeCorner`).
+B.closeHot = ui.state("close_hot", false)
 -- Compact's address in the strip (navbar/init.luau `compactAddress`): 320 wide, chip at rest, raised on hover.
 B.revealWant = ui.state("reveal_want", false)
 B.reveal = ui.state("reveal_open", false)
@@ -744,7 +746,9 @@ function B.captions(h: number, rounded: number?, corner: boolean?): any
 	local function cap(kind: string, tip: string, action: string): any
 		local close = kind == "close"
 		return K.button(K.tipProps({
-			w = S.control_w, h = h, px = 0, py = 0, rounded = rounded or 0, bg = "#00000000", color = c("text_secondary"),
+			w = S.control_w, h = h, px = 0, py = 0, rounded = rounded or 0, bg = "#00000000",
+			color = if close then function() return if B.closeHot:get() then c("on_window_close") else c("text_secondary") end else c("text_secondary"),
+			hot = if close then B.closeHot else nil,
 			corners = if close and corner then function() return if ui.window.maximized:get() then { 0, 0, 0, 0 } else { 0, 8, 0, 0 } end else nil,
 			hover = if close then { bg = c("window_close"), color = c("on_window_close") } else { bg = c("raised"), color = c("text") },
 			focus = { border = 0 }, justify = "center", label = tip, on_click = function()

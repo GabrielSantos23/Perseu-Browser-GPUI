@@ -1463,6 +1463,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 // from where the pointer is, so the page needn't be cut there (a cut showed as a grey bar on dark pages).
                 let edge_hover = host.shared("edge_hover", Value::Bool(false));
                 let mut edge_was = false;
+                let top_hover = host.shared("top_hover", Value::Bool(false));
+                let mut top_was = false;
                 let mut had: std::collections::HashSet<u32> = Default::default();
                 let mut waking: Option<(u32, std::time::Instant, bool)> = None;
                 let mut wake_last = serde_json::Value::Null;
@@ -1892,23 +1894,35 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     // ready (not white) when the cut goes.
                     let waking_id = WAKING.load(Ordering::Relaxed);
                     if let Some(&(_, r, ..)) = shown.iter().find(|s| s.0 == waking_id && waking_id != 0) { over.push((r.expand(2.0), 0.0)) }
-                    let edge_now = match EDGE.load(Ordering::Relaxed) {
-                        side @ (1 | 2) => unsafe {
-                            use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, WindowFromPoint, GA_ROOT};
-                            use windows::Win32::Graphics::Gdi::ScreenToClient;
-                            let mut at = windows::Win32::Foundation::POINT::default();
-                            let mut local = at;
-                            GetCursorPos(&mut at).is_ok() && { local = at; ScreenToClient(parent, &mut local).as_bool() }
-                                && GetAncestor(WindowFromPoint(at), GA_ROOT) == parent
-                                && (local.y as f32) >= 40.0 * ppp && local.y < rc.bottom
-                                && if side == 1 { local.x >= 0 && (local.x as f32) < 8.0 * ppp } else { local.x < rc.right && (local.x as f32) >= rc.right as f32 - 8.0 * ppp }
-                        },
+                    // Where the pointer is in the window, when it's over the window (its page or its resize band).
+                    let local = unsafe {
+                        use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, WindowFromPoint, GA_ROOT};
+                        use windows::Win32::Graphics::Gdi::ScreenToClient;
+                        let mut at = windows::Win32::Foundation::POINT::default();
+                        let mut local = at;
+                        (GetCursorPos(&mut at).is_ok() && { local = at; ScreenToClient(parent, &mut local).as_bool() }
+                            && GetAncestor(WindowFromPoint(at), GA_ROOT) == parent)
+                            .then_some((local.x as f32, local.y as f32))
+                    };
+                    // A window not filling the screen doesn't stop a quick pointer at its edge, and Windows' resize
+                    // band takes its outer 5 points: the strips that peek the sidebar and the top bar reach further in.
+                    let reach = if unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(parent) }.as_bool() { 8.0 } else { 20.0 } * ppp;
+                    let edge_now = match (EDGE.load(Ordering::Relaxed), local) {
+                        (side @ (1 | 2), Some((x, y))) => y >= 40.0 * ppp && y < rc.bottom as f32
+                            && if side == 1 { x >= 0.0 && x < reach } else { x < rc.right as f32 && x >= rc.right as f32 - reach },
                         _ => false,
                     };
                     if edge_now != edge_was {
                         edge_was = edge_now;
                         let sh = edge_hover.clone();
                         later.push(Box::new(move || { sh.set(Value::Bool(edge_now)); }));
+                    }
+                    // The same at the window's top, for the hidden top bar (ui/app.luau): the page is under most of it.
+                    let top_now = local.is_some_and(|(x, y)| y >= 0.0 && y < reach - 2.0 * ppp && x >= 0.0 && x < rc.right as f32);
+                    if top_now != top_was {
+                        top_was = top_now;
+                        let sh = top_hover.clone();
+                        later.push(Box::new(move || { sh.set(Value::Bool(top_now)); }));
                     }
                     let top = TOP_COVER.get();
                     if top > 0.5 { over.push((Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, top)), 0.0)) }

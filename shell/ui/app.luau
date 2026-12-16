@@ -58,6 +58,11 @@ local function peekTop(on: boolean, ms: number)
 		topPeek:set(on and topHidden())
 	end)
 end
+-- The window's top over a page or Windows' resize band, which the strip below never hears (the host watches it).
+local topHover = ui.shared("top_hover", false)
+ui.effect(function()
+	if topHover:get() then peekTop(true, 70) elseif not topPeek:peek() then peekTop(false, 0) end
+end)
 -- The page's window keeps off the bar while it shows over the page.
 ui.effect(function()
 	local h = if topHidden() then topHeight() + topY:get() else 0
@@ -99,6 +104,24 @@ local corner = ui.popover {
 			B.captions(28, 8) }
 	end,
 }
+
+-- Close reaches the window's top right corner: where its button stands off the corner (the nested bar's inside the
+-- card, the corner popup's inside its edge), the strips between them and the corner are Close too, lit as it is.
+-- The strip's buttons already sit in the corner. A window not filling the screen resizes from that corner instead.
+local function closeCorner(): boolean
+	if cornerCaps() then return capsOpen:get() end
+	if not M.nested() or (M.right() and SB.room:get() > S.gutter + 0.5) then return false end
+	return not topHidden() or topPeek:get()
+end
+local function closeStrip(w: number, h: number): any
+	return K.div { absolute = true, right = 0, top = 0, w = w, h = h, z = 7, label = "Close",
+		on_hover = function(inside: boolean)
+			B.closeHot:set(inside)
+			-- What it covers stays out while the pointer is here.
+			if cornerCaps() then peekCaps(inside, if inside then 0 else 500) elseif topHidden() then peekTop(inside, if inside then 0 else 400) end
+		end,
+		on_click = function() K.clearHover() M.askQuit() end }
+end
 
 local insets = ui.computed(function()
 	local g, p = S.gutter, M.get("placement")
@@ -557,6 +580,8 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 	ui.show(cornerCaps, K.div { absolute = true, right = 0, top = 0, w = 180, h = 8, z = 5,
 		on_hover = function(inside: boolean) peekCaps(inside, if inside then 60 else 700) end }),
 	corner,
+	ui.show(closeCorner, closeStrip(S.control_w, 10)),
+	ui.show(closeCorner, closeStrip(10, 40)),
 	ui.show(topHidden, ui.column { absolute = true, left = 0, right = 0, top = 0, z = 6, gap = 0, y = topY, bg = c("window"),
 		shadow = function() return if topPeek:get() then K.SHADOW_RAISED else {} end,
 		on_hover = function(inside: boolean) peekTop(inside, if inside then 0 else 400) end,
