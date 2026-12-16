@@ -213,7 +213,33 @@ fn unbridge(dir: &Path) {
 fn is_staging(p: &Path) -> bool { p.file_name().is_some_and(|n| { let n = n.to_string_lossy(); n.starts_with("staging-") || n.starts_with("old-") }) }
 
 /// The folders Chromium loads at start.
-pub fn enabled_dirs() -> Vec<PathBuf> { installed().into_iter().filter(|i| i.enabled).map(|i| i.dir).collect() }
+pub fn enabled_dirs() -> Vec<PathBuf> { installed().into_iter().filter(|i| i.enabled).map(|i| i.dir).chain(core_dir()).collect() }
+
+/// Perseus' own extension, beside the installed ones (so not listed with them): its page is where the shell asks
+/// Chromium for a page's tab id, which only an extension with `debugger` may (pipe.rs `tab_of`). Written at each start.
+fn core_dir() -> Option<PathBuf> {
+    let dir = crate::store::profile().join("perseus-core");
+    std::fs::create_dir_all(&dir).ok()?;
+    let files = [
+        ("manifest.json", r#"{"manifest_version":3,"name":"Perseus","version":"1.0","permissions":["debugger"]}"#),
+        ("core.html", "<!doctype html><title>Perseus</title>"),
+    ];
+    for (name, text) in files {
+        if std::fs::read_to_string(dir.join(name)).ok().as_deref() != Some(text) {
+            std::fs::write(dir.join(name), text).ok()?;
+        }
+    }
+    Some(dir)
+}
+
+/// The address of Perseus' own extension's page.
+pub fn core_page() -> Option<String> { core_dir().and_then(|d| info(&d).ok()).map(|i| i.page("core.html")) }
+
+/// It captures a tab's sound or picture (`tabCapture`, as Shazam): its popup needs the tab granted and named
+/// (`capture.js`).
+pub fn captures(i: &Info) -> bool {
+    read_manifest(&i.dir).is_ok_and(|m| m.get("permissions").and_then(Value::as_array).is_some_and(|p| p.iter().any(|p| p == "tabCapture")))
+}
 
 pub fn set_enabled(info: &Info, on: bool) {
     // The bundled one follows Settings › Block trackers and ads; whoever switches it saves that.
@@ -594,6 +620,27 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_capturing_popup_gets_the_capture_script_first_once() {
+        let dir = std::env::temp_dir().join(format!("perseus-capture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("manifest.json"), r#"{"name":"S","version":"1","permissions":["tabCapture"],"action":{"default_popup":"p.html"}}"#).unwrap();
+        std::fs::write(dir.join("p.html"), "<!doctype html><html><HEAD lang=x><header></header><script src=a.js></script></head></html>").unwrap();
+        let i = info(&dir).unwrap();
+        assert!(captures(&i));
+        bridge_capture(&i).unwrap();
+        bridge_capture(&i).unwrap();
+        let html = std::fs::read_to_string(dir.join("p.html")).unwrap();
+        assert_eq!(html, format!("<!doctype html><html><HEAD lang=x>{CAPTURE_TAG}<header></header><script src=a.js></script></head></html>"));
+        assert!(dir.join("perseus/capture.js").is_file());
+        // Without tabCapture, nothing changes.
+        std::fs::write(dir.join("manifest.json"), r#"{"name":"S","version":"1","action":{"default_popup":"q.html"}}"#).unwrap();
+        std::fs::write(dir.join("q.html"), "<p>").unwrap();
+        bridge_capture(&info(&dir).unwrap()).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("q.html")).unwrap(), "<p>");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_folder_without_a_key_gets_its_id_from_its_path() {
         let a = id_for_path(Path::new(r"c:\ext\one"));
         assert_eq!(a, id_for_path(Path::new(r"C:\ext\one")), "the drive letter's case doesn't count");
@@ -661,9 +708,32 @@ const BRIDGE_FILES: [(&str, &str); 4] = [
 pub fn bridge_host(id: &str) -> String { format!("chrome-extension://{id}/{BRIDGE_DIR}/host.html") }
 
 fn bridge_manager(i: &Info) {
-    if let Err(e) = bridge(&i.dir, crate::passwords::manager_of(&i.name).is_some()) {
+    if let Err(e) = bridge(&i.dir, crate::passwords::manager_of(&i.name).is_some()).and_then(|_| bridge_capture(i)) {
         eprintln!("no bridge in {}: {e}", i.dir.display());
     }
+}
+
+const CAPTURE_TAG: &str = "<script src=\"/perseus/capture.js\"></script>";
+
+/// Puts `capture.js` first in the popup of an extension that `captures`, right after its `<head>` (or first).
+fn bridge_capture(i: &Info) -> Result<(), String> {
+    let Some(popup) = i.popup.as_deref().filter(|_| captures(i)) else { return Ok(()) };
+    let here = i.dir.join(BRIDGE_DIR);
+    std::fs::create_dir_all(&here).map_err(|e| e.to_string())?;
+    let script = include_str!("ext_bridge/capture.js");
+    if std::fs::read_to_string(here.join("capture.js")).ok().as_deref() != Some(script) {
+        std::fs::write(here.join("capture.js"), script).map_err(|e| e.to_string())?;
+    }
+    let page = i.dir.join(popup);
+    let html = std::fs::read_to_string(&page).map_err(|e| e.to_string())?;
+    if html.contains(CAPTURE_TAG) {
+        return Ok(());
+    }
+    let lower = html.to_ascii_lowercase();
+    // `<head>` or `<head …>`, not `<header>`.
+    let head = lower.match_indices("<head").map(|(h, _)| h).find(|h| lower[h + 5..].starts_with(|c: char| c == '>' || c.is_ascii_whitespace()));
+    let at = head.and_then(|h| html[h..].find('>').map(|e| h + e + 1)).unwrap_or(0);
+    std::fs::write(&page, format!("{}{CAPTURE_TAG}{}", &html[..at], &html[at..])).map_err(|e| e.to_string())
 }
 
 /// Puts the bridge in `dir`, or brings it up to date: the manifest's worker becomes a wrapper that loads the shim, then

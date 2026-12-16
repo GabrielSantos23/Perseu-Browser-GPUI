@@ -142,12 +142,19 @@ fn relaunch() -> Result<i32, String> {
 }
 
 /// Sends a command and waits for its answer. Blocks: keep it off the UI thread.
-fn call(method: &str, params: Value) -> Result<Value, String> {
+fn call(method: &str, params: Value) -> Result<Value, String> { call_in(None, method, params) }
+
+/// The same, to the target a session (`Target.attachToTarget`, flattened) is attached to.
+fn call_in(session: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
     let p = PIPE.get().ok_or("extensions install at the next start this run")?;
     let id = p.next.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
     p.waiting.lock().unwrap().insert(id, tx);
-    let mut m = json!({ "id": id, "method": method, "params": params }).to_string();
+    let mut m = json!({ "id": id, "method": method, "params": params });
+    if let Some(session) = session {
+        m["sessionId"] = session.into();
+    }
+    let mut m = m.to_string();
     m.push('\0');
     if let Err(e) = p.commands.lock().unwrap().write_all(m.as_bytes()) {
         p.waiting.lock().unwrap().remove(&id);
@@ -158,6 +165,28 @@ fn call(method: &str, params: Value) -> Result<Value, String> {
         p.waiting.lock().unwrap().remove(&id);
     }
     answer?
+}
+
+/// Gives extension `id` what a click on its toolbar button would, for the page at DevTools `target`: activeTab, and
+/// tabCapture of that tab. Chromium does it for Perseus' pages only with perseus-cef's
+/// chromium-extension-action-grant.patch; a stock CEF refuses ("not attached to a browser window").
+pub fn grant(id: &str, target: &str) -> Result<(), String> {
+    call("Extensions.triggerAction", json!({ "id": id, "targetId": target })).map(|_| ())
+}
+
+/// Chromium's tab id for the page at DevTools `target`, which only an extension with `debugger` may learn: asked of
+/// Perseus' own extension's page at `core` (ext.rs `core_page`), which must be open.
+pub fn tab_of(target: &str, core: &str) -> Result<i64, String> {
+    let targets = call("Target.getTargets", json!({}))?;
+    let page = targets["targetInfos"].as_array().into_iter().flatten()
+        .find(|t| t["url"].as_str().is_some_and(|u| u.starts_with(core)))
+        .and_then(|t| t["targetId"].as_str())
+        .ok_or("Perseus' own extension isn't open")?;
+    let session = call("Target.attachToTarget", json!({ "targetId": page, "flatten": true }))?["sessionId"].as_str().ok_or("no session")?.to_string();
+    let expression = format!("chrome.debugger.getTargets().then((all) => all.find((t) => t.id === {})?.tabId ?? 0)", json!(target));
+    let answer = call_in(Some(&session), "Runtime.evaluate", json!({ "expression": expression, "awaitPromise": true, "returnByValue": true }));
+    let _ = call("Target.detachFromTarget", json!({ "sessionId": session }));
+    answer?["result"]["value"].as_i64().filter(|t| *t > 0).ok_or_else(|| "Chromium has no tab for that page".into())
 }
 
 /// Loads an unpacked extension into the running browser; its id.

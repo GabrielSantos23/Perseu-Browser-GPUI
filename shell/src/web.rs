@@ -230,6 +230,8 @@ pub struct PageState {
     browser: Option<AnyThread<Browser>>,
     /// Keeps the page's DevTools observer (its snapshots' replies) for as long as the page lives.
     devtools: Option<AnyThread<Registration>>,
+    /// Its DevTools target id, which an extension's grant for it names (pipe.rs `grant`).
+    pub target: Option<String>,
 }
 
 pub type Shared = Arc<Mutex<PageState>>;
@@ -375,6 +377,8 @@ pub fn take_page_press() -> Option<(i32, i32)> {
 /// Snapshots asked for and not yet answered: the DevTools call's id, and where the picture goes.
 static SNAPS: Mutex<Vec<(i32, std::path::PathBuf)>> = Mutex::new(Vec::new());
 static NEXT_SNAP: AtomicI32 = AtomicI32::new(20000);
+/// The id of the DevTools call asking a page for its target id.
+const TARGET_INFO: i32 = 9100;
 
 /// The picture a DevTools screenshot answer carries: `{"data": base64}`.
 fn snapshot_bytes(result: &[u8]) -> Option<Vec<u8>> {
@@ -1454,7 +1458,8 @@ wrap_life_span_handler! {
                     if s.muted {
                         h.set_audio_muted(1);
                     }
-                    s.devtools = h.add_dev_tools_message_observer(Some(&mut SnapReplies::new())).map(AnyThread);
+                    s.devtools = h.add_dev_tools_message_observer(Some(&mut SnapReplies::new(self.state.clone()))).map(AnyThread);
+                    h.send_dev_tools_message(Some(format!(r#"{{"id":{TARGET_INFO},"method":"Target.getTargetInfo"}}"#).as_bytes()));
                 }
                 hook_page_presses();
                 s.browser = Some(AnyThread(browser.clone()));
@@ -1827,11 +1832,18 @@ wrap_task! {
 }
 
 wrap_dev_tools_message_observer! {
-    struct SnapReplies {}
+    struct SnapReplies {
+        state: Shared,
+    }
 
     impl DevToolsMessageObserver {
-        /// A snapshot's answer: the picture is written off this thread.
+        /// A snapshot's answer: the picture is written off this thread. Or the page's target id.
         fn on_dev_tools_method_result(&self, _browser: Option<&mut Browser>, message_id: ::std::os::raw::c_int, success: ::std::os::raw::c_int, result: Option<&[u8]>) {
+            if message_id == TARGET_INFO {
+                let v: serde_json::Value = result.filter(|_| success != 0).and_then(|r| serde_json::from_slice(r).ok()).unwrap_or_default();
+                self.state.lock().unwrap().target = v["targetInfo"]["targetId"].as_str().map(str::to_string);
+                return;
+            }
             let path = {
                 let mut snaps = SNAPS.lock().unwrap();
                 let Some(at) = snaps.iter().position(|(id, _)| *id == message_id) else { return };

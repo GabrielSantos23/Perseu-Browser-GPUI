@@ -75,6 +75,8 @@ static MODAL: AtomicBool = AtomicBool::new(false);
 /// The hidden sidebar's edge strip (ui/sidebar.luau `SB.edge`): 0 none, 1 at the left, 2 at the right. Cut out of the
 /// page, so the pointer reaches it in a window that isn't full screen too.
 static EDGE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+/// The popup of an extension that captures a tab (ext.rs `captures`), once the tab is granted it and named: its address.
+static CAPTURE_POPUP: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 /// The tab whose page waits behind its picture in characters while it loads (ui/wake.luau); 0 for none.
 static WAKING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
@@ -804,7 +806,24 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 match (&e.popup, &e.options) {
                     (Some(p), _) => if let Some(w) = wb.borrow_mut().as_mut() {
                         w.close(crate::EXT_POPUP);
-                        w.open_fitted(crate::EXT_POPUP, &e.page(p));
+                        let target = crate::ext::captures(&e).then(|| w.read(m.borrow().active, |s| s.target.clone()).flatten()).flatten();
+                        match (target, crate::ext::core_page()) {
+                            // Shazam captures the tab as its popup loads: the tab is granted it, as a click on Chrome's
+                            // toolbar would, and named in the popup's address (capture.js) before it opens.
+                            (Some(target), Some(core)) => {
+                                if !w.has(crate::EXT_CORE) { w.open(crate::EXT_CORE, &core) }
+                                let (id, url) = (e.id.clone(), e.page(p));
+                                std::thread::spawn(move || {
+                                    if let Err(err) = crate::pipe::grant(&id, &target) { eprintln!("{id} not granted the tab: {err}") }
+                                    // The page may still be loading: a few tries.
+                                    let tab = (0..20).find_map(|_| crate::pipe::tab_of(&target, &core).inspect_err(|_| std::thread::sleep(Duration::from_millis(150))).ok());
+                                    let sep = if url.contains('?') { '&' } else { '?' };
+                                    *CAPTURE_POPUP.lock().unwrap() = Some(match tab { Some(t) => format!("{url}{sep}perseusTab={t}"), None => url });
+                                    crate::web::wake_ui();
+                                });
+                            }
+                            _ => w.open_fitted(crate::EXT_POPUP, &e.page(p)),
+                        }
                         anchor.set(if let [r, b] = nums[..] { Some(pos2(r, b)) } else { None });
                         pop.set(Some(Rect::NOTHING));
                     },
@@ -1857,6 +1876,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         && unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } == parent;
                     #[cfg(not(windows))]
                     let esc = false;
+                    if let Some(url) = CAPTURE_POPUP.lock().unwrap().take().filter(|_| ext_pop.get().is_some()) {
+                        w.open_fitted(crate::EXT_POPUP, &url);
+                    }
                     if ext_pop.get().is_some() {
                         if esc || w.read(crate::EXT_POPUP, |s| s.closed) == Some(true) {
                             ext_pop.set(None);
