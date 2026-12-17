@@ -627,6 +627,8 @@
  "Leave it empty to show only its icon on the bar.": "Deixe vazio para mostrar só o ícone na barra.",
  "Show name": "Mostrar nome",
  "Hide the top bar": "Esconder a barra do topo",
+ "Show it on a new tab": "Mostrar numa nova guia",
+ "The address and bookmarks bars stay out while a new tab is open.": "As barras de endereço e de favoritos ficam à mostra enquanto uma nova guia está aberta.",
  "It slides out of the way and comes back when you point at the window's top.": "Ela sai do caminho e volta quando você aponta para o topo da janela.",
  "Search {} for “{}”": "Pesquisar no {} por “{}”",
  "Update password?": "Atualizar senha?",

@@ -34,6 +34,10 @@ local function topHidden(): boolean
 	return M.get("auto_hide_top") == true and (p == "docked" or p == "compact" or M.nested())
 end
 local topPeek = ui.state("top_peek", false)
+local function topPinned(): boolean
+	local tb = M.activeTab()
+	return M.get("top_on_newtab") == true and (tb == nil or tb.kind == "newtab")
+end
 local topY = ui.state("top_y", -200)
 -- The hidden bar's height: the strip, the bar, the bookmarks bar under them.
 local function topHeight(): number
@@ -55,9 +59,16 @@ local function peekTop(on: boolean, ms: number)
 		topTimer = nil
 		-- A menu open from the bar keeps it out.
 		if not on and B.pop:peek() ~= "" then peekTop(false, 400) return end
-		topPeek:set(on and topHidden())
+		topPeek:set((on or topPinned()) and topHidden())
 	end)
 end
+-- Settings › Show it on a new tab: the hidden bar stays out over a new tab, and goes when the tab becomes a page.
+local wasPinned = false
+ui.effect(function()
+	local pinned = topPinned()
+	if pinned then peekTop(true, 0) elseif wasPinned then peekTop(false, 0) end
+	wasPinned = pinned
+end)
 -- The window's top over a page or Windows' resize band, which the strip below never hears (the host watches it).
 local topHover = ui.shared("top_hover", false)
 ui.effect(function()

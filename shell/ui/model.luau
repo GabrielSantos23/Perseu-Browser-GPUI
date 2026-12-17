@@ -12,7 +12,7 @@ M.DEFAULTS = {
 	links_open = "tab", confirm_quit = true, warn_quit = false, language = "en", tab_size = "normal", scroll_tabs = true,
 	sticky_tab = true, sleep_after = "60", memory_saver = true, block_trackers = true, https_only = true,
 	save_passwords = true, dev_frames = false, show_chats = true, show_bookmarks = false, chats_open = false,
-	bookmarks_open = true, new_tab_button = "top", auto_hide_top = false,
+	bookmarks_open = true, new_tab_button = "top", auto_hide_top = false, top_on_newtab = false,
 }
 M.settings = ui.state("settings_v1", M.DEFAULTS)
 -- What the profile saved (settings.txt, the host's `prefs`), in each setting's own kind.
