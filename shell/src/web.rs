@@ -459,7 +459,8 @@ pub fn boot() -> Option<()> {
     HIDE_LOCATION.store(private && hide_location_saved(), Ordering::Relaxed);
     // A private window loads them only when Settings › Extensions allows it.
     // A private window without its own extensions still blocks ads: the bundled uBO Lite comes along (ext.rs).
-    let dirs = if private && !private_extensions_saved() {
+    BUNDLED_ONLY.store(private && !private_extensions_saved(), Ordering::Relaxed);
+    let dirs = if bundled_only() {
         crate::ext::installed().into_iter().filter(|i| i.enabled && crate::ext::is_bundled(i)).map(|i| i.dir).collect()
     } else {
         crate::ext::enabled_dirs()
@@ -468,6 +469,10 @@ pub fn boot() -> Option<()> {
     let mut app = ShellApp::new(extensions);
     (initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) == 1).then_some(())
 }
+
+static BUNDLED_ONLY: AtomicBool = AtomicBool::new(false);
+/// A private window that Settings › Extensions keeps them out of: only the bundled uBO Lite loaded.
+pub fn bundled_only() -> bool { BUNDLED_ONLY.load(Ordering::Relaxed) }
 
 fn private_extensions_saved() -> bool { crate::store::load_settings().iter().any(|(k, v)| k == "private_extensions" && v == "1") }
 

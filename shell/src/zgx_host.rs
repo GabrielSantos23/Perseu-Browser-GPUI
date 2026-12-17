@@ -2090,6 +2090,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     if EXT_DIRTY.swap(false, Ordering::Relaxed) {
                         let pins = crate::ext::pinned();
                         let mut exts = crate::ext::installed();
+                        // Those a private window didn't load would open as blocked pages.
+                        if web::bundled_only() { exts.retain(crate::ext::is_bundled) }
                         exts.sort_by_key(|e| !pins.contains(&e.id));
                         let list: Vec<_> = exts.iter().map(|e| {
                             let img = e.icon.as_ref().and_then(|p| image::open(p).ok()).map(|i| i.into_rgba8())
