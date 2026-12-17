@@ -215,7 +215,7 @@ function NT.view(): any
 		not M.private and defaultHint() or nil,
 		list(),
 		-- With no bar over it, the toolbar's tools sit at the page's top right.
-		K.row { absolute = true, top = 10, right = 14, gap = 4, items = "center", B.tools("nt") },
+		ui.show(function() return not M.topPinned() end, K.row { absolute = true, top = 10, right = 14, gap = 4, items = "center", B.tools("nt") }),
 		K.row(K.merge(B.ntGlass(c("raised"), c("selected")), { absolute = true, left = 14, bottom = 14, h = 28, pl = 10, pr = 12, gap = 6, rounded = 8,
 			items = "center", on_click = function() M.feedback() end,
 			K.icon("bug", 13, c("text_secondary")), ui.text { require("./l10n").wrap("Report bug"), text_size = t("label"), weight = 500, color = c("text_secondary") } })),

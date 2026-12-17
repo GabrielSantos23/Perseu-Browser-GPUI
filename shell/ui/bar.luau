@@ -785,7 +785,8 @@ function B.attached(nested: boolean): any
 		window_drag = nested,
 		-- Back and Forward side by side, the page's title close after them (the person's reference, picture 2).
 		-- A new tab has its own field and tools (ui/newtab.luau): the bar over it keeps only the window's buttons.
-		ui.show(newTab, K.div { grow = 1, h_full = true, window_drag = true }, K.row { grow = 1, min_w = 0, gap = 8, items = "center",
+		-- Held out by Show it on a new tab, it's the whole bar: the new tab's own tools step aside for it.
+		ui.show(function() return newTab() and not M.topPinned() end, K.div { grow = 1, h_full = true, window_drag = true }, K.row { grow = 1, min_w = 0, gap = 8, items = "center",
 			K.row { gap = 0, items = "center", shrink = 0, history(true)[1], history(true)[2], B.reloadButton(nil, true) },
 			-- perseus: the field takes the bar's width, the tools at its end (egui's docked bar).
 			K.row { grow = 1, min_w = 0, items = "center", B.Field { key = if nested then "nested" else "bar", rest = c("panel"),

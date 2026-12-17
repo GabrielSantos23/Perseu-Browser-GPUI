@@ -34,10 +34,7 @@ local function topHidden(): boolean
 	return M.get("auto_hide_top") == true and (p == "docked" or p == "compact" or M.nested())
 end
 local topPeek = ui.state("top_peek", false)
-local function topPinned(): boolean
-	local tb = M.activeTab()
-	return M.get("top_on_newtab") == true and (tb == nil or tb.kind == "newtab")
-end
+local topPinned = M.topPinned
 local topY = ui.state("top_y", -200)
 -- The hidden bar's height: the strip, the bar, the bookmarks bar under them.
 local function topHeight(): number
@@ -599,7 +596,7 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 				pl = function() return math.max(SB.room:get(), S.gutter) end, B.attached(true), BM.bar(true) } end,
 			docked = function() return ui.column { w_full = true, gap = 0, St.strip(false),
 				ui.column { w_full = true, px = S.gutter, gap = 0, bg = c("page"),
-					ui.show(function() local tb = M.activeTab() return tb ~= nil and tb.kind == "web" end, B.attached(false)), BM.bar(true) } } end,
+					ui.show(function() local tb = M.activeTab() return M.topPinned() or (tb ~= nil and tb.kind == "web") end, B.attached(false)), BM.bar(true) } } end,
 			compact = function() return ui.column { w_full = true, gap = 0, St.strip(true), BM.bar(false) } end,
 			sidebar = function() return ui.div {} end }) }),
 	-- After the hidden bar, which would take the pointer over them otherwise.

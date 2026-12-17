@@ -250,6 +250,12 @@ end
 function M.activeTab(): Tab?
 	return M.tab(M.active:get())
 end
+-- Settings › Show it on a new tab: the hidden top bar held out, whole, over a new tab (ui/app.luau, ui/bar.luau).
+function M.topPinned(): boolean
+	local p, tb = M.get("placement"), M.activeTab()
+	return M.get("auto_hide_top") == true and M.get("top_on_newtab") == true
+		and (p == "docked" or p == "compact" or M.nested()) and (tb == nil or tb.kind == "newtab")
+end
 function M.listed(): { Tab }
 	local out, sp = {}, M.space:get()
 	-- A conversation with an AI lives in the Chats folder while it shows (main.rs `in_chats`).
