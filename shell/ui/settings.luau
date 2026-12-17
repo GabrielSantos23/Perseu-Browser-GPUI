@@ -536,7 +536,7 @@ local function sections(id: string): { any }
 		end
 		if p == "compact" or p == "docked" or (p == "sidebar" and get("sidebar_bar") == "page") then
 			table.insert(first, { sw = "auto_hide_top", title = "Hide the top bar", desc = "It slides out of the way and comes back when you point at the window's top." })
-			if get("auto_hide_top") == true then
+			if get("auto_hide_top") == "1" then
 				table.insert(first, { sw = "top_on_newtab", title = "Show it on a new tab", desc = "The address and bookmarks bars stay out while a new tab is open." })
 			end
 		end
