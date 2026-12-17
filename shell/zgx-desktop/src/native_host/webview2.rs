@@ -64,6 +64,10 @@ unsafe extern "system" {
 const CHANNEL_SCRIPT: &str = "(() => { const view = window.chrome && window.chrome.webview; if (!view || window.zgx) return; const post = (value) => view.postMessage(JSON.stringify(value === undefined ? null : value)); Object.defineProperty(window, 'zgx', { value: Object.freeze({ postMessage: post }) }); if (!window.webkit) { Object.defineProperty(window, 'webkit', { value: Object.freeze({ messageHandlers: Object.freeze({ zgx: Object.freeze({ postMessage: (value) => typeof value === 'string' ? view.postMessage(value) : post(value) }) }) }) }); } Object.defineProperty(window, 'zgui', { value: window.zgx }); })();"; // rename-to-zgx: keep
 
 /// Whether the WebView2 runtime is installed (said once when it is not).
+/// perseus: the script `run_js` sends to mute a page (`MUTE true`) or unmute it (`MUTE false`), the tab's mute in
+/// WebView2 itself (`ICoreWebView2_8::SetIsMuted`): a comment, so a backend without it runs nothing.
+const MUTE: &str = "/*zgx:mute*/";
+
 pub(crate) fn available() -> bool {
     thread_local! {
         static AVAILABLE: std::cell::OnceCell<bool> = const { std::cell::OnceCell::new() };
@@ -1989,6 +1993,12 @@ impl Page {
                         &HSTRING::from(format!("history.go({n})")),
                         None::<&ICoreWebView2ExecuteScriptCompletedHandler>,
                     );
+                }
+                // perseus: zgx's WebView has no mute; a script that is only `MUTE` and a boolean sets WebView2's own.
+                WebViewCommand::Evaluate { script, .. } if script.starts_with(MUTE) => {
+                    if let Ok(view) = view.cast::<ICoreWebView2_8>() {
+                        let _ = view.SetIsMuted(script[MUTE.len()..].trim() == "true");
+                    }
                 }
                 WebViewCommand::Evaluate { script, reply } => {
                     self.evaluate(view, script, reply);

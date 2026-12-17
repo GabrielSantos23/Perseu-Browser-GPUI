@@ -305,6 +305,8 @@ pub enum Event {
 /// `reload`, `stop`, `zoom`, `close`) and its argument. The host hands them to the interface each frame.
 static EDGE: Mutex<Vec<(u32, &'static str, String)>> = Mutex::new(Vec::new());
 pub fn edge_commands() -> Vec<(u32, &'static str, String)> { std::mem::take(&mut *EDGE.lock().unwrap()) }
+/// WebView2's own mute for tab `id`: zgx-desktop's webview2.rs takes this script as `SetIsMuted`, not as script.
+fn edge_mute(id: u32, muted: bool) { edge(id, "run", format!("/*zgx:mute*/{muted}")) }
 fn edge(id: u32, command: &'static str, arg: impl Into<String>) {
     EDGE.lock().unwrap().push((id, command, arg.into()));
     wake();
@@ -1043,6 +1045,7 @@ impl Web {
                     let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), loading: true, came_from, back, forward_to, forward, ..Default::default() }));
                     self.pages.insert(id, Page { state, placed: None, edge: true });
                     edge(id, "open", url);
+                    if self.muted.contains(&id) { edge_mute(id, true) }
                 }
             }
             return;
@@ -1185,11 +1188,7 @@ if (pw) set(pw, p);
         if let Some(p) = self.pages.get(&id) {
             p.state.lock().unwrap().muted = muted;
         }
-        // shortcut: WebView2 has no mute zgx exposes, so its media elements are muted (the player loses them while
-        // muted, as MEDIA_SCRIPT skips silent ones); add a mute to zgx's WebView for the tab's own.
-        if self.on_edge(id) {
-            edge(id, "run", format!("document.querySelectorAll('video,audio').forEach(m => m.muted = {muted})"));
-        }
+        if self.on_edge(id) { edge_mute(id, muted) }
         self.host(id, |h| h.set_audio_muted(muted as i32))
     }
 
