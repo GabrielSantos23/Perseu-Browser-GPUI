@@ -60,28 +60,41 @@ const MEDIA_PREFIX: &str = "\u{1}perseus-media:";
 /// Put in each page's main frame as it loads: finds the audio or video playing (or paused part-way, and audible),
 /// reports it on the console when what plays changes or it is played, paused or sought, and takes commands from
 /// [`Web::media`]. Its title and artist come from the Media Session when the site sets one.
-const MEDIA_SCRIPT: &str = r#"(() => {
+pub const MEDIA_SCRIPT: &str = r#"(() => {
 if (window.__perseusMedia) return; window.__perseusMedia = 1;
 // The page's own previous and next track, as it set them for the media keys (`ACTIONS_HOOK`).
 const actions = window.__perseusActions || {};
 const audible = m => !m.muted && m.volume > 0;
-const pick = () => { const all = [...document.querySelectorAll('video,audio')].filter(audible);
+// Players outside the page (Spotify's): a media element played that isn't in the document, kept as it plays.
+const loose = new Set();
+const play = HTMLMediaElement.prototype.play;
+HTMLMediaElement.prototype.play = function () { if (!this.isConnected && !loose.has(this)) { loose.add(this); watch(this); }
+  return play.apply(this, arguments); };
+const pick = () => { const all = [...document.querySelectorAll('video,audio'), ...loose].filter(audible);
   return all.find(m => !m.paused && !m.ended) || all.find(m => m.currentTime > 0 && !m.ended); };
 let last = '';
-const state = () => { const m = pick(); if (!m) return null;
-  const md = navigator.mediaSession && navigator.mediaSession.metadata;
+const state = () => { const m = pick(); const md = navigator.mediaSession && navigator.mediaSession.metadata;
+  // No element found (one played before this script came): the Media Session the site keeps up says what plays.
+  if (!m) { const ps = navigator.mediaSession && navigator.mediaSession.playbackState;
+    return md && (ps === 'playing' || ps === 'paused') ? { playing: ps === 'playing', title: md.title || document.title,
+      artist: md.artist || '', duration: 0, position: 0, prev: !!actions.previoustrack, next: !!actions.nexttrack } : null; }
   return { playing: !m.paused && !m.ended, title: (md && md.title) || document.title, artist: (md && md.artist) || '',
     duration: isFinite(m.duration) ? m.duration : 0, position: m.currentTime || 0,
     prev: !!actions.previoustrack, next: !!actions.nexttrack }; };
 const send = force => { const s = state();
   const k = s ? JSON.stringify([s.playing, s.title, s.artist, Math.round(s.duration), s.prev, s.next]) : 'none';
   if (force || k !== last) { last = k; console.log('\u0001perseus-media:' + JSON.stringify(s)); } };
-['play', 'pause', 'seeked', 'ended', 'loadedmetadata', 'emptied', 'volumechange'].forEach(e => document.addEventListener(e, () => send(true), true));
+const EVENTS = ['play', 'pause', 'seeked', 'ended', 'loadedmetadata', 'emptied', 'volumechange'];
+function watch(m) { EVENTS.forEach(e => m.addEventListener(e, () => send(true))); }
+EVENTS.forEach(e => document.addEventListener(e, () => send(true), true));
 setInterval(() => send(false), 1000);
 const button = q => document.querySelector(q);
 window.__perseusMediaDo = (c, x) => { const own = actions[{ prev: 'previoustrack', next: 'nexttrack' }[c]];
   if (own) { try { own({ action: c === 'prev' ? 'previoustrack' : 'nexttrack' }); } catch (e) {} return; }
-  const m = pick() || document.querySelector('video,audio'); if (!m) return;
+  const m = pick() || document.querySelector('video,audio');
+  // Only the Media Session knows it: the site's own buttons (Spotify's) play and pause.
+  if (!m) { const q = { toggle: '[data-testid=control-button-playpause]', prev: '[data-testid=control-button-skip-back]',
+    next: '[data-testid=control-button-skip-forward]' }[c]; const b = q && button(q); if (b) b.click(); return; }
   if (c === 'toggle') { m.paused ? m.play() : m.pause(); }
   else if (c === 'seek') { m.currentTime = x; }
   else if (c === 'prev') { const b = m.currentTime > 3 ? null : button('.ytp-prev-button,[data-testid=control-button-skip-back],[aria-label^="Previous"]'); b ? b.click() : (m.currentTime = 0); }
@@ -1131,6 +1144,8 @@ impl Web {
         if let Some(t) = text("title") { s.title = t }
         if let Some(b) = flag("loading") { s.loading = b }
         if let Some(b) = flag("back") { s.own_back = b; s.back = b || s.came_from.is_some() }
+        // What MEDIA_SCRIPT said there (its console line, which ui/edge.luau forwards): the player and the tab's sound.
+        if let Some(media) = text("console").as_deref().and_then(parse_media) { s.media = media }
         if let Some(b) = flag("forward") { s.own_forward = b; s.forward = b || s.forward_to.is_some() }
         if let Some(url) = text("url").filter(|u| u.starts_with("http")) { s.url = url }
     }
@@ -1170,13 +1185,18 @@ if (pw) set(pw, p);
         if let Some(p) = self.pages.get(&id) {
             p.state.lock().unwrap().muted = muted;
         }
+        // shortcut: WebView2 has no mute zgx exposes, so its media elements are muted (the player loses them while
+        // muted, as MEDIA_SCRIPT skips silent ones); add a mute to zgx's WebView for the tab's own.
+        if self.on_edge(id) {
+            edge(id, "run", format!("document.querySelectorAll('video,audio').forEach(m => m.muted = {muted})"));
+        }
         self.host(id, |h| h.set_audio_muted(muted as i32))
     }
 
     /// Tells tab `id`'s media to `toggle`, go to `prev` or `next`, or `seek` to `at` seconds (`MEDIA_SCRIPT`).
     pub fn media(&self, id: u32, command: &str, at: f32) {
         let js = format!("window.__perseusMediaDo && window.__perseusMediaDo({}, {at})", serde_json::to_string(command).unwrap_or_default());
-        self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.as_str().into()), None, 0) });
+        if self.on_edge(id) { edge(id, "run", js) } else { self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.as_str().into()), None, 0) }) }
         // Seen at once, before the page's answer comes.
         if let Some(p) = self.pages.get(&id) {
             if let Some(m) = p.state.lock().unwrap().media.as_mut() {

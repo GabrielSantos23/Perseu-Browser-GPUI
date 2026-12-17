@@ -64,6 +64,18 @@ local press = { x = 0, share = 0.5 }
 
 local function x(): number return width:get() * S.state:get().share end
 
+-- The card's width, as split view's layer measures it.
+function S.width(): number return width:get() end
+
+-- Where tab `id`'s page sits in the card while it's in the split with the tab in front: its left and width, as the
+-- host puts CEF's (ui/edge.luau puts WebView2's there). Nil when it isn't.
+function S.rect(id: number): (number?, number?)
+	local s = S.state:get()
+	if not (S.has(id) and S.has(M.active:get())) then return nil, nil end
+	if id == s.a then return 0, x() - GAP / 2 end
+	return x() + GAP / 2, width:get() - x() - GAP / 2
+end
+
 -- A tab dragged from the sidebar or the strip over the page's right half: the page in front moves to the left half
 -- (the host's `split_preview`) and this shows where the dragged one goes; dropped, they split.
 local dropHot = ui.state("split_drop_hot", false)

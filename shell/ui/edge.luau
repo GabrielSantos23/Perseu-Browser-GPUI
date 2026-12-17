@@ -11,7 +11,7 @@ local pages, zooms = {}, {}
 local open = ui.state("edge_open", {})
 
 local function handle(id: number): any
-	if pages[id] == nil then pages[id] = ui.web("edge:" .. id) end
+	if pages[id] == nil then pages[id] = ui.web("edge:" .. id, { profile = ui.shared("webview_profile", "ephemeral"):peek() }) end
 	return pages[id]
 end
 
@@ -42,6 +42,7 @@ ui.effect(function()
 			elseif x.cmd == "forward" then h:forward()
 			elseif x.cmd == "reload" then h:reload()
 			elseif x.cmd == "stop" then h:stop()
+			elseif x.cmd == "run" then h:run(arg)
 			elseif x.cmd == "zoom" then
 				local step = tonumber(arg) or 0
 				zooms[id] = if step == 0 then 1 else math.clamp((zooms[id] or 1) * (1.1 ^ step), 0.25, 5)
@@ -53,9 +54,18 @@ end)
 
 -- The mouse's back and forward buttons go to the shell's Back and Forward, which cross to CEF (web.rs `back`):
 -- WebView2's own stop at its first page.
-local MOUSE_NAV = [[(function(){if(window.__perseusNav)return;window.__perseusNav=1;addEventListener('mouseup',function(e){
+-- A press anywhere in it says so too: in split view, its half becomes the tab in front, as a CEF page's does.
+local MOUSE_NAV = [[(function(){if(window.__perseusNav)return;window.__perseusNav=1;
+addEventListener('mousedown',function(){try{window.chrome.webview.postMessage({pressed:1})}catch(_){}},true);
+addEventListener('mouseup',function(e){
 if(e.button!==3&&e.button!==4)return;e.preventDefault();var m={nav:e.button===3?'back':'forward'};
 try{window.chrome.webview.postMessage(m)}catch(_){try{window.webkit.messageHandlers.zgx.postMessage(m)}catch(_){}}},true)})()]]
+
+-- The player's script (web.rs MEDIA_SCRIPT) talks on the console, as CEF hears it: here its lines are posted.
+local CONSOLE = [[(function(){if(window.__perseusLog)return;window.__perseusLog=1;var log=console.log;console.log=function(x){
+if(typeof x==='string'&&x.charCodeAt(0)===1){try{window.chrome.webview.postMessage({console:x})}catch(_){}return}
+return log.apply(console,arguments)}})()]]
+local media = ui.shared("media_script", "")
 
 local function report(id: number, fields: any)
 	local h = pages[id]
@@ -74,19 +84,32 @@ function E.active(): boolean
 	return E.has(M.active:get())
 end
 
--- The page of the tab in front, if WebView2 shows it: over the card's content.
+-- WebView2's pages: the tab in front's over the card's content.
 function E.view(): any
+	-- Every page stays mounted, so the ones behind still report (the player, the tab's sound): those sit outside
+	-- the card, which clips them, so WebView2 hides them.
 	return ui.each(ui.computed(function()
-		local id = M.active:get()
-		return if E.has(id) then { id } else {}
+		local ids = {}
+		for k in open:get() do table.insert(ids, tonumber(k)) end
+		table.sort(ids)
+		return ids
 	end), function(id: number)
-		return ui.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, z = 1,
+		local S = require("./split")
+		-- In the split, its half; in front, the card; otherwise outside it.
+		local function left(): number
+			local l = S.rect(id)
+			return l or (if M.active:get() == id then 0 else -100000)
+		end
+		return ui.div { absolute = true, top = 0, bottom = 0, z = 1, left = left,
+			w = function() local _, w = S.rect(id) return w or S.width() end,
 			ui.webview { web = handle(id), w_full = true, h_full = true,
 				on_navigate = function(e) report(id, { url = e.url, loading = e.kind == "started" or e.kind == "committed" }) end,
-				on_load = function(url) if pages[id] then pages[id]:run(MOUSE_NAV) end report(id, { url = url, loading = false }) end,
+				on_load = function(url) if pages[id] then pages[id]:run(MOUSE_NAV) pages[id]:run(CONSOLE .. ";" .. media:peek()) end report(id, { url = url, loading = false }) end,
 				on_message = function(m, _, main)
 					if main and type(m) == "table" then
-						if m.nav == "back" then ui.invoke("page_back") elseif m.nav == "forward" then ui.invoke("page_forward") end
+						if m.nav == "back" then ui.invoke("page_back") elseif m.nav == "forward" then ui.invoke("page_forward")
+						elseif type(m.console) == "string" then report(id, { console = m.console })
+						elseif m.pressed and M.active:peek() ~= id and require("./split").has(id) then M.activate(id) end
 					end
 				end,
 				-- A window the page opens (target=_blank, a sign-in) becomes a tab, as CEF's do.
