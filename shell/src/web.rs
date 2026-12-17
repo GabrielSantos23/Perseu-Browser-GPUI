@@ -1028,10 +1028,10 @@ impl Web {
     pub fn download(&self, id: u32, url: &str) { self.host(id, |h| h.start_download(Some(&url.into()))) }
     /// DevTools, open on the element at `x, y` (page points).
     pub fn inspect(&self, id: u32, x: i32, y: i32) { self.host(id, |h| h.show_dev_tools(Some(&WindowInfo::default()), None, None, Some(&Point { x, y }))) }
-    /// Copies the picture at `src` as PNG, from inside the page (drawn into a canvas and read back).
+    /// Copies the picture at `src`: fetched by the page's browser (its cookies, its cache) and put on the clipboard
+    /// here. Asked of the page itself, the clipboard refused: the page isn't focused while the shell's menu is.
     pub fn copy_image(&self, id: u32, src: &str) {
-        let js = format!("(async()=>{{const i=new Image();i.crossOrigin='anonymous';i.src={};await i.decode();const c=document.createElement('canvas');c.width=i.naturalWidth;c.height=i.naturalHeight;c.getContext('2d').drawImage(i,0,0);const b=await new Promise(r=>c.toBlob(r,'image/png'));await navigator.clipboard.write([new ClipboardItem({{'image/png':b}})]);}})()", serde_json::to_string(src).unwrap_or_default());
-        self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.as_str().into()), None, 0) });
+        self.host(id, |h| h.download_image(Some(&src.into()), 0, 0, 0, Some(&mut ImageCopy::new())));
     }
     /// Runs `js` in tab `id`'s page.
     pub fn run_js(&self, id: u32, js: &str) { self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.into()), None, 0) }) }
@@ -1353,6 +1353,26 @@ wrap_download_image_callback! {
             s.icon_gen += 1;
             drop(s);
             wake();
+        }
+    }
+}
+
+wrap_download_image_callback! {
+    struct ImageCopy {}
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(&self, image_url: Option<&CefString>, status: ::std::os::raw::c_int, image: Option<&mut Image>) {
+            let (mut w, mut h) = (0, 0);
+            let bitmap = image.and_then(|i| i.as_bitmap(1., ColorType::RGBA_8888, AlphaType::POSTMULTIPLIED, Some(&mut w), Some(&mut h)));
+            let rgba = bitmap.filter(|_| w > 0 && h > 0).map(|b| {
+                let mut rgba = vec![0u8; b.size()];
+                b.data(Some(&mut rgba), 0);
+                rgba
+            });
+            match rgba.filter(|p| p.len() == (w * h * 4) as usize) {
+                Some(p) if crate::win::copy_rgba(w as u32, h as u32, &p) => {}
+                _ => eprintln!("image not copied ({status}): {}", string(image_url)),
+            }
         }
     }
 }
