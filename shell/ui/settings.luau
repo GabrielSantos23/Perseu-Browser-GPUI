@@ -477,6 +477,8 @@ local function drmSection(): any?
 		desc = "Netflix, Spotify, Disney+ and other sites that need DRM open in Microsoft's WebView2, which can play them. You may have to sign in to them again." } }
 	if get("drm_webview") == "1" then
 		table.insert(rows, { icon = "puzzle", title = "Extensions don't work on these sites yet", desc = "Ad blockers and password managers can't reach a page WebView2 shows." })
+		table.insert(rows, { sw = "drm_hardware", title = "Hardware DRM",
+			desc = "Higher quality on Netflix and other sites, but screenshots and screen sharing of the window come out black while a protected video plays. From the next start." })
 		table.insert(rows, { title = "Included sites", desc = table.concat(drm.sites, ", ") })
 		for _, r in siteList("drm_sites_extra", "A site that needs DRM and isn't included above.") do table.insert(rows, r) end
 	end

@@ -260,6 +260,29 @@ local updateToast = ui.popover {
 	end,
 }
 
+-- A setting that takes a restart changed (Settings › Protected video › Hardware DRM, read as WebView2 starts:
+-- src/drm.rs `prepare`): the update's toast, with Restart. Changed back, it goes; the update's own comes first.
+local hardwareAtStart = M.pref("drm_hardware")
+local restartOpen = ui.computed(function() return M.pref("drm_hardware") ~= hardwareAtStart and not updateOpen:get() end)
+local restartToast = ui.popover {
+	open = restartOpen, at_caret = true, autofocus = false, label = "Restart to apply",
+	anchor = ui.div { absolute = true, right = 20, bottom = 20, w = 1, h = 1, pointer_events = false },
+	placement = { side = "top", align = "end", offset = 0 },
+	w = 360, pl = 14, pr = 10, py = 10, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line"), shadow = K.SHADOW_OVERLAY,
+	build = function()
+		local L = require("./l10n")
+		return K.row { w_full = true, gap = 10, items = "center",
+			K.icon("rotate-cw", 16, c("text_secondary")),
+			K.column { grow = 1, min_w = 0, gap = 2,
+				K.text("Restart to apply", "label", c("text"), { weight = 600 }),
+				K.text("Hardware DRM changes when Perseus starts again.", "small", c("text_secondary"), { wrap = true, w_full = true }) },
+			K.button { h = 30, px = 12, rounded = R.control, items = "center", shrink = 0, label = "Restart", bg = c("selected"), color = c("text"),
+				hover = { bg = c("active") }, focus = { border = 0 },
+				on_click = function() ui.invoke("restart") end,
+				ui.text { L.wrap("Restart"), text_size = t("label"), weight = 500, color = "currentColor" } } }
+	end,
+}
+
 -- A site's ask, under the sidebar's address as a browser's bubble: a zgx popup, so it shows over the page.
 local asking = ui.computed(function() return permission:get().ticket ~= 0 end)
 local function site(origin: string): string
@@ -609,6 +632,7 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 	notice,
 	cornerNotice,
 	updateToast,
+	restartToast,
 	CM.view,
 	require("./dialog").view,
 	require("./switcher").view,
@@ -668,14 +692,6 @@ return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	OB.view(),
 	-- A dialog's blurred window behind it (ui/dialog.luau), over the sidebar too.
 	require("./dialog").backdrop,
-	-- shortcut: for testing WebView2 (src/drm.rs) only, which engine shows the tab in front; delete once it's out of beta.
-	ui.show(function() local tb = M.activeTab() return ui.shared("engine_badge", false):get() and tb ~= nil and tb.kind == "web" end, (function()
-		local E = require("./edge")
-		return K.div { absolute = true, right = 10, bottom = 38, z = 100, h = 22, px = 8, rounded = 11, items = "center", bg = c("elevated"),
-			pointer_events = false,
-			ui.text { function() return if E.active() then "WebView" else "CEF" end, literal = true, text_size = t("note"), weight = 600,
-				color = function() return if E.active() then "#3B82F6" else c("text_secondary") end } }
-	end)()),
 	-- Settings › Performance › Show frame counter: frames a second, measured each second.
 	ui.show(function() return M.get("dev_frames") == true end, (function()
 		local fps = ui.state("dev_fps", 0)

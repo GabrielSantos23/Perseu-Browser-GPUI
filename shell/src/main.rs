@@ -72,6 +72,7 @@ fn main() {
     // A link from another app while Perseus is open: that copy takes it (links.rs), this one leaves before CEF,
     // which would refuse a second copy on the profile. CEF's own processes (`--type=…`) skip this.
     let args: Vec<String> = std::env::args().collect();
+    drm::prepare();
     if !args.iter().any(|a| a.starts_with("--type=")) && links::forward(&default_browser::links(args.iter().skip(1).cloned())) {
         return;
     }

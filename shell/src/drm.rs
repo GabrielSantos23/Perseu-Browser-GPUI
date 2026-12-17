@@ -10,6 +10,20 @@ pub const SITES: &[&str] = &[
 /// Whether this build can show pages in WebView2 (Settings shows the switch only then).
 pub fn available() -> bool { cfg!(feature = "webview2") }
 
+/// Before WebView2 starts: PlayReady decrypts in software, as Chrome's Widevine does, unless Settings' "Hardware
+/// DRM" is on. In hardware (WebView2's own choice) a screenshot of the window, the shell and all, comes out black
+/// while a protected video is on; in software only the video does, and Netflix's top resolution is the cost.
+/// Arguments already set are kept.
+pub fn prepare() {
+    if crate::zgx_host::setting("drm_hardware") == "1" {
+        return;
+    }
+    const KEY: &str = "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
+    let own = "--disable-features=HardwareSecureDecryption,HardwareSecureDecryptionExperiment";
+    let args = std::env::var(KEY).map_or(own.to_string(), |set| format!("{set} {own}"));
+    std::env::set_var(KEY, args);
+}
+
 /// Whether `url` opens in WebView2: the setting's on, the build has it, and its site is listed.
 pub fn wants_edge(url: &str) -> bool {
     available()

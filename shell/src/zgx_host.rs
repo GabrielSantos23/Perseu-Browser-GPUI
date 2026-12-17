@@ -236,8 +236,6 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // A private window (`--private`): its own violet palette whatever the appearance, its own new tab.
             host.shared("private", Value::Bool(store::private()));
             // Settings › Protected video (drm.rs): whether the build has WebView2, and the sites it already sends there.
-            // shortcut: testing only, which engine shows the tab (ui/app.luau): debug builds, or PERSEUS_ENGINE_BADGE=1.
-            host.shared("engine_badge", Value::Bool(cfg!(debug_assertions) || std::env::var("PERSEUS_ENGINE_BADGE").is_ok_and(|v| v == "1")));
             // WebView2's profile for this window's DRM pages (ui/edge.luau): the shell profile's own, so logins stay apart;
             // in memory for a private window.
             host.shared("webview_profile", Value::from_json(&serde_json::Value::from(if store::private() { "ephemeral".to_string() } else { format!("perseus-{}", store::profile_name().unwrap_or_else(|| "default".into())) }).to_string()).unwrap_or_default());
