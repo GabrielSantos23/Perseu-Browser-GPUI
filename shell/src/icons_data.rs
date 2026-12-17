@@ -137,3 +137,16 @@ pub const ICONS: &[(&str, &str)] = &[
     ("users", r#"<path d="M5 7a4 4 0 1 0 8 0a4 4 0 1 0 -8 0" /><path d="M3 21v-2a4 4 0 0 1 4 -4h4a4 4 0 0 1 4 4v2" /><path d="M16 3.13a4 4 0 0 1 0 7.75" /><path d="M21 21v-2a4 4 0 0 0 -3 -3.85" />"#),
     ("device-tv", r#"<path d="M3 9a2 2 0 0 1 2 -2h14a2 2 0 0 1 2 2v9a2 2 0 0 1 -2 2h-14a2 2 0 0 1 -2 -2l0 -9" /><path d="M16 3l-4 4l-4 -4" />"#),
 ];
+
+/// A glyph's SVG; `<name>-filled` is the glyph filled in (kit/base `B.filled`: a saved page's star).
+pub fn svg(name: &str) -> Option<String> {
+    let (base, fill) = match name.strip_suffix("-filled") {
+        Some(b) => (b, "white"),
+        None => (name, "none"),
+    };
+    ICONS.iter().find(|(n, _)| *n == base).map(|(_, body)| {
+        format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 24 24" fill="{fill}" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#
+        )
+    })
+}

@@ -104,16 +104,6 @@ fn duckduckgo_bangs() -> &'static HashMap<String, Bang> {
 impl Bang {
     pub fn search_url(&self, query: &str) -> String { fill_template(self.template, query) }
     pub fn home_url(&self) -> String { format!("https://{}/", self.domain) }
-    /// The site's own suggestions, for the few that answer in OpenSearch JSON.
-    pub fn suggestions_url(&self, query: &str) -> Option<String> {
-        let t = match self.trigger {
-            "g" => ENGINES[0].3,
-            "yt" => "https://suggestqueries.google.com/complete/search?client=chrome&ds=yt&q=%s",
-            "w" => "https://en.wikipedia.org/w/api.php?action=opensearch&format=json&search=%s",
-            _ => return None,
-        };
-        Some(fill_template(t, query))
-    }
 }
 
 /// Which bang `input` starts or ends with, and what it searches for.
@@ -122,13 +112,6 @@ pub fn bang_search(input: &str) -> Option<(&'static Bang, &str)> {
     let first = input.split_once(char::is_whitespace).and_then(|(w, rest)| Some((find_bang(w)?, rest.trim_start())));
     let last = || input.rsplit_once(char::is_whitespace).and_then(|(rest, w)| Some((find_bang(w)?, rest.trim_end())));
     first.or_else(last).filter(|(_, q)| !q.is_empty())
-}
-
-/// The bang a Space just turned into a pill: `after` is `before` plus one space right after a leading "!bang".
-pub fn chip_on_space<'a>(before: &str, after: &'a str) -> Option<(&'static Bang, &'a str)> {
-    let (word, rest) = after.split_once(' ')?;
-    let b = find_bang(word)?;
-    (before.strip_prefix(word) == Some(rest)).then(|| (b, rest.trim_start()))
 }
 
 /// Puts a query in a template. In a query string a space may be a plus, in a path it may not.
@@ -234,8 +217,6 @@ mod tests {
         assert_eq!(to_url("!yt", "google"), "https://youtube.com/");
         assert!(find_bang("!imdb").is_some(), "DuckDuckGo's list loads");
         assert!(bang_search("!qqqzz lofi").is_none());
-        assert_eq!(chip_on_space("!yt", "!yt ").map(|(b, r)| (b.name, r)), Some(("YouTube", "")));
-        assert!(chip_on_space("x", "!yt lofi").is_none(), "pasted text makes no pill");
     }
 
     #[test]

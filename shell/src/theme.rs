@@ -1,5 +1,5 @@
 //! Design tokens (see MECHANICS.md): the dark palette, light mapping, tints and their 240 ms easing.
-use eframe::egui::Color32;
+use egui::Color32;
 
 macro_rules! palette {
     ($($name:ident = $hex:expr),* $(,)?) => {
@@ -53,13 +53,6 @@ pub const TINTS: &[(&str, &str, &str)] = &[
     ("sand", "Sand", "paper"), ("rose", "Rose", "rose"), ("iris", "Iris", "dusk"),
     ("ember", "Ember", "ember"), ("mono", "Mono", "mono"),
 ];
-/// The Appearance tray's order and names (theme_engine.luau `E.presetOrder`), as tint ids.
-pub const PRESET_ORDER: &[(&str, &str)] = &[
-    ("stone", "Ask"), ("slate", "Ink"), ("sand", "Paper"), ("sage", "Sage"),
-    ("iris", "Dusk"), ("rose", "Rose"), ("ember", "Ember"), ("mono", "Mono"),
-];
-/// The tray's seed colours (theme_engine.luau `E.swatches`).
-pub const SEEDS: &[&str] = &["6E93F1", "A99FE0", "E07AA8", "E3655B", "E39A5B", "D9B44A", "7FB07A", "1A1720"];
 struct Preset {
     id: &'static str,
     light: bool,
@@ -269,16 +262,6 @@ impl Palette {
         }
         Palette(cols)
     }
-
-    /// A preset's own seeds, for its tile in the tray: (light, window, page, accent).
-    pub fn seeds_of(tint: &str) -> (bool, Color32, Color32, Color32) {
-        let p = preset(tint);
-        (p.light, hex(p.window), hex(p.page), hex(p.accent))
-    }
-
-    pub fn lerp(a: &Palette, b: &Palette, t: f32) -> Palette {
-        Palette(a.0.iter().zip(&b.0).map(|(x, y)| lerp_color(*x, *y, t)).collect())
-    }
 }
 
 impl std::ops::Index<C> for Palette {
@@ -293,84 +276,9 @@ pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
     Color32::from_rgba_unmultiplied(m(0), m(1), m(2), m(3))
 }
 
-pub fn fade(c: Color32, k: f32) -> Color32 {
-    let [r, g, b, a] = c.to_srgba_unmultiplied();
-    Color32::from_rgba_unmultiplied(r, g, b, (a as f32 * k.clamp(0.0, 1.0)).round() as u8)
-}
-
 /// Tab-group colours (tokens.luau `T.swatches`).
 /// A space's colours, as Settings › Spaces offers them: grey, sand, orange, pink, violet, blue, teal, green.
 pub const SPACE_COLORS: &[&str] = &["A3A199", "D9B77E", "E0906B", "E07FA0", "A88BF0", "6FA3EC", "5CC4B0", "8CC56B"];
-/// The icons a space may take.
-pub const SPACE_ICONS: &[&str] = &[
-    "briefcase", "house", "flask-conical", "book-open", "code", "palette", "plane",
-    "heart", "graduation-cap", "shopping-cart", "music", "device-gamepad-2", "globe", "star",
-    "plant", "coffee", "camera", "sparkles", "rocket", "bulb", "chart-bar",
-    "paw", "ball-football", "map-pin", "users", "device-tv", "sun", "moon",
-];
-pub const SWATCHES: &[&str] = &["A3A199", "E9A696", "E6B887", "E5CB89", "BDC9AB", "A8BFC4", "A7B0EF", "C9A6D3"];
-
-// Sizes (tokens.luau T.size, navbar/model.luau compact metrics, sidebar/init.luau).
-pub mod size {
-    pub const ICON_BUTTON: f32 = 28.0;
-    pub const ROW: f32 = 28.0;
-    pub const MENU_ROW: f32 = 30.0;
-    pub const MENU_HEADER: f32 = 24.0;
-    pub const MENU_SEP: f32 = 9.0;
-    pub const MENU_PAD: f32 = 4.0;
-    pub const MENU_W: f32 = 248.0;
-    pub const SUBMENU_W: f32 = 220.0;
-    pub const TOOLTIP: f32 = 26.0;
-    pub const BAR_FIELD: f32 = 28.0;
-    pub const BAR_BUTTON: f32 = 26.0;
-    pub const SIDEBAR: f32 = 240.0;
-    pub const STRIP: f32 = 36.0; // windows controls fill the strip: always the compact one
-    pub const BAR: f32 = 36.0; // compact padding
-    pub const FLOAT_BAR: f32 = 40.0;
-    pub const GUTTER: f32 = 4.0;
-    pub const CONTROL_W: f32 = 46.0;
-}
-
-pub mod radius {
-    pub const XS: u8 = 4;
-    pub const SM: u8 = 6;
-    pub const CONTROL: u8 = 7;
-    pub const MD: u8 = 8;
-    pub const LG: u8 = 10;
-    pub const XL: u8 = 12;
-}
-
-// Type roles (points).
-pub mod ty {
-    pub const BODY: f32 = 12.5;
-    pub const FIELD: f32 = 13.0;
-    pub const LABEL: f32 = 12.0;
-    pub const SMALL: f32 = 11.5;
-    pub const NOTE: f32 = 11.0;
-    pub const SECTION: f32 = 10.0;
-    pub const KEYS: f32 = 10.5;
-    pub const TITLE: f32 = 13.5;
-    pub const HEADING: f32 = 15.0;
-    pub const LEAD: f32 = 16.0;
-    pub const PAGE_TITLE: f32 = 22.0;
-    pub const DISPLAY: f32 = 20.0;
-}
-
-// Motion in ms (tokens.luau T.motion).
-pub mod motion {
-    pub const FAST: f32 = 90.0;
-    pub const BASE: f32 = 140.0;
-    pub const MEDIUM: f32 = 200.0;
-    pub const EXIT: f32 = 100.0;
-    pub const SLIDE: f32 = 160.0;
-    pub const HOVER_OPEN: f32 = 120.0;
-    pub const TOOLTIP_DELAY: f32 = 500.0;
-    pub const TOOLTIP_ENTER: f32 = 120.0;
-    pub const TOOLTIP_WARM: f32 = 800.0;
-    pub const THEME: f32 = 240.0;
-    pub const PRESS_SCALE: f32 = 0.94;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

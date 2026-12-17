@@ -17,8 +17,6 @@ use std::path::{Path, PathBuf};
 const STORE_DOWNLOAD: &str = "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=158.0.0.0&acceptformat=crx3&x=id%3D";
 const MAX_DOWNLOAD: u64 = 512 * 1024 * 1024;
 const DISABLED_FILE: &str = "disabled.txt";
-pub const STORE_HOME: &str = "https://chromewebstore.google.com/";
-
 pub fn root() -> PathBuf { crate::store::profile().join("extensions") }
 
 /// The ad blocker that comes with Perseus, as Helium brings uBlock Origin: uBO Lite (the full uBlock is Manifest V2,
@@ -53,13 +51,6 @@ pub struct Info {
 
 impl Info {
     pub fn page(&self, path: &str) -> String { format!("chrome-extension://{}/{}", self.id, path.trim_start_matches('/')) }
-    /// What draws it where a glyph's name goes: its icon's `file://` address, or the puzzle piece.
-    pub fn glyph(&self) -> &'static str {
-        match &self.icon {
-            Some(p) => crate::shell::forever(format!("file://{}", p.display())),
-            None => "puzzle",
-        }
-    }
 }
 
 /// A path inside an extension that stays inside it.
@@ -297,7 +288,7 @@ impl Progress {
 /// when it asks for every site, which is an ability of its own).
 pub fn abilities(m: &Map<String, Value>) -> (Vec<String>, Vec<String>) {
     let strings = |v: Option<&Value>| -> Vec<String> { v.and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect()).unwrap_or_default() };
-    let mut perms = strings(m.get("permissions"));
+    let perms = strings(m.get("permissions"));
     let mut hosts = strings(m.get("host_permissions"));
     // Manifest v2 put hosts among the permissions; content scripts' matches reach sites too.
     hosts.extend(perms.iter().filter(|p| p.contains("://") || *p == "<all_urls>").cloned());

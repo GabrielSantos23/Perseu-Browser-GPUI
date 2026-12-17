@@ -5,16 +5,6 @@
 /// Where issues go (`updates::REPO`'s).
 const ISSUES: &str = "https://github.com/GabrielSantos23/Perseu-Browser-GPUI/issues/new";
 
-pub const KINDS: &[(&str, &str, &str)] = &[("bug", "Bug", "bug"), ("idea", "Idea", "lightbulb"), ("other", "Other", "message-circle")];
-
-pub fn placeholder(kind: &str) -> &'static str {
-    match kind {
-        "idea" => "What would make Perseus better?",
-        "other" => "What's on your mind?",
-        _ => "What happened, and what did you expect?",
-    }
-}
-
 /// The new issue's address: its title from the message's first line, its label from the kind, and for a bug the
 /// browser's and this device's details under the message.
 pub fn issue_url(kind: &str, message: &str, details: &str) -> String {

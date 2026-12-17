@@ -1,8 +1,7 @@
 //! The new tab's swoop (features/newtab/swoop.luau, newtab-flow-swoop.glsl): one band of wind crossing the page as a
 //! new tab arrives, parting around the content in the middle and closing behind it, then gone. The original is a
-//! fragment shader over 2-point cells; this runs the same field on the CPU, cell by cell, and paints the cells that
-//! are on as one mesh. Only the cells inside the band and outside the quiet middle take the noise, as there.
-use eframe::egui::{epaint::Mesh, Color32, Painter, Rect, Shape, Vec2};
+//! fragment shader over 2-point cells; this runs the same field on the CPU, cell by cell, into a picture. Only the cells inside the band and outside the quiet middle take the noise, as there.
+use egui::{Color32, Vec2};
 
 /// How long it takes to cross, in seconds (`M.MS`).
 pub const SECONDS: f32 = 2.0;
@@ -119,26 +118,6 @@ pub fn grid_rgba(size: Vec2, progress: f32, ink: Color32, crest: Color32) -> (u3
         }
     }
     (w, h, buf)
-}
-
-pub fn paint(p: &Painter, rect: Rect, progress: f32, ink: Color32, crest: Color32) {
-    if !(0.0..1.0).contains(&progress) {
-        return;
-    }
-    let size = rect.size();
-    let mut mesh = Mesh::default();
-    let (cols, rows) = ((size.x / CELL).ceil() as i32, (size.y / CELL).ceil() as i32);
-    for y in 0..rows {
-        for x in 0..cols {
-            let Some((on, mix)) = cell((x as f32, y as f32), size, progress) else { continue };
-            let c = crate::theme::lerp_color(ink, crest, mix);
-            let min = rect.min + Vec2::new(x as f32 * CELL, y as f32 * CELL);
-            mesh.add_colored_rect(Rect::from_min_size(min, Vec2::splat(CELL)).intersect(rect), crate::theme::fade(c, on));
-        }
-    }
-    if !mesh.is_empty() {
-        p.add(Shape::mesh(mesh));
-    }
 }
 
 #[cfg(test)]

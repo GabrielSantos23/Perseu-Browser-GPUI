@@ -25,7 +25,7 @@ build:
 bundle:
     cargo run -p xtask
 
-# The shell (zgx; --egui for the old one): built, with its ui/, put beside CEF's files in the bundle (made once), and launched
+# The shell (zgx): built, with its ui/, put beside CEF's files in the bundle (made once), and launched
 shell:
     cargo build --manifest-path shell/Cargo.toml
     test -f target/bundle/Perseus/libcef.dll || cargo run -p xtask

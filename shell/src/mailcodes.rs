@@ -3,12 +3,6 @@
 //! hidden page of the same profile and its list read (sender, subject, preview and time: nothing is opened, so nothing
 //! is marked read). The newest code from the last ten minutes is offered under the field; Fill puts it in, and the
 //! code's mail is then left, marked read, archived or deleted, as Settings › Passwords says. Codes stay in memory.
-use crate::anim::OUT;
-use crate::draw::{self, icon, text, W};
-use crate::theme::{lerp_color, radius, ty, C};
-use crate::App;
-use eframe::egui::{self, Align2, Id, Order, Pos2, Rect, Sense, Stroke, StrokeKind, Vec2};
-
 /// The mailboxes read, each in a hidden page: its page id, where it opens, and its name.
 pub const MAILS: [(u32, &str, &str); 4] = [
     (u32::MAX - 1, "https://mail.google.com/mail/u/0/#inbox", "Gmail"),
@@ -16,15 +10,10 @@ pub const MAILS: [(u32, &str, &str); 4] = [
     (u32::MAX - 3, "https://mail.proton.me/", "Proton Mail"),
     (u32::MAX - 4, "https://mail.yahoo.com/d/folders/1", "Yahoo Mail"),
 ];
-/// Where Settings sends someone to sign in to each.
-pub const SIGN_IN: [&str; 4] = ["https://mail.google.com/", "https://outlook.live.com/mail/", "https://mail.proton.me/", "https://mail.yahoo.com/"];
 /// How long a code field waits for mail, how often the lists are read meanwhile, and how far back a code counts.
 pub(crate) const WAIT: f64 = 75.0;
 pub(crate) const EVERY: f64 = 4.0;
 pub(crate) const SINCE_MIN: f64 = 10.0;
-/// How long Settings' check of the mailboxes may take.
-const PROBE: f64 = 30.0;
-
 /// Ask's code reading (email_codes.rs `extract`, codes.js), as its integrations run it in the mail's page: candidates
 /// (4 to 8 digits, 3+3, letter-and-digit codes), each scored by what's around it, never a year, price, phone, date,
 /// time, link or order number, and only from mail that talks about a code. `codeWhen` reads a row's time.
@@ -395,16 +384,6 @@ pub struct Found {
     pub id: String,
 }
 
-pub struct Offer {
-    pub tab: u32,
-    /// The field, in page points.
-    pub field: Rect,
-    pub since: f64,
-    /// Codes count from here, ms since the epoch.
-    pub since_ms: f64,
-    pub found: Option<Found>,
-}
-
 /// The mailboxes' pages: their state, and the work they're doing.
 #[derive(Default)]
 pub struct Mail {
@@ -412,8 +391,6 @@ pub struct Mail {
     /// Reads so far (Gmail's search moves a second each), and when the last was.
     pub reads: u32,
     pub read_at: f64,
-    /// Settings' check of where you're signed in runs until this.
-    pub probe_until: f64,
     /// The code's mail being tidied after its fill: mailbox, message, what to do, since when.
     pub tidy: Option<(usize, String, &'static str, f64)>,
     /// Codes filled already: a site that asks again wants a new one.
@@ -424,169 +401,7 @@ pub struct Mail {
     pub remembered: bool,
 }
 
-/// Mailboxes found signed out at the last look (kept in Settings, `mail_signed_in`) aren't opened to look for codes;
-/// Settings › Passwords looks at them all again.
-fn remembered(app: &mut App) {
-    if app.mail.remembered {
-        return;
-    }
-    app.mail.remembered = true;
-    let kept: Vec<char> = app.opt("mail_signed_in").chars().collect();
-    for (s, st) in app.mail.status.iter_mut().enumerate() {
-        if *st == Status::Unknown && kept.get(s) == Some(&'n') {
-            *st = Status::SignedOut;
-        }
-    }
-}
-
-/// Keeps what each mailbox was last found to be: y signed in, n signed out, ? not known.
-fn remember(app: &mut App) {
-    let now: String = app.mail.status.iter().map(|s| match s { Status::Connected => 'y', Status::SignedOut => 'n', _ => '?' }).collect();
-    let mut kept: Vec<char> = app.opt("mail_signed_in").chars().chain(std::iter::repeat('?')).take(4).collect();
-    for (k, c) in kept.iter_mut().zip(now.chars()) {
-        if c != '?' {
-            *k = c;
-        }
-    }
-    let kept: String = kept.into_iter().collect();
-    if kept != app.opt("mail_signed_in") {
-        app.push(crate::Act::Set("mail_signed_in", kept));
-    }
-}
-
 pub(crate) fn epoch_ms() -> f64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as f64).unwrap_or(0.0) }
-
-/// A code field took the focus in tab `tab`: the search starts (again).
-pub fn start(app: &mut App, tab: u32, field: Rect) {
-    if crate::store::private() || !app.flag("email_codes") || tab != app.active || app.a.now < app.mail.quiet_until {
-        return;
-    }
-    remembered(app);
-    // The field says so again (focus, a resize): the same search goes on, under it where it is now.
-    if let Some(o) = app.code.as_mut().filter(|o| o.tab == tab) {
-        o.field = field;
-        return;
-    }
-    app.code = Some(Offer { tab, field, since: app.a.now, since_ms: epoch_ms() - SINCE_MIN * 60_000.0, found: None });
-    for s in app.mail.status.iter_mut().filter(|s| **s != Status::SignedOut) {
-        *s = Status::Checking;
-    }
-    app.mail.read_at = -EVERY;
-}
-
-/// Settings › Passwords opened: finds once where you're signed in.
-pub fn probe(app: &mut App) {
-    if crate::store::private() || app.mail.probe_until > 0.0 {
-        return;
-    }
-    app.mail.probe_until = app.a.now + PROBE;
-    app.mail.remembered = true;
-    app.mail.status = [Status::Checking; 4];
-    app.mail.read_at = -EVERY;
-}
-
-/// A mailbox's page answered (`SCRAPER` or `TIDY`).
-pub fn answered(app: &mut App, id: u32, json: &str) {
-    let Some(slot) = MAILS.iter().position(|m| m.0 == id) else { return };
-    let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
-    if let Some(said) = v["tidy"].as_str() {
-        if said != "wait" && app.mail.tidy.as_ref().is_some_and(|t| t.0 == slot) {
-            app.mail.tidy = None;
-        }
-        return;
-    }
-    match v["state"].as_str() {
-        Some("out") => app.mail.status[slot] = Status::SignedOut,
-        Some("ready") => app.mail.status[slot] = Status::Connected,
-        _ => return,
-    }
-    remember(app);
-    let Some(o) = &mut app.code else { return };
-    for c in v["codes"].as_array().into_iter().flatten() {
-        let found = Found {
-            code: c["code"].as_str().unwrap_or_default().to_string(),
-            sender: c["sender"].as_str().unwrap_or_default().chars().take(32).collect(),
-            when: c["when"].as_f64(),
-            slot,
-            id: c["id"].as_str().unwrap_or_default().to_string(),
-        };
-        // The newest wins; a code with no time only when there's none yet.
-        let newer = match &o.found {
-            None => true,
-            Some(f) => found.when.unwrap_or(0.0) > f.when.unwrap_or(0.0),
-        };
-        if newer && !found.code.is_empty() && !app.mail.used.contains(&found.code) {
-            o.found = Some(found);
-        }
-    }
-}
-
-/// Each frame: keeps a page open for each mailbox some work needs, reads them every few seconds, and lets the offer go
-/// with its tab.
-pub fn tick(app: &mut App, ctx: &egui::Context) {
-    let now = app.a.now;
-    if let Some(o) = &app.code {
-        let gone = o.tab != app.active || app.tab(o.tab).is_none() || now - o.since > WAIT + if o.found.is_some() { 60.0 } else { 6.0 };
-        if gone {
-            app.code = None;
-        }
-    }
-    if app.mail.tidy.as_ref().is_some_and(|t| now - t.3 > 25.0) {
-        app.mail.tidy = None;
-    }
-    // Reading goes on after a find: a newer code (the one just asked for) replaces an older one.
-    let searching = app.code.as_ref().is_some_and(|o| now - o.since < WAIT);
-    let probing = now < app.mail.probe_until;
-    if !probing && app.mail.probe_until > 0.0 {
-        for s in app.mail.status.iter_mut().filter(|s| **s == Status::Checking) {
-            *s = Status::NotFound;
-        }
-    }
-    if !searching {
-        if let Some(o) = &app.code {
-            if now - o.since >= WAIT {
-                for s in app.mail.status.iter_mut().filter(|s| **s == Status::Checking) {
-                    *s = Status::NotFound;
-                }
-            }
-        }
-    }
-    let since = app.code.as_ref().map(|o| o.since_ms).unwrap_or_else(epoch_ms);
-    let read = now - app.mail.read_at >= if app.mail.tidy.is_some() { 1.2 } else { EVERY };
-    let mut any = false;
-    for (slot, (id, url, _)) in MAILS.iter().enumerate() {
-        let tidying = app.mail.tidy.as_ref().filter(|t| t.0 == slot).cloned();
-        let wanted = tidying.is_some() || (searching && app.mail.status[slot] != Status::SignedOut) || (probing && app.mail.status[slot] == Status::Checking);
-        if !wanted {
-            if app.web.has(*id) {
-                app.web.close(*id);
-            }
-            continue;
-        }
-        any = true;
-        if !app.web.has(*id) {
-            app.web.open(*id, url);
-            continue;
-        }
-        // Not waiting for the load to end: Gmail's never does in a hidden page, and the scripts wait for the mailbox themselves.
-        if !read {
-            continue;
-        }
-        let prefix = crate::web::MAIL_PREFIX.escape_unicode().to_string();
-        let js = match tidying {
-            Some((_, msg, op, _)) => TIDY.replace("__PREFIX__", &prefix).replace("__ID__", &serde_json::to_string(&msg).unwrap_or_default()).replace("__OP__", &format!("'{op}'")),
-            None => SCRAPER.replace("__LIB__", CODE_LIB).replace("__PREFIX__", &prefix).replace("__SINCE__", &format!("{since:.0}")).replace("__N__", &app.mail.reads.to_string()).replace("__PROBE__", if searching { "false" } else { "true" }),
-        };
-        app.web.run_js(*id, &js);
-    }
-    if any {
-        if read {
-            app.mail.read_at = now;
-            app.mail.reads += 1;
-        }
-        ctx.request_repaint_after(std::time::Duration::from_millis(400));
-    }
-}
 
 /// "903063" → "903 063", "81723109" → "8172 3109".
 pub(crate) fn grouped(code: &str) -> String {
@@ -612,119 +427,4 @@ pub(crate) fn ago(when: Option<f64>) -> String {
     let Some(w) = when else { return String::new() };
     let s = ((epoch_ms() - w) / 1000.0).max(0.0) as u64;
     if s < 60 { crate::l10n::f("{} s ago", &[&s]) } else { crate::l10n::f("{} min ago", &[&(s / 60)]) }
-}
-
-/// The offer under the field: looking, the code with Fill, or nothing came.
-pub fn draw(app: &mut App, ctx: &egui::Context) {
-    let Some(o) = &app.code else { return };
-    let Some(page) = app.web.page_rect(o.tab, ctx.pixels_per_point()) else { return };
-    let (field, since, found) = (o.field, o.since, o.found.clone());
-    let k = OUT.at(((app.a.now - since) * 1000.0 / 180.0).min(1.0) as f32, 0.18);
-    // The mailboxes found signed in; until one answers, every one that may be.
-    let connected: Vec<usize> = (0..4).filter(|&s| app.mail.status[s] == Status::Connected).collect();
-    let open = if connected.is_empty() { (0..4).filter(|&s| app.mail.status[s] != Status::SignedOut).collect() } else { connected };
-    let waited = app.a.now - since >= WAIT;
-    let looking = found.is_none() && !open.is_empty() && !waited;
-    // The spinner turns while looking; otherwise only the entrance animates.
-    app.live(ctx, k < 1.0 || looking, 1000);
-    // Found: the mailbox and time on top, the code big with its sender under it, Fill beside. Otherwise one status.
-    let (w, h) = if found.is_some() { (340.0, 96.0) } else { (320.0, 60.0) };
-    let mut pos = page.min + field.left_bottom().to_vec2() + Vec2::new(0.0, 8.0);
-    pos.x = pos.x.clamp(page.left() + 8.0, (page.right() - w - 8.0).max(page.left()));
-    if pos.y + h > page.bottom() - 8.0 {
-        pos.y = page.min.y + field.top() - 8.0 - h;
-    }
-    let r = Rect::from_min_size(pos, Vec2::new(w, h));
-    let round = 16.0;
-    app.cover(r, round);
-    let (title, detail) = match &found {
-        Some(f) => (grouped(&f.code), f.sender.clone()),
-        None if open.is_empty() => (crate::l10n::t("Sign in to your email").to_string(), crate::l10n::t("Gmail, Outlook, Proton Mail or Yahoo Mail, in this browser").to_string()),
-        None if waited => (crate::l10n::t("No code arrived").to_string(), crate::l10n::f("Nothing new in {}", &[&names(&open)])),
-        None => (crate::l10n::t("Looking for a code…").to_string(), crate::l10n::f("Checking {}", &[&names(&open)])),
-    };
-    let mail_icon = found.as_ref().and_then(|f| {
-        let host = crate::web::host(MAILS[f.slot].1);
-        crate::pages::site_icon(app, ctx, &host)
-    });
-    let mut fill = false;
-    let mut dismiss = false;
-    egui::Area::new(Id::new("code_offer")).order(Order::Tooltip).fixed_pos(r.min).show(ctx, |ui| {
-        let p = ui.painter().clone();
-        ui.set_opacity(k);
-        draw::shadow(&p, r, draw::cr(round as u8), &draw::sh_toast(app.light), k);
-        p.rect_filled(r, draw::cr(round as u8), app.c(C::toast_card));
-        p.rect_stroke(r, draw::cr(round as u8), Stroke::new(1.0, app.c(C::line)), StrokeKind::Inside);
-        ui.allocate_rect(r, Sense::click());
-        let pad = 16.0;
-        if let Some(f) = &found {
-            // Header: where it came from and when.
-            let hy = r.top() + 20.0;
-            let ic = Pos2::new(r.left() + pad + 7.0, hy);
-            match &mail_icon {
-                Some(tex) => { p.image(tex.id(), Rect::from_center_size(ic, Vec2::splat(14.0)), Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), egui::Color32::WHITE); }
-                None => icon(ui, "mail", ic, 13.0, app.c(C::text_secondary)),
-            }
-            let mut head = crate::l10n::f("Code from {}", &[&MAILS[f.slot].2]);
-            if f.when.is_some() {
-                head = format!("{head} · {}", ago(f.when));
-            }
-            text(ui, &p, Pos2::new(r.left() + pad + 22.0, hy), Align2::LEFT_CENTER, &head, ty::NOTE, W::Medium, app.c(C::text_tertiary), Some(r.width() - 2.0 * pad - 60.0));
-            let xr = Rect::from_center_size(Pos2::new(r.right() - pad - 6.0, hy), Vec2::splat(24.0));
-            if app.icon_button(ui, xr, "code_x", "x", 12.0, "Dismiss", None, true) {
-                dismiss = true;
-            }
-            // Body: the code, its sender under it, and Fill.
-            let label = crate::l10n::t("Fill").to_string();
-            let bw = (draw::text_w(ui, &label, ty::BODY, W::Semi) + 32.0).max(76.0);
-            let br = Rect::from_min_size(Pos2::new(r.right() - pad - bw, r.top() + 44.0), Vec2::new(bw, 36.0));
-            let room = br.left() - r.left() - pad - 12.0;
-            text(ui, &p, Pos2::new(r.left() + pad, r.top() + 52.0), Align2::LEFT_CENTER, &title, 24.0, W::Semi, app.c(C::text), Some(room));
-            text(ui, &p, Pos2::new(r.left() + pad, r.top() + 76.0), Align2::LEFT_CENTER, &detail, ty::SMALL, W::Regular, app.c(C::text_secondary), Some(room));
-            let (res, hv) = app.hot(ui, br, "code_fill", Sense::click());
-            p.rect_filled(br, draw::cr(radius::XL + 3), lerp_color(app.c(C::ink), app.c(C::ink_hover), hv));
-            text(ui, &p, br.center(), Align2::CENTER_CENTER, &label, ty::BODY, W::Semi, app.c(C::on_ink), None);
-            fill |= res.on_hover_text(crate::l10n::t("Put the code in the field")).clicked();
-        } else {
-            let c = Pos2::new(r.left() + pad + 10.0, r.center().y);
-            if looking {
-                // A quarter-turn arc going round: still looking.
-                let a0 = (app.a.now * std::f64::consts::TAU * 0.9) as f32;
-                let pts: Vec<Pos2> = (0..=20).map(|i| { let a = a0 + i as f32 / 20.0 * 4.4; c + Vec2::new(a.cos(), a.sin()) * 8.0 }).collect();
-                p.circle_stroke(c, 8.0, Stroke::new(2.0, app.c(C::line)));
-                p.add(egui::Shape::line(pts, Stroke::new(2.0, app.c(C::text_secondary))));
-            } else {
-                icon(ui, "mail", c, 16.0, app.c(C::text_secondary));
-            }
-            let tx = c.x + 22.0;
-            let room = r.right() - pad - 32.0 - tx;
-            text(ui, &p, Pos2::new(tx, r.center().y - 9.0), Align2::LEFT_CENTER, &title, ty::BODY, W::Medium, app.c(C::text), Some(room));
-            text(ui, &p, Pos2::new(tx, r.center().y + 10.0), Align2::LEFT_CENTER, &detail, ty::SMALL, W::Regular, app.c(C::text_tertiary), Some(room));
-            let xr = Rect::from_center_size(Pos2::new(r.right() - pad - 6.0, r.center().y), Vec2::splat(24.0));
-            if app.icon_button(ui, xr, "code_x", "x", 12.0, "Dismiss", None, true) {
-                dismiss = true;
-            }
-        }
-    });
-    if fill {
-        if let Some(f) = found {
-            app.web.run_js(app.active, &fill_script(&f.code));
-            app.mail.used.push(f.code.clone());
-            app.mail.quiet_until = app.a.now + 2.0;
-            let op = match app.opt("code_mail_action") {
-                "read" => Some("read"),
-                "archive" => Some("archive"),
-                "trash" => Some("trash"),
-                _ => None,
-            };
-            if let Some(op) = op.filter(|_| !f.id.is_empty()) {
-                app.mail.tidy = Some((f.slot, f.id, op, app.a.now));
-                app.mail.read_at = -EVERY;
-            }
-        }
-        dismiss = true;
-    }
-    if dismiss {
-        app.code = None;
-    }
 }

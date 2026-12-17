@@ -264,8 +264,6 @@ pub fn take_said() -> Option<String> { SAID.lock().unwrap_or_else(|e| e.into_inn
 /// Restart to update: the window closes, the update installs and the new version starts.
 pub fn relaunch() { RELAUNCH.store(true, Ordering::Relaxed); }
 
-pub fn relaunching() -> bool { RELAUNCH.load(Ordering::Relaxed) && STAGED.lock().unwrap_or_else(|e| e.into_inner()).is_some() }
-
 /// Updates up to 0.1.32 copied the new `ui` folder into the old one (PowerShell's Copy-Item puts a folder inside one
 /// of the same name), so the interface stayed the old one and the new one sat in `ui\ui`: its files go up a level,
 /// over the old, and the extra folder goes. Run at start, before the interface is read.

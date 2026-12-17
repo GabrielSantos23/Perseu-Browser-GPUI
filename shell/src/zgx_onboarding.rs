@@ -24,7 +24,7 @@ pub fn start_page() -> String {
     std::env::args().find_map(|a| a.strip_prefix("--onboarding=").map(str::to_string)).unwrap_or_else(|| "splash".into())
 }
 
-fn rgba(img: &eframe::egui::ColorImage) -> (u32, u32, Vec<u8>) {
+fn rgba(img: &egui::ColorImage) -> (u32, u32, Vec<u8>) {
     let px = img.pixels.iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
     (img.size[0] as u32, img.size[1] as u32, px)
 }

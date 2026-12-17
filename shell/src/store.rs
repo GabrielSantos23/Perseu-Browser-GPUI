@@ -439,24 +439,13 @@ fn parse_window(s: &str) -> WindowState {
     WindowState { maximized, fullscreen, rect }
 }
 
-pub fn save_window(w: &WindowState) { write_any("window.txt", &window_line(w)); }
-
-fn window_line(w: &WindowState) -> String {
-    let r = w.rect.map(|r| format!("\t{}\t{}\t{}\t{}", r[0], r[1], r[2], r[3])).unwrap_or_default();
-    format!("{}\t{}{r}", w.maximized as u8, w.fullscreen as u8)
-}
-
 /// The version that last ran on this profile, to show what changed after an update.
 pub fn last_version() -> Option<String> { Some(read("version.txt").trim().to_string()).filter(|v| !v.is_empty()) }
 
 pub fn set_last_version(v: &str) { write_any("version.txt", v); }
 
 #[test]
-fn window_state_round_trips() {
-    let w = WindowState { maximized: true, fullscreen: false, rect: Some([10.0, -20.0, 1280.0, 800.0]) };
-    assert_eq!(parse_window(&window_line(&w)), w);
-    let bare = WindowState { fullscreen: true, ..Default::default() };
-    assert_eq!(parse_window(&window_line(&bare)), bare);
+fn an_empty_window_file_is_the_default_state() {
     assert_eq!(parse_window(""), WindowState::default());
 }
 
@@ -478,32 +467,4 @@ fn a_bookmark_keeps_its_name_while_shown_as_its_icon() {
     }).collect();
     let _ = std::fs::remove_file(&tmp);
     assert_eq!(back, marks);
-}
-
-/// A site's kept icon as an address `draw::icon` draws; when none is kept yet, asks Google's favicon service once in
-/// the background (only the host name goes out) and keeps the answer, for the next frame.
-pub fn icon_uri(host: &str) -> Option<&'static str> {
-    static ASKED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-    let path = icon_path(host)?;
-    if path.exists() {
-        return Some(crate::shell::forever(format!("file://{}", path.display())));
-    }
-    let mut asked = ASKED.lock().unwrap();
-    if !asked.iter().any(|h| h == host) {
-        asked.push(host.to_string());
-        let host = host.to_string();
-        std::thread::spawn(move || {
-            let url = format!("https://www.google.com/s2/favicons?domain={host}&sz=64");
-            let Ok(res) = ureq::get(&url).timeout(std::time::Duration::from_secs(10)).call() else { return };
-            let mut bytes = vec![];
-            if std::io::Read::read_to_end(&mut res.into_reader(), &mut bytes).is_err() {
-                return;
-            }
-            if let Ok(img) = image::load_from_memory(&bytes) {
-                let img = img.to_rgba8();
-                save_icon(&host, [img.width() as usize, img.height() as usize], img.as_raw());
-            }
-        });
-    }
-    None
 }

@@ -1,7 +1,7 @@
 name: Release
 
 # Builds the browser and publishes it as a GitHub release, which the app's
-# updaters (app/src/updates.rs, shell/src/updates.rs) install from. The egui
+# updaters (app/src/updates.rs, shell/src/updates.rs) install from. The zgx
 # shell (perseus-shell.exe) ships in the same folder, beside perseus.exe: it
 # runs on the bundle's CEF. It ships as perseus.exe in place of the gpui
 # build's: the gpui updater installs the zip and starts perseus.exe, so who
@@ -89,7 +89,7 @@ jobs:
       - name: Build
         run: cargo run -p xtask -- release
 
-      # The browser is the shell (zgx by default, egui with --egui): it takes perseus.exe's place in the bundle xtask laid out (CEF and its
+      # The browser is the zgx shell: it takes perseus.exe's place in the bundle xtask laid out (CEF and its
       # resources), and the gpui build's updater starts it after installing the zip.
       - name: Build the shell
         env:

@@ -3,7 +3,7 @@
 //! the page's upper middle; ui/extwin.luau draws its frame where `frame` says.
 use crate::web::Web;
 use crate::{EXT_HOST, EXT_WINDOW};
-use eframe::egui::{pos2, vec2, Rect};
+use egui::{pos2, vec2, Rect};
 
 pub const HEAD: f32 = 32.0;
 pub const INSET: f32 = 4.0;

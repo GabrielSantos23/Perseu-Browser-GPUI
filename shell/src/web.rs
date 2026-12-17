@@ -3,7 +3,7 @@
 //! [`PageState`] or queue an [`Event`] and wake egui. Menus and popovers egui draws over the card are cut out of the
 //! page's window region, since a child window always paints above its parent.
 use cef::{rc::Rc as _, *};
-use eframe::egui::{self, Rect};
+use egui::Rect;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -772,12 +772,6 @@ static DL_CALLBACKS: Mutex<Vec<(u32, AnyThread<DownloadItemCallback>)>> = Mutex:
 /// This run's downloads, newest first.
 pub fn downloads() -> Vec<Download> { DOWNLOADS.lock().unwrap().iter().rev().cloned().collect() }
 
-pub fn cancel_download(id: u32) {
-    if let Some((_, cb)) = DL_CALLBACKS.lock().unwrap().iter().find(|(i, _)| *i == id) {
-        cb.0.cancel();
-    }
-}
-
 /// The downloads folder, `%USERPROFILE%\Downloads`.
 /// Where downloads go: the folder Settings › General › Downloads picked (`download_dir`) while it's there, else Downloads.
 pub fn download_dir() -> std::path::PathBuf {
@@ -954,10 +948,6 @@ pub struct Web {
 }
 
 impl Web {
-    pub fn new(ctx: &egui::Context, parent: Option<isize>) -> Web {
-        let ctx = ctx.clone();
-        Web::with_wake(Box::new(move || ctx.request_repaint()), parent)
-    }
 
     /// For a host other than egui (the zgx shell): `wake` asks its window for a frame.
     pub fn with_wake(wake: Box<dyn Fn() + Send + Sync>, parent: Option<isize>) -> Web {
@@ -1062,11 +1052,6 @@ if (pw) set(pw, p);
         self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.as_str().into()), None, 0) });
     }
 
-    /// Where tab `id`'s page sits in the window, in points.
-    pub fn page_rect(&self, id: u32, ppp: f32) -> Option<Rect> {
-        let r = self.pages.get(&id)?.placed.as_ref()?.rect;
-        Some(Rect::from_min_max(egui::pos2(r.left as f32, r.top as f32) / ppp, egui::pos2(r.right as f32, r.bottom as f32) / ppp))
-    }
     pub fn devtools(&self, id: u32) { self.host(id, |h| h.show_dev_tools(Some(&WindowInfo::default()), None, None, None)) }
 
     /// Mutes tab `id`'s sound, or lets it be heard again.
@@ -1076,12 +1061,6 @@ if (pw) set(pw, p);
             p.state.lock().unwrap().muted = muted;
         }
         self.host(id, |h| h.set_audio_muted(muted as i32))
-    }
-
-    pub fn is_muted(&self, id: u32) -> bool {
-        let mut m = false;
-        self.host(id, |h| m = h.is_audio_muted() != 0);
-        m
     }
 
     /// Tells tab `id`'s media to `toggle`, go to `prev` or `next`, or `seek` to `at` seconds (`MEDIA_SCRIPT`).
@@ -1132,11 +1111,6 @@ if (pw) set(pw, p);
     pub fn zoom(&self, id: u32, step: i32) {
         self.host(id, |h| h.set_zoom_level(if step == 0 { default_zoom() } else { h.zoom_level() + 0.5 * step as f64 }));
     }
-    pub fn zoom_percent(&self, id: u32) -> u32 {
-        let mut level = 0.0;
-        self.host(id, |h| level = h.zoom_level());
-        (1.2f64.powf(level) * 100.0).round() as u32
-    }
 
     /// Highlights `text` and moves to its next (or previous) match; an empty text stops.
     pub fn find(&self, id: u32, text: &str, forward: bool) {
@@ -1170,13 +1144,6 @@ if (pw) set(pw, p);
         if let Some(m) = cookie_manager_get_global_manager(None) {
             m.delete_cookies(None, None, None);
         }
-    }
-
-    /// After drawing: the `shown` pages on their rects (points) with the card's corner radius (two in split view, and
-    /// an extension's popup), every other page hidden, `over` (what egui draws above the page, with its corner radius)
-    /// cut out, round-cornered so no square of the window shows round each card.
-    pub fn layout(&mut self, ctx: &egui::Context, shown: &[(u32, Rect, f32, bool)], over: &[(Rect, f32)]) {
-        self.place(ctx.pixels_per_point(), ctx.wants_keyboard_input(), shown, over)
     }
 
     /// `layout` for any host: `ppp` its pixels per point, `typing` whether the shell has the keyboard.

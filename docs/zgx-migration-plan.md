@@ -120,7 +120,8 @@ confirmar se o paliativo 3 ainda é necessário depois do ajuste 2.
 4. **Overlays** — menus/submenus, tooltips, omni + sugestões, find, toast, diálogos (permissões, instalar extensão,
    editor de space, feedback), Ctrl+Tab switcher.
 5. **Telas** — settings, onboarding, downloads, senhas/mailcodes UI, store; swipe/grab de página.
-6. **Limpeza** — apagar `draw.rs`, `anim.rs`, `swoop.rs`, `sky.rs`, `relayout.rs`, `overlay.rs`, `shell.rs`,
+6. **Limpeza (feita em 16/12/2026)** — o shell egui saiu: o `App` do `main.rs`, `--egui` e seus módulos; do egui
+   ficam só os tipos de geometria e cor (o crate `egui`, sem `eframe`). Era: apagar `draw.rs`, `anim.rs`, `swoop.rs`, `sky.rs`, `relayout.rs`, `overlay.rs`, `shell.rs`,
    `settings.rs` visual etc.; `just`/installer copiando `ui/` (ou scripts embutidos no release); bump de versão.
 
 ## Verificação por fase

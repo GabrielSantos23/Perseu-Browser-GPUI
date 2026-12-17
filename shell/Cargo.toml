@@ -1,6 +1,6 @@
 [package]
 name = "perseus-shell"
-description = "Perseus with the egui shell, pages drawn by CEF"
+description = "Perseus: its interface drawn by zgx, pages drawn by CEF"
 version = "0.1.36"
 edition = "2021"
 license = "GPL-3.0-only"
@@ -21,8 +21,8 @@ zgx-desktop = { path = "zgx-desktop" }
 zgx-script = "0.2.1"
 zgx-gpu = { path = "zgx-gpu" }
 zgx-run = { version = "0.2.1", default-features = false }
-eframe = { version = "0.33", default-features = false, features = ["glow", "default_fonts"] }
-egui_extras = { version = "0.33", features = ["svg", "file", "image"] }
+# Only its geometry and colour types: the interface is zgx's.
+egui = { version = "0.33", default-features = false }
 raw-window-handle = "0.6"
 serde_json = "1"
 # Search suggestions, as the gpui build fetches them.
@@ -43,7 +43,7 @@ crc32fast = "1"
 windows-core = "0.62"
 # Waiting on Windows Hello's answer (its IAsyncOperation), the version `windows` itself uses.
 windows-future = "0.3"
-# Windows only, as Perseus is: pages are CEF child windows of the egui window.
+# Windows only, as Perseus is: pages are CEF child windows of the zgx window.
 # The CEF the gpui build uses; no `sandbox`, as there.
 cef = { version = "158.1.1+158.0.7", default-features = false }
 windows = { version = "0.62", features = [

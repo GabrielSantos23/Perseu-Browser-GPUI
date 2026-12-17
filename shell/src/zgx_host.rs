@@ -5,7 +5,7 @@
 use crate::web::{self, Web};
 use crate::store;
 use crate::bridge::Model;
-use eframe::egui::{pos2, Pos2, Rect};
+use egui::{pos2, Pos2, Rect};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::atomic::{AtomicBool, AtomicIsize, Ordering}, time::Duration};
 use windows::Win32::{Foundation::*, UI::HiDpi::GetDpiForWindow, UI::WindowsAndMessaging::*};
 use zgx_desktop::{Application, Titlebar, WindowOptions};
@@ -1888,7 +1888,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             // Under its button, right edges lined up (main.rs), kept in the window; else the card's corner.
                             let (right, top) = match ext_anchor.get() { Some(a) => (a.x, a.y + 6.0), None => (card.right() - 8.0, card.top() + 8.0) };
                             let x = (right - pw).min(card.right() - pw - 4.0).max(card.left() + 4.0);
-                            let r = Rect::from_min_size(pos2(x, top), eframe::egui::vec2(pw, ph));
+                            let r = Rect::from_min_size(pos2(x, top), egui::vec2(pw, ph));
                             ext_pop.set(Some(r));
                             shown.push((crate::EXT_POPUP, r, 10.0, true));
                         }
@@ -1900,7 +1900,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             use crate::zgx_extwin::BUTTON;
                             shown.push((crate::EXT_WINDOW, page, 9.0, true));
                             over.push((outer, 12.0));
-                            let col = Rect::from_min_size(pos2(outer.right() + 10.0, outer.top()), eframe::egui::vec2(BUTTON, 2.0 * BUTTON + 6.0));
+                            let col = Rect::from_min_size(pos2(outer.right() + 10.0, outer.top()), egui::vec2(BUTTON, 2.0 * BUTTON + 6.0));
                             over.push((col, BUTTON / 2.0));
                             let url = extwin.borrow().win.as_ref().map(|w| w.1.clone()).unwrap_or_default();
                             serde_json::json!({"open": true, "url": url, "x": outer.left(), "y": outer.top(), "w": outer.width(), "h": outer.height()}).to_string()
@@ -1991,7 +1991,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             let pal = palette();
                             let (ink, page) = (pal.0[crate::theme::C::text as usize], pal.0[crate::theme::C::page as usize]);
                             let ot = (age - 0.12).clamp(0.0, 0.9);
-                            let orb_k = crate::anim::OUT.at(ot / 0.9, 0.9);
+                            let orb_k = crate::anim::out(ot / 0.9);
                             let t = clock.elapsed().as_secs_f32();
                             let (mw, mh, mark) = crate::page::mark_rgba(t, orb_k, ink, ppp, light_mode());
                             icon_host.image("nt_mark", zgx::image::ImageData::new(mw, mh, mark).ok().map(std::sync::Arc::new));
@@ -2267,9 +2267,9 @@ fn theme_json() -> String {
     serde_json::Value::Object(map).to_string()
 }
 
-/// Every Lucide glyph as SVG, white for `tint` to colour (draw.rs `svg`).
+/// Every Lucide glyph as SVG, white for `tint` to colour (icons_data.rs `svg`).
 fn icons_json() -> String {
-    let map: serde_json::Map<_, _> = crate::icons_data::ICONS.iter().filter_map(|(n, _)| Some((n.to_string(), serde_json::Value::from(crate::draw::svg(n)?)))).collect();
+    let map: serde_json::Map<_, _> = crate::icons_data::ICONS.iter().filter_map(|(n, _)| Some((n.to_string(), serde_json::Value::from(crate::icons_data::svg(n)?)))).collect();
     serde_json::Value::Object(map).to_string()
 }
 
