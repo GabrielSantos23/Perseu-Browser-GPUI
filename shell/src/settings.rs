@@ -31,6 +31,9 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("update_channel", "stable"),
     ("language", "en"),
     ("onboarded", "0"),
+    // Windows WebView for DRM sites (drm.rs), in beta: off, and the sites the user added to ours (space-separated).
+    ("drm_webview", "0"),
+    ("drm_sites_extra", ""),
     ("tab_size", "normal"),
     ("scroll_tabs", "1"),
     ("sticky_tab", "1"),

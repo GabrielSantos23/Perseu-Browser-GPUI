@@ -235,6 +235,10 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             host.shared("theme", Value::from_json(&theme_json()).unwrap_or_default());
             // A private window (`--private`): its own violet palette whatever the appearance, its own new tab.
             host.shared("private", Value::Bool(store::private()));
+            // Settings › Protected video (drm.rs): whether the build has WebView2, and the sites it already sends there.
+            // shortcut: testing only, which engine shows the tab (ui/app.luau): debug builds, or PERSEUS_ENGINE_BADGE=1.
+            host.shared("engine_badge", Value::Bool(cfg!(debug_assertions) || std::env::var("PERSEUS_ENGINE_BADGE").is_ok_and(|v| v == "1")));
+            host.shared("drm", Value::from_json(&serde_json::json!({"available": crate::drm::available(), "sites": crate::drm::SITES}).to_string()).unwrap_or_default());
             host.shared("icons", Value::from_json(&icons_json()).unwrap_or_default());
             // The interface's Portuguese (ui/l10n.luau): the egui shell's catalog, and Windows' language until one's picked.
             host.shared("l10n", Value::from_json(&format!(r#"{{"system":"{}","pt":{}}}"#, crate::l10n::system(), include_str!("l10n_pt.json"))).unwrap_or_default());
@@ -751,6 +755,13 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 if let Some((id, space)) = s.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) {
                     m.borrow_mut().move_to(id, space);
                 }
+            });
+            // ui/edge.luau: "id\n{json}", what a WebView2 page did.
+            let w = web.clone();
+            host.counted("edge_report", move |v| {
+                let Value::Str(s) = &v else { return };
+                let Some((id, report)) = s.split_once('\n').and_then(|(a, b)| Some((a.parse::<u32>().ok()?, serde_json::from_str::<serde_json::Value>(b).ok()?))) else { return };
+                if let Some(w) = w.borrow_mut().as_mut() { w.edge_report(id, &report) }
             });
             let (w, m) = (web.clone(), model.clone());
             host.counted("page_zoom", move |v| if let (Some(step), Some(w)) = (v.as_f64(), w.borrow().as_ref()) { w.zoom(m.borrow().active, step as i32) });
@@ -1406,6 +1417,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 });
             }
             let page_key = host.shared("page_key", Value::from_json(r#"{"n":0,"keys":""}"#).unwrap_or_default());
+            // WebView2's pages (ui/edge.luau): what web.rs told them to do this turn, numbered so each list is new.
+            let edge_cmd = host.shared("edge_cmd", Value::from_json(r#"{"n":0,"list":[]}"#).unwrap_or_default());
             let _ = host.reload();
             cx.tasks.spawn(host.watch(Duration::from_millis(250)));
             // The scripts' commands are the window's keys (ui/app.luau `KEYS`), as ask-browser's.
@@ -1453,7 +1466,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         w.set_muted(t.id, true);
                     }
                 }
-                let (mut last, mut last_model, mut n, mut keys_n, mut toast_n) = (String::new(), String::new(), 0.0, 0.0, 0.0);
+                let (mut last, mut last_model, mut n, mut keys_n, mut toast_n, mut edge_n) = (String::new(), String::new(), 0.0, 0.0, 0.0, 0.0);
                 // The new tab in front (its id, when it came, when its mark was last drawn) and the light's clock.
                 let mut newtab: Option<(u32, std::time::Instant, std::time::Instant)> = None;
                 let clock = std::time::Instant::now();
@@ -1508,8 +1521,25 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     // What the scripts are told runs their effects at once, and those call actions that borrow the model
                     // and the pages: told once both are let go, at the end of the turn.
                     let mut later: Vec<Box<dyn FnOnce()>> = vec![];
+                    let told = web::edge_commands();
+                    if !told.is_empty() {
+                        edge_n += 1.0;
+                        let list: Vec<_> = told.into_iter().map(|(id, cmd, arg)| serde_json::json!({"id": id, "cmd": cmd, "arg": arg})).collect();
+                        let (edge_cmd, v) = (edge_cmd.clone(), Value::from_json(&serde_json::json!({"n": edge_n, "list": list}).to_string()).unwrap_or_default());
+                        later.push(Box::new(move || { edge_cmd.set(v); }));
+                    }
                     for event in w.events() {
                         match event {
+                            // A DRM site from a CEF page, or the way back (drm.rs): the tab reopens it in the other engine.
+                            web::Event::MouseNav(state, back) => {
+                                if let Some(id) = w.id_of(&state) { if back { w.back(id) } else { w.forward(id) } }
+                            }
+                            web::Event::SwitchEngine(state, url) => {
+                                if let Some(id) = w.id_of(&state) {
+                                    if let Some(t) = m.tab_mut(id) { t.url = url.clone(); }
+                                    w.open(id, &url);
+                                }
+                            }
                             // A click in the other half of a split makes it the tab in front.
                             web::Event::Focused(state) => {
                                 if let (Some(id), Some((a, b, _))) = (w.id_of(&state), SPLIT.get()) {

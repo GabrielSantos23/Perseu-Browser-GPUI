@@ -464,6 +464,25 @@ local function siteList(key: string, desc: string): { any }
 	return rows
 end
 
+-- A small pill beside a title, as About's Beta.
+local function badge(text: string): any
+	return K.div { h = 20, px = 7, rounded = 10, items = "center", shrink = 0, bg = c("set_control"), K.text(text, "note", c("text_secondary"), { weight = 600 }) }
+end
+
+-- Protected video (src/drm.rs): sites whose video needs DRM open in Windows' WebView2 instead of CEF.
+local function drmSection(): any?
+	local drm = ui.shared("drm", { available = false, sites = {} }):peek()
+	if not drm.available then return nil end
+	local rows = { { sw = "drm_webview", title = "Play protected video with Windows WebView", badge = "Beta",
+		desc = "Netflix, Spotify, Disney+ and other sites that need DRM open in Microsoft's WebView2, which can play them. You may have to sign in to them again." } }
+	if get("drm_webview") == "1" then
+		table.insert(rows, { icon = "puzzle", title = "Extensions don't work on these sites yet", desc = "Ad blockers and password managers can't reach a page WebView2 shows." })
+		table.insert(rows, { title = "Included sites", desc = table.concat(drm.sites, ", ") })
+		for _, r in siteList("drm_sites_extra", "A site that needs DRM and isn't included above.") do table.insert(rows, r) end
+	end
+	return { "Protected video", rows }
+end
+
 ---------- Extensions ----------
 -- Each one added (the host's `extensions`): its icon, version, pin, menu and switch (on or off at the next start).
 local function extensionSections(): { any }
@@ -595,7 +614,7 @@ local function sections(id: string): { any }
 		return require("./ask").sections()
 	elseif id == "performance" then
 		local saving = get("memory_saver") == "1"
-		return {
+		local out = {
 			{ nil, {
 				{ sw = "memory_saver", title = "Memory saver", desc = "Tabs you haven't used in a while go to sleep and give back their memory. A sleeping tab wakes as you open it." },
 				{ sel = "sleep_after", title = "Sleep tabs after", off = not saving, opts = SLEEP },
@@ -608,6 +627,9 @@ local function sections(id: string): { any }
 			{ "Back and forward", { { sw = "instant_back", title = "Instant back and forward", desc = "Keeps pages you leave ready to show at once. From the next start." } } },
 			{ "Developer", { { sw = "dev_frames", title = "Show frame counter", desc = "Frames a second, in the window's corner." } } },
 		}
+		local drm = drmSection()
+		if drm then table.insert(out, #out, drm) end
+		return out
 	elseif id == "extensions" then
 		return extensionSections()
 	elseif id == "privacy" then
@@ -817,7 +839,8 @@ local function row(r: any, last: boolean): any
 		on_click = if r.link then function() search:set("") M.settingsRoute:set(r.link) end else nil,
 		r.lead and r.lead() or (r.icon and K.icon(r.icon, 15, c("text_secondary"))) or nil,
 		K.column { grow = 1, min_w = 0, gap = 3,
-			K.text(r.title, "body", c("text"), { weight = 500 }),
+			if r.badge then K.row { gap = 8, items = "center", K.text(r.title, "body", c("text"), { weight = 500 }), badge(r.badge) }
+				else K.text(r.title, "body", c("text"), { weight = 500 }),
 			r.desc and K.text(r.desc, "small", c("text_tertiary"), { wrap = true, w_full = true }) or nil,
 			r.under },
 		control(r),

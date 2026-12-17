@@ -145,6 +145,11 @@ const INSTALL_PREFIX: &str = "\u{1}perseus-install:";
 /// Put in Web Store pages: Chrome's store talks to the browser through `chrome.webstorePrivate`, which CEF doesn't
 /// have, so its button does nothing. This stands in for the calls it makes, says the extension can be installed, and
 /// hands the install to the shell (its cards, the Add question) through the console.
+/// The mouse's back and forward buttons, said to the shell (`Event::MouseNav`) rather than done by Chromium.
+const MOUSE_NAV_SCRIPT: &str = r#"(() => { if (window.__perseusNav) return; window.__perseusNav = 1;
+addEventListener('mouseup', e => { if (e.button !== 3 && e.button !== 4) return; e.preventDefault();
+console.log('\u0001perseus-nav:' + (e.button === 3 ? 'back' : 'forward')); }, true); })()"#;
+
 const STORE_SCRIPT: &str = r#"(() => {
 if (window.__perseusStore) return; window.__perseusStore = 1;
 const INSTALLED = __INSTALLED__;
@@ -210,6 +215,15 @@ pub struct PageState {
     pub title: String,
     pub loading: bool,
     pub back: bool,
+    /// The address the tab showed in the other engine before it switched here (drm.rs): Back with no history of
+    /// this engine's own goes there. `own_back` is the engine's own; `back` counts both.
+    came_from: Option<String>,
+    own_back: bool,
+    /// The same for Forward: the page Back left in the other engine, and this engine's own.
+    forward_to: Option<String>,
+    own_forward: bool,
+    /// Back is taking the tab to `came_from`: the page it opens goes forward to this one, not back.
+    leaving_back: bool,
     pub forward: bool,
     /// The site's icon, and a count that moves each time it changes.
     pub icon: Option<Icon>,
@@ -268,6 +282,19 @@ pub enum Event {
     Mail(Shared, String),
     /// A password manager's bridge said something, on the page `EXT_HOST` keeps (the shell checks it's that page).
     ExtBridge(Shared, String),
+    /// A page's main frame is going where the other engine should show it (drm.rs): its tab reopens `url` there.
+    SwitchEngine(Shared, String),
+    /// The mouse's back (`true`) or forward button in a page that crossed engines (`MOUSE_NAV_SCRIPT`).
+    MouseNav(Shared, bool),
+}
+
+/// What WebView2's pages (ui/edge.luau) are told to do: tab id, a command (`open`, `load`, `back`, `forward`,
+/// `reload`, `stop`, `zoom`, `close`) and its argument. The host hands them to the interface each frame.
+static EDGE: Mutex<Vec<(u32, &'static str, String)>> = Mutex::new(Vec::new());
+pub fn edge_commands() -> Vec<(u32, &'static str, String)> { std::mem::take(&mut *EDGE.lock().unwrap()) }
+fn edge(id: u32, command: &'static str, arg: impl Into<String>) {
+    EDGE.lock().unwrap().push((id, command, arg.into()));
+    wake();
 }
 
 /// What wakes the shell's window for a new frame (egui's repaint, or the zgx host's): set once, by `Web::new`.
@@ -856,6 +883,8 @@ struct Placed {
 
 struct Page {
     state: Shared,
+    /// Shown by WebView2 (ui/edge.luau) rather than a CEF browser: `state` is what the interface reports of it.
+    edge: bool,
     /// What the window was last given: shown rect, cut-outs and rounding, or hidden.
     placed: Option<Placed>,
 }
@@ -871,16 +900,30 @@ fn client(state: &Shared) -> Client {
         PagePermissions::new(state.clone()),
         PageFind::new(state.clone()),
         PageFocus::new(state.clone()),
-        PageRequests::new(BlockRequests::new()),
+        PageRequests::new(BlockRequests::new(), state.clone()),
     )
 }
 
 wrap_request_handler! {
     struct PageRequests {
         block: ResourceRequestHandler,
+        state: Shared,
     }
 
     impl RequestHandler {
+        /// A DRM site (drm.rs) goes to WebView2: CEF's page stays put, and its tab reopens the site there.
+        fn on_before_browse(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, _user_gesture: ::std::os::raw::c_int, _is_redirect: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
+            if !frame.is_some_and(|f| f.is_main() != 0) || self.state.lock().unwrap().fit {
+                return 0;
+            }
+            let url = request.map(|r| userfree(&r.url())).unwrap_or_default();
+            if !crate::drm::wants_edge(&url) {
+                return 0;
+            }
+            push(Event::SwitchEngine(self.state.clone(), url));
+            1
+        }
+
         /// A middle click or Ctrl+click on a link: a new tab, behind this one or (with Shift) in front, as Chrome does.
         fn on_open_urlfrom_tab(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, target_url: Option<&CefString>, target_disposition: WindowOpenDisposition, _user_gesture: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
             let url = string(target_url);
@@ -968,13 +1011,36 @@ impl Web {
     pub fn open_fitted(&mut self, id: u32, url: &str) { self.open_with(id, url, true) }
 
     fn open_with(&mut self, id: u32, url: &str, fit: bool) {
+        let on_edge = !fit && crate::drm::wants_edge(url);
+        // Going to the other engine's site: this one's page goes, the other's comes. Its history can't follow, so
+        // the new page remembers the address it left: for Back (`came_from`), or for Forward when Back brought it.
+        let (mut came_from, mut forward_to) = (None, None);
+        if let Some(p) = self.pages.get(&id).filter(|p| p.edge != on_edge) {
+            let s = p.state.lock().unwrap();
+            let left = (!s.url.is_empty()).then(|| s.url.clone());
+            if s.leaving_back { forward_to = left } else { came_from = left }
+            drop(s);
+            self.close(id);
+        }
+        let (back, forward) = (came_from.is_some(), forward_to.is_some());
+        if on_edge {
+            match self.pages.get(&id) {
+                Some(_) => edge(id, "load", url),
+                None => {
+                    let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), loading: true, came_from, back, forward_to, forward, ..Default::default() }));
+                    self.pages.insert(id, Page { state, placed: None, edge: true });
+                    edge(id, "open", url);
+                }
+            }
+            return;
+        }
         if let Some(page) = self.pages.get(&id) {
             if let Some(frame) = self.browser(page).and_then(|b| b.main_frame()) {
                 frame.load_url(Some(&url.into()));
             }
             return;
         }
-        let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), loading: true, fit, muted: self.muted.contains(&id), ..Default::default() }));
+        let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), loading: true, fit, muted: self.muted.contains(&id), came_from, back, forward_to, forward, ..Default::default() }));
         let settings = BrowserSettings { background_color: 0xFF_FF_FF_FF, ..Default::default() };
         // A popup is told so in its renderer (`POPUPS`), where it is shown as Chrome shows one.
         let mut extra = fit.then(dictionary_value_create).flatten();
@@ -982,11 +1048,11 @@ impl Web {
             d.set_bool(Some(&"popup".into()), 1);
         }
         browser_host_create_browser(Some(&child_of_parent()), Some(&mut client(&state)), Some(&url.into()), Some(&settings), extra.as_mut(), None);
-        self.pages.insert(id, Page { state, placed: None });
+        self.pages.insert(id, Page { state, placed: None, edge: false });
     }
 
     /// Gives tab `id` the browser CEF made for a page's popup.
-    pub fn adopt(&mut self, id: u32, state: Shared) { self.pages.insert(id, Page { state, placed: None }); }
+    pub fn adopt(&mut self, id: u32, state: Shared) { self.pages.insert(id, Page { state, placed: None, edge: false }); }
 
     fn browser(&self, page: &Page) -> Option<Browser> { page.state.lock().unwrap().browser.as_ref().map(|b| b.0.clone()) }
 
@@ -1025,10 +1091,49 @@ impl Web {
         }
     }
 
-    pub fn back(&self, id: u32) { self.with(id, |b| b.go_back()) }
-    pub fn forward(&self, id: u32) { self.with(id, |b| b.go_forward()) }
-    pub fn reload(&self, id: u32) { self.with(id, |b| b.reload()) }
-    pub fn stop(&self, id: u32) { self.with(id, |b| b.stop_load()) }
+    pub fn back(&self, id: u32) {
+        // No history of this engine's own: back to the other's page it came from (`came_from`).
+        if let Some(p) = self.pages.get(&id) {
+            let mut s = p.state.lock().unwrap();
+            if let Some(url) = s.came_from.clone().filter(|_| !s.own_back) {
+                s.leaving_back = true;
+                drop(s);
+                return push(Event::SwitchEngine(p.state.clone(), url));
+            }
+        }
+        if self.on_edge(id) { edge(id, "back", "") } else { self.with(id, |b| b.go_back()) }
+    }
+    pub fn forward(&self, id: u32) {
+        // No history of this engine's own: forward to the other's page Back left (`forward_to`).
+        if let Some(p) = self.pages.get(&id) {
+            let s = p.state.lock().unwrap();
+            if let Some(url) = s.forward_to.clone().filter(|_| !s.own_forward) {
+                drop(s);
+                return push(Event::SwitchEngine(p.state.clone(), url));
+            }
+        }
+        if self.on_edge(id) { edge(id, "forward", "") } else { self.with(id, |b| b.go_forward()) }
+    }
+    pub fn reload(&self, id: u32) { if self.on_edge(id) { edge(id, "reload", "") } else { self.with(id, |b| b.reload()) } }
+    pub fn stop(&self, id: u32) { if self.on_edge(id) { edge(id, "stop", "") } else { self.with(id, |b| b.stop_load()) } }
+
+    /// Whether tab `id` is shown by WebView2.
+    pub fn on_edge(&self, id: u32) -> bool { self.pages.get(&id).is_some_and(|p| p.edge) }
+
+    /// What ui/edge.luau saw of tab `id`'s WebView2 page (`url`, `title`, `loading`, `back`, `forward`). Its own
+    /// navigations keep it in WebView2, off the DRM sites too: a sign-in's redirects (accounts.spotify.com,
+    /// amazon.com/ap/signin) would land in CEF, signed in there and not here. Typing an address moves it (`open`).
+    pub fn edge_report(&mut self, id: u32, report: &serde_json::Value) {
+        let Some(page) = self.pages.get(&id).filter(|p| p.edge) else { return };
+        let mut s = page.state.lock().unwrap();
+        let text = |k: &str| report.get(k).and_then(|v| v.as_str()).map(str::to_string);
+        let flag = |k: &str| report.get(k).and_then(|v| v.as_bool());
+        if let Some(t) = text("title") { s.title = t }
+        if let Some(b) = flag("loading") { s.loading = b }
+        if let Some(b) = flag("back") { s.own_back = b; s.back = b || s.came_from.is_some() }
+        if let Some(b) = flag("forward") { s.own_forward = b; s.forward = b || s.forward_to.is_some() }
+        if let Some(url) = text("url").filter(|u| u.starts_with("http")) { s.url = url }
+    }
     pub fn print(&self, id: u32) { self.host(id, |h| h.print()) }
     pub fn download(&self, id: u32, url: &str) { self.host(id, |h| h.start_download(Some(&url.into()))) }
     /// DevTools, open on the element at `x, y` (page points).
@@ -1114,6 +1219,7 @@ if (pw) set(pw, p);
 
     /// Ctrl+0 (`step` 0) goes back to Settings › Appearance › Zoom's size.
     pub fn zoom(&self, id: u32, step: i32) {
+        if self.on_edge(id) { return edge(id, "zoom", step.to_string()) }
         self.host(id, |h| h.set_zoom_level(if step == 0 { default_zoom() } else { h.zoom_level() + 0.5 * step as f64 }));
     }
 
@@ -1130,6 +1236,7 @@ if (pw) set(pw, p);
 
     /// Closes tab `id`'s browser (a closed or sleeping tab).
     pub fn close(&mut self, id: u32) {
+        if self.on_edge(id) { edge(id, "close", "") }
         self.host(id, |h| h.close_browser(1));
         self.pages.remove(&id);
     }
@@ -1263,6 +1370,10 @@ wrap_display_handler! {
             }
             if let Some(id) = line.strip_prefix("\u{1}perseus-uninstall:").filter(|id| crate::ext::is_extension_id(id)) {
                 push(Event::StoreUninstall(id.to_string()));
+                return 1;
+            }
+            if let Some(way) = line.strip_prefix("\u{1}perseus-nav:") {
+                push(Event::MouseNav(self.state.clone(), way == "back"));
                 return 1;
             }
             if let Some(json) = line.strip_prefix(MAIL_PREFIX) {
@@ -1404,6 +1515,11 @@ wrap_load_handler! {
                     if z != 0.0 && h.zoom_level() == 0.0 { h.set_zoom_level(z); }
                 }
                 f.execute_java_script(Some(&MEDIA_SCRIPT.into()), None, 0);
+                // A tab that crossed from WebView2 (drm.rs): the mouse's back and forward go to the shell's, which can
+                // cross back (`Web::back`); Chromium's own stop at this engine's first page.
+                if { let s = self.state.lock().unwrap(); s.came_from.is_some() || s.forward_to.is_some() } {
+                    f.execute_java_script(Some(&MOUSE_NAV_SCRIPT.into()), None, 0);
+                }
                 for boost in crate::boost::scripts(&userfree(&f.url())) {
                     f.execute_java_script(Some(&boost.as_str().into()), None, 0);
                 }
@@ -1424,7 +1540,9 @@ wrap_load_handler! {
             can_go_forward: ::std::os::raw::c_int,
         ) {
             let mut s = self.state.lock().unwrap();
-            (s.loading, s.back, s.forward) = (is_loading != 0, can_go_back != 0, can_go_forward != 0);
+            (s.loading, s.own_back, s.own_forward) = (is_loading != 0, can_go_back != 0, can_go_forward != 0);
+            s.back = s.own_back || s.came_from.is_some();
+            s.forward = s.own_forward || s.forward_to.is_some();
             drop(s);
             wake();
         }

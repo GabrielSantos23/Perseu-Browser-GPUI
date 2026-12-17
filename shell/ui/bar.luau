@@ -651,12 +651,15 @@ function B.extensionsButton(where: string): any
 		K.iconButton { icon = "puzzle", size = S.bar_button, round = true, tip = "Extensions", run = function() open:set(not open:peek()) end } }
 	return K.menu(open, anchor, function()
 		local items = { { header = "Extensions" } }
+		-- A DRM site's page (ui/edge.luau) is WebView2's: extensions can't reach it.
+		local edge = require("./edge").active()
+		if edge then table.insert(items, { label = "Extensions don't work on this site (Windows WebView)", icon = "info", disabled = true }) end
 		local list = {}
 		for _, e in extensions:peek() do if e.enabled then table.insert(list, e) end end
 		if #list == 0 then table.insert(items, { label = "No extensions yet", icon = "puzzle", disabled = true }) end
 		local function row(e: any): any
 			return { label = e.name, icon = if e.image then nil else "puzzle", image = if e.image then `host:ext{e.id}` else nil,
-				run = function() openExt(e.id, where) end }
+				disabled = edge, run = function() openExt(e.id, where) end }
 		end
 		-- Pinned first under their own header, a line, then the rest (egui's `extensions_menu`).
 		local pinned, rest = {}, {}
@@ -694,7 +697,9 @@ local function pinnedExt(e: any, where: string): any
 	return K.div { on_mount = function(el) extAnchors[key] = el end, shrink = 0,
 		K.button(K.tipProps({ w = S.bar_button, h = S.bar_button, px = 0, py = 0, rounded = S.bar_button / 2, bg = "#00000000",
 			hover = { bg = c("raised") }, focus = { border = 0 }, items = "center", justify = "center", label = e.name,
-			on_click = function() openExt(e.id, key) end,
+			-- Greyed on a DRM site's page (ui/edge.luau), which extensions can't reach.
+			opacity = function() return if require("./edge").active() then 0.4 else 1 end,
+			on_click = function() if not require("./edge").active() then openExt(e.id, key) end end,
 			if e.image then ui.image { src = `host:ext{e.id}`, w = 16, h = 16, pointer_events = false }
 			else K.div { w = 16, h = 16, rounded = 4, bg = c("text_secondary"), items = "center", justify = "center", pointer_events = false,
 				ui.text { (e.name:sub(1, 1)):upper(), literal = true, text_size = t("note"), weight = 600, color = "#1A1A18" } } }, e.name)) }

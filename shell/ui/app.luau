@@ -520,7 +520,10 @@ local function card(head: any?): any
 				history = function() return require("./history").view() end,
 				extensions = function() return require("./extpage").view() end,
 				-- Split view's handle and ring (ui/split.luau).
-				web = function() return require("./split").view() end }) } }
+				web = function() return require("./split").view() end }),
+			-- A DRM site's page, shown by WebView2 rather than CEF (ui/edge.luau): after split view's drop zone, which
+			-- would take its clicks (CEF's page is a window of its own, over all of it).
+			require("./edge").view() } }
 end
 
 -- Sidebar: the room the sidebar's layer draws over, the card beside it (the nested bar heading it "In page").
@@ -665,6 +668,14 @@ return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
 	OB.view(),
 	-- A dialog's blurred window behind it (ui/dialog.luau), over the sidebar too.
 	require("./dialog").backdrop,
+	-- shortcut: for testing WebView2 (src/drm.rs) only, which engine shows the tab in front; delete once it's out of beta.
+	ui.show(function() local tb = M.activeTab() return ui.shared("engine_badge", false):get() and tb ~= nil and tb.kind == "web" end, (function()
+		local E = require("./edge")
+		return K.div { absolute = true, right = 10, bottom = 38, z = 100, h = 22, px = 8, rounded = 11, items = "center", bg = c("elevated"),
+			pointer_events = false,
+			ui.text { function() return if E.active() then "WebView" else "CEF" end, literal = true, text_size = t("note"), weight = 600,
+				color = function() return if E.active() then "#3B82F6" else c("text_secondary") end } }
+	end)()),
 	-- Settings › Performance › Show frame counter: frames a second, measured each second.
 	ui.show(function() return M.get("dev_frames") == true end, (function()
 		local fps = ui.state("dev_fps", 0)

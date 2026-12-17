@@ -94,6 +94,10 @@ lto = "thin"
 codegen-units = 1
 strip = "debuginfo"
 
+# WebView2 pages beside CEF's, for DRM sites (src/drm.rs, ui/edge.luau). Off by default while in beta: it puts the window on DirectComposition.
+[features]
+webview2 = ["zgx-desktop/webview2"]
+
 [profile.dev]
 opt-level = 1
 
