@@ -1927,8 +1927,11 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             .then_some((local.x as f32, local.y as f32))
                     };
                     // A window not filling the screen doesn't stop a quick pointer at its edge, and Windows' resize
-                    // band takes its outer 5 points: the strips that peek the sidebar and the top bar reach further in.
-                    let reach = if unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(parent) }.as_bool() { 8.0 } else { 20.0 } * ppp;
+                    // band takes its outer 5 points: the strips that peek the sidebar and the top bar reach further in (32 and 24).
+                    let zoomed = unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(parent) }.as_bool();
+                    let reach = if zoomed { 8.0 } else { 32.0 } * ppp;
+                    // The top's strip is over the page's own top: less of it.
+                    let top_reach = if zoomed { 6.0 } else { 24.0 } * ppp;
                     let edge_now = match (EDGE.load(Ordering::Relaxed), local) {
                         (side @ (1 | 2), Some((x, y))) => y >= 40.0 * ppp && y < rc.bottom as f32
                             && if side == 1 { x >= 0.0 && x < reach } else { x < rc.right as f32 && x >= rc.right as f32 - reach },
@@ -1940,7 +1943,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         later.push(Box::new(move || { sh.set(Value::Bool(edge_now)); }));
                     }
                     // The same at the window's top, for the hidden top bar (ui/app.luau): the page is under most of it.
-                    let top_now = local.is_some_and(|(x, y)| y >= 0.0 && y < reach - 2.0 * ppp && x >= 0.0 && x < rc.right as f32);
+                    let top_now = local.is_some_and(|(x, y)| y >= 0.0 && y < top_reach && x >= 0.0 && x < rc.right as f32);
                     if top_now != top_was {
                         top_was = top_now;
                         let sh = top_hover.clone();

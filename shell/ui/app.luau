@@ -580,8 +580,6 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 	ui.show(cornerCaps, K.div { absolute = true, right = 0, top = 0, w = 180, h = 8, z = 5,
 		on_hover = function(inside: boolean) peekCaps(inside, if inside then 60 else 700) end }),
 	corner,
-	ui.show(closeCorner, closeStrip(S.control_w, 10)),
-	ui.show(closeCorner, closeStrip(10, 40)),
 	ui.show(topHidden, ui.column { absolute = true, left = 0, right = 0, top = 0, z = 6, gap = 0, y = topY, bg = c("window"),
 		shadow = function() return if topPeek:get() then K.SHADOW_RAISED else {} end,
 		on_hover = function(inside: boolean) peekTop(inside, if inside then 0 else 400) end,
@@ -593,6 +591,9 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 					ui.show(function() local tb = M.activeTab() return tb ~= nil and tb.kind == "web" end, B.attached(false)), BM.bar(true) } } end,
 			compact = function() return ui.column { w_full = true, gap = 0, St.strip(true), BM.bar(false) } end,
 			sidebar = function() return ui.div {} end }) }),
+	-- After the hidden bar, which would take the pointer over them otherwise.
+	ui.show(closeCorner, closeStrip(S.control_w, 10)),
+	ui.show(closeCorner, closeStrip(10, 40)),
 	bubble,
 	notice,
 	cornerNotice,

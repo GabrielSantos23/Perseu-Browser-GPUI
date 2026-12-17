@@ -1426,11 +1426,14 @@ wrap_life_span_handler! {
                         h.set_audio_muted(1);
                     }
                     s.devtools = h.add_dev_tools_message_observer(Some(&mut SnapReplies::new(self.state.clone()))).map(AnyThread);
-                    h.send_dev_tools_message(Some(format!(r#"{{"id":{TARGET_INFO},"method":"Target.getTargetInfo"}}"#).as_bytes()));
                 }
                 hook_page_presses();
                 s.browser = Some(AnyThread(browser.clone()));
                 drop(s);
+                // Once the state is let go: CEF may answer at once, and the answer takes the state (`SnapReplies`).
+                if let Some(h) = browser.host() {
+                    h.send_dev_tools_message(Some(format!(r#"{{"id":{TARGET_INFO},"method":"Target.getTargetInfo"}}"#).as_bytes()));
+                }
                 wake();
             }
         }
