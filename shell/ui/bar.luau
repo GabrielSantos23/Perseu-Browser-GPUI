@@ -74,7 +74,7 @@ end
 ---------- The address's menu (the person's picture 7; features/menus.luau `Menus.address`) ----------
 local function addressMenu(key: string): { any }
 	local tb = M.activeTab()
-	local url = if tb then `https://{tb.host}/` else ""
+	local url = if tb then tb.url else ""
 	local title = if tb then tb.title else ""
 	local off = not web()
 	local function copy(text: string)
@@ -86,7 +86,7 @@ local function addressMenu(key: string): { any }
 	return {
 		{ label = "Edit address", icon = "text-cursor-input", keys = "Ctrl+L", run = function() B.pop:set("omni:" .. key) end },
 		{ label = "Copy link", icon = "link", keys = "Ctrl+Shift+C", disabled = off, run = copy(url) },
-		{ label = "Copy clean link", icon = "link", disabled = off, run = copy(url) },
+		{ label = "Copy clean link", icon = "link", disabled = off, run = copy(require("./bookmarks").cleanLink(url)) },
 		{ label = "Copy as Markdown", icon = "link", disabled = off, run = copy(`[{title}]({url})`) },
 		"sep",
 		{ label = "Always show full URLs", checked = M.peek("show_full_url"), run = function() M.flip("show_full_url") end },
@@ -94,16 +94,36 @@ local function addressMenu(key: string): { any }
 end
 
 ---------- The site's information (navbar/site.luau; picture 6) ----------
-local function infoRow(icon: string, ink: any, title: string, sub: any?, trail: string, run: () -> ()): any
+local function infoRow(icon: string, ink: any, title: any, sub: any?, trail: string, run: () -> ()): any
 	return K.row {
 		w_full = true, h = if sub then 46 else 34, px = 10, gap = 12, rounded = R.lg, items = "center",
 		hover = { bg = c("raised") }, on_click = run,
 		K.icon(icon, 15, ink),
 		K.column { grow = 1, shrink = 1, min_w = 0, gap = 2,
-			K.text(title, "field", c("text"), { weight = 500, truncate = true }),
-			sub and ui.text { sub, text_size = t("small"), color = c("text_muted"), truncate = true } or nil },
+			K.text(if type(title) == "function" then require("./l10n").wrap(title) else title, "field", c("text"), { weight = 500, truncate = true }),
+			sub and ui.text { require("./l10n").wrap(sub), text_size = t("small"), color = c("text_muted"), truncate = true } or nil },
 		K.icon(trail, 13, c("text_muted")),
 	}
+end
+-- What the connection is called (M.connection): on the site menu's pill, and in the site's information.
+local CONNECTION = { secure = { "Secure", "Connection is secure" }, open = { "Not secure", "Connection is not secure" }, ["local"] = { "On this PC", "This page is on this PC" } }
+local function sayConnection()
+	local how = M.connection()
+	M.toast(if how == "secure" then require("./l10n").f("Information you send to {} is encrypted on its way", (host()))
+		elseif how == "open" then require("./l10n").f("Others on the network could read what you send to {}", (host()))
+		else CONNECTION[how][2])
+end
+-- The blocker is one switch for every site, and WebView2's pages (ui/edge.luau) don't go through it.
+local function blocking(): string
+	if require("./edge").active() then return "Not available on this site" end
+	return if M.get("block_trackers") then "On for every site" else "Off for every site"
+end
+local function forgetSite()
+	local site, id = host(), M.active:peek()
+	local L = require("./l10n")
+	require("./dialog").ask { icon = "trash-2", title = L.f("Delete data for {}?", site),
+		text = "Its cookies and everything else it keeps on this PC are deleted. It signs you out.",
+		confirm = "Delete", run = function() ui.invoke("site_data_clear", id) M.toast(L.f("Data for {} deleted", site)) end }
 end
 local function siteInfo(key: string): any
 	local function done(f: () -> ()): () -> ()
@@ -117,13 +137,14 @@ local function siteInfo(key: string): any
 			ui.text { require("./l10n").wrap(function() return host():gsub("^www%.", "") end), text_size = t("heading"), weight = 600, color = c("text"), grow = 1, truncate = true },
 			K.iconButton { icon = "x", size = 26, glyph = 14, tip = "Close", run = function() B.pop:set("") end },
 		},
-		infoRow("lock", function() return if web() then c("done") else c("error") end,
-			"Connection is secure", nil, "chevron-right", function() M.toast(require("./l10n").f("Information you send to {} is encrypted on its way", (host()))) end),
+		infoRow("lock", function() return ({ secure = c("done"), open = c("error") })[M.connection()] or c("text_secondary") end,
+			function() return CONNECTION[M.connection()][2] end, nil, "chevron-right", sayConnection),
 		infoRow("shield-check", c("text_secondary"), "Tracking protection",
-			function() return if M.get("block_trackers") then "Blocking ads and trackers" else "Off for this site" end,
+			blocking,
 			"chevron-right", function() M.flip("block_trackers") end),
-		infoRow("cookie", c("text_secondary"), "Cookies and site data", "Manage on-device site data", "chevron-right",
-			done(function() M.toast(require("./l10n").f("Cookies for {} cleared", (host()))) end)),
+		-- WebView2's pages (ui/edge.luau) keep their own, which the host can't clear a site at a time.
+		ui.show(function() return M.connection() ~= "local" and not require("./edge").active() end,
+			infoRow("cookie", c("text_secondary"), "Cookies and site data", "Delete what this site keeps on this PC", "chevron-right", done(forgetSite))),
 		infoRow("zap", c("text_secondary"), "Boost", "Your own CSS and JavaScript for this site", "chevron-right",
 			done(function() require("./boost").open(host()) end)),
 		infoRow("sliders-horizontal", c("text_secondary"), "Site settings", nil, "external-link",
@@ -153,8 +174,8 @@ end
 B.openExt = openExt
 local function siteMenu(key: string): any
 	local function quick(icon: string, tip: string, run: () -> ()): any
-		-- perseus: a quarter of the row each (site.rs `tw`), worked out: grow doesn't share in a panel here.
-		return K.button(K.tipProps({ w = (300 - 20 - 3 * 6) / 4, shrink = 0, h = 40, px = 0, py = 0, rounded = R.lg, bg = c("raised"),
+		-- perseus: a third of the row each (site.rs `tw`), worked out: grow doesn't share in a panel here.
+		return K.button(K.tipProps({ w = (300 - 20 - 2 * 6) / 3, shrink = 0, h = 40, px = 0, py = 0, rounded = R.lg, bg = c("raised"),
 			hover = { bg = c("selected"), color = c("text") }, color = c("text_secondary"), justify = "center",
 			focus = { border = 0 }, label = tip, on_click = run, K.icon(icon, 16) }, tip))
 	end
@@ -183,7 +204,7 @@ local function siteMenu(key: string): any
 	return K.column {
 		w_full = true, p = 10, gap = 6,
 		K.row { w_full = true, gap = 6,
-			quick("link", "Copy link", function() ui.clipboard.write(`https://{host()}/`) M.toast("Copied") end),
+			quick("link", "Copy link", function() ui.clipboard.write((M.activeTab() or {}).url or "") M.toast("Copied") end),
 			quick("share", "Share", function()
 				local pg = M.page:peek()
 				if not web() then M.toast("This page is part of the browser") return end
@@ -191,8 +212,7 @@ local function siteMenu(key: string): any
 				ui.invoke("share", `{pg.url}\n{(M.activeTab() or {}).title or ""}`)
 			end),
 			-- The page clear of this panel first.
-			quick("camera", "Screenshot", function() B.pop:set("") ui.after(60, function() require("./grab").start() end) end),
-			quick("book-open", "Reader view", function() M.toast("Reader view needs the web engine") end) },
+			quick("camera", "Screenshot", function() B.pop:set("") ui.after(60, function() require("./grab").start() end) end) },
 		K.div { h = 4 },
 		head("Extensions", "Manage", function() B.pop:set("") M.openOwn("extensions") end),
 		K.row { w_full = true, gap = 6, flex_wrap = true, table.unpack(exts),
@@ -204,7 +224,7 @@ local function siteMenu(key: string): any
 			end } },
 		K.div { h = 4 },
 		head(function() return if web() then host() else "This page" end, "Show all", function() B.pop:set("") M.openSettings("privacy") end),
-		row("shield-check", "Ad blocking", function() return if M.get("block_trackers") then "On" else "Off for this site" end,
+		row("shield-check", "Ad blocking", require("./l10n").wrap(blocking),
 			function() M.flip("block_trackers") end, function() return M.get("block_trackers") end),
 		row("zap", "Boost", "Your own CSS and JavaScript", function()
 			if not web() then M.toast("This page is part of the browser") return end
@@ -214,15 +234,14 @@ local function siteMenu(key: string): any
 		row("key-round", "Passwords", "Saved in Settings", function() B.pop:set("") M.openSettings("passwords") end),
 		K.row { w_full = true, pt = 4, items = "center",
 			K.row { h = 28, pl = 10, pr = 12, gap = 6, rounded = 14, bg = c("raised"), items = "center", hover = { bg = c("selected") },
-				on_click = function() M.toast(if web() then require("./l10n").f("Connection to {} is secure", (host())) else "This page is part of the browser") end,
+				on_click = sayConnection,
 				K.icon("lock", 13, c("text_secondary")),
-				ui.text { require("./l10n").wrap(function() return if web() then "Secure" else "Not secure" end), text_size = t("body"), weight = 500, color = c("text") } },
+				ui.text { require("./l10n").wrap(function() return CONNECTION[M.connection()][1] end), text_size = t("body"), weight = 500, color = c("text") } },
 			K.div { grow = 1 },
 			-- perseus: More is site.rs's menu.
 			K.menu(more, K.iconButton { icon = "ellipsis", tip = "More", run = function() more:set(not more:peek()) end }, function()
 				return {
 					{ label = "Copy address", icon = "link", run = function() ui.clipboard.write(M.activeTab() and M.activeTab().url or "") M.toast("Address copied") end },
-					{ label = "Move to a new window", icon = "app-window", run = function() M.toast("One window in this rebuild") end },
 					"sep",
 					{ label = "All site settings…", icon = "settings", run = function() B.pop:set("") M.openSettings("privacy") end },
 				}
@@ -367,7 +386,7 @@ local function downloads(): any
 			on_click = function() B.pop:set("") ui.invoke("downloads_open") end,
 			K.text("Open the downloads folder", "body", c("text_secondary"), { grow = 1 }),
 			K.div { h = 18, px = 6, rounded = 4, border = 1, border_color = c("line_strong"), items = "center",
-				K.text("Ctrl+Alt+L", "keys", c("text_muted")) } },
+				K.text("Ctrl+Shift+Y", "keys", c("text_muted")) } },
 	}
 end
 
@@ -404,7 +423,7 @@ local function titleOrUrl(hot: any): any
 		ui.text { require("./l10n").wrap(function() local tb = M.activeTab() return if empty() then "Search or enter address" else (tb and tb.title or "") end),
 			text_size = t("label"), truncate = true, color = function() return if empty() then c("text_muted") else c("text") end,
 			opacity = ui.tween(showUrl, { from = 1, to = 0, duration = 220 }), y = ui.tween(showUrl, { from = 0, to = -3, duration = 220 }) },
-		ui.text { require("./l10n").wrap(function() return if empty() then "" elseif M.OWN[host()] then host() else `https://{host()}/` end),
+		ui.text { require("./l10n").wrap(function() return if empty() then "" elseif M.OWN[host()] then host() else (M.activeTab() or {}).url or "" end),
 			text_size = t("label"), truncate = true, color = c("text_secondary"),
 			opacity = ui.tween(showUrl, { from = 0, to = 1, duration = 220 }), y = ui.tween(showUrl, { from = 3, to = 0, duration = 220 }) },
 	}

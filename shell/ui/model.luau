@@ -235,7 +235,8 @@ end)
 M.space = ui.computed(function() return host_model:get().space + 1 end)
 M.active = ui.computed(function() return host_model:get().active end)
 M.groups = ui.state("groups_v1", {})
-M.closed = ui.state("closed", {} :: { Tab })
+-- How many tabs closed this run Reopen closed tab can bring back.
+M.closed = ui.computed(function() return host_model:get().closed or 0 end)
 M.nextId = 200
 M.route = ui.state("settings_route", "appearance")
 M.toastSeq = 0
@@ -463,6 +464,14 @@ function M.reload()
 	M.spin:set(M.spin:peek() + 360)
 	ui.invoke("page_reload")
 end
+-- The connection of the page in front: "secure" (https with a good certificate), "open", or "local" for a page that
+-- came from this computer.
+function M.connection(): string
+	local tb = M.activeTab()
+	local url = if tb and tb.kind == "web" then tb.url else ""
+	if url:find("^http:") then return "open" elseif not url:find("^https:") then return "local" end
+	return if M.page:get().secure then "secure" else "open"
+end
 
 ---------- Overlays the shell opens ----------
 M.quitOpen = ui.state("quit_open", false)
@@ -512,7 +521,8 @@ M.SHORTCUTS = {
 	{ "pip", "Picture in picture", "Page", { "ctrl+shift+p" } },
 	{ "sidebar", "Toggle sidebar", "Window", { "ctrl+s" } }, { "address", "Open the address", "Window", { "ctrl+l" } },
 	{ "command", "Command menu", "Window", { "ctrl+k" } }, { "settings", "Settings", "Window", { "ctrl+," } },
-	{ "history", "History", "Window", { "ctrl+h", "ctrl+y" } }, { "downloads", "Downloads folder", "Window", { "ctrl+shift+y" } },
+	{ "history", "History", "Window", { "ctrl+h", "ctrl+y" } }, { "downloads_panel", "Downloads", "Window", { "ctrl+j" } },
+	{ "downloads", "Downloads folder", "Window", { "ctrl+shift+y" } },
 	{ "private", "New private window", "Window", { "ctrl+shift+n" } }, { "quit", "Quit", "Window", { "ctrl+shift+q" } },
 }
 local function keymap(): { [string]: { string } }

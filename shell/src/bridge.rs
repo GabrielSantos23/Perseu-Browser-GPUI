@@ -300,7 +300,7 @@ impl Model {
         for (i, (n, ic, c)) in self.spaces.iter().enumerate() {
             let _ = write!(out, r#"{}{{"name":{},"icon":{},"color":{}}}"#, if i > 0 { "," } else { "" }, q(n), q(ic), serde_json::to_string(c).unwrap_or_default());
         }
-        let _ = write!(out, r#"],"space":{},"active":{}}}"#, self.space, self.active);
+        let _ = write!(out, r#"],"space":{},"active":{},"closed":{}}}"#, self.space, self.active, self.closed.len());
         out
     }
 }
@@ -319,7 +319,7 @@ mod tests {
         m.tabs[0].title = "Tab \u{e9} \\ \n".into();
         let t = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep, "icon": t.icon, "snap": t.snap, "audio": t.audio, "chat": store::is_chat(&t.url)});
         let spaces: Vec<_> = m.spaces.iter().map(|(n, i, c)| serde_json::json!({"name": n, "icon": i, "color": c})).collect();
-        let want = serde_json::json!({"tabs": m.tabs.iter().map(t).collect::<Vec<_>>(), "spaces": spaces, "space": m.space, "active": m.active});
+        let want = serde_json::json!({"tabs": m.tabs.iter().map(t).collect::<Vec<_>>(), "spaces": spaces, "space": m.space, "active": m.active, "closed": m.closed.len()});
         assert_eq!(serde_json::from_str::<serde_json::Value>(&m.json()).unwrap(), want);
     }
 

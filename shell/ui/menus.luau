@@ -18,7 +18,8 @@ function Menus.tab(id: number): { any }
 	end
 	return {
 		{ label = "Duplicate", icon = "copy", run = function() M.duplicate(id) end },
-		{ label = "Reload", icon = "rotate-cw", keys = if id == M.active:peek() then "Ctrl+R" else nil, run = M.reload },
+		{ label = "Reload", icon = "rotate-cw", keys = if id == M.active:peek() then "Ctrl+R" else nil,
+			run = function() if tb.asleep then M.activate(id) elseif id == M.active:peek() then M.reload() else ui.invoke("page_reload", id) end end },
 		if tb.pinned then { label = "Unpin tab", icon = "pin", run = function() M.pin(id, false) end }
 			else { label = "Pin as tile", icon = "pin", run = function() M.pin(id, true) end },
 		{ label = "Add to new group", icon = "folder", run = function() M.newGroup(id) end },
@@ -30,8 +31,8 @@ function Menus.tab(id: number): { any }
 		{ label = "Put tab to sleep", icon = "moon", run = function() M.sleep(id) end },
 		{ label = "Sleep other tabs", icon = "moon", run = function() M.sleepOthers(id) end },
 		"sep",
-		{ label = "Copy link", icon = "link", run = function() ui.clipboard.write(`https://{tb.host}/`) M.toast("Link copied") end },
-		{ label = "Copy as Markdown", icon = "link", run = function() ui.clipboard.write(`[{tb.title}](https://{tb.host}/)`) M.toast("Copied as Markdown") end },
+		{ label = "Copy link", icon = "link", run = function() ui.clipboard.write(tb.url) M.toast("Link copied") end },
+		{ label = "Copy as Markdown", icon = "link", run = function() ui.clipboard.write(`[{tb.title}]({tb.url})`) M.toast("Copied as Markdown") end },
 		"sep",
 		{ label = "Developer tools", icon = "code", keys = "Ctrl+Shift+I", run = function() M.activate(id) ui.invoke("page_devtools") end },
 		"sep",
@@ -111,12 +112,12 @@ function Menus.section(): { any }
 				local n = M.closeWhere(0, "loose")
 				M.toast(require("./l10n").f("Cleared {} tabs — Ctrl+Shift+T reopens them", (n)))
 			end },
-		{ label = "Reopen closed tabs", icon = "rotate-ccw", keys = "Ctrl+Shift+T", disabled = #M.closed:peek() == 0, run = M.reopen },
+		{ label = "Reopen closed tab", icon = "rotate-ccw", keys = "Ctrl+Shift+T", disabled = M.closed:peek() == 0, run = M.reopen },
 		{ label = "Archived tabs", icon = "archive", sub = M.archivedItems() },
 		"sep",
 		{ header = "Show in sidebar" },
-		{ label = "Bookmarks", icon = "star", keys = "1", checked = M.peek("show_bookmarks"), run = function() M.flip("show_bookmarks") end },
-		{ label = "Chats", icon = "message-circle", keys = "0", checked = M.peek("show_chats"), run = function() M.flip("show_chats") end },
+		{ label = "Bookmarks", icon = "star", checked = M.peek("show_bookmarks"), run = function() M.flip("show_bookmarks") end },
+		{ label = "Chats", icon = "message-circle", checked = M.peek("show_chats"), run = function() M.flip("show_chats") end },
 		"sep",
 		{ label = "Sort tabs", icon = "arrow-down-up", disabled = true },
 		{ label = if anyOpen then "Fold everything" else "Unfold everything", icon = "chevrons-down-up", run = function() M.foldAll(not anyOpen) end },
@@ -150,7 +151,7 @@ function Menus.spaces(): { any }
 	local update = ui.shared("update", { ready = "" }):peek()
 	local out = { { header = "Spaces" } }
 	for i, sp in M.spaces:peek() do
-		table.insert(out, { label = sp.name, icon = sp.icon, keys = `Alt+{i}`, current = i == M.space:peek(), run = function() M.switchSpace(i) end })
+		table.insert(out, { label = sp.name, icon = sp.icon, keys = if i <= 9 and M.pref("ctrl_digits") == "spaces" then `Ctrl+{i}` else nil, current = i == M.space:peek(), run = function() M.switchSpace(i) end })
 	end
 	for _, it in {
 		{ label = "Profile", icon = "circle-user", keys = profiles.current, sub = profileItems() },
@@ -158,7 +159,6 @@ function Menus.spaces(): { any }
 		{ label = "New space", icon = "plus", run = M.addSpace },
 		"sep",
 		{ label = "New tab", icon = "plus", keys = "Ctrl+T", run = function() M.newTab() end },
-		{ label = "New window", icon = "app-window", keys = "Ctrl+N", run = function() M.toast("One window in this rebuild") end },
 		{ label = "New private window", icon = "venetian-mask", keys = "Ctrl+Shift+N", run = function() ui.invoke("private_window") end },
 		"sep",
 		{ label = "History", icon = "history", keys = "Ctrl+H", run = function() M.openOwn("history") end },

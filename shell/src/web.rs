@@ -16,6 +16,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 const EVENTFLAG_SHIFT_DOWN: u32 = 1 << 1;
 const EVENTFLAG_CONTROL_DOWN: u32 = 1 << 2;
+const EVENTFLAG_ALT_DOWN: u32 = 1 << 3;
 
 /// CEF's objects are reference counted with atomics, and the browser methods used here may be called on any thread
 /// of the browser process (cef_browser_capi.h); the cef crate just doesn't mark them `Send`.
@@ -254,6 +255,9 @@ pub struct PageState {
     pub url: String,
     pub title: String,
     pub loading: bool,
+    /// Its connection is encrypted, with a certificate Chromium took (`connection`); `failed`: it didn't load.
+    pub secure: bool,
+    failed: bool,
     pub back: bool,
     /// The address the tab showed in the other engine before it switched here (drm.rs): Back with no history of
     /// this engine's own goes there. `own_back` is the engine's own; `back` counts both.
@@ -300,6 +304,8 @@ pub enum Event {
     Popup(Shared),
     /// A shell shortcut pressed while the page had the keyboard: virtual key, Ctrl, Shift.
     Key { vk: i32, ctrl: bool, shift: bool },
+    /// Alt+Left or Alt+Right pressed in a page.
+    History { state: Shared, back: bool },
     /// A site asks for a device or a power: answer with [`answer_permission`].
     Permission { ticket: u64, origin: String, what: String, devices: Vec<String> },
     /// A download started (for the toast and the downloads button).
@@ -448,6 +454,8 @@ static SNAPS: Mutex<Vec<(i32, std::path::PathBuf)>> = Mutex::new(Vec::new());
 static NEXT_SNAP: AtomicI32 = AtomicI32::new(20000);
 /// The id of the DevTools call asking a page for its target id.
 const TARGET_INFO: i32 = 9100;
+/// And `clear_site`'s.
+const CLEAR_SITE: i32 = 9101;
 
 /// The picture a DevTools screenshot answer carries: `{"data": base64}`.
 fn snapshot_bytes(result: &[u8]) -> Option<Vec<u8>> {
@@ -1225,7 +1233,7 @@ impl Web {
         // What MEDIA_SCRIPT said there (its console line, which ui/edge.luau forwards): the player and the tab's sound.
         if let Some(media) = text("console").as_deref().and_then(parse_media) { s.media = media }
         if let Some(b) = flag("forward") { s.own_forward = b; s.forward = b || s.forward_to.is_some() }
-        if let Some(url) = text("url").filter(|u| u.starts_with("http")) { s.url = url }
+        if let Some(url) = text("url").filter(|u| u.starts_with("http")) { (s.secure, s.url) = (url.starts_with("https://"), url) }
     }
     pub fn print(&self, id: u32) { self.host(id, |h| h.print()) }
     pub fn download(&self, id: u32, url: &str) { self.host(id, |h| h.start_download(Some(&url.into()))) }
@@ -1352,6 +1360,20 @@ if (pw) set(pw, p);
         }
     }
 
+    /// Deletes what the site on tab `id` keeps: its cookies, its subdomains' and those it shares with the sites above it
+    /// (a sign-in's), then the rest by Chromium's own (storage, service workers, caches).
+    pub fn clear_site(&self, id: u32) {
+        let url = self.read(id, |s| s.url.clone()).unwrap_or_default();
+        let Some((origin, host)) = origin_of(&url) else { return };
+        let Some(b) = self.pages.get(&id).and_then(|p| self.browser(p)) else { return };
+        if let Some(m) = cookie_manager_get_global_manager(None) {
+            m.visit_all_cookies(Some(&mut ForgetSite::new(host)));
+        }
+        let json = serde_json::json!({"id": CLEAR_SITE, "method": "Storage.clearDataForOrigin",
+            "params": {"origin": origin, "storageTypes": "all"}}).to_string();
+        post_task(ThreadId::UI, Some(&mut SendDevTools::new(AnyThread(b), json)));
+    }
+
     /// `layout` for any host: `ppp` its pixels per point, `typing` whether the shell has the keyboard.
     pub fn place(&mut self, ppp: f32, typing: bool, shown: &[(u32, Rect, f32, bool)], over: &[(Rect, f32)]) {
         let px = |r: Rect| RECT {
@@ -1445,11 +1467,15 @@ wrap_display_handler! {
             }
         }
 
-        fn on_address_change(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
+        fn on_address_change(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, url: Option<&CefString>) {
             // Every frame reports here; only the main frame's address is the page's.
             if frame.is_some_and(|f| f.is_main() != 0) {
                 if let Some(url) = url {
-                    self.state.lock().unwrap().url = url.to_string();
+                    let secure = encrypted(browser.as_deref());
+                    let mut s = self.state.lock().unwrap();
+                    s.url = url.to_string();
+                    s.secure = secure && !s.failed;
+                    drop(s);
                     wake();
                 }
             }
@@ -1641,14 +1667,27 @@ wrap_load_handler! {
             }
         }
 
+        /// A bad certificate, no network: Chromium's error page keeps the address, but nothing came from the site.
+        fn on_load_error(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, error_code: Errorcode, _error_text: Option<&CefString>, _failed_url: Option<&CefString>) {
+            // One stopped (a download, Esc) leaves the page that was there.
+            if frame.is_some_and(|f| f.is_main() != 0) && error_code != Errorcode::ABORTED {
+                let mut s = self.state.lock().unwrap();
+                (s.failed, s.secure) = (true, false);
+                drop(s);
+                wake();
+            }
+        }
+
         fn on_loading_state_change(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             is_loading: ::std::os::raw::c_int,
             can_go_back: ::std::os::raw::c_int,
             can_go_forward: ::std::os::raw::c_int,
         ) {
+            let secure = encrypted(browser.as_deref());
             let mut s = self.state.lock().unwrap();
+            if is_loading != 0 { s.failed = false } else { s.secure = secure && !s.failed }
             (s.loading, s.own_back, s.own_forward) = (is_loading != 0, can_go_back != 0, can_go_forward != 0);
             s.back = s.own_back || s.came_from.is_some();
             s.forward = s.own_forward || s.forward_to.is_some();
@@ -1814,6 +1853,11 @@ wrap_keyboard_handler! {
                 }
             }
             let (ctrl, shift) = (e.modifiers & EVENTFLAG_CONTROL_DOWN != 0, e.modifiers & EVENTFLAG_SHIFT_DOWN != 0);
+            // Alt+Left and Alt+Right, which Alloy leaves to its embedder too.
+            if e.type_ == KeyEventType::RAWKEYDOWN && e.modifiers & EVENTFLAG_ALT_DOWN != 0 && !ctrl && !shift && matches!(e.windows_key_code, 0x25 | 0x27) {
+                push(Event::History { state: self.state.clone(), back: e.windows_key_code == 0x25 });
+                return 1;
+            }
             if e.type_ != KeyEventType::RAWKEYDOWN || !is_shell_shortcut(e.windows_key_code, ctrl, shift) {
                 return 0;
             }
@@ -2038,6 +2082,51 @@ wrap_find_handler! {
     }
 }
 
+/// Whether the page shown came over an encrypted connection with a good certificate (a bad one's warning can be passed
+/// by); on CEF's UI thread.
+fn encrypted(browser: Option<&Browser>) -> bool {
+    /// Chromium's net::CERT_STATUS_ALL_ERRORS; the other bits only describe the certificate.
+    const ERRORS: u32 = 0xFF00_FFFF;
+    let Some(status) = browser.and_then(|b| b.host()).and_then(|h| h.visible_navigation_entry()).and_then(|e| e.sslstatus()) else { return false };
+    // Read as a number: several bits can be set, which the bindings' enum can't hold.
+    let cert = unsafe {
+        let raw = status.get_raw();
+        let Some(read) = (*raw).get_cert_status else { return false };
+        std::mem::transmute::<_, unsafe extern "C" fn(*mut cef::sys::_cef_sslstatus_t) -> u32>(read)(raw)
+    };
+    status.is_secure_connection() != 0 && cert & ERRORS == 0
+}
+
+/// A web page's origin ("https://example.com:8080") and its host alone.
+fn origin_of(url: &str) -> Option<(String, String)> {
+    let (scheme, rest) = url.split_once("://").filter(|(s, _)| matches!(*s, "http" | "https"))?;
+    let at = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
+    let host = at.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit())).map_or(at, |(h, _)| h);
+    (!host.is_empty()).then(|| (format!("{scheme}://{at}"), host.to_string()))
+}
+
+/// Whether the cookies of `domain` (".example.com") are `host`'s: its own, a subdomain's, or a parent's it gets too.
+fn cookie_of(domain: &str, host: &str) -> bool {
+    let (d, h) = (domain.trim_start_matches('.'), host.strip_prefix("www.").unwrap_or(host));
+    let under = |a: &str, b: &str| a.strip_suffix(b).is_some_and(|rest| rest.is_empty() || rest.ends_with('.'));
+    !d.is_empty() && (under(d, h) || domain.starts_with('.') && under(h, d))
+}
+
+wrap_cookie_visitor! {
+    struct ForgetSite {
+        host: String,
+    }
+
+    impl CookieVisitor {
+        fn visit(&self, cookie: Option<&Cookie>, _count: ::std::os::raw::c_int, _total: ::std::os::raw::c_int, delete_cookie: Option<&mut ::std::os::raw::c_int>) -> ::std::os::raw::c_int {
+            if let (Some(c), Some(delete)) = (cookie, delete_cookie) {
+                *delete = cookie_of(&c.domain.to_string(), &self.host) as _;
+            }
+            1
+        }
+    }
+}
+
 wrap_task! {
     struct SendDevTools {
         browser: AnyThread<Browser>,
@@ -2177,6 +2266,19 @@ mod tests {
         assert_eq!(unique_path(&dir, "b.pdf"), dir.join("b.pdf"));
         assert_eq!(unique_path(&dir, ""), dir.join("download"));
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_sites_cookies_are_its_own() {
+        assert_eq!(origin_of("http://u:p@localhost:8080/a?b:1"), Some(("http://localhost:8080".into(), "localhost".into())));
+        assert_eq!(origin_of("https://example.com"), Some(("https://example.com".into(), "example.com".into())));
+        assert_eq!(origin_of("file:///C:/a.html"), None);
+        for d in ["mail.example.com", ".example.com", "www.example.com", "a.mail.example.com"] {
+            assert!(cookie_of(d, "mail.example.com") == (d != "www.example.com"), "{d}");
+        }
+        assert!(cookie_of("www.example.com", "www.example.com") && cookie_of("example.com", "www.example.com"));
+        assert!(!cookie_of("example.com", "mail.example.com"), "the parent's own isn't sent to a subdomain");
+        assert!(!cookie_of("notexample.com", "example.com") && !cookie_of("example.com", "notexample.com") && !cookie_of("", "example.com"));
     }
 
     #[test]

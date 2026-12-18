@@ -420,10 +420,7 @@ function SB.panel(): any
 			end, { key = function(r) return r.key .. ":" .. table.concat(r.ids, ",") end }) }),
 		ui.show(function() return M.get("show_bookmarks") end, M.revealRow(K.column { w_full = true, shrink = 0,
 			sectionHead("Bookmarks", "bookmarks_open"),
-			ui.show(function() return M.get("bookmarks_open") end, K.row {
-				w_full = true, h = S.row, px = 7, gap = 8, rounded = R.sm, items = "center", hover = { bg = c("raised") },
-				on_click = function() for _, tb in M.tabs:peek() do if tb.host == "docs.example.com" then M.activate(tb.id) end end end,
-				K.icon("star", 13, c("text_tertiary")), K.text("Quarterly plan · Docs", "body", c("text_tab"), { truncate = true, grow = 1 }) }) })),
+			ui.show(function() return M.get("bookmarks_open") end, function() return K.column { w_full = true, gap = ROW_GAP, require("./bookmarks").rows() } end) })),
 		ui.show(function() return M.get("show_chats") end, M.revealRow(K.column { w_full = true, shrink = 0,
 			sectionHead("Chats", "chats_open", K.iconButton { icon = "square-pen", size = 22, glyph = 13, tip = "New chat",
 				run = function() M.newChat() end }),

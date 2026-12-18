@@ -388,6 +388,17 @@ local RUN = {
 	settings = function() M.openSettings() end,
 	history = function() M.openOwn("history") end,
 	downloads = function() ui.invoke("downloads_open") end,
+	downloads_panel = function()
+		-- Where its button is: in the hidden bar or sidebar, that comes out with it; with no button, the folder.
+		for key, el in B.dlButtons do
+			if el.mounted and (el.width or 0) > 0 then
+				if key == "foot" then if M.collapsed() then SB.peeking:set(true) end elseif topHidden() then peekTop(true, 0) end
+				B.toggle("downloads:" .. key)
+				return
+			end
+		end
+		ui.invoke("downloads_open")
+	end,
 	private = function() ui.invoke("private_window") end,
 	quit = M.askQuit,
 }
@@ -413,6 +424,9 @@ end
 for n = 1, 9 do
 	ui.command { id = "digit#" .. n, menu = "Tabs", key = "ctrl+" .. n, run = digit(n) }
 end
+-- Back and forward as the page's menu has them (in a page, web.rs `PageKeys`).
+ui.command { id = "back", menu = "Tabs", key = "alt+left", run = function() ui.invoke("page_back") end }
+ui.command { id = "forward", menu = "Tabs", key = "alt+right", run = function() ui.invoke("page_forward") end }
 -- The host lets these through from a page too (web.rs SHELL_KEYS). (No host in ui tests.)
 ui.effect(function()
 	local all = {}

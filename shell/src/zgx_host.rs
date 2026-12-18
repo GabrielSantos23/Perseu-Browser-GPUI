@@ -375,10 +375,11 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     }
                 });
             }
-            for (name, go) in [("page_back", Web::back as fn(&Web, u32)), ("page_forward", Web::forward), ("page_reload", Web::reload), ("page_stop", Web::stop),
+            for (name, go) in [("page_back", Web::back as fn(&Web, u32)), ("page_forward", Web::forward), ("page_reload", Web::reload), ("site_data_clear", Web::clear_site), ("page_stop", Web::stop),
                 ("page_print", Web::print)] {
                 let (web, model) = (web.clone(), model.clone());
-                host.action(name, move |_| if let Some(w) = web.borrow().as_ref() { go(w, model.borrow().active) });
+                // A tab's id, or none for the one in front.
+                host.action(name, move |v| if let Some(w) = web.borrow().as_ref() { go(w, v.as_f64().map_or(model.borrow().active, |id| id as u32)) });
             }
             // The page menu's (ui/pagemenu.luau): what was right-clicked, as the egui shell's shell.rs `page_menu` does.
             for (name, go) in [("page_download", Web::download as fn(&Web, u32, &str)), ("page_copy_image", Web::copy_image)] {
@@ -1582,6 +1583,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                     later.push(Box::new(move || { permission.set(v); }));
                                 }
                             }
+                            web::Event::History { state, back } => if let Some(id) = w.id_of(&state) { if back { w.back(id) } else { w.forward(id) } },
                             // A shell key pressed in a page: ui/app.luau runs it as its own (`page_key`).
                             web::Event::Key { vk, ctrl, shift } => {
                                 if let Some(keys) = web::key_name(vk, ctrl, shift) {
@@ -2056,7 +2058,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         }
                     }
                     LOADING.store(w.read(tab, |s| s.loading || s.url.is_empty()).unwrap_or(false), Ordering::Relaxed);
-                    let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "back": s.back, "forward": s.forward, "found": [s.found.0, s.found.1]}).to_string());
+                    let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "secure": s.secure, "back": s.back, "forward": s.forward, "found": [s.found.0, s.found.1]}).to_string());
                     if let Some(json) = json.or_else(|| Some(r#"{"url":"","title":"","loading":false,"back":false,"forward":false}"#.into())) {
                         if json != last {
                             page.set(Value::from_json(&json).unwrap_or_default());

@@ -122,6 +122,7 @@ local function cleanLink(url: string): string
 	end
 	return if #kept > 0 then base .. "?" .. table.concat(kept, "&") else base
 end
+BM.cleanLink = cleanLink
 local function modesItem(): any
 	local sub = {}
 	for _, m in { { "always", "Always", "Ctrl+Shift+B" }, { "newtab", "Only on new tab" }, { "never", "Never" } } do
@@ -189,6 +190,16 @@ local function siteIcon(b: any): any
 	end
 	if (b.icon or 0) > 0 then return ui.image { src = `host:site_{b.icon}`, w = 14, h = 14, shrink = 0, pointer_events = false } end
 	return K.icon("globe", 13, c("text_tertiary"))
+end
+-- The sidebar's Bookmarks (Show in sidebar): every one, as the bar's: a click opens it here, Ctrl or a middle click in a new tab.
+function BM.rows(): any
+	return ui.each(ui.computed(marks), function(b: any)
+		return K.row { w_full = true, h = S.row, px = 7, gap = 8, rounded = R.sm, items = "center", hover = { bg = c("raised") },
+			on_click = function(e) open(b.url, e and e.ctrl or false) end,
+			on_aux_click = function(e) if e.button == "middle" then open(b.url, true) end end,
+			context_menu = K.context(function() return markMenu(b) end), context_menu_style = K.contextStyle,
+			siteIcon(b), K.text(if b.title ~= "" then b.title else hostOf(b.url), "body", c("text_tab"), { truncate = true, grow = 1, min_w = 0 }) }
+	end, { key = function(b) return b.url .. "|" .. b.title end })
 end
 -- shortcut: widths are estimated from the name's length (no text measure here), so the overflow point is close, not exact.
 local function nameW(s: string): number return math.min(#s * 6.6, 180) end
