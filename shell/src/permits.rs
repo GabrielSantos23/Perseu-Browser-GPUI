@@ -16,17 +16,17 @@ const KINDS: [(&str, ContentSettingTypes, u32, u32); 4] = [
 pub fn media_kinds(bits: u32) -> Vec<&'static str> { KINDS.iter().filter(|k| k.2 & bits != 0).map(|k| k.0).collect() }
 pub fn prompt_kinds(bits: u32) -> Vec<&'static str> { KINDS.iter().filter(|k| k.3 & bits != 0).map(|k| k.0).collect() }
 
-/// What was decided for `origin`, if anything. On CEF's UI thread.
-fn decided(origin: &str, kind: &str) -> Option<bool> {
+/// What was decided for `origin`, if anything, in the private windows or the others. On CEF's UI thread.
+fn decided(private: bool, origin: &str, kind: &str) -> Option<bool> {
     let (_, setting, ..) = KINDS.iter().find(|k| k.0 == kind)?;
     let at = CefString::from(origin);
-    let v = request_context_get_global_context()?.content_setting(Some(&at), Some(&at), *setting);
+    let v = crate::web::context(private)?.content_setting(Some(&at), Some(&at), *setting);
     if v == ContentSettingValues::ALLOW { Some(true) } else if v == ContentSettingValues::BLOCK { Some(false) } else { None }
 }
 
 /// A camera or microphone ask, from what was decided: yes when all of it is allowed, no when any is blocked, else
 /// the person says.
-pub fn settled(origin: &str, kinds: &[&str]) -> Option<bool> { settle(kinds.iter().map(|k| decided(origin, k))) }
+pub fn settled(private: bool, origin: &str, kinds: &[&str]) -> Option<bool> { settle(kinds.iter().map(|k| decided(private, origin, k))) }
 
 fn settle(answers: impl Iterator<Item = Option<bool>>) -> Option<bool> {
     let all: Vec<_> = answers.collect();
@@ -40,13 +40,14 @@ pub fn take() -> Option<String> { LOOKED.lock().unwrap().take() }
 // `set`: an origin, a kind and what to decide for it (none asks again).
 wrap_task! {
     struct Permits {
+        private: bool,
         set: Vec<(String, String, Option<bool>)>,
         look: Vec<String>,
     }
 
     impl Task {
         fn execute(&self) {
-            let Some(context) = request_context_get_global_context() else { return };
+            let Some(context) = crate::web::context(self.private) else { return };
             for (origin, kind, to) in &self.set {
                 let Some((_, setting, ..)) = KINDS.iter().find(|k| k.0 == kind.as_str()) else { continue };
                 let at = CefString::from(origin.as_str());
@@ -55,7 +56,7 @@ wrap_task! {
             }
             if self.look.is_empty() { return }
             let sites: Map<String, Value> = self.look.iter().map(|o| {
-                let has: Map<String, Value> = KINDS.iter().filter_map(|k| Some((k.0.to_string(), json!(decided(o, k.0)?)))).collect();
+                let has: Map<String, Value> = KINDS.iter().filter_map(|k| Some((k.0.to_string(), json!(decided(self.private, o, k.0)?)))).collect();
                 (o.clone(), Value::Object(has))
             }).collect();
             *LOOKED.lock().unwrap() = Some(Value::Object(sites).to_string());
@@ -64,8 +65,8 @@ wrap_task! {
     }
 }
 
-/// Decides `set`, then reads what the sites in `look` have (`take`).
-pub fn run(set: Vec<(String, String, Option<bool>)>, look: Vec<String>) { post_task(ThreadId::UI, Some(&mut Permits::new(set, look))); }
+/// Decides `set`, then reads what the sites in `look` have (`take`), in the private windows or the others.
+pub fn run(private: bool, set: Vec<(String, String, Option<bool>)>, look: Vec<String>) { post_task(ThreadId::UI, Some(&mut Permits::new(private, set, look))); }
 
 /// `list` (space-separated) with `origin` in it; none when it already was.
 pub fn with_site(list: &str, origin: &str) -> Option<String> {

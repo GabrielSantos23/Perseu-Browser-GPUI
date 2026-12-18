@@ -67,6 +67,35 @@ end
 function M.flip(key: string)
 	M.set(key, not M.peek(key))
 end
+-- A setting changed in any window: this one follows, all but what is each one's own (Show sidebar).
+do
+	local now = ui.shared("prefs_now", {})
+	ui.effect(function()
+		local all = now:get()
+		ui.after(0, function()
+			local theme, t = false, table.clone(prefSet:peek())
+			for key, v in all do
+				if key ~= "show_sidebar" and v ~= (t[key] or prefs:peek()[key]) then
+					t[key] = v
+					if key == "language" then require("./l10n").lang:set(v) end
+					if key == "bookmarks_bar" then require("./bookmarks").mode:set(v) end
+				end
+				local default = M.DEFAULTS[key]
+				if default ~= nil and key ~= "show_sidebar" and (v ~= "" or default == "") then
+					local to: any = v
+					if type(default) == "boolean" then to = v == "1" elseif type(default) == "number" then to = tonumber(v) or default end
+					if M.peek(key) ~= to then
+						M.settings:set_key(key, to)
+						if key == "text_size" then Tk.setTextScale(({ 0.92, 1, 1.08, 1.16 })[to] or 1) end
+						theme = theme or key == "theme" or key == "tint" or key == "seed" or key == "window"
+					end
+				end
+			end
+			prefSet:set(t)
+			if theme then M.applyTheme() end
+		end)
+	end)
+end
 
 ---------- Theme ----------
 local systemLight = false
@@ -337,13 +366,19 @@ function M.pin(id: number, on: boolean)
 	local t = M.tab(id)
 	if t and t.pinned ~= on then ui.invoke("tab_pin", id) end
 end
--- What a drag carries, as a tab's id: a list row's (ui.each reorder: `{ key = "t12" }` in the sidebar, "12|…" in
--- the strip) or a pin's (`{ pin = 12 }`).
+function M.tabCount(): number return #ui.shared("model", { tabs = {} }):peek().tabs end
+-- What a drag carries, as the id of a tab of this window: a list row's (ui/tabdrag.luau, `{ tab = 12 }`) or a pin's
+-- (`{ pin = 12 }`). `foreign`: of another window's.
+local function dragId(p: any): number?
+	return if type(p) == "table" then p.pin or p.tab else nil
+end
 function M.dragged(p: any): number?
-	if type(p) ~= "table" then return nil end
-	if p.pin then return p.pin end
-	if type(p.key) == "string" then return tonumber(p.key:match("^t?(%d+)")) end
-	return nil
+	local id = dragId(p)
+	return if id and M.tab(id) then id else nil
+end
+function M.foreign(p: any): number?
+	local id = dragId(p)
+	return if id and not M.tab(id) then id else nil
 end
 -- perseus: the egui shell's drags: a tab dropped among the pins pins it, a pin dropped in the list unpins it.
 function M.pinDrop(over: any): any
@@ -356,7 +391,7 @@ function M.pinDrop(over: any): any
 end
 function M.unpinDrop(over: any): any
 	return {
-		drop_when = function(p) return type(p) == "table" and p.pin ~= nil end,
+		drop_when = function(p) return M.dragged(p) ~= nil and p.pin ~= nil end,
 		on_drag_over = function() over:set(true) end,
 		on_drag_leave = function() over:set(false) end,
 		on_drop = function(p) over:set(false) M.pin(p.pin, false) end,
@@ -588,7 +623,7 @@ function M.askQuit()
 			text = if going == 1 then "A download is still going and would stop."
 				elseif going > 1 then L.f("{} downloads are still going and would stop.", going)
 				else "Your tabs come back when you open Perseus again.",
-			confirm = "Quit", run = function() ui.invoke("window_close") end }
+			confirm = "Quit", run = function() ui.invoke("quit") end }
 		return
 	end
 	if M.pref("warn_quit") == "1" and os.time() - warnedAt >= 2 then
@@ -596,7 +631,11 @@ function M.askQuit()
 		M.toast("Quit again to close Perseus")
 		return
 	end
-	ui.invoke("window_close")
+	ui.invoke("quit")
+end
+-- The window's close button: while others are open it closes this one alone, else it quits.
+function M.closeWindow()
+	if ui.shared("windows", 1):peek() > 1 then ui.invoke("window_close") else M.askQuit() end
 end
 
 ---------- The player (new: not in the original) ----------
@@ -622,6 +661,7 @@ M.SHORTCUTS = {
 	{ "command", "Command menu", "Window", { "ctrl+k" } }, { "settings", "Settings", "Window", { "ctrl+," } },
 	{ "history", "History", "Window", { "ctrl+h", "ctrl+y" } }, { "downloads_panel", "Downloads", "Window", { "ctrl+j" } },
 	{ "downloads", "Downloads folder", "Window", { "ctrl+shift+y" } },
+	{ "new_window", "New window", "Window", { "ctrl+n" } },
 	{ "private", "New private window", "Window", { "ctrl+shift+n" } }, { "quit", "Quit", "Window", { "ctrl+shift+q" } },
 }
 local function keymap(): { [string]: { string } }

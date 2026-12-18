@@ -7,6 +7,7 @@ local K = require("./kit")
 local M = require("./model")
 local B = require("./bar")
 local Menus = require("./menus")
+local Drag = require("./tabdrag")
 local c, t, S, R = Tk.c, Tk.t, Tk.size, Tk.radius
 local St = {}
 local pinOver = ui.state("strip_pin_over", false)
@@ -126,7 +127,7 @@ local function pin(r: any): any
 	local id = r.id
 	return K.div {
 		w = 28, h = 28, rounded = R.sm, items = "center", justify = "center", shrink = 0,
-		on_drag = function() return { pin = id } end,
+		on_drag = function() return { pin = id } end, on_drag_outside = Drag.out(id).on_drag_outside,
 		tooltip = require("./sidebar").preview(id), tooltip_delay = 800, tooltip_placement = { side = "bottom", align = "start", offset = 6 },
 		bg = function() return if M.active:get() == id then c("raised") else "#00000000" end, hover = { bg = c("chip") },
 		on_click = function() M.activate(id) end,
@@ -170,11 +171,8 @@ function St.strip(compact: boolean): any
 		K.row(K.merge({ shrink = 1, min_w = 0, gap = 3, items = if compact then "center" else "end", rounded = R.sm,
 			h = 36, px = if compact then 0 else FOOT,
 			bg = function() return if unpinOver:get() then c("raised") else "#00000000" end,
-			ui.each(rows, function(r) return tab(r, not compact) end, { key = key, animate = { duration = Tk.motion.medium },
-				reorder = function(from: number, to: number)
-					local l = rows:peek()
-					if l[from] and l[to] then M.place(l[from].id, l[to].id) end
-				end }) }, M.unpinDrop(unpinOver))) } },
+			Drag.rows(rows, function(r) return tab(r, not compact) end, { key = key, across = true,
+				tab = function(r) return if r.pair then nil else r.id end, name = function(r) return r.title or "" end }) }, M.unpinDrop(unpinOver))) } },
 		-- New tab, outside the scrolling row: it never scrolls away with the tabs.
 		K.div { shrink = 0,
 			K.iconButton { icon = "plus", size = 30, glyph = 15, tip = "New tab", keys = "Ctrl+T", run = function() M.newTab() end } },

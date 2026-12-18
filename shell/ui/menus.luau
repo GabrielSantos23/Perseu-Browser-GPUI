@@ -24,6 +24,7 @@ function Menus.tab(id: number): { any }
 			else { label = "Pin as tile", icon = "pin", run = function() M.pin(id, true) end },
 		{ label = "Add to new group", icon = "folder", run = function() M.newGroup(id) end },
 		{ label = "Move to space", icon = "layout-grid", sub = spaces },
+		{ label = "Move to new window", icon = "app-window", disabled = M.tabCount() < 2, run = function() ui.invoke("tab_out", tostring(id)) end },
 		if require("./split").has(id) then { label = "Close split view", icon = "columns-2", run = require("./split").close }
 			else { label = "Open in split view", icon = "columns-2", disabled = not require("./split").can(id),
 				run = function() require("./split").open(id) end },
@@ -157,6 +158,7 @@ function Menus.spaces(): { any }
 		{ label = "New space", icon = "plus", run = M.addSpace },
 		"sep",
 		{ label = "New tab", icon = "plus", keys = "Ctrl+T", run = function() M.newTab() end },
+		{ label = "New window", icon = "app-window", keys = "Ctrl+N", run = function() ui.invoke("window_new") end },
 		{ label = "New private window", icon = "venetian-mask", keys = "Ctrl+Shift+N", run = function() ui.invoke("private_window") end },
 		"sep",
 		{ label = "History", icon = "history", keys = "Ctrl+H", run = function() M.openOwn("history") end },

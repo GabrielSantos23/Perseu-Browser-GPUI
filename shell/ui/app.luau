@@ -128,7 +128,7 @@ local function closeStrip(w: number, h: number): any
 			-- What it covers stays out while the pointer is here.
 			if cornerCaps() then peekCaps(inside, if inside then 0 else 500) elseif topHidden() then peekTop(inside, if inside then 0 else 400) end
 		end,
-		on_click = function() K.clearHover() M.askQuit() end }
+		on_click = function() K.clearHover() M.closeWindow() end }
 end
 
 local insets = ui.computed(function()
@@ -445,6 +445,7 @@ local RUN = {
 		end
 		ui.invoke("downloads_open")
 	end,
+	new_window = function() ui.invoke("window_new") end,
 	private = function() ui.invoke("private_window") end,
 	quit = M.askQuit,
 }
@@ -778,7 +779,9 @@ do
 	end
 end
 
-return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true,
+-- A tab dragged here from another window goes into this one, wherever it's let go.
+local inbox = require("./tabdrag").inbox()
+return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true, drop_when = inbox.drop_when, on_drop = inbox.on_drop,
 	ui.show(function() return not OB.on:get() end, main),
 	OB.view(),
 	-- A dialog's blurred window behind it (ui/dialog.luau), over the sidebar too.

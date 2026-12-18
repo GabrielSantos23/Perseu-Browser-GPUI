@@ -136,6 +136,8 @@ local function flipBlocking()
 	local how = blocking()
 	if how == "Not available on this site" then M.toast(how) return end
 	if how == "Off for every site" then B.pop:set("") M.openSettings("privacy") return end
+	-- It would leave the site's name in the blocker's own settings.
+	if M.private then M.toast("A private window can't change this for one site") return end
 	local gone, list = offSite(), {}
 	for _, site in string.split(M.pref("block_off_sites"), " ") do if site ~= "" and site ~= gone then table.insert(list, site) end end
 	if not gone then table.insert(list, (host():gsub(":%d+$", ""):gsub("^www%.", ""))) end
@@ -929,7 +931,7 @@ function B.captions(h: number, rounded: number?, corner: boolean?): any
 			hover = if close then { bg = c("window_close"), color = c("on_window_close") } else { bg = c("raised"), color = c("text") },
 			justify = "center", label = tip, on_click = function()
 				K.clearHover()
-				if close then M.askQuit() else ui.invoke(action) end
+				if close then M.closeWindow() else ui.invoke(action) end
 			end,
 			K.windowGlyph(kind),
 		}, tip))

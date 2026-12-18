@@ -73,10 +73,22 @@ fn a_gpui_profile_is_taken_only_while_there_is_none_of_ours() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
-/// `--private`: a private window. CEF keeps its data in memory and nothing of the run is written here.
-pub fn private() -> bool {
+/// `--private`: private windows only. CEF keeps their data in memory and nothing of the run is written here.
+pub fn all_private() -> bool {
     static PRIVATE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *PRIVATE.get_or_init(|| std::env::args().any(|a| a == "--private"))
+}
+
+thread_local! { static HERE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) }; }
+
+/// Whether what runs is for a private window (wins.rs `enter`), or everything is (`all_private`).
+pub fn private() -> bool { HERE.get().unwrap_or_else(all_private) }
+
+/// Until dropped, what runs on this thread is for a private window, or for a normal one.
+pub struct BePrivate(Option<bool>);
+pub fn be_private(private: bool) -> BePrivate { BePrivate(HERE.replace(Some(private || all_private()))) }
+impl Drop for BePrivate {
+    fn drop(&mut self) { HERE.set(self.0) }
 }
 
 fn read(name: &str) -> String { std::fs::read_to_string(profile().join(name)).unwrap_or_default() }

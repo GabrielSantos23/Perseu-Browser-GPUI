@@ -8,6 +8,7 @@ local K = require("./kit")
 local M = require("./model")
 local B = require("./bar")
 local Menus = require("./menus")
+local Drag = require("./tabdrag")
 local Player = require("./player")
 local SB = {}
 local c, t, S, R = Tk.c, Tk.t, Tk.size, Tk.radius
@@ -291,7 +292,7 @@ local function header(): any
 		return K.button(K.tipProps({ w = 24, h = 28, px = 0, py = 0, rounded = R.control, bg = "#00000000", color = c("text_secondary"),
 			hover = if close then { bg = c("window_close"), color = c("on_window_close") } else { bg = c("raised"), color = c("text") },
 			justify = "center", label = tip,
-			on_click = function() K.clearHover() if close then M.askQuit() else ui.invoke(action) end end,
+			on_click = function() K.clearHover() if close then M.closeWindow() else ui.invoke(action) end end,
 			K.windowGlyph(kind) }, tip))
 	end
 	return K.row {
@@ -349,6 +350,7 @@ local function pinTile(id: number, n: number): any
 		-- is the list's less its padding's 4 past the room's 12.
 		w = function() return (SB.width:get() - 4 - PIN_GAP * (n - 1)) / n end, shrink = 0, h = PIN_H, rounded = 9, items = "center", justify = "center",
 		on_drag = function() return { pin = id } end, -- perseus: dropped in the list, it unpins
+		on_drag_outside = Drag.out(id).on_drag_outside,
 		bg = c("panel"), hover = { bg = c("raised") }, border = 1, border_over = true,
 		border_color = function() return if M.active:get() == id then c("line_focus") else "#00000000" end,
 		on_press = function() M.activate(id) end,
@@ -450,16 +452,13 @@ function SB.panel(): any
 			x = M.swipe, opacity = function() return 1 - math.min(math.abs(M.swipe:get()) / 28, 1) * 0.8 end,
 			-- Settings › Appearance › New tab button: above the tabs, or under the last.
 			ui.show(function() return M.get("new_tab_button") ~= "bottom" end, M.revealRow(newTabRow())),
-			ui.each(blocks, function(b: any)
+			-- perseus: tabs drag into a new order (the host keeps it); a folder stays where it is.
+			Drag.rows(blocks, function(b: any)
 				if b.group then return M.revealRow(SB.GroupBlock { id = b.group }) end
 				if b.pair then return M.revealRow(SB.SplitRow { a = b.pair[1], b = b.pair[2] }) end
 				return M.revealRow(SB.TabRow { id = b.tab })
-			end, { key = function(b) return b.key end, animate = { duration = Tk.motion.medium },
-				-- perseus: tabs drag into a new order (the host keeps it); a folder stays where it is.
-				reorder = function(from: number, to: number)
-					local l = blocks:peek()
-					if l[from] and l[to] and l[from].tab and l[to].tab then M.place(l[from].tab, l[to].tab) end
-				end }),
+			end, { key = function(b) return b.key end, tab = function(b) return b.tab end,
+				name = function(b) return (M.tab(b.tab) or {}).title or "" end }),
 			ui.show(function() return M.get("new_tab_button") == "bottom" end, M.revealRow(newTabRow())),
 			K.div { h = 20, w_full = true, shrink = 0, window_drag = true } }, M.unpinDrop(unpinOver))),
 		Player.view(),

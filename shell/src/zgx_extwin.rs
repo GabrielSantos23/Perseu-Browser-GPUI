@@ -21,8 +21,9 @@ pub struct ExtWin {
 }
 
 impl ExtWin {
-    /// Every couple of seconds: keeps the chosen manager's bridge page open; and notices the window closing itself.
-    pub fn tick(&mut self, web: &mut Web, manager: &str) {
+    /// Every couple of seconds: keeps the chosen manager's bridge page open, in the window that `leads` (wins.rs); and
+    /// notices the window closing itself.
+    pub fn tick(&mut self, web: &mut Web, manager: &str, leads: bool) {
         if self.win.is_some() && web.read(EXT_WINDOW, |s| s.closed) == Some(true) {
             self.close(web, true);
         }
@@ -30,7 +31,7 @@ impl ExtWin {
             return;
         }
         self.looked = Some(std::time::Instant::now());
-        let want = (!crate::store::private())
+        let want = (leads && !crate::store::private())
             .then(crate::ext::installed)
             .and_then(|exts| exts.into_iter().find(|e| e.enabled && crate::passwords::manager_of(&e.name) == Some(manager)))
             .filter(|e| e.dir.join("perseus").join("host.html").is_file())

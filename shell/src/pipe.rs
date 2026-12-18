@@ -189,9 +189,10 @@ pub fn tab_of(target: &str, core: &str) -> Result<i64, String> {
     answer?["result"]["value"].as_i64().filter(|t| *t > 0).ok_or_else(|| "Chromium has no tab for that page".into())
 }
 
-/// Loads an unpacked extension into the running browser; its id.
+/// Loads an unpacked extension into the running browser; its id. Only the bundled blocker reaches private windows.
 pub fn load(dir: &Path) -> Result<String, String> {
-    call("Extensions.loadUnpacked", json!({ "path": dir }))?.get("id").and_then(Value::as_str).map(str::to_string).ok_or_else(|| "no id".into())
+    let private = crate::ext::bundled_dir().is_some_and(|d| d == dir);
+    call("Extensions.loadUnpacked", json!({ "path": dir, "enableInIncognito": private }))?.get("id").and_then(Value::as_str).map(str::to_string).ok_or_else(|| "no id".into())
 }
 
 /// Takes an extension out of the running browser (Chromium may not say it did).

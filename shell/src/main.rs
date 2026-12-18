@@ -31,6 +31,7 @@ mod web;
 mod bridge;
 mod zgx_codes;
 mod zgx_extwin;
+mod wins;
 mod zgx_host;
 mod zgx_onboarding;
 mod win;
@@ -77,7 +78,8 @@ fn main() {
     // which would refuse a second copy on the profile. CEF's own processes (`--type=…`) skip this.
     let args: Vec<String> = std::env::args().collect();
     drm::prepare();
-    if !args.iter().any(|a| a.starts_with("--type=")) && links::forward(&default_browser::links(args.iter().skip(1).cloned())) {
+    // A private window keeps its links to itself.
+    if !args.iter().any(|a| a.starts_with("--type=")) && !store::private() && links::forward(&default_browser::links(args.iter().skip(1).cloned())) {
         return;
     }
     // Before anything else: CEF's child processes are this executable again, and leave here.

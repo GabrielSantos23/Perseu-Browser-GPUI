@@ -50,27 +50,34 @@ impl Model {
     pub fn new(spaces: Vec<(String, String, usize)>, saved: Vec<store::SavedTab>) -> Model {
         let spaces = if spaces.is_empty() { Model::default_spaces() } else { spaces };
         let mut m = Model { tabs: vec![], space: 0, active: 0, next: 1, spaces, closed: vec![], close_to: "right".into(), recent: vec![], beside: None };
-        for s in saved {
-            let id = m.add(&s.url, &s.title, s.space);
-            let t = m.tabs.last_mut().unwrap();
-            (t.pinned, t.muted) = (s.pinned, s.muted);
-            if s.active {
-                (m.active, m.space) = (id, t.space);
-            }
-        }
+        m.restore(saved);
         m
     }
 
-    /// Last run's tabs and spaces (none in a private window, as egui's).
+    fn restore(&mut self, saved: Vec<store::SavedTab>) {
+        for s in saved {
+            let id = self.add(&s.url, &s.title, s.space);
+            let t = self.tabs.last_mut().unwrap();
+            (t.pinned, t.muted) = (s.pinned, s.muted);
+            if s.active {
+                (self.active, self.space) = (id, t.space);
+            }
+        }
+    }
+
+    /// Window `window`'s (wins.rs): the spaces and, for the one that opens the `session`, last run's tabs.
     /// Settings › Tabs › On startup "pinned": only the pinned tabs come back.
-    pub fn load() -> Model {
-        let mut saved = if store::private() { vec![] } else { store::load_session() };
+    pub fn load(window: u32, session: bool) -> Model {
+        let mut saved = if session { store::load_session() } else { vec![] };
         let setting = |k: &str| store::load_settings().into_iter().find(|(key, _)| key == k).map(|(_, v)| v).unwrap_or_default();
         if setting("on_startup") == "pinned" {
             saved.retain(|t| t.pinned);
         }
-        let mut m = Model::new(store::load_spaces(), saved);
-        for s in if store::private() { vec![] } else { store::load_closed() } {
+        let mut m = Model::new(store::load_spaces(), vec![]);
+        // A tab keeps its id as it goes to another window, so each window counts from its own million.
+        m.next = window * 1_000_000 + 1;
+        m.restore(saved);
+        for s in if session { store::load_closed() } else { vec![] } {
             m.add(&s.url, &s.title, s.space);
             let mut t = m.tabs.pop().unwrap();
             (t.pinned, t.muted) = (s.pinned, s.muted);
@@ -99,14 +106,41 @@ impl Model {
         id
     }
 
-    pub fn save(&self) {
-        if store::private() {
-            return;
+    /// The windows' tabs as one session, the first's in front (the window last in front).
+    pub fn save(windows: &[&Model]) {
+        let Some(front) = windows.first() else { return };
+        let saved = |t: &Tab| store::SavedTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, active: t.id == front.active, space: t.space, muted: t.muted };
+        // Oldest window first, so the order holds whichever is in front.
+        let mut windows = windows.to_vec();
+        windows.sort_by_key(|m| m.next);
+        store::save_session(&windows.iter().flat_map(|m| &m.tabs).map(saved).collect::<Vec<_>>());
+        let closed: Vec<_> = windows.iter().flat_map(|m| &m.closed).collect();
+        store::save_closed(&closed.iter().skip(closed.len().saturating_sub(25)).map(|(t, _)| saved(t)).collect::<Vec<_>>());
+        store::save_spaces(&front.spaces);
+    }
+
+    /// `id` out of this window for another one, not as a closed tab.
+    pub fn give(&mut self, id: u32) -> Option<Tab> {
+        let t = self.tab(id)?.clone();
+        self.close(id);
+        self.closed.retain(|(c, _)| c.id != id);
+        Some(t)
+    }
+
+    /// Another window's tab, in front in this one's space. Its pictures are that window's: they're looked for again.
+    pub fn take_in(&mut self, t: Tab) {
+        self.active = t.id;
+        self.tabs.push(Tab { space: self.space, icon: 0, snap: 0, ..t });
+    }
+
+    /// A window that closed while this one stays: its pinned tabs come here, the rest can be reopened.
+    pub fn inherit(&mut self, from: &mut Model) {
+        let last = self.spaces.len() - 1;
+        let here = |t: Tab| Tab { space: t.space.min(last), asleep: true, loading: false, audio: false, icon: 0, snap: 0, ..t };
+        self.closed.extend(from.closed.drain(..).map(|(t, at)| (here(t), at)));
+        for t in from.tabs.drain(..).filter(|t| !t.url.is_empty()) {
+            if t.pinned { self.tabs.push(here(t)) } else { self.closed.push((here(t), usize::MAX)) }
         }
-        let saved = |t: &Tab| store::SavedTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, active: t.id == self.active, space: t.space, muted: t.muted };
-        store::save_session(&self.tabs.iter().map(saved).collect::<Vec<_>>());
-        store::save_closed(&self.closed.iter().skip(self.closed.len().saturating_sub(25)).map(|(t, _)| saved(t)).collect::<Vec<_>>());
-        store::save_spaces(&self.spaces);
     }
 
     fn add(&mut self, url: &str, title: &str, space: usize) -> u32 {
@@ -268,11 +302,15 @@ impl Model {
 
     /// A new space, in front with a new tab, as egui's New space dialog left empty (overlay.rs `DKind::NewSpace`).
     pub fn new_space(&mut self, name: &str) {
+        self.add_space(name);
+        self.space = self.spaces.len() - 1;
+        self.open("", true);
+    }
+
+    pub fn add_space(&mut self, name: &str) {
         let color = self.spaces.len() % crate::theme::SPACE_COLORS.len();
         let name = if name.trim().is_empty() { "New space" } else { name.trim() };
         self.spaces.push((name.into(), "sparkle".into(), color));
-        self.space = self.spaces.len() - 1;
-        self.open("", true);
     }
 
     /// Settings › Spaces: a space's name or icon.
@@ -450,6 +488,20 @@ mod tests {
         m.close(1);
         m.close(2);
         assert_eq!((m.reopen(Some(1)), m.reopen(Some(1)), m.active), (Some(1), None, 1), "one picked from the list");
+    }
+
+    #[test]
+    fn a_tab_goes_to_another_window_and_a_closed_window_leaves_its_tabs() {
+        let mut a = Model::new(vec![], vec![saved("a", 0, true), saved("b", 0, false), saved("p", 0, false)]);
+        let mut b = Model::new(vec![], vec![]);
+        b.space = 1;
+        b.take_in(a.give(1).unwrap());
+        assert_eq!((a.active, a.reopen(None)), (2, None), "given, not closed");
+        assert_eq!((b.active, b.tab(1).unwrap().space), (1, 1));
+        a.toggle_pin(3);
+        b.inherit(&mut a);
+        assert_eq!(b.tabs.iter().map(|t| t.url.as_str()).collect::<Vec<_>>(), ["a", "p"], "the pinned one comes along");
+        assert_eq!((b.reopen(None), b.reopen(None)), (Some(2), None), "the rest can be reopened");
     }
 
     #[test]

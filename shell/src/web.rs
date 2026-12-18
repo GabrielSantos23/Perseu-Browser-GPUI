@@ -5,13 +5,13 @@
 use cef::{rc::Rc as _, *};
 use egui::Rect;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Gdi::{CombineRgn, CreateRectRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_DIFF, RGN_OR};
 use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
 use windows::Win32::UI::WindowsAndMessaging::{
-    SetWindowPos, SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    IsWindow, SetParent, SetWindowPos, ShowWindow, SWP_ASYNCWINDOWPOS, SWP_HIDEWINDOW, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_HIDE,
 };
 
 const EVENTFLAG_SHIFT_DOWN: u32 = 1 << 1;
@@ -292,6 +292,10 @@ pub struct PageState {
     pub fullscreen: bool,
     /// Muted from the start, as its tab was.
     muted: bool,
+    /// The window it's in.
+    parent: isize,
+    /// A private window's: nothing of it is kept.
+    private: bool,
     browser: Option<AnyThread<Browser>>,
     /// Keeps the page's DevTools observer (its snapshots' replies) for as long as the page lives.
     devtools: Option<AnyThread<Registration>>,
@@ -370,26 +374,51 @@ pub enum Event {
 
 /// What WebView2's pages (ui/edge.luau) are told to do: tab id, a command (`open`, `load`, `back`, `forward`,
 /// `reload`, `stop`, `zoom`, `close`) and its argument. The host hands them to the interface each frame.
-static EDGE: Mutex<Vec<(u32, &'static str, String)>> = Mutex::new(Vec::new());
-pub fn edge_commands() -> Vec<(u32, &'static str, String)> { std::mem::take(&mut *EDGE.lock().unwrap()) }
-/// WebView2's own mute for tab `id`: zgx-desktop's webview2.rs takes this script as `SetIsMuted`, not as script.
-fn edge_mute(id: u32, muted: bool) { edge(id, "run", format!("/*zgx:mute*/{muted}")) }
-fn edge(id: u32, command: &'static str, arg: impl Into<String>) {
-    EDGE.lock().unwrap().push((id, command, arg.into()));
-    wake();
-}
+type EdgeCommand = (u32, &'static str, String);
 
 /// What wakes the shell's window for a new frame (egui's repaint, or the zgx host's): set once, by `Web::new`.
 static WAKE: OnceLock<Box<dyn Fn() + Send + Sync>> = OnceLock::new();
-static EVENTS: Mutex<Vec<Event>> = Mutex::new(Vec::new());
-/// The egui window, for popups CEF makes on its own thread.
-static PARENT: AtomicIsize = AtomicIsize::new(0);
-/// Hide My Location (Ask's private windows): no location, UTC and US English in every page. Only ever on in a
-/// private window.
+/// What pages ask, with the window each is in (0: no page of ours asked, the window in front takes it).
+static EVENTS: Mutex<Vec<(isize, Event)>> = Mutex::new(Vec::new());
+/// Hide My Location (Ask's private windows): no location, UTC and US English in every page of a private window.
 static HIDE_LOCATION: AtomicBool = AtomicBool::new(false);
 
-/// Whether pages hide where you are: the setting, in a private window.
+/// Whether private windows' pages hide where you are: the setting.
 fn hiding_location() -> bool { HIDE_LOCATION.load(Ordering::Relaxed) }
+
+/// What private windows opened beside normal ones share while any is open: cookies, cache and the rest in memory
+/// alone, gone with the last of them (`end_private`).
+static PRIVATE: Mutex<Option<AnyThread<RequestContext>>> = Mutex::new(None);
+
+/// Where pages keep their data: the private windows' (with `private`), else the profile's. In a process started
+/// `--private` the profile's is in memory already.
+pub fn context(private: bool) -> Option<RequestContext> {
+    if !private || crate::store::all_private() { return request_context_get_global_context() }
+    PRIVATE.lock().unwrap().as_ref().map(|c| c.0.clone())
+}
+
+fn start_private() {
+    let mut context = PRIVATE.lock().unwrap();
+    if context.is_some() || crate::store::all_private() { return }
+    let settings = RequestContextSettings {
+        // Hide My Location's US English reaches the Accept-Language header from the start (the rest follows live).
+        accept_language_list: if hiding_location() { "en-US".into() } else { Default::default() },
+        ..Default::default()
+    };
+    *context = request_context_create_context(Some(&settings), None).map(AnyThread);
+    // Chromium keeps extensions out of it, the ad blocker too, until it's loaded again with leave to be there.
+    if let Some(ubol) = crate::ext::installed().into_iter().find(|i| i.enabled && crate::ext::is_bundled(i)) {
+        std::thread::spawn(move || if let Err(e) = crate::pipe::load(&ubol.dir) { eprintln!("no ad blocker in private windows: {e}") });
+    }
+}
+
+/// The last private window has closed: what its pages kept goes.
+pub fn end_private() {
+    if PRIVATE.lock().unwrap().take().is_none() { return }
+    crate::devices::forget_private();
+    DOWNLOADS.lock().unwrap().retain(|d| !d.private || d.state == DlState::Going);
+    apply_devices();
+}
 
 /// What Hide My Location tells a page's DevTools session, on or off. The overrides last for the page's life,
 /// across its navigations.
@@ -423,8 +452,11 @@ pub fn wake_ui() { wake() }
 
 // ---------------------------------------------------------------- presses in a page
 
-/// Where the last press in a page was, in screen pixels, until the shell takes it.
-static PRESS: Mutex<Option<(i32, i32)>> = Mutex::new(None);
+/// Where the last press in a page was: its window and the place in screen pixels, until that window takes it.
+static PRESS: Mutex<Option<(isize, i32, i32)>> = Mutex::new(None);
+
+/// The top window a page's is in.
+fn root_of(hwnd: HWND) -> HWND { unsafe { windows::Win32::UI::WindowsAndMessaging::GetAncestor(hwnd, windows::Win32::UI::WindowsAndMessaging::GA_ROOT) } }
 
 /// A press in any page, seen by a mouse hook on CEF's UI thread: the pages are windows of their own, so a click in one
 /// never reaches egui, and the menus and popovers floating over the page wouldn't know to close.
@@ -434,7 +466,7 @@ unsafe extern "system" fn page_mouse(code: i32, w: windows::Win32::Foundation::W
     // could close that menu as it opens.
     if code >= 0 && matches!(w.0 as u32, WM_LBUTTONDOWN | WM_MBUTTONDOWN | WM_NCLBUTTONDOWN) {
         let info = unsafe { &*(l.0 as *const MOUSEHOOKSTRUCT) };
-        *PRESS.lock().unwrap() = Some((info.pt.x, info.pt.y));
+        *PRESS.lock().unwrap() = Some((root_of(info.hwnd).0 as isize, info.pt.x, info.pt.y));
         wake();
     }
     // The pointer coming to (or leaving) the window's sides over a page: the shell, which hears nothing while it is
@@ -442,7 +474,7 @@ unsafe extern "system" fn page_mouse(code: i32, w: windows::Win32::Foundation::W
     if code >= 0 && w.0 as u32 == WM_MOUSEMOVE {
         static NEAR: AtomicBool = AtomicBool::new(false);
         let info = unsafe { &*(l.0 as *const MOUSEHOOKSTRUCT) };
-        let parent = HWND(PARENT.load(Ordering::Relaxed) as _);
+        let parent = root_of(info.hwnd);
         let mut pt = info.pt;
         let mut rc = windows::Win32::Foundation::RECT::default();
         unsafe {
@@ -471,12 +503,14 @@ fn hook_page_presses() {
     }
 }
 
-/// A press in a page since the last frame, in the egui window's client pixels.
-pub fn take_page_press() -> Option<(i32, i32)> {
-    let (x, y) = PRESS.lock().unwrap().take()?;
+/// A press in one of window `parent`'s pages since the last frame, in its client pixels.
+pub fn take_page_press(parent: isize) -> Option<(i32, i32)> {
+    let mut press = PRESS.lock().unwrap();
+    if press.is_none_or(|p| p.0 != parent) { return None }
+    let (_, x, y) = press.take()?;
     let mut pt = windows::Win32::Foundation::POINT { x, y };
     unsafe {
-        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(HWND(PARENT.load(Ordering::Relaxed) as _), &mut pt);
+        let _ = windows::Win32::Graphics::Gdi::ScreenToClient(HWND(parent as _), &mut pt);
     }
     Some((pt.x, pt.y))
 }
@@ -506,8 +540,11 @@ fn wake() {
     }
 }
 
-fn push(event: Event) {
-    EVENTS.lock().unwrap().push(event);
+fn push(event: Event) { push_to(0, event) }
+/// For the window `state`'s page is in.
+fn push_from(state: &Shared, event: Event) { push_to(state.lock().unwrap().parent, event) }
+fn push_to(parent: isize, event: Event) {
+    EVENTS.lock().unwrap().push((parent, event));
     wake();
 }
 
@@ -569,7 +606,7 @@ pub fn boot() -> Option<()> {
         accept_language_list: if private && hide_location_saved() { "en-US".into() } else { Default::default() },
         ..Default::default()
     };
-    HIDE_LOCATION.store(private && hide_location_saved(), Ordering::Relaxed);
+    HIDE_LOCATION.store(hide_location_saved(), Ordering::Relaxed);
     // A private window loads them only when Settings › Extensions allows it.
     // A private window without its own extensions still blocks ads: the bundled uBO Lite comes along (ext.rs).
     BUNDLED_ONLY.store(private && !private_extensions_saved(), Ordering::Relaxed);
@@ -864,6 +901,8 @@ pub struct Download {
     pub state: DlState,
     /// Where it came from.
     pub url: String,
+    /// From a private window: shown in those alone.
+    pub private: bool,
     /// When it started, and when it ended (0 while it runs), in seconds since 1970.
     pub start: f64,
     pub end: f64,
@@ -888,14 +927,20 @@ pub fn download_op(id: u32, op: &str) {
 /// Takes one off the list (the file stays).
 pub fn remove_download(id: u32) { DOWNLOADS.lock().unwrap().retain(|d| d.id != id) }
 
-/// Takes every one that isn't running off the list.
-pub fn clear_downloads() { DOWNLOADS.lock().unwrap().retain(|d| d.state == DlState::Going) }
+/// Takes every one that isn't running off the list (`downloads`' own).
+pub fn clear_downloads() {
+    let private = crate::store::private();
+    DOWNLOADS.lock().unwrap().retain(|d| d.state == DlState::Going || d.private != private)
+}
 
 static DOWNLOADS: Mutex<Vec<Download>> = Mutex::new(Vec::new());
 static DL_CALLBACKS: Mutex<Vec<(u32, AnyThread<DownloadItemCallback>)>> = Mutex::new(Vec::new());
 
-/// This run's downloads, newest first.
-pub fn downloads() -> Vec<Download> { DOWNLOADS.lock().unwrap().iter().rev().cloned().collect() }
+/// This run's downloads, newest first: the private windows' in one, the others' in the rest.
+pub fn downloads() -> Vec<Download> {
+    let private = crate::store::private();
+    DOWNLOADS.lock().unwrap().iter().rev().filter(|d| d.private == private).cloned().collect()
+}
 
 /// The downloads folder, `%USERPROFILE%\Downloads`.
 /// Where downloads go: the folder Settings › General › Downloads picked (`download_dir`) while it's there, else Downloads.
@@ -990,16 +1035,15 @@ pub fn answer_permission(ticket: u64, allow: bool) -> Option<String> {
         Answer::Device(frame, _, ask, _) => { answer_device(frame, &ask.id, None); return None }
     };
     if kinds.is_empty() || origin.is_empty() { return None }
-    crate::permits::run(kinds.iter().map(|k| (origin.clone(), k.to_string(), Some(allow))).collect(), vec![]);
+    crate::permits::run(crate::store::private(), kinds.iter().map(|k| (origin.clone(), k.to_string(), Some(allow))).collect(), vec![]);
     Some(origin)
 }
 
-fn ask(origin: Option<&CefString>, what: String, answer: Answer) {
+fn ask(state: &Shared, origin: Option<&CefString>, what: String, answer: Answer) {
     let devices = if let Answer::Device(.., found) = &answer { found.iter().map(|d| d.name.clone()).collect() } else { vec![] };
     let ticket = NEXT_TICKET.fetch_add(1, Ordering::Relaxed);
     PENDING.lock().unwrap().push((ticket, AnyThread(answer)));
-    push(Event::Permission { ticket, origin: string(origin), what, devices });
-    wake();
+    push_from(state, Event::Permission { ticket, origin: string(origin), what, devices });
 }
 
 /// What a permission prompt's bits ask for, in words (cef_permission_request_types_t).
@@ -1020,7 +1064,7 @@ struct Placed {
     round_top: bool,
 }
 
-struct Page {
+pub struct Page {
     state: Shared,
     /// Shown by WebView2 (ui/edge.luau) rather than a CEF browser: `state` is what the interface reports of it.
     edge: bool,
@@ -1059,7 +1103,7 @@ wrap_request_handler! {
             if !crate::drm::wants_edge(&url) {
                 return 0;
             }
-            push(Event::SwitchEngine(self.state.clone(), url));
+            push_from(&self.state, Event::SwitchEngine(self.state.clone(), url));
             1
         }
 
@@ -1070,9 +1114,9 @@ wrap_request_handler! {
                 return 0;
             }
             if target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB {
-                push(Event::OpenTabBehind(url));
+                push_from(&self.state, Event::OpenTabBehind(url));
             } else if target_disposition == WindowOpenDisposition::NEW_FOREGROUND_TAB || target_disposition == WindowOpenDisposition::NEW_WINDOW {
-                push(Event::OpenTab(url));
+                push_from(&self.state, Event::OpenTab(url));
             } else {
                 return 0;
             }
@@ -1129,10 +1173,10 @@ static PAGE_BOUNDS: Mutex<(i32, i32, i32, i32)> = Mutex::new((0, 0, 0, 0));
 
 /// A new page's window: hidden until `Web::layout` places it, at the size pages have, so it loads at its own size;
 /// made at 0×0 and sized after, a site (X) laid itself out twice and the window seemed to resize as it opened.
-fn child_of_parent() -> WindowInfo {
+fn child_of(parent: isize) -> WindowInfo {
     let (x, y, width, height) = *PAGE_BOUNDS.lock().unwrap();
     let mut info = WindowInfo { runtime_style: RuntimeStyle::ALLOY, ..Default::default() }
-        .set_as_child(cef::sys::HWND(PARENT.load(Ordering::Relaxed) as _), &cef::Rect { x, y, width, height });
+        .set_as_child(cef::sys::HWND(parent as _), &cef::Rect { x, y, width, height });
     info.style &= !0x1000_0000; // WS_VISIBLE
     info
 }
@@ -1144,15 +1188,50 @@ pub struct Web {
     shell_typing: bool,
     /// Tabs muted: their page starts muted each time it opens (a sleeping or restored tab's too).
     muted: std::collections::HashSet<u32>,
+    private: bool,
+    /// What its WebView2 pages are to do, until the host takes it.
+    told: std::cell::RefCell<Vec<EdgeCommand>>,
 }
 
 impl Web {
 
     /// For a host other than egui (the zgx shell): `wake` asks its window for a frame.
-    pub fn with_wake(wake: Box<dyn Fn() + Send + Sync>, parent: Option<isize>) -> Web {
+    pub fn with_wake(wake: Box<dyn Fn() + Send + Sync>, parent: Option<isize>, private: bool) -> Web {
         let _ = WAKE.set(wake);
-        PARENT.store(parent.unwrap_or(0), Ordering::Relaxed);
-        Web { parent: HWND(parent.unwrap_or(0) as _), pages: HashMap::new(), shell_typing: false, muted: Default::default() }
+        if private { start_private() }
+        Web { parent: HWND(parent.unwrap_or(0) as _), pages: HashMap::new(), shell_typing: false, muted: Default::default(), private, told: Default::default() }
+    }
+
+    fn edge(&self, id: u32, command: &'static str, arg: impl Into<String>) {
+        self.told.borrow_mut().push((id, command, arg.into()));
+        wake();
+    }
+    /// WebView2's own mute for tab `id`: zgx-desktop's webview2.rs takes this script as `SetIsMuted`, not as script.
+    fn edge_mute(&self, id: u32, muted: bool) { self.edge(id, "run", format!("/*zgx:mute*/{muted}")) }
+    pub fn edge_commands(&self) -> Vec<EdgeCommand> { std::mem::take(&mut *self.told.borrow_mut()) }
+
+    /// Lets tab `id`'s page go to another window's (`take_in`), as it is. None for one that can't: WebView2's, or one
+    /// still being made; it's closed, and its tab opens it again there.
+    pub fn give(&mut self, id: u32) -> Option<Page> {
+        let made = self.pages.get(&id).is_some_and(|p| !p.edge && p.state.lock().unwrap().browser.is_some());
+        if !made {
+            self.close(id);
+            return None;
+        }
+        self.pages.remove(&id)
+    }
+
+    pub fn take_in(&mut self, id: u32, page: Page) {
+        let hwnd = page.state.lock().unwrap().browser.as_ref().and_then(|b| b.0.host()).map(|h| HWND(h.window_handle().0 as _));
+        page.state.lock().unwrap().parent = self.parent.0 as isize;
+        if let Some(h) = hwnd {
+            unsafe {
+                // Out of sight until it's placed here.
+                let _ = ShowWindow(h, SW_HIDE);
+                let _ = SetParent(h, Some(self.parent));
+            }
+        }
+        self.pages.insert(id, Page { placed: None, ..page });
     }
 
     /// Shows `url` in tab `id`, making its browser if it has none.
@@ -1176,12 +1255,12 @@ impl Web {
         let (back, forward) = (came_from.is_some(), forward_to.is_some());
         if on_edge {
             match self.pages.get(&id) {
-                Some(_) => edge(id, "load", url),
+                Some(_) => self.edge(id, "load", url),
                 None => {
-                    let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), loading: true, came_from, back, forward_to, forward, ..Default::default() }));
+                    let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), parent: self.parent.0 as isize, private: self.private, loading: true, came_from, back, forward_to, forward, ..Default::default() }));
                     self.pages.insert(id, Page { state, placed: None, edge: true });
-                    edge(id, "open", url);
-                    if self.muted.contains(&id) { edge_mute(id, true) }
+                    self.edge(id, "open", url);
+                    if self.muted.contains(&id) { self.edge_mute(id, true) }
                 }
             }
             return;
@@ -1192,14 +1271,14 @@ impl Web {
             }
             return;
         }
-        let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), loading: true, fit, muted: self.muted.contains(&id), came_from, back, forward_to, forward, ..Default::default() }));
+        let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), parent: self.parent.0 as isize, private: self.private, loading: true, fit, muted: self.muted.contains(&id), came_from, back, forward_to, forward, ..Default::default() }));
         let settings = BrowserSettings { background_color: 0xFF_FF_FF_FF, ..Default::default() };
         // A popup is told so in its renderer (`POPUPS`), where it is shown as Chrome shows one.
         let mut extra = fit.then(dictionary_value_create).flatten();
         if let Some(d) = &extra {
             d.set_bool(Some(&"popup".into()), 1);
         }
-        browser_host_create_browser(Some(&child_of_parent()), Some(&mut client(&state)), Some(&url.into()), Some(&settings), extra.as_mut(), None);
+        browser_host_create_browser(Some(&child_of(self.parent.0 as isize)), Some(&mut client(&state)), Some(&url.into()), Some(&settings), extra.as_mut(), context(self.private).as_mut());
         self.pages.insert(id, Page { state, placed: None, edge: false });
     }
 
@@ -1230,12 +1309,10 @@ impl Web {
         post_task(ThreadId::UI, Some(&mut SendDevTools::new(AnyThread(b), json)));
     }
 
-    /// Turns Hide My Location on or off in every open page (a private window's; elsewhere it stays off).
+    /// Turns Hide My Location on or off for the pages to come, and in every open one of a private window.
     pub fn set_hide_location(&self, on: bool) {
-        if !crate::store::private() || hiding_location() == on {
-            return;
-        }
         HIDE_LOCATION.store(on, Ordering::Relaxed);
+        if !self.private { return }
         for p in self.pages.values() {
             if let Some(b) = self.browser(p) {
                 post_task(ThreadId::UI, Some(&mut Cloak::new(AnyThread(b), on)));
@@ -1250,10 +1327,10 @@ impl Web {
             if let Some(url) = s.came_from.clone().filter(|_| !s.own_back) {
                 s.leaving_back = true;
                 drop(s);
-                return push(Event::SwitchEngine(p.state.clone(), url));
+                return push_from(&p.state, Event::SwitchEngine(p.state.clone(), url));
             }
         }
-        if self.on_edge(id) { edge(id, "back", "") } else { self.with(id, |b| b.go_back()) }
+        if self.on_edge(id) { self.edge(id, "back", "") } else { self.with(id, |b| b.go_back()) }
     }
     pub fn forward(&self, id: u32) {
         // No history of this engine's own: forward to the other's page Back left (`forward_to`).
@@ -1261,13 +1338,13 @@ impl Web {
             let s = p.state.lock().unwrap();
             if let Some(url) = s.forward_to.clone().filter(|_| !s.own_forward) {
                 drop(s);
-                return push(Event::SwitchEngine(p.state.clone(), url));
+                return push_from(&p.state, Event::SwitchEngine(p.state.clone(), url));
             }
         }
-        if self.on_edge(id) { edge(id, "forward", "") } else { self.with(id, |b| b.go_forward()) }
+        if self.on_edge(id) { self.edge(id, "forward", "") } else { self.with(id, |b| b.go_forward()) }
     }
-    pub fn reload(&self, id: u32) { if self.on_edge(id) { edge(id, "reload", "") } else { self.with(id, |b| b.reload()) } }
-    pub fn stop(&self, id: u32) { if self.on_edge(id) { edge(id, "stop", "") } else { self.with(id, |b| b.stop_load()) } }
+    pub fn reload(&self, id: u32) { if self.on_edge(id) { self.edge(id, "reload", "") } else { self.with(id, |b| b.reload()) } }
+    pub fn stop(&self, id: u32) { if self.on_edge(id) { self.edge(id, "stop", "") } else { self.with(id, |b| b.stop_load()) } }
 
     /// Whether tab `id` is shown by WebView2.
     pub fn on_edge(&self, id: u32) -> bool { self.pages.get(&id).is_some_and(|p| p.edge) }
@@ -1332,14 +1409,14 @@ if (pw) set(pw, p);
         if let Some(p) = self.pages.get(&id) {
             p.state.lock().unwrap().muted = muted;
         }
-        if self.on_edge(id) { edge_mute(id, muted) }
+        if self.on_edge(id) { self.edge_mute(id, muted) }
         self.host(id, |h| h.set_audio_muted(muted as i32))
     }
 
     /// Tells tab `id`'s media to `toggle`, go to `prev` or `next`, or `seek` to `at` seconds (`MEDIA_SCRIPT`).
     pub fn media(&self, id: u32, command: &str, at: f32) {
         let js = format!("window.__perseusMediaDo && window.__perseusMediaDo({}, {at})", serde_json::to_string(command).unwrap_or_default());
-        if self.on_edge(id) { edge(id, "run", js) } else { self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.as_str().into()), None, 0) }) }
+        if self.on_edge(id) { self.edge(id, "run", js) } else { self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.as_str().into()), None, 0) }) }
         // Seen at once, before the page's answer comes.
         if let Some(p) = self.pages.get(&id) {
             if let Some(m) = p.state.lock().unwrap().media.as_mut() {
@@ -1383,7 +1460,7 @@ if (pw) set(pw, p);
     /// Ctrl+0 (`step` 0) goes back to Settings › Appearance › Zoom's size.
     /// What it came to, in percent, and whether Ctrl+0 would change it; None for a WebView2 page (ui/edge.luau says).
     pub fn zoom(&self, id: u32, step: i32) -> Option<(u32, bool)> {
-        if self.on_edge(id) { edge(id, "zoom", step.to_string()); return None }
+        if self.on_edge(id) { self.edge(id, "zoom", step.to_string()); return None }
         let mut now = None;
         self.host(id, |h| {
             // Chromium's own ends, 25% and 500%.
@@ -1407,7 +1484,7 @@ if (pw) set(pw, p);
 
     /// Closes tab `id`'s browser (a closed or sleeping tab).
     pub fn close(&mut self, id: u32) {
-        if self.on_edge(id) { edge(id, "close", "") }
+        if self.on_edge(id) { self.edge(id, "close", "") }
         self.host(id, |h| h.close_browser(1));
         self.pages.remove(&id);
     }
@@ -1420,11 +1497,15 @@ if (pw) set(pw, p);
     /// Reads what tab `id`'s page has reported.
     pub fn read<T>(&self, id: u32, f: impl FnOnce(&PageState) -> T) -> Option<T> { self.pages.get(&id).map(|p| f(&p.state.lock().unwrap())) }
 
-    pub fn events(&self) -> Vec<Event> { std::mem::take(&mut *EVENTS.lock().unwrap()) }
+    /// What this window's pages asked, and with `front` what no window's did (or one's that has closed).
+    pub fn events(&self, front: bool) -> Vec<Event> {
+        let here = |p: isize| p == self.parent.0 as isize || front && (p == 0 || !unsafe { IsWindow(Some(HWND(p as _))) }.as_bool());
+        EVENTS.lock().unwrap().extract_if(.., |(p, _)| here(*p)).map(|(_, e)| e).collect()
+    }
 
     /// Clears cookies and the cache's site data (Clear browsing data).
     pub fn clear_cookies(&self) {
-        if let Some(m) = cookie_manager_get_global_manager(None) {
+        if let Some(m) = context(self.private).and_then(|c| c.cookie_manager(None)) {
             m.delete_cookies(None, None, None);
         }
     }
@@ -1435,7 +1516,7 @@ if (pw) set(pw, p);
         let url = self.read(id, |s| s.url.clone()).unwrap_or_default();
         let Some((origin, host)) = origin_of(&url) else { return };
         let Some(b) = self.pages.get(&id).and_then(|p| self.browser(p)) else { return };
-        if let Some(m) = cookie_manager_get_global_manager(None) {
+        if let Some(m) = context(self.private).and_then(|c| c.cookie_manager(None)) {
             m.visit_all_cookies(Some(&mut ForgetSite::new(host)));
         }
         let json = serde_json::json!({"id": CLEAR_SITE, "method": "Storage.clearDataForOrigin",
@@ -1554,19 +1635,19 @@ wrap_display_handler! {
         fn on_console_message(&self, browser: Option<&mut Browser>, _level: LogSeverity, message: Option<&CefString>, _source: Option<&CefString>, _line: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
             let line = string(message);
             if let Some(id) = line.strip_prefix(INSTALL_PREFIX).filter(|id| crate::ext::is_extension_id(id)) {
-                push(Event::StoreInstall(id.to_string()));
+                push_from(&self.state, Event::StoreInstall(id.to_string()));
                 return 1;
             }
             if let Some(id) = line.strip_prefix("\u{1}perseus-uninstall:").filter(|id| crate::ext::is_extension_id(id)) {
-                push(Event::StoreUninstall(id.to_string()));
+                push_from(&self.state, Event::StoreUninstall(id.to_string()));
                 return 1;
             }
             if let Some(what) = line.strip_prefix("\u{1}perseus-note:") {
-                if self.state.lock().unwrap().noted(what) { wake() } else { push(Event::Note(self.state.clone(), what.to_string())) }
+                if self.state.lock().unwrap().noted(what) { wake() } else { push_from(&self.state, Event::Note(self.state.clone(), what.to_string())) }
                 return 1;
             }
             if let Some(way) = line.strip_prefix("\u{1}perseus-nav:") {
-                push(Event::MouseNav(self.state.clone(), way == "back"));
+                push_from(&self.state, Event::MouseNav(self.state.clone(), way == "back"));
                 return 1;
             }
             if let Some(json) = line.strip_prefix("\u{1}perseus-device:") {
@@ -1575,33 +1656,33 @@ wrap_display_handler! {
                 let (Some(wanted), Some((scheme, _))) = (crate::devices::Ask::parse(json), url.split_once("://")) else { return 1 };
                 let Some(frame) = browser.frame_by_identifier(Some(&wanted.frame.as_str().into())) else { return 1 };
                 let origin = format!("{scheme}://{}", host(&url));
-                let frame = AnyThread(frame);
+                let (frame, state) = (AnyThread(frame), self.state.clone());
                 // Off CEF's thread: a device slow to answer would hold every page.
                 std::thread::spawn(move || {
                     let frame = { frame }.0;
                     let found = wanted.devices();
-                    ask(Some(&origin.as_str().into()), "connect to a device".into(), Answer::Device(frame, origin.clone(), wanted, found));
+                    ask(&state, Some(&origin.as_str().into()), "connect to a device".into(), Answer::Device(frame, origin.clone(), wanted, found));
                 });
                 return 1;
             }
             if let Some(json) = line.strip_prefix(MAIL_PREFIX) {
-                push(Event::Mail(self.state.clone(), json.to_string()));
+                push_from(&self.state, Event::Mail(self.state.clone(), json.to_string()));
                 return 1;
             }
             if let Some(json) = line.strip_prefix("\u{1}perseus-ext:") {
-                push(Event::ExtBridge(self.state.clone(), json.to_string()));
+                push_from(&self.state, Event::ExtBridge(self.state.clone(), json.to_string()));
                 return 1;
             }
             if let Some(json) = line.strip_prefix(CODE_PREFIX) {
                 let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
                 let n = |k: &str| v[k].as_f64().unwrap_or(0.0) as f32;
-                push(Event::CodeField(self.state.clone(), [n("x"), n("y"), n("w"), n("h")]));
+                push_from(&self.state, Event::CodeField(self.state.clone(), [n("x"), n("y"), n("w"), n("h")]));
                 return 1;
             }
             if let Some(json) = line.strip_prefix(LOGIN_PREFIX) {
                 let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
                 if let (Some(u), Some(p)) = (v["u"].as_str(), v["p"].as_str()) {
-                    push(Event::Login(self.state.clone(), u.to_string(), p.to_string()));
+                    push_from(&self.state, Event::Login(self.state.clone(), u.to_string(), p.to_string()));
                 }
                 return 1;
             }
@@ -1790,7 +1871,7 @@ wrap_life_span_handler! {
                     if s.fit {
                         h.set_auto_resize_enabled(1, Some(&Size { width: 120, height: 60 }), Some(&Size { width: 800, height: 600 }));
                     }
-                    if hiding_location() {
+                    if s.private && hiding_location() {
                         cloak(&h, true);
                     }
                     if s.muted {
@@ -1855,14 +1936,15 @@ wrap_life_span_handler! {
             if user_gesture == 0 || !web {
                 return 1;
             }
+            let (parent, private) = { let s = self.state.lock().unwrap(); (s.parent, s.private) };
             let (Some(info), Some(client_out)) = (window_info, client_out) else {
-                push(Event::OpenTab(url));
+                push_from(&self.state, Event::OpenTab(url));
                 return 1;
             };
-            let state: Shared = Arc::new(Mutex::new(PageState { url, loading: true, ..Default::default() }));
-            *info = child_of_parent();
+            let state: Shared = Arc::new(Mutex::new(PageState { url, parent, private, loading: true, ..Default::default() }));
+            *info = child_of(parent);
             *client_out = Some(client(&state));
-            push(Event::Popup(state));
+            push_from(&self.state, Event::Popup(state));
             0
         }
     }
@@ -1935,13 +2017,13 @@ wrap_keyboard_handler! {
             let (ctrl, shift) = (e.modifiers & EVENTFLAG_CONTROL_DOWN != 0, e.modifiers & EVENTFLAG_SHIFT_DOWN != 0);
             // Alt+Left and Alt+Right, which Alloy leaves to its embedder too.
             if e.type_ == KeyEventType::RAWKEYDOWN && e.modifiers & EVENTFLAG_ALT_DOWN != 0 && !ctrl && !shift && matches!(e.windows_key_code, 0x25 | 0x27) {
-                push(Event::History { state: self.state.clone(), back: e.windows_key_code == 0x25 });
+                push_from(&self.state, Event::History { state: self.state.clone(), back: e.windows_key_code == 0x25 });
                 return 1;
             }
             if e.type_ != KeyEventType::RAWKEYDOWN || !is_shell_shortcut(e.windows_key_code, ctrl, shift) {
                 return 0;
             }
-            push(Event::Key { vk: e.windows_key_code, ctrl, shift });
+            push_from(&self.state, Event::Key { vk: e.windows_key_code, ctrl, shift });
             1
         }
     }
@@ -1961,7 +2043,7 @@ wrap_context_menu_handler! {
                 return 0;
             }
             let image = params.has_image_contents() == 1;
-            push(Event::ContextMenu(self.state.clone(), PageMenu {
+            push_from(&self.state, Event::ContextMenu(self.state.clone(), PageMenu {
                 video: params.media_type() == ContextMenuMediaType::VIDEO,
                 link: userfree(&params.link_url()),
                 src: if image { userfree(&params.source_url()) } else { String::new() },
@@ -2070,17 +2152,16 @@ wrap_download_handler! {
 
         /// Straight into the downloads folder, as browsers do now, unless Settings asks where each one goes.
         fn on_before_download(&self, _browser: Option<&mut Browser>, item: Option<&mut DownloadItem>, suggested_name: Option<&CefString>, callback: Option<&mut BeforeDownloadCallback>) -> ::std::os::raw::c_int {
-            let _ = &self.state;
             let (Some(item), Some(callback)) = (item, callback) else { return 0 };
             let dir = download_dir();
             let _ = std::fs::create_dir_all(&dir);
             let path = unique_path(&dir, &string(suggested_name));
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let url = userfree(&item.url());
-            DOWNLOADS.lock().unwrap().push(Download { id: item.id(), name: name.clone(), path: path.to_string_lossy().into(), received: 0, total: 0, state: DlState::Going, url, start: unix_now(), end: 0.0, speed: 0, paused: false });
+            DOWNLOADS.lock().unwrap().push(Download { id: item.id(), name: name.clone(), path: path.to_string_lossy().into(), received: 0, total: 0, state: DlState::Going, url, private: self.state.lock().unwrap().private, start: unix_now(), end: 0.0, speed: 0, paused: false });
             // Settings › General › Ask where to save each file: Windows' Save As, starting there.
             callback.cont(Some(&path.to_string_lossy().as_ref().into()), (saved_setting("ask_download") == "1") as i32);
-            push(Event::DownloadStarted(name));
+            push_from(&self.state, Event::DownloadStarted(name));
             1
         }
 
@@ -2132,7 +2213,7 @@ wrap_permission_handler! {
             let kinds = crate::permits::media_kinds(requested);
             // The screen is asked for every time: what's on it changes.
             if requested & 12 == 0 {
-                if let Some(yes) = crate::permits::settled(&site, &kinds) {
+                if let Some(yes) = crate::permits::settled(self.state.lock().unwrap().private, &site, &kinds) {
                     cb.cont(if yes { requested } else { 0 });
                     return 1;
                 }
@@ -2141,19 +2222,19 @@ wrap_permission_handler! {
             if requested & 2 != 0 { what.push("use your camera"); }
             if requested & 1 != 0 { what.push("use your microphone"); }
             if requested & 12 != 0 { what.push("share your screen"); }
-            ask(origin, what.join(" and "), Answer::Media(cb.clone(), requested, site, kinds));
+            ask(&self.state, origin, what.join(" and "), Answer::Media(cb.clone(), requested, site, kinds));
             1
         }
 
         fn on_show_permission_prompt(&self, _browser: Option<&mut Browser>, _prompt_id: u64, origin: Option<&CefString>, requested: u32, callback: Option<&mut PermissionPromptCallback>) -> ::std::os::raw::c_int {
             let Some(cb) = callback else { return 0 };
             // Hide My Location: a site asking where you are is told no, without asking you (cef_permission_request_types_t: 256).
-            if hiding_location() && requested & 256 != 0 {
+            if self.state.lock().unwrap().private && hiding_location() && requested & 256 != 0 {
                 cb.cont(PermissionRequestResult::DENY);
                 return 1;
             }
             let site = origin_of(&string(origin)).map(|(o, _)| o).unwrap_or_default();
-            ask(origin, prompt_words(requested), Answer::Prompt(cb.clone(), site, crate::permits::prompt_kinds(requested)));
+            ask(&self.state, origin, prompt_words(requested), Answer::Prompt(cb.clone(), site, crate::permits::prompt_kinds(requested)));
             1
         }
     }
@@ -2300,7 +2381,7 @@ wrap_focus_handler! {
     }
 
     impl FocusHandler {
-        fn on_got_focus(&self, _browser: Option<&mut Browser>) { push(Event::Focused(self.state.clone())) }
+        fn on_got_focus(&self, _browser: Option<&mut Browser>) { push_from(&self.state, Event::Focused(self.state.clone())) }
     }
 }
 

@@ -35,6 +35,7 @@ local function items(): { any }
 		if text == "" then text = m.clean end
 		text = text:gsub("[%[%]]", "")
 		table.insert(out, { label = "Open Link in New Tab", icon = "plus", run = opened(m.link) })
+		table.insert(out, { label = "Open Link in New Window", icon = "app-window", run = function() ui.invoke("window_new", m.link) end })
 		table.insert(out, { label = "Open Link in Split View", icon = "columns-2", run = function() require("./split").openLink(m.link) end })
 		table.insert(out, "sep")
 		table.insert(out, { label = "Download Linked File", icon = "arrow-down-to-line", run = function() ui.invoke("page_download", m.link) end })

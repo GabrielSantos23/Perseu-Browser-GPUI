@@ -151,18 +151,23 @@ fn hid(path: &str) -> Option<Device> {
 /// What a private window's sites were let reach: kept nowhere else.
 static PRIVATE: Mutex<String> = Mutex::new(String::new());
 
+pub fn forget_private() { PRIVATE.lock().unwrap().clear() }
+
+/// shortcut: Chromium keeps these for the whole browser, so while a private window is open it and the normal ones
+/// reach what the others' sites were let; split them if Chromium ever keeps them by profile.
 fn allowed() -> String {
-    if crate::store::private() { PRIVATE.lock().unwrap().clone() } else { crate::zgx_host::setting("device_sites") }
+    let saved = if crate::store::all_private() { String::new() } else { crate::zgx_host::setting("device_sites") };
+    format!("{saved} {}", PRIVATE.lock().unwrap()).trim().to_string()
 }
 
 /// Lets `origin` reach `d`. The list to save in `device_sites`, or none in a private window.
 pub fn allow(origin: &str, api: &str, d: &Device) -> Option<String> {
-    let list = with(&allowed(), origin, api, d);
     if crate::store::private() {
-        *PRIVATE.lock().unwrap() = list;
+        let mut kept = PRIVATE.lock().unwrap();
+        *kept = with(&kept, origin, api, d);
         return None;
     }
-    Some(list)
+    Some(with(&crate::zgx_host::setting("device_sites"), origin, api, d))
 }
 
 fn with(list: &str, origin: &str, api: &str, d: &Device) -> String {
@@ -202,7 +207,7 @@ pub fn apply() {
         set(&all, "managed.web_hid_allow_devices_for_urls", "hid");
         set(&all, "managed.serial_allow_usb_devices_for_urls", "serial");
     }
-    if let Some(p) = cef::request_context_get_global_context() {
+    for p in [crate::web::context(false), crate::web::context(true)].into_iter().flatten() {
         let own = |k: &cef::CefString, v: &mut cef::Value, e: &mut cef::CefString| p.set_preference(Some(k), Some(v), Some(e));
         set(&own, "profile.managed_web_usb_allow_devices_for_urls", "usb");
     }

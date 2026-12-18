@@ -46,7 +46,7 @@ local function field(placeholder: string?): any
 			bg = "#00000000", border = 0, px = 0, text_size = t("field"), color = c("text"), focus = { border = 0 },
 			label = "Search or type a URL",
 			-- Opening a new tab puts the keyboard here (it comes back from a page's window first).
-			on_mount = function(el) require("./ask").fieldOpened() ui.invoke("window_focus") el:focus() end,
+			on_mount = function(el) M.ntField = el require("./ask").fieldOpened() ui.invoke("window_focus") el:focus() end,
 			-- The keyboard comes back from the page (a page's window keeps it, so typing went there).
 			on_press = function() ui.invoke("window_focus") end,
 			on_focus = function(on: boolean) if on then ui.invoke("window_focus") end focused:set(on) end,
