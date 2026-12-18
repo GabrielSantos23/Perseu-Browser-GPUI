@@ -521,6 +521,20 @@ function B.wash(radius: number): any
 		end })
 end
 
+-- Settings › Appearance › Loading bar: the wash's progress as a line in the gutter over the page (the page's window
+-- covers anything lower), for when the address is hidden. `shown` fades it in and out.
+function B.loadingBar(shown: () -> boolean): any
+	local W = 120
+	local fade = ui.state("loading_bar_a", 0)
+	ui.effect(function()
+		anime.animate(fade, { value = if washOn:get() and shown() then 1 else 0, duration = Tk.motion.medium, ease = Tk.ease.out })
+	end)
+	return K.row { absolute = true, left = 0, right = 0, top = (S.gutter - 2) / 2, h = 2, z = 5, justify = "center", pointer_events = false,
+		opacity = function() local _, left = washAt(washClock:get()) return fade:get() * left end,
+		K.div { w = W, h = 2, rounded = 1, overflow = "hidden", bg = c("line_strong"),
+			K.div { w = function() return W * washAt(washClock:get()) end, h = 2, rounded = 1, bg = c("text") } } }
+end
+
 B.Field = ui.component(function(p: any)
 	local hot = ui.use_state(false)
 	local pressAt: { number }? = nil

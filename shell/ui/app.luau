@@ -636,6 +636,10 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 	-- The hidden top bar: an edge strip at the window's top, and the bar sliding over the page.
 	ui.show(topHidden, K.div { absolute = true, left = 0, right = 0, top = 0, h = 6, z = 5,
 		on_hover = function(inside: boolean) if inside then peekTop(true, 70) end end }),
+	-- The address hidden (the sidebar, the top bar or both): what a page loading shows, until the top bar slides in.
+	B.loadingBar(function()
+		return M.get("loading_bar") == true and (topHidden() or (M.collapsed() and not M.horizontal())) and not topPeek:get()
+	end),
 	ui.show(cornerCaps, K.div { absolute = true, right = 0, top = 0, w = 180, h = 8, z = 5,
 		on_hover = function(inside: boolean) peekCaps(inside, if inside then 60 else 700) end }),
 	corner,

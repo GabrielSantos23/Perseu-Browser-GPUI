@@ -6,6 +6,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("show_sidebar", "1"),
     ("auto_hide_top", "0"),
     ("top_on_newtab", "0"),
+    ("loading_bar", "1"),
     ("expand_on_hover", "1"),
     ("theme", "dark"),
     ("tint", "sage"),

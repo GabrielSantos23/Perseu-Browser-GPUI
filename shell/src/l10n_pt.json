@@ -630,6 +630,8 @@
  "Show name": "Mostrar nome",
  "Hide the top bar": "Esconder a barra do topo",
  "Show it on a new tab": "Mostrar numa nova guia",
+ "Loading bar": "Barra de carregamento",
+ "A thin line at the window's top while a page loads and the bars are hidden.": "Uma linha fina no topo da janela enquanto uma página carrega e as barras estão escondidas.",
  "The address and bookmarks bars stay out while a new tab is open.": "As barras de endereço e de favoritos ficam à mostra enquanto uma nova guia está aberta.",
  "It slides out of the way and comes back when you point at the window's top.": "Ela sai do caminho e volta quando você aponta para o topo da janela.",
  "Search {} for “{}”": "Pesquisar no {} por “{}”",

@@ -574,6 +574,9 @@ local function sections(id: string): { any }
 				table.insert(first, { sw = "top_on_newtab", title = "Show it on a new tab", desc = "The address and bookmarks bars stay out while a new tab is open." })
 			end
 		end
+		if (p == "sidebar" and get("show_sidebar") ~= "1") or (get("auto_hide_top") == "1" and (p ~= "sidebar" or get("sidebar_bar") == "page")) then
+			table.insert(first, { sw = "loading_bar", title = "Loading bar", desc = "A thin line at the window's top while a page loads and the bars are hidden." })
+		end
 		if p == "compact" then table.insert(first, { sw = "expand_on_hover", title = "Expand on hover", desc = "Hovering the address shows the full bar over the page." }) end
 		if p == "compact" or p == "docked" then table.insert(first, { seg = "tab_size", title = "Tab size", opts = TAB_SIZE }) end
 		return {
