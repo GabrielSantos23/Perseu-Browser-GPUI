@@ -625,11 +625,17 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // Settings › Privacy & security as main.rs's `Act::Set` applies them: the blocker, Hide My Location in a
             // private window's pages, and its being left out of screenshots.
             crate::blocker::set_on(setting("block_trackers") == "1");
+            crate::blocker::set_off_sites(&setting("block_off_sites"));
             crate::blocker::start();
+            // What the bundled uBO Lite has to hear: a site, and whether it blocks there. Every start says the list again:
+            // a private window's copy starts empty.
+            let ubol_jobs: Rc<RefCell<Vec<(String, bool)>>> = Rc::new(RefCell::new(setting("block_off_sites").split_whitespace().map(|s| (s.to_string(), false)).collect()));
+            let ubol_set = ubol_jobs.clone();
             let (w_set, m_set) = (web.clone(), model.clone());
             host.counted("setting_set", move |v| {
                 if let Value::Str(s) = &v {
                     if let Some((k, val)) = s.split_once('=') {
+                        let before = setting(k);
                         save_setting(k, val);
                         crate::telemetry::setting_changed(k, val);
                         let on = val == "1" || val == "true";
@@ -639,6 +645,17 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 // uBO Lite, when it came with Perseus, loaded or unloaded with the switch.
                                 if let Some(e) = crate::ext::installed().into_iter().find(crate::ext::is_bundled) {
                                     ext_change(if on { "on" } else { "off" }, &e.id);
+                                }
+                            }
+                            "block_off_sites" => {
+                                crate::blocker::set_off_sites(val);
+                                let has = |list: &str, site: &str| list.split_whitespace().any(|s| s == site);
+                                let mut jobs = ubol_set.borrow_mut();
+                                jobs.extend(val.split_whitespace().filter(|s| !has(&before, s)).map(|s| (s.to_string(), false)));
+                                jobs.extend(before.split_whitespace().filter(|s| !has(val, s)).map(|s| (s.to_string(), true)));
+                                // uBO Lite has to hear it first: the loop reloads the page then.
+                                if crate::ext::bundled_dir().is_none() {
+                                    if let Some(w) = w_set.borrow().as_ref() { w.reload(m_set.borrow().active) }
                                 }
                             }
                             "device_sites" => web::apply_devices(),
@@ -794,6 +811,27 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let url = m.tab(m.active).map(|t| t.url.clone()).filter(|u| u.starts_with("http") || u.starts_with("file:"));
                 if let Some(url) = url { m.open(&format!("view-source:{url}"), true); }
             });
+            // Reader mode (page_scripts/reader.js), in the shell's colours it's given as JSON; run again, it closes.
+            let (w, m) = (web.clone(), model.clone());
+            host.counted("page_reader", move |v| if let (Value::Str(look), Some(w)) = (&v, w.borrow().as_ref()) {
+                w.act(m.borrow().active, &include_str!("page_scripts/reader.js").replace("__LOOK__", look));
+            });
+            // The page from one language to another (page_scripts/translate.js), "fr>pt" (">pt": from its own, whichever
+            // it is), or back in its own words, "".
+            let (w, m) = (web.clone(), model.clone());
+            host.counted("page_translate", move |v| if let (Value::Str(pair), Some(w)) = (&v, w.borrow().as_ref()) {
+                let (from, to) = pair.split_once('>').unwrap_or_default();
+                w.act(m.borrow().active, &translate_script(from.into(), to.into()));
+            });
+            // Has the page in front say its language ("lang") and whether it's an article ("article"), for the buttons
+            // beside the address: its `page` has them then.
+            let (w, m) = (web.clone(), model.clone());
+            host.counted("page_look", move |v| if let (Value::Str(what), Some(w)) = (&v, w.borrow().as_ref()) {
+                let id = m.borrow().active;
+                if what.contains("lang") { w.run_js(id, &translate_script("".into(), serde_json::Value::Null)) }
+                if what.contains("article") { w.run_js(id, &include_str!("page_scripts/reader.js").replace("__LOOK__", "null")) }
+            });
+            let page_note = host.shared("page_note", Value::from_json(r#"{"n":0,"what":""}"#).unwrap_or_default());
             let (w, m) = (web.clone(), model.clone());
             host.counted("page_devtools", move |_| if let Some(w) = w.borrow().as_ref() { w.devtools(m.borrow().active) });
             // The keyboard comes back to our window (from a page's), for the address field.
@@ -801,12 +839,35 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // Sites' asks, one at a time: the first is `permission` (ticket 0 for none) until it is answered.
             let asks: Rc<RefCell<std::collections::VecDeque<(u64, String, String, Vec<String>)>>> = Rc::default();
             let permission = host.shared("permission", Value::from_json(NO_ASK).unwrap_or_default());
+            // The sites with something decided (permits.rs), for Settings to list, and what those looked at have.
+            let permission_sites = host.shared("permission_sites", Value::Str("".into()));
+            let site_permissions = host.shared("site_permissions", Value::from_json("{}").unwrap_or_default());
+            let keep_site: Rc<dyn Fn(&str)> = Rc::new(move |origin| {
+                if store::private() { return }
+                if let Some(list) = crate::permits::with_site(&setting("permission_sites"), origin) {
+                    save_setting("permission_sites", &list);
+                    permission_sites.set(Value::Str(list.into()));
+                }
+            });
+            // Space-separated origins to look at; "origin\nkind\nallow", "block" or "ask" to decide one, then look.
+            host.counted("permissions_look", |v| if let Value::Str(s) = &v { crate::permits::run(vec![], s.split_whitespace().map(str::to_string).collect()) });
+            {
+                let keep_site = keep_site.clone();
+                host.counted("permission_set", move |v| {
+                    let Value::Str(s) = &v else { return };
+                    let mut parts = s.split('\n');
+                    let (Some(origin), Some(kind), Some(to)) = (parts.next(), parts.next(), parts.next()) else { return };
+                    let to = match to { "allow" => Some(true), "block" => Some(false), _ => None };
+                    if to.is_some() { keep_site(origin) }
+                    crate::permits::run(vec![(origin.into(), kind.into(), to)], vec![origin.into()]);
+                });
+            }
             for (name, allow) in [("permission_allow", true), ("permission_block", false)] {
-                let (asks, permission) = (asks.clone(), permission.clone());
+                let (asks, permission, keep_site) = (asks.clone(), permission.clone(), keep_site.clone());
                 host.action(name, move |_| {
                     let mut q = asks.borrow_mut();
                     if let Some((ticket, ..)) = q.pop_front() {
-                        web::answer_permission(ticket, allow);
+                        if let Some(origin) = web::answer_permission(ticket, allow) { keep_site(&origin) }
                     }
                     permission.set(ask_value(q.front()));
                 });
@@ -1526,6 +1587,8 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 let mut wake_last = serde_json::Value::Null;
                 // The loaded page's picture being taken, to fade the dots into: since when, the file and its time before.
                 let mut wake_shot: Option<(std::time::Instant, std::path::PathBuf, Option<std::time::SystemTime>)> = None;
+                // When uBO Lite was told (its page stays a moment for it to finish), and whether the page in front reloads after.
+                let (mut ubol_done, mut ubol_reload) = (None::<std::time::Instant>, false);
                 let (wake_tx, wake_rx) = std::sync::mpsc::channel::<(u32, Option<image::RgbaImage>)>();
                 let mut wake_n = 0u32;
                 // The page in front holds the screen (a video's fullscreen button), as in the egui shell.
@@ -1557,6 +1620,11 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             // A DRM site from a CEF page, or the way back (drm.rs): the tab reopens it in the other engine.
                             web::Event::MouseNav(state, back) => {
                                 if let Some(id) = w.id_of(&state) { if back { w.back(id) } else { w.forward(id) } }
+                            }
+                            web::Event::Note(state, what) => if w.id_of(&state) == Some(m.active) {
+                                keys_n += 1.0;
+                                let (page_note, v) = (page_note.clone(), Value::from_json(&serde_json::json!({"n": keys_n, "what": what}).to_string()).unwrap_or_default());
+                                later.push(Box::new(move || { page_note.set(v); }));
                             }
                             web::Event::SwitchEngine(state, url) => {
                                 if let Some(id) = w.id_of(&state) {
@@ -1660,6 +1728,29 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             _ => {}
                         }
                     }
+                    if let Some(json) = crate::permits::take() {
+                        let (sh, v) = (site_permissions.clone(), Value::from_json(&json).unwrap_or_default());
+                        later.push(Box::new(move || { sh.set(v); }));
+                    }
+                    // uBO Lite told which sites to leave alone, from a page of its own opened for it, then shut.
+                    if let Some(at) = ubol_done {
+                        if at.elapsed() > Duration::from_millis(1500) {
+                            ubol_done = None;
+                            w.close(crate::EXT_UBOL);
+                            if ubol_reload { w.reload(m.active) }
+                            ubol_reload = true;
+                        }
+                    } else if !ubol_jobs.borrow().is_empty() {
+                        match crate::ext::installed().into_iter().find(|e| crate::ext::is_bundled(e) && e.enabled) {
+                            None => ubol_jobs.borrow_mut().clear(),
+                            Some(e) if !w.has(crate::EXT_UBOL) => w.open(crate::EXT_UBOL, &e.page("dashboard.html")),
+                            Some(_) => if w.read(crate::EXT_UBOL, |s| !s.loading && s.url.starts_with("chrome-extension:")) == Some(true) {
+                                let jobs = serde_json::json!(std::mem::take(&mut *ubol_jobs.borrow_mut()));
+                                w.run_js(crate::EXT_UBOL, &format!("(async()=>{{const say=(m)=>chrome.runtime.sendMessage(m),on=await say({{what:'getDefaultFilteringMode'}});for(const [hostname,blocks] of {jobs})await say({{what:'setFilteringMode',hostname,level:blocks?on:0}})}})()"));
+                                ubol_done = Some(std::time::Instant::now());
+                            },
+                        }
+                    }
                     // The tab in front has its page (a tab from last run sleeps until then); a new tab has none. A split
                     // whose tab closed or left the web ends; while one of its two is in front, both show.
                     let tab = m.active;
@@ -1694,7 +1785,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                             sn.0 = Some(now);
                         }
                         sn.2 = t.loading;
-                        if t.id == active && !t.loading && !store::private() && t.url.starts_with("http") {
+                        if t.id == active && !t.loading && !store::private() && t.url.starts_with("http") && w.read(t.id, |s| s.broke) == Some(0) {
                             let after_load = sn.0.is_some_and(|d| now.duration_since(d) > Duration::from_millis(1200) && sn.1.is_none_or(|s| s < d));
                             if after_load || sn.1.is_some_and(|s| now.duration_since(s) > Duration::from_secs(60)) {
                                 sn.1 = Some(now);
@@ -1921,7 +2012,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         None if SPLIT_PREVIEW.get() => vec![(tab, split_halves(card, 0.5).0)],
                         None => vec![(tab, card)],
                     };
-                    let mut shown: Vec<_> = sides.into_iter().filter(|&(id, _)| w.has(id) && !GRAB_SHOWN.load(Ordering::Relaxed) && !MODAL.load(Ordering::Relaxed) && !ONBOARDING.load(Ordering::Relaxed))
+                    let mut shown: Vec<_> = sides.into_iter().filter(|&(id, _)| w.has(id) && (split.is_some() || w.read(id, |s| s.broke) == Some(0)) && !GRAB_SHOWN.load(Ordering::Relaxed) && !MODAL.load(Ordering::Relaxed) && !ONBOARDING.load(Ordering::Relaxed))
                         .map(|(id, r)| (id, r, CARD_RADIUS, CARD_TOP.get())).collect();
                     let mut over: Vec<_> = COVER.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
                     // An extension's popup at the card's top right, as big as its page asks.
@@ -2066,7 +2157,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                         }
                     }
                     LOADING.store(w.read(tab, |s| s.loading || s.url.is_empty()).unwrap_or(false), Ordering::Relaxed);
-                    let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "secure": s.secure, "back": s.back, "forward": s.forward, "found": [s.found.0, s.found.1]}).to_string());
+                    let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "secure": s.secure, "broke": s.broke, "lang": s.lang, "article": s.article, "translated": s.translated, "back": s.back, "forward": s.forward, "found": [s.found.0, s.found.1]}).to_string());
                     if let Some(json) = json.or_else(|| Some(r#"{"url":"","title":"","loading":false,"back":false,"forward":false}"#.into())) {
                         if json != last {
                             page.set(Value::from_json(&json).unwrap_or_default());
@@ -2282,6 +2373,10 @@ pub(crate) fn save_setting(key: &str, value: &str) {
         slot.1 = value.to_string();
     }
     store::save_settings(set.iter().map(|(k, v)| (k, v)));
+}
+
+fn translate_script(from: serde_json::Value, to: serde_json::Value) -> String {
+    include_str!("page_scripts/translate.js").replace("__FROM__", &from.to_string()).replace("__TO__", &to.to_string())
 }
 
 const NO_ASK: &str = r#"{"ticket":0,"origin":"","what":"","devices":[]}"#;

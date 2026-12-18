@@ -258,6 +258,13 @@ pub struct PageState {
     /// Its connection is encrypted, with a certificate Chromium took (`connection`); `failed`: it didn't load.
     pub secure: bool,
     failed: bool,
+    /// Why there is no page to show: Chromium's network error (net_error_list.h), or `CRASHED`. 0 while there is one.
+    pub broke: i32,
+    /// What the looks at it found (page_scripts): its language's code, and whether it's an article to read. And how its
+    /// translation goes: "", "working" or "done".
+    pub lang: String,
+    pub article: bool,
+    pub translated: &'static str,
     pub back: bool,
     /// The address the tab showed in the other engine before it switched here (drm.rs): Back with no history of
     /// this engine's own goes there. `own_back` is the engine's own; `back` counts both.
@@ -291,6 +298,31 @@ pub struct PageState {
     /// Its DevTools target id, which an extension's grant for it names (pipe.rs `grant`).
     pub target: Option<String>,
 }
+
+impl PageState {
+    /// Keeps what a script's note says of the page; true when that's all it was for.
+    fn noted(&mut self, what: &str) -> bool {
+        if let Some(lang) = what.strip_prefix("lang=") {
+            // The page can write one of these too: only what a code is made of.
+            self.lang = lang.chars().filter(|c| c.is_ascii_alphabetic() || *c == '-').take(8).collect();
+            return true;
+        }
+        if let Some(article) = what.strip_prefix("article=") {
+            self.article = article == "1";
+            return true;
+        }
+        match what {
+            "translating" | "translate-download" => self.translated = "working",
+            "translated" => self.translated = "done",
+            w if w.starts_with("translate-") => self.translated = "",
+            _ => {}
+        }
+        false
+    }
+}
+
+/// `PageState::broke` for a page whose process ended.
+const CRASHED: i32 = 1;
 
 pub type Shared = Arc<Mutex<PageState>>;
 
@@ -330,6 +362,8 @@ pub enum Event {
     ExtBridge(Shared, String),
     /// A page's main frame is going where the other engine should show it (drm.rs): its tab reopens `url` there.
     SwitchEngine(Shared, String),
+    /// One of the shell's scripts in a page (page_scripts/) says how it went.
+    Note(Shared, String),
     /// The mouse's back (`true`) or forward button in a page that crossed engines (`MOUSE_NAV_SCRIPT`).
     MouseNav(Shared, bool),
 }
@@ -456,6 +490,8 @@ static NEXT_SNAP: AtomicI32 = AtomicI32::new(20000);
 const TARGET_INFO: i32 = 9100;
 /// And `clear_site`'s.
 const CLEAR_SITE: i32 = 9101;
+/// And `act`'s.
+const ACT: i32 = 9102;
 
 /// The picture a DevTools screenshot answer carries: `{"data": base64}`.
 fn snapshot_bytes(result: &[u8]) -> Option<Vec<u8>> {
@@ -597,6 +633,7 @@ wrap_render_process_handler! {
         fn on_context_created(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, context: Option<&mut V8Context>) {
             let (Some(frame), Some(context)) = (frame, context) else { return };
             let url = userfree(&frame.url());
+            let top = _browser.as_ref().and_then(|b| b.main_frame()).map(|f| userfree(&f.url())).filter(|u| !u.is_empty()).unwrap_or_else(|| url.clone());
             if url.starts_with("chrome-extension://") && _browser.is_some_and(|b| POPUPS.lock().unwrap().contains(&b.identifier())) {
                 // Chrome's popup isn't in a tab: extensions (Bitwarden) size themselves only when `tabs.getCurrent` says so.
                 let (mut value, mut exception) = (None, None);
@@ -627,7 +664,7 @@ wrap_render_process_handler! {
                     context.eval(Some(&script.as_str().into()), Some(&"perseus:codes".into()), 1, Some(&mut value), Some(&mut exception));
                 }
             }
-            if let Some((scriptlets, page, exceptions)) = crate::blocker::frame_rules(&url) {
+            if let Some((scriptlets, page, exceptions)) = crate::blocker::frame_rules(&url, &top) {
                 let (mut value, mut exception) = (None, None);
                 if !scriptlets.is_empty() {
                     context.eval(Some(&scriptlets.as_str().into()), Some(&"perseus:scriptlets".into()), 1, Some(&mut value), Some(&mut exception));
@@ -896,8 +933,9 @@ fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
 // ---------------------------------------------------------------- permissions
 
 enum Answer {
-    Media(MediaAccessCallback, u32),
-    Prompt(PermissionPromptCallback),
+    /// With the site and what it asked for that is kept (permits.rs).
+    Media(MediaAccessCallback, u32, String, Vec<&'static str>),
+    Prompt(PermissionPromptCallback, String, Vec<&'static str>),
     /// The frame that asked for a device, its page's origin (Chromium lets devices through by it), the ask, and what fits it (none to pick: the answer is none).
     Device(Frame, String, crate::devices::Ask, Vec<crate::devices::Device>),
 }
@@ -941,16 +979,19 @@ wrap_task! {
     }
 }
 
-/// Answers a [`Event::Permission`].
-pub fn answer_permission(ticket: u64, allow: bool) {
+/// Answers a [`Event::Permission`], and keeps the answer for its site: which one, if it kept any.
+pub fn answer_permission(ticket: u64, allow: bool) -> Option<String> {
     let mut pending = PENDING.lock().unwrap();
-    let Some(at) = pending.iter().position(|(t, _)| *t == ticket) else { return };
+    let at = pending.iter().position(|(t, _)| *t == ticket)?;
     let (_, answer) = pending.remove(at);
-    match answer.0 {
-        Answer::Media(cb, wanted) => cb.cont(if allow { wanted } else { 0 }),
-        Answer::Prompt(cb) => cb.cont(if allow { PermissionRequestResult::ACCEPT } else { PermissionRequestResult::DENY }),
-        Answer::Device(frame, _, ask, _) => answer_device(frame, &ask.id, None),
-    }
+    let (origin, kinds) = match answer.0 {
+        Answer::Media(cb, wanted, origin, kinds) => { cb.cont(if allow { wanted } else { 0 }); (origin, kinds) }
+        Answer::Prompt(cb, origin, kinds) => { cb.cont(if allow { PermissionRequestResult::ACCEPT } else { PermissionRequestResult::DENY }); (origin, kinds) }
+        Answer::Device(frame, _, ask, _) => { answer_device(frame, &ask.id, None); return None }
+    };
+    if kinds.is_empty() || origin.is_empty() { return None }
+    crate::permits::run(kinds.iter().map(|k| (origin.clone(), k.to_string(), Some(allow))).collect(), vec![]);
+    Some(origin)
 }
 
 fn ask(origin: Option<&CefString>, what: String, answer: Answer) {
@@ -1038,6 +1079,15 @@ wrap_request_handler! {
             1
         }
 
+        /// The page's process died (a crash, no memory left): the shell says so over it (ui/broken.luau).
+        fn on_render_process_terminated(&self, _browser: Option<&mut Browser>, _status: TerminationStatus, error_code: ::std::os::raw::c_int, _error_string: Option<&CefString>) {
+            eprintln!("a page's process ended: {error_code}");
+            let mut s = self.state.lock().unwrap();
+            (s.broke, s.loading) = (CRASHED, false);
+            drop(s);
+            wake();
+        }
+
         fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _request: Option<&mut Request>, is_navigation: ::std::os::raw::c_int, is_download: ::std::os::raw::c_int, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut ::std::os::raw::c_int>) -> Option<ResourceRequestHandler> {
             (is_navigation == 0 && is_download == 0).then(|| self.block.clone())
         }
@@ -1065,6 +1115,9 @@ wrap_resource_request_handler! {
                 ResourceType::CSP_REPORT => "csp_report",
                 _ => "other",
             };
+            if _browser.and_then(|b| b.main_frame()).is_some_and(|f| crate::blocker::off_for(&userfree(&f.url()))) {
+                return ReturnValue::CONTINUE;
+            }
             let source = frame.map(|f| userfree(&f.url())).filter(|u| !u.is_empty()).unwrap_or_else(|| userfree(&request.referrer_url()));
             if crate::blocker::should_block(&userfree(&request.url()), &source, kind) { ReturnValue::CANCEL } else { ReturnValue::CONTINUE }
         }
@@ -1245,6 +1298,14 @@ impl Web {
         self.host(id, |h| h.download_image(Some(&src.into()), 0, 0, 0, Some(&mut ImageCopy::new())));
     }
     /// Runs `js` in tab `id`'s page.
+    /// Runs `js` as if the person had just pressed something in the page: what Chromium keeps for that (the translator's
+    /// download) works, and the page's content security policy doesn't apply.
+    pub fn act(&self, id: u32, js: &str) {
+        let Some(b) = self.pages.get(&id).and_then(|p| self.browser(p)) else { return };
+        let json = serde_json::json!({"id": ACT, "method": "Runtime.evaluate", "params": {"expression": js, "userGesture": true}}).to_string();
+        post_task(ThreadId::UI, Some(&mut SendDevTools::new(AnyThread(b), json)));
+    }
+
     pub fn run_js(&self, id: u32, js: &str) { self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.into()), None, 0) }) }
 
     /// Fills a saved sign-in into tab `id`'s page: the account into the field before its password field (or the one
@@ -1500,6 +1561,10 @@ wrap_display_handler! {
                 push(Event::StoreUninstall(id.to_string()));
                 return 1;
             }
+            if let Some(what) = line.strip_prefix("\u{1}perseus-note:") {
+                if self.state.lock().unwrap().noted(what) { wake() } else { push(Event::Note(self.state.clone(), what.to_string())) }
+                return 1;
+            }
             if let Some(way) = line.strip_prefix("\u{1}perseus-nav:") {
                 push(Event::MouseNav(self.state.clone(), way == "back"));
                 return 1;
@@ -1645,7 +1710,11 @@ wrap_load_handler! {
         /// A new document: whatever played went with the old one.
         fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
             if frame.is_some_and(|f| f.is_main() != 0) {
-                self.state.lock().unwrap().media = None;
+                let mut s = self.state.lock().unwrap();
+                // A page came in. Not as the loading starts: Chromium starts and drops loads of its own on its error page.
+                (s.media, s.failed, s.broke) = (None, false, 0);
+                (s.lang, s.article, s.translated) = (String::new(), false, "");
+                drop(s);
                 wake();
             }
         }
@@ -1681,6 +1750,9 @@ wrap_load_handler! {
             if frame.is_some_and(|f| f.is_main() != 0) && error_code != Errorcode::ABORTED {
                 let mut s = self.state.lock().unwrap();
                 (s.failed, s.secure) = (true, false);
+                // Not a bad certificate (-200 to -299): Chromium's own page has the way past it.
+                let code = error_code.get_raw() as i32;
+                if !(-299..=-200).contains(&code) { s.broke = code }
                 drop(s);
                 wake();
             }
@@ -1695,7 +1767,7 @@ wrap_load_handler! {
         ) {
             let secure = encrypted(browser.as_deref());
             let mut s = self.state.lock().unwrap();
-            if is_loading != 0 { s.failed = false } else { s.secure = secure && !s.failed }
+            if is_loading == 0 { s.secure = secure && !s.failed }
             (s.loading, s.own_back, s.own_forward) = (is_loading != 0, can_go_back != 0, can_go_forward != 0);
             s.back = s.own_back || s.came_from.is_some();
             s.forward = s.own_forward || s.forward_to.is_some();
@@ -2056,11 +2128,20 @@ wrap_permission_handler! {
                 return 1;
             }
             // cef_media_access_permission_types_t: mic 1, camera 2, screen audio 4, screen video 8.
+            let site = origin_of(&string(origin)).map(|(o, _)| o).unwrap_or_default();
+            let kinds = crate::permits::media_kinds(requested);
+            // The screen is asked for every time: what's on it changes.
+            if requested & 12 == 0 {
+                if let Some(yes) = crate::permits::settled(&site, &kinds) {
+                    cb.cont(if yes { requested } else { 0 });
+                    return 1;
+                }
+            }
             let mut what = vec![];
             if requested & 2 != 0 { what.push("use your camera"); }
             if requested & 1 != 0 { what.push("use your microphone"); }
             if requested & 12 != 0 { what.push("share your screen"); }
-            ask(origin, what.join(" and "), Answer::Media(cb.clone(), requested));
+            ask(origin, what.join(" and "), Answer::Media(cb.clone(), requested, site, kinds));
             1
         }
 
@@ -2071,7 +2152,8 @@ wrap_permission_handler! {
                 cb.cont(PermissionRequestResult::DENY);
                 return 1;
             }
-            ask(origin, prompt_words(requested), Answer::Prompt(cb.clone()));
+            let site = origin_of(&string(origin)).map(|(o, _)| o).unwrap_or_default();
+            ask(origin, prompt_words(requested), Answer::Prompt(cb.clone(), site, crate::permits::prompt_kinds(requested)));
             1
         }
     }

@@ -10,7 +10,10 @@ local c, t, S, R = Tk.c, Tk.t, Tk.size, Tk.radius
 
 -- The one floating panel the shell has open, by key ("omni:sb", "siteinfo:bar", "dl:foot"…), or "".
 B.pop = ui.state("shell_pop", "")
+-- Which language the translation's panel is asking for: "from", "to".
+local asking = ui.state("translate_ask", "")
 function B.toggle(key: string)
+	asking:set("")
 	if B.pop:peek() == key then B.pop:set("") return end
 	-- perseus: through "" first, so a panel that closed itself (Escape, without on_close) opens again.
 	B.pop:set("")
@@ -113,10 +116,50 @@ local function sayConnection()
 		elseif how == "open" then require("./l10n").f("Others on the network could read what you send to {}", (host()))
 		else CONNECTION[how][2])
 end
--- The blocker is one switch for every site, and WebView2's pages (ui/edge.luau) don't go through it.
+-- The blocker, on this site: Settings has the switch for every site, `block_off_sites` those it leaves alone (a site
+-- takes its subdomains). WebView2's pages (ui/edge.luau) don't go through it.
+local function offSite(): string?
+	local at = host():gsub(":%d+$", "")
+	for _, site in string.split(M.pref("block_off_sites"), " ") do
+		if site ~= "" and (at == site or at:sub(-#site - 1) == "." .. site) then return site end
+	end
+	return nil
+end
 local function blocking(): string
-	if require("./edge").active() then return "Not available on this site" end
-	return if M.get("block_trackers") then "On for every site" else "Off for every site"
+	if require("./edge").active() or not web() then return "Not available on this site" end
+	if not M.get("block_trackers") then return "Off for every site" end
+	return if offSite() then "Off for this site" else "On for this site"
+end
+local function blocksHere(): boolean return blocking() == "On for this site" end
+-- The host loads the page again, as what's blocked is settled while it loads.
+local function flipBlocking()
+	local how = blocking()
+	if how == "Not available on this site" then M.toast(how) return end
+	if how == "Off for every site" then B.pop:set("") M.openSettings("privacy") return end
+	local gone, list = offSite(), {}
+	for _, site in string.split(M.pref("block_off_sites"), " ") do if site ~= "" and site ~= gone then table.insert(list, site) end end
+	if not gone then table.insert(list, (host():gsub(":%d+$", ""):gsub("^www%.", ""))) end
+	M.setPref("block_off_sites", table.concat(list, " "))
+end
+
+---------- What this site may use (src/permits.rs) ----------
+local permitted = ui.shared("site_permissions", {})
+local PERMITS = { { "camera", "Camera", "camera" }, { "microphone", "Microphone", "mic" }, { "location", "Location", "map-pin" },
+	{ "notifications", "Notifications", "bell" } }
+local function origin(): string?
+	local tb = M.activeTab()
+	return if tb and tb.kind == "web" then tb.url:match("^https?://[^/?#]+") else nil
+end
+local function permitRow(kind: { string }): any
+	return K.row { w_full = true, h = 34, pl = 10, pr = 4, gap = 12, items = "center",
+		K.icon(kind[3], 15, c("text_secondary")),
+		K.text(kind[2], "field", c("text"), { weight = 500, grow = 1 }),
+		K.Select { w = 96, menu_w = 120, options = { { "ask", "Ask" }, { "allow", "Allow" }, { "block", "Block" } },
+			get = function()
+				local has = ((permitted:get() or {})[origin() or ""] or {})[kind[1]]
+				return if has == nil then "ask" elseif has then "allow" else "block"
+			end,
+			set = function(to) local at = origin() if at then ui.invoke("permission_set", `{at}\n{kind[1]}\n{to}`) end end } }
 end
 local function forgetSite()
 	local site, id = host(), M.active:peek()
@@ -129,6 +172,9 @@ local function siteInfo(key: string): any
 	local function done(f: () -> ()): () -> ()
 		return function() f() B.pop:set("") end
 	end
+	if origin() then ui.invoke("permissions_look", origin()) end
+	local permits = { w_full = true, gap = 0 }
+	for _, kind in PERMITS do table.insert(permits, permitRow(kind)) end
 	return K.column {
 		w_full = true, p = 6, pt = 12, gap = 0,
 		K.row { w_full = true, px = 6, pb = 10, gap = 12, items = "center",
@@ -141,10 +187,11 @@ local function siteInfo(key: string): any
 			function() return CONNECTION[M.connection()][2] end, nil, "chevron-right", sayConnection),
 		infoRow("shield-check", c("text_secondary"), "Tracking protection",
 			blocking,
-			"chevron-right", function() M.flip("block_trackers") end),
+			"chevron-right", flipBlocking),
 		-- WebView2's pages (ui/edge.luau) keep their own, which the host can't clear a site at a time.
 		ui.show(function() return M.connection() ~= "local" and not require("./edge").active() end,
-			infoRow("cookie", c("text_secondary"), "Cookies and site data", "Delete what this site keeps on this PC", "chevron-right", done(forgetSite))),
+			K.column { w_full = true, gap = 0, K.column(permits),
+				infoRow("cookie", c("text_secondary"), "Cookies and site data", "Delete what this site keeps on this PC", "chevron-right", done(forgetSite)) }),
 		infoRow("zap", c("text_secondary"), "Boost", "Your own CSS and JavaScript for this site", "chevron-right",
 			done(function() require("./boost").open(host()) end)),
 		infoRow("sliders-horizontal", c("text_secondary"), "Site settings", nil, "external-link",
@@ -155,8 +202,8 @@ end
 ---------- The site menu (sidebar/site_menu.luau; picture 8) ----------
 local function head(name: any, link: string, run: () -> ()): any
 	return K.row { w_full = true, h = 26, px = 2, items = "center",
-		ui.text { name, text_size = t("small"), weight = 500, color = c("text_tertiary"), grow = 1, truncate = true },
-		ui.text { link, text_size = t("small"), color = c("text_secondary"), hover = { color = c("text") }, on_click = run } }
+		K.text(name, "small", c("text_tertiary"), { weight = 500, grow = 1, truncate = true }),
+		K.text(link, "small", c("text_secondary"), { hover = { color = c("text") }, on_click = run }) }
 end
 -- An extension's popup hangs under the button it was opened from: "id\nright\nbottom" (window points).
 local extAnchors = {}
@@ -199,7 +246,7 @@ local function siteMenu(key: string): any
 				K.icon(icon, 15, function() return if lit and lit() then c("text") else c("text_secondary") end) },
 			K.column { grow = 1, min_w = 0, gap = 2,
 				K.text(title, "field", c("text"), { weight = 500 }),
-				ui.text { sub, text_size = t("small"), color = c("text_muted"), truncate = true } } }
+				K.text(sub, "small", c("text_muted"), { truncate = true }) } }
 	end
 	return K.column {
 		w_full = true, p = 10, gap = 6,
@@ -224,8 +271,10 @@ local function siteMenu(key: string): any
 			end } },
 		K.div { h = 4 },
 		head(function() return if web() then host() else "This page" end, "Show all", function() B.pop:set("") M.openSettings("privacy") end),
-		row("shield-check", "Ad blocking", require("./l10n").wrap(blocking),
-			function() M.flip("block_trackers") end, function() return M.get("block_trackers") end),
+		row("shield-check", "Ad blocking", blocking,
+			flipBlocking, blocksHere),
+		row("book-open", "Reader mode", "Just the article, in plain type", function() B.pop:set("") M.reader() end),
+		if M.pref("translate") == "1" then row("languages", "Translate page", "On this PC, nothing is sent", function() B.pop:set("") M.translate() end) else nil,
 		row("zap", "Boost", "Your own CSS and JavaScript", function()
 			if not web() then M.toast("This page is part of the browser") return end
 			B.pop:set("") require("./boost").open(host())
@@ -422,6 +471,61 @@ local function dlRing(size: number): any
 				.. "</svg>"
 		end })
 end
+---------- Translation's panel ----------
+local LG = require("./langs")
+local function translatePanel(key: string): any
+	local more = ui.state("translate_more_" .. key, false)
+	local function state(): string return M.page:get().translated or "" end
+	local function pick(which: string): any
+		return ui.show(function() return asking:get() == which end, K.row { w_full = true, pt = 10, gap = 10, items = "center",
+			K.text(if which == "from" then "Page language" else "Translate to", "body", c("text_secondary"), { grow = 1 }),
+			K.Select { w = 150, menu_w = 200, options = LG.options(),
+				get = function() local from, to = M.translation() return if which == "from" then from else to end,
+				set = function(v)
+					local from, to = M.translation()
+					if which == "from" then from = v else to = v end
+					asking:set("")
+					M.translateAs(from, to)
+				end } })
+	end
+	return K.column { w_full = true, p = 12, pt = 10, gap = 0,
+		K.row { w_full = true, pb = 10, gap = 4, items = "center",
+			K.text("Translate this page", "field", c("text"), { weight = 600, grow = 1 }),
+			K.menu(more, K.iconButton { icon = "ellipsis", size = 26, tip = "More", run = function() more:set(not more:peek()) end }, function()
+				local name = LG.inText((M.translation()))
+				local L = require("./l10n")
+				return {
+					{ label = "Translate to another language", icon = "languages", run = function() asking:set("to") end },
+					{ label = L.f("This page isn't in {}", name), icon = "globe", run = function() asking:set("from") end },
+					{ label = L.f("Never translate {}", name), icon = "x", run = function()
+						local from = M.translation()
+						B.pop:set("")
+						if state() ~= "" then ui.invoke("page_translate", "") end
+						M.setTranslateRule(from, "never")
+					end },
+					"sep",
+					{ label = "Translation settings", icon = "settings", run = function() B.pop:set("") M.openSettings("translate") end },
+				}
+			end, { w = 290, placement = { side = "bottom", align = "end", offset = 6 } }),
+			K.iconButton { icon = "x", size = 26, glyph = 14, tip = "Close", run = function() B.pop:set("") end } },
+		-- The page's language and the one it goes into, as Chrome's two tabs; built again as either changes.
+		ui.each(ui.computed(function() local from, to = M.translation() return { from .. ">" .. to } end), function(pair: string)
+			local from, to = pair:match("^(.-)>(.*)$")
+			return K.Segmented { option_w = 136, options = { { "", LG.name(from) }, { "done", LG.name(to) } },
+				get = function() return if state() == "" then "" else "done" end,
+				set = function(v) ui.invoke("page_translate", if v == "" then "" else pair) end }
+		end, { key = function(k) return k end }),
+		pick("to"), pick("from"),
+		K.text(function() return if state() == "working" then "Translating…" else "On this PC, nothing is sent" end, "small", c("text_muted"), { mt = 10 }) }
+end
+-- Beside the site's controls where the address is at the top: translate (Settings › Translation), and reader mode on
+-- an article (Settings › Appearance › Toolbar).
+function B.pageButtons(size: number, glyph: number, key: string, rounded: number): (any, any)
+	return K.div { shrink = 0, hidden = function() return not (M.pref("reader_button") == "1" and M.page:get().article == true and web()) end,
+			K.iconButton { icon = "book-open", size = size, glyph = glyph, rounded = rounded, tip = "Reader mode", keys = "F9", run = M.reader } },
+		K.div { shrink = 0, hidden = function() local _, _, offered = M.translation() return not (offered and web()) end,
+			B.panelButton { kind = "translate", key = key, icon = "languages", size = size, glyph = glyph, rounded = rounded, tip = "Translate this page", align = "end" } }
+end
 function B.panelButton(o: any): any
 	local key = o.key
 	local button = o.anchor or K.iconButton { icon = o.icon, size = o.size or 26, glyph = o.glyph or 15, round = o.round,
@@ -433,8 +537,9 @@ function B.panelButton(o: any): any
 	end
 	local content = if o.kind == "siteinfo" then function() return siteInfo(key) end
 		elseif o.kind == "sitemenu" then function() return siteMenu(key) end
+		elseif o.kind == "translate" then function() return translatePanel(key) end
 		else downloads
-	local w = if o.kind == "siteinfo" then 320 elseif o.kind == "sitemenu" then 300 else 380
+	local w = if o.kind == "siteinfo" then 320 elseif o.kind == "sitemenu" or o.kind == "translate" then 300 else 380
 	local id = o.kind .. ":" .. key
 	return ui.popover(popStyle(w, {
 		open = isOpen(id), on_close = closer(id), autofocus = false, label = o.tip,
@@ -588,6 +693,7 @@ B.Field = ui.component(function(p: any)
 	local pressAt: { number }? = nil
 	local moved = false
 	local key = p.key
+	local reader, translate = B.pageButtons(24, 14, key, 12)
 	local field = K.row {
 		w_full = true, grow = 1, min_w = 0, h = S.bar_field, pl = 6, pr = 2, gap = 6, rounded = S.bar_field / 2, items = "center",
 		relative = true, B.wash(S.bar_field / 2),
@@ -610,6 +716,7 @@ B.Field = ui.component(function(p: any)
 		titleOrUrl(hot),
 		K.div { grow = 1 }, -- perseus: the field's buttons at its end (the overlay above doesn't grow here)
 		ui.show(function() return not empty() end, K.row { gap = 2, items = "center",
+			reader, translate,
 			B.panelButton { kind = "sitemenu", key = key, icon = "sliders-horizontal", size = 24, glyph = 14, round = true, tip = "Site controls", align = "end" },
 			require("./logins").key(24, 14, nil, true),
 			K.iconButton { icon = "star", size = 24, glyph = 14, round = true, tip = "Bookmark this page", keys = "Ctrl+D", run = function() require("./bookmarks").toggle() end } }),
@@ -661,6 +768,7 @@ function B.revealHover(inside: boolean)
 end
 function B.compactAddress(): any
 	local key = "compact"
+	local reader, translate = B.pageButtons(26, 15, key, R.sm)
 	local field = K.row { on_mount = function() B.fieldKey = key end,
 		w = 320, h = S.bar_field, pl = 4, pr = 2, gap = 6, rounded = R.md, items = "center", shrink = 0, relative = true, B.wash(R.md),
 		bg = function() return if B.reveal:get() or B.pop:get() == "omni:compact" then c("raised") else c("chip") end,
@@ -679,6 +787,7 @@ function B.compactAddress(): any
 		ui.show(function() return not empty() end, K.row { gap = 0, items = "center",
 			require("./logins").key(26, 15, R.sm),
 			K.iconButton { icon = "star", size = 26, rounded = R.sm, tip = "Bookmark this page", keys = "Ctrl+D", run = function() require("./bookmarks").toggle() end },
+			reader, translate,
 			B.panelButton { kind = "sitemenu", key = key, icon = "sliders-horizontal", size = 26, rounded = R.sm, tip = "Site controls", align = "end" } }),
 	}
 	return omniPopover(key, field, 560)

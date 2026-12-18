@@ -87,7 +87,7 @@ local ROUTES = {
 	{ "general", "General", "sliders-horizontal", 2 }, { "appearance", "Appearance", "palette", 2 },
 	{ "tidy_tabs", "Tabs", "panels-top-left", 2 }, { "spaces", "Spaces", "layout-grid", 2 },
 	{ "shortcuts", "Keyboard shortcuts", "keyboard", 2 }, { "performance", "Performance", "gauge", 2 },
-	{ "ask", "Ask AI", "sparkles", 2 }, { "extensions", "Extensions", "puzzle", 2 },
+	{ "translate", "Translation", "languages", 2 }, { "ask", "Ask AI", "sparkles", 2 }, { "extensions", "Extensions", "puzzle", 2 },
 	{ "privacy", "Privacy & security", "shield", 4, { { "privacy", "Privacy" }, { "private_browsing", "Private browsing" }, { "passwords", "Passwords" } } },
 	{ "developer", "Developer", "square-terminal", 4 }, { "about", "About", "info", 4 },
 }
@@ -498,6 +498,94 @@ local function deviceSection(): any?
 	return if #rows > 0 then { "Devices sites can use", rows } else nil
 end
 
+-- What each site may use (src/permits.rs), to take back: it's asked for again.
+local permitted = ui.shared("site_permissions", {})
+-- Asked of Chromium as the page opens: what each site was told is kept there.
+ui.effect(function()
+	if M.settingsRoute:get() ~= "privacy" then return end
+	local all = M.pref("permission_sites")
+	if all ~= "" then ui.after(0, function() ui.invoke("permissions_look", all) end) end
+end)
+local function permissionSection(): any?
+	local L, rows, all = require("./l10n"), {}, string.split(M.pref("permission_sites"), " ")
+	local has = permitted:get() or {}
+	for _, origin in all do
+		local words = {}
+		for _, kind in { { "camera", "Camera" }, { "microphone", "Microphone" }, { "location", "Location" }, { "notifications", "Notifications" } } do
+			local yes = (has[origin] or {})[kind[1]]
+			if yes ~= nil then table.insert(words, L.f(if yes then "{}: allowed" else "{}: blocked", L.now(kind[2]))) end
+		end
+		if #words > 0 then
+			table.insert(rows, { title = (origin:gsub("^https?://", "")), desc = table.concat(words, ", "), node = K.iconButton { icon = "x", size = 28, glyph = 14, tip = "Forget",
+				run = function()
+					local list = {}
+					for _, o in all do if o ~= origin then table.insert(list, o) end end
+					for _, kind in { "camera", "microphone", "location", "notifications" } do ui.invoke("permission_set", `{origin}\n{kind}\nask`) end
+					set("permission_sites", table.concat(list, " "))
+					ui.invoke("permissions_look", table.concat(list, " "))
+				end } })
+		end
+	end
+	return if #rows > 0 then { "What sites can use", rows } else nil
+end
+
+---------- Translation ----------
+local function translateSections(): { any }
+	local G = require("./langs")
+	local first = { { sw = "translate", title = "Translate pages", desc = "On pages in another language, a button beside the address at the top." } }
+	if M.pref("translate") ~= "1" then return { { nil, first } } end
+	table.insert(first, { title = "Translate to", node = K.Select { options = G.options(), w = 190, get = M.translateTo, set = function(v) set("translate_to", v) end } })
+	table.insert(first, { sw = "translate_others", title = "Offer for every language", desc = "Off: only the languages below." })
+	local rows, listed = {}, {}
+	for from in M.translateRules() do listed[from] = true end
+	-- A rule as it reads: From [a language] To [another], and what its end does.
+	local function rule(last: boolean, from: any, to: any, done: any): any
+		return { el = function() return K.row { w_full = true, min_h = 48, px = 16, py = 10, gap = 10, items = "center",
+			border_sides = if last then { 0, 0, 0, 0 } else { 0, 0, 1, 0 }, border_color = c("line"),
+			K.text("From", "body", c("text_secondary"), { shrink = 0 }), K.Select(from), K.div { w = 8, shrink = 0 },
+			K.text("To", "body", c("text_secondary"), { shrink = 0 }), K.Select(to), K.div { grow = 1 }, done } end }
+	end
+	local function into(but: { [string]: boolean }?): { any }
+		local out = G.options(but)
+		table.insert(out, 1, { "never", "Don't translate" })
+		return out
+	end
+	for _, lang in G.options() do
+		local from = lang[1]
+		if listed[from] then
+			local others = table.clone(listed)
+			others[from] = nil
+			table.insert(rows, rule(false,
+				{ options = G.options(others), w = 210, get = function() return from end, set = function(v)
+					local to = M.translateRules()[from]
+					M.setTranslateRule(from, nil)
+					M.setTranslateRule(v, if to == v then "never" else to)
+				end },
+				{ options = into({ [from] = true }), w = 210, get = function() return M.translateRules()[from] or "never" end, set = function(v) M.setTranslateRule(from, v) end },
+				K.iconButton { icon = "x", size = 28, glyph = 14, tip = "Remove", run = function() M.setTranslateRule(from, nil) end }))
+		end
+	end
+	-- The one being made: nothing is kept until Add.
+	local newFrom, newTo = ui.state("settings_translate_from", ""), ui.state("settings_translate_to", "")
+	local function target(): string return if newTo:get() ~= "" then newTo:get() else M.translateTo() end
+	local rest = G.options(listed)
+	table.insert(rest, 1, { "", "Choose a language" })
+	table.insert(rows, rule(true,
+		{ options = rest, w = 210, get = function() return newFrom:get() end, set = function(v) newFrom:set(v) end },
+		{ options = into(), w = 210, get = target, set = function(v) newTo:set(v) end },
+		smallButton("Add", function()
+			local from, to = newFrom:peek(), target()
+			if from == "" then M.toast("Choose the language to translate from", "languages") return end
+			if from == to then M.toast("Choose two different languages", "languages") return end
+			newFrom:set("")
+			newTo:set("")
+			M.setTranslateRule(from, to)
+		end)))
+	return { { nil, first }, { "Rules by language", rows, desc = if M.pref("translate_others") == "1"
+		then "Choose which language to translate from and into which. Languages without a rule go into the one in “Translate to”, above."
+		else "Choose which language to translate from and into which. Languages without a rule aren't translated." } }
+end
+
 ---------- Extensions ----------
 -- Each one added (the host's `extensions`): its icon, version, pin, menu and switch (on or off at the next start).
 local function extensionSections(): { any }
@@ -593,7 +681,8 @@ local function sections(id: string): { any }
 				{ seg = "bookmarks_bar", title = "Bookmarks bar", opts = { { "always", "Always" }, { "newtab", "New tab" }, { "never", "Never" } } } } },
 			{ "Toolbar", {
 				{ sw = "downloads_button", title = "Downloads button" },
-				{ sw = "extensions_button", title = "Extensions button" } } },
+				{ sw = "extensions_button", title = "Extensions button" },
+				{ sw = "reader_button", title = "Reader mode button", desc = "Beside the address at the top, on pages with an article to read." } } },
 			{ "Size and motion", {
 				{ sel = "zoom", title = "Zoom", desc = "Websites open at this size. Ctrl+Plus and Ctrl+Minus change one site; Ctrl+0 brings it back.",
 					opts = { { "75", "75%" }, { "90", "90%" }, { "100", "100%" }, { "110", "110%" }, { "125", "125%" }, { "150", "150%" } } },
@@ -628,6 +717,8 @@ local function sections(id: string): { any }
 		return spacesSections()
 	elseif id == "shortcuts" then
 		return shortcutSections()
+	elseif id == "translate" then
+		return translateSections()
 	elseif id == "ask" then
 		return require("./ask").sections()
 	elseif id == "performance" then
@@ -652,9 +743,12 @@ local function sections(id: string): { any }
 		return extensionSections()
 	elseif id == "privacy" then
 		local sections = { { nil, {
-			{ sw = "block_trackers", title = "Block trackers and ads", desc = "Sites can still ask to be allowed." },
+			{ sw = "block_trackers", title = "Block trackers and ads", desc = "The address bar's site menu turns it off for one site." },
 			{ sw = "https_only", title = "Always use secure connections" },
 			{ btn = "Clear", title = "Clear browsing data", desc = "History and cookies.", run = clearData } } } }
+		table.insert(sections, { "Sites where nothing is blocked", siteList("block_off_sites", "Ads and trackers show there.") })
+		local permits = permissionSection()
+		if permits then table.insert(sections, permits) end
 		local devices = deviceSection()
 		if devices then table.insert(sections, devices) end
 		-- Help improve Perseus (telemetry.rs): only in a build that can send, and never in a private window.
@@ -901,8 +995,9 @@ local function page(): any
 			local vault = if route:sub(1, 9) == "passwords" then ui.json.encode(pw:get()) .. get("password_manager")
 				elseif route == "general" then tostring(ui.shared("is_default", true):get()) .. ui.shared("download_dir", ""):get() .. M.pref("link_rules")
 					.. M.pref("custom_engine") .. #M.spaces:get() .. get("confirm_quit")
-				elseif route == "privacy" then M.pref("device_sites")
+				elseif route == "privacy" then M.pref("device_sites") .. "|" .. M.pref("block_off_sites") .. "|" .. ui.json.encode(permitted:get() or {})
 				elseif route == "shortcuts" then M.pref("keymap")
+				elseif route == "translate" then M.pref("translate") .. M.pref("translate_others") .. M.pref("translate_langs") .. M.translateTo() .. require("./l10n").lang:get()
 				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get()) .. M.pref("show_ext_ids")
 				elseif route == "performance" then get("memory_saver") .. M.pref("never_sleep") .. "|" .. M.pref("sleep_soon")
 				elseif route == "tidy_tabs" then get("archive_idle") .. #M.archived:get()
@@ -933,7 +1028,8 @@ local function page(): any
 						K.text(s[1], "label", c("text_secondary"), { weight = 500, grow = 1 }),
 						K.row { gap = 4, items = "center", on_click = s[3][2], role = "link", label = s[3][1], hover = { opacity = 0.8 },
 							K.text(s[3][1], "label", c("text_secondary"), { weight = 500 }), K.icon(s[3][3] or "arrow-up-right", 12, c("text_secondary")) } })
-				elseif s[1] then table.insert(blocks, K.text(s[1], "label", c("text_secondary"), { weight = 500, mt = 8, mb = 8, on_mount = mount })) end
+				elseif s[1] then table.insert(blocks, K.text(s[1], "label", c("text_secondary"), { weight = 500, mt = 8, mb = if s.desc then 4 else 8, on_mount = mount })) end
+				if s.desc then table.insert(blocks, K.text(s.desc, "small", c("text_tertiary"), { wrap = true, w_full = true, mb = 10 })) end
 				local card = { w_full = true, gap = 0, rounded = 12, bg = c("panel"), border = 1, border_color = c("line"), overflow = "hidden", mb = 18 }
 				for i, r in s[2] do table.insert(card, row(r, i == #s[2])) end
 				table.insert(blocks, K.column(card))

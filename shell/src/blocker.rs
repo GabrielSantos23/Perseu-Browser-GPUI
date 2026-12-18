@@ -172,6 +172,26 @@ pub fn set_on(on: bool) {
 
 fn web(url: &str) -> bool { url.starts_with("http://") || url.starts_with("https://") }
 
+/// Sites it leaves alone (Settings › Ad blocking off, the site's panel), without their www.
+static OFF_SITES: RwLock<Vec<String>> = RwLock::new(Vec::new());
+
+/// Renderers read them from a file too, as they read `off`.
+pub fn set_off_sites(list: &str) {
+    *OFF_SITES.write().unwrap() = list.split_whitespace().map(str::to_string).collect();
+    let _ = std::fs::create_dir_all(dir());
+    let _ = std::fs::write(dir().join("off_sites"), list);
+}
+
+/// Whether `page` (an address) is one of `sites` or under it.
+fn listed<'a>(page: &str, mut sites: impl Iterator<Item = &'a str>) -> bool {
+    let host = crate::web::host(page);
+    let host = host.split(':').next().unwrap_or("");
+    sites.any(|s| host.strip_suffix(s).is_some_and(|rest| rest.is_empty() || rest.ends_with('.')))
+}
+
+/// Whether the page at `top`, whatever its frames, is let show its ads.
+pub fn off_for(top: &str) -> bool { listed(top, OFF_SITES.read().unwrap().iter().map(String::as_str)) }
+
 /// Whether a request from `source` (the frame's page) for `url`, of a kind adblock-rust names ("script", "image"…),
 /// is an ad or a tracker to stop.
 pub fn should_block(url: &str, source: &str, kind: &str) -> bool {
@@ -200,9 +220,10 @@ fn renderer_engine() -> Option<&'static Engine> {
 }
 
 /// What a frame at `url` runs as it starts: uBO's scriptlets for the site, and the site's rules for the cosmetic script
-/// as JSON; with the exceptions the generic rules' answers leave out. None when the blocker is off.
-pub fn frame_rules(url: &str) -> Option<(String, String, HashSet<String>)> {
-    if !web(url) || dir().join("off").exists() {
+/// as JSON; with the exceptions the generic rules' answers leave out. None when the blocker is off, or off for the page
+/// at `top` the frame is in.
+pub fn frame_rules(url: &str, top: &str) -> Option<(String, String, HashSet<String>)> {
+    if !web(url) || dir().join("off").exists() || listed(top, std::fs::read_to_string(dir().join("off_sites")).unwrap_or_default().split_whitespace()) {
         return None;
     }
     let r = renderer_engine()?.url_cosmetic_resources(url);
@@ -220,6 +241,13 @@ pub fn generic_selectors(names: &str, exceptions: &HashSet<String>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_site_left_alone_takes_its_subdomains() {
+        let off = |page: &str| super::listed(page, ["example.com", "b.org"].into_iter());
+        assert!(off("https://example.com/a") && off("https://www.example.com:8080/") && off("http://b.org"));
+        assert!(!off("https://notexample.com/") && !off("https://example.com.evil.net/") && !off(""));
+    }
+
     #[test]
     fn ads_are_stopped_and_pages_are_not() {
         *super::ENGINE.write().unwrap() = Some(std::sync::Arc::new(super::build()));

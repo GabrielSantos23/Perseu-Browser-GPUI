@@ -482,7 +482,7 @@ function M.navigate(q: string)
 	if q ~= "" then ui.invoke("page_open", q) end
 end
 -- The page in front, as the host reads it from CEF (url, title, loading, back, forward).
-M.page = ui.shared("page", { url = "", title = "", loading = false, back = false, forward = false })
+M.page = ui.shared("page", { url = "", title = "", loading = false, back = false, forward = false, lang = "", article = false, translated = "" })
 M.spin = ui.state("reload_spin", 0)
 -- Reload, or while the page loads, stop it (the reload button turns into an X).
 function M.reloadOrStop()
@@ -492,6 +492,76 @@ function M.reload()
 	M.spin:set(M.spin:peek() + 360)
 	ui.invoke("page_reload")
 end
+-- Reader mode (src/page_scripts/reader.js): the article alone, in the shell's colours; again, the page comes back.
+local function inPage(): boolean
+	local tb = M.activeTab()
+	if tb == nil or tb.kind ~= "web" then M.toast("This page is part of the browser") return false end
+	if require("./edge").active() then M.toast("Not available on this site") return false end
+	return true
+end
+function M.reader()
+	if not inPage() then return end
+	local function c(name: string): string return ui.theme.get("ask." .. name) end
+	ui.invoke("page_reader", ui.json.encode({ page = c("page"), text = c("text"), muted = c("text_tertiary"), line = c("line_strong"),
+		raised = c("raised"), hover = c("selected"), close = require("./l10n").now("Close reader") }))
+end
+-- Translation (src/page_scripts/translate.js). Settings › Translation: the usual language to turn pages into, and each
+-- language's own choice: { [code] = another code, or "never" }.
+function M.translateTo(): string
+	local to = M.pref("translate_to")
+	return if to ~= "" then to elseif require("./l10n").lang:get() == "pt" then "pt" else "en"
+end
+function M.translateRules(): { [string]: string }
+	local out = {}
+	for from, to in M.pref("translate_langs"):gmatch("([%a-]+)>([%a-]+)") do out[from] = to end
+	return out
+end
+function M.setTranslateRule(from: string, to: string?)
+	local rules, list = M.translateRules(), {}
+	rules[from] = to
+	for f, into in rules do table.insert(list, f .. ">" .. into) end
+	table.sort(list)
+	M.setPref("translate_langs", table.concat(list, " "))
+end
+-- What the panel was told of one page: that it's in another language than it seems, or wanted in another.
+M.translatePick = ui.state("translate_pick", { url = "", from = "", to = "" })
+-- The page in front: the language it's in and the one it goes into; and whether translating it is worth offering.
+function M.translation(): (string, string, boolean)
+	local pg, pick = M.page:get(), M.translatePick:get()
+	if pick.url ~= pg.url then pick = { from = "", to = "" } end
+	local from = if pick.from ~= "" then pick.from else pg.lang or ""
+	local rule = M.translateRules()[from]
+	local to = if pick.to ~= "" then pick.to elseif rule and rule ~= "never" then rule else M.translateTo()
+	local offered = M.pref("translate") == "1" and from ~= "" and not require("./edge").active()
+		and ((pg.translated or "") ~= "" or (from ~= to and rule ~= "never" and (rule ~= nil or M.pref("translate_others") == "1")
+			and require("./langs").known(from)))
+	return from, to, offered
+end
+function M.translateAs(from: string, to: string)
+	M.translatePick:set({ url = M.page:peek().url, from = from, to = to })
+	ui.invoke("page_translate", `{from}>{to}`)
+end
+-- From a menu or its key: translates the page, or puts its own words back.
+function M.translate()
+	if M.pref("translate") ~= "1" then M.toast("Translation is off in Settings", "languages") return end
+	if not inPage() then return end
+	local from, to = M.translation()
+	ui.invoke("page_translate", if (M.page:peek().translated or "") ~= "" then "" else `{from}>{to}`)
+end
+-- What those two say back.
+local NOTES = {
+	["no-article"] = "No article found on this page", translating = "Translating…", ["translate-download"] = "Getting this language ready…",
+	["translate-undone"] = "Showing the original", ["translate-same"] = "This page is already in your language",
+	["translate-unsupported"] = "Perseus can't translate this page", ["translate-unknown"] = "Couldn't tell which language this page is in",
+	["translate-failed"] = "Couldn't translate this page",
+}
+function M.noted(what: string)
+	-- The translation's panel says how it goes itself.
+	if require("./bar").pop:peek():find("^translate:") and (what:find("^translating") or what:find("^translated") or what == "translate-download" or what == "translate-undone") then return end
+	if what == "translated" then M.toast("Page translated", nil, nil, { label = "Show original", run = M.translate })
+	elseif NOTES[what] then M.toast(NOTES[what], if what:find("^translate") and what ~= "translate-undone" or what == "translating" then "languages" elseif what == "no-article" then "book-open" else nil) end
+end
+
 -- The connection of the page in front: "secure" (https with a good certificate), "open", or "local" for a page that
 -- came from this computer.
 function M.connection(): string
@@ -546,6 +616,7 @@ M.SHORTCUTS = {
 	{ "zoom_out", "Zoom out", "Page", { "ctrl+-" } }, { "zoom_reset", "Actual size", "Page", { "ctrl+0" } },
 	{ "print", "Print", "Page", { "ctrl+p" } }, { "source", "View page source", "Page", { "ctrl+u" } },
 	{ "devtools", "Developer tools", "Page", { "f12", "ctrl+shift+i", "ctrl+i" } },
+	{ "reader", "Reader mode", "Page", { "f9" } }, { "translate", "Translate page", "Page", {} },
 	{ "pip", "Picture in picture", "Page", { "ctrl+shift+p" } },
 	{ "sidebar", "Toggle sidebar", "Window", { "ctrl+s" } }, { "address", "Open the address", "Window", { "ctrl+l" } },
 	{ "command", "Command menu", "Window", { "ctrl+k" } }, { "settings", "Settings", "Window", { "ctrl+," } },

@@ -17,6 +17,7 @@ mod import;
 mod l10n;
 mod mailcodes;
 mod passwords;
+mod permits;
 mod page;
 mod pages;
 mod settings;
@@ -43,6 +44,8 @@ pub const EXT_WINDOW: u32 = u32::MAX - 5;
 pub const EXT_HOST: u32 = u32::MAX - 6;
 /// Perseus' own extension's hidden page, where a page's tab id is asked for (ext.rs `core_page`).
 pub const EXT_CORE: u32 = u32::MAX - 7;
+/// The bundled uBO Lite's hidden page, where it is told which sites to leave alone (zgx_host.rs).
+pub const EXT_UBOL: u32 = u32::MAX - 8;
 /// Set by Restart: `main` starts the browser again once CEF has shut down.
 static RESTART: AtomicBool = AtomicBool::new(false);
 

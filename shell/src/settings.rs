@@ -45,6 +45,16 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("sleep_after", "60"),
     ("memory_saver", "1"),
     ("block_trackers", "1"),
+    // Sites the blocker leaves alone, and those with a permission decided (permits.rs): space-separated.
+    ("block_off_sites", ""),
+    ("permission_sites", ""),
+    // Settings › Translation: offered or not, into which language ("": the interface's), and for each language with a
+    // choice of its own ("fr>es", "en>never", space-separated) and the rest.
+    ("translate", "1"),
+    ("translate_to", ""),
+    ("translate_others", "1"),
+    ("translate_langs", ""),
+    ("reader_button", "0"),
     ("https_only", "1"),
     ("save_passwords", "1"),
     ("email_codes", "1"),

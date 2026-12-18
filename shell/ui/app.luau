@@ -183,12 +183,31 @@ end)
 ui.effect(function()
 	if presses:get() > 0 then B.pop:set("") K.closeMenus() CM.isOpen:set(false) end
 end)
+-- Another window in front closes them too, without a word: their states are told, or the next press only closes again.
+ui.effect(function()
+	if not ui.window.active:get() then ui.after(0, function() B.pop:set("") K.closeMenus() end) end
+end)
 ui.effect(function()
 	local t = toast:get()
 	-- A link opened behind (the host's note) shows at the top right, by the tabs it went to.
 	if t.n > 0 then M.toast(t.text, nil, if t.text == "Link opened in a new tab" then "top" else nil) end
 end)
 
+local noted = ui.shared("page_note", { n = 0, what = "" })
+ui.effect(function()
+	local n = noted:get()
+	if n.n > 0 then ui.after(0, function() M.noted(n.what) end) end
+end)
+-- Once a page is in: its language and whether it's an article, for the buttons beside the address.
+local looked = ui.computed(function()
+	local pg, want = M.page:get(), (if M.pref("translate") == "1" then "lang " else "") .. (if M.pref("reader_button") == "1" then "article" else "")
+	return if pg.loading or want == "" or not pg.url:find("^https?:") then "" else `{M.active:get()} {pg.url}\n{want}`
+end)
+ui.effect(function()
+	local at = looked:get()
+	-- A site that changes its content in place says the new address first.
+	if at ~= "" then ui.after(400, function() if looked:peek() == at then ui.invoke("page_look", at:match("\n(.*)$")) end end) end
+end)
 local zoomed = ui.shared("zoomed", { n = 0 })
 ui.effect(function()
 	local z = zoomed:get()
@@ -328,6 +347,12 @@ ui.effect(function()
 	local list = deviceSites:get()
 	if list ~= "" then M.setPref("device_sites", list) end
 end)
+-- The sites with a permission decided (src/permits.rs), the same way.
+local permissionSites = ui.shared("permission_sites", "")
+ui.effect(function()
+	local list = permissionSites:get()
+	if list ~= "" then M.setPref("permission_sites", list) end
+end)
 -- An ask for a device (src/devices.rs): those that fit, to press the one it gets.
 local choosing = ui.computed(function() return permission:get().what == "connect to a device" end)
 local function deviceList(): any
@@ -397,6 +422,8 @@ local RUN = {
 	zoom_reset = function() ui.invoke("page_zoom", 0) end,
 	print = function() ui.invoke("page_print") end,
 	source = function() ui.invoke("page_source") end,
+	reader = M.reader,
+	translate = M.translate,
 	devtools = function() ui.invoke("page_devtools") end,
 	-- The tab's video in its own window, or back (ui.invoke "page_pip" with no point).
 	pip = function() ui.invoke("page_pip", "") end,
@@ -604,7 +631,9 @@ local function card(head: any?): any
 				web = function() return require("./split").view() end }),
 			-- A DRM site's page, shown by WebView2 rather than CEF (ui/edge.luau): after split view's drop zone, which
 			-- would take its clicks (CEF's page is a window of its own, over all of it).
-			require("./edge").view() } }
+			require("./edge").view(),
+			-- No page to show: it didn't load, or stopped working (ui/broken.luau).
+			require("./broken").view() } }
 end
 
 -- Sidebar: the room the sidebar's layer draws over, the card beside it (the nested bar heading it "In page").

@@ -505,7 +505,10 @@ function K.menu(open: any, anchor: any, build: () -> { any }, opts: any?): any
 	props.anchor = anchor
 	props.placement = opts.placement or { side = "bottom", align = "start", offset = 6 }
 	props.build = function()
-		return ui.column(K.merge({ w_full = true, gap = 0 }, K.items(build())))
+		local list = build()
+		local rows = ui.column(K.merge({ w_full = true, gap = 0 }, K.items(list)))
+		-- Longer than a window may be tall (the languages): it scrolls.
+		return if #list > 16 then ui.scroll { w_full = true, h = 12 * S.menu_row, rows } else rows
 	end
 	return ui.menu(props)
 end
