@@ -640,6 +640,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                     ext_change(if on { "on" } else { "off" }, &e.id);
                                 }
                             }
+                            "device_sites" => web::apply_devices(),
                             "hide_location" => if let Some(w) = w_set.borrow().as_ref() { w.set_hide_location(on) },
                             "allow_screenshots" if store::private() => crate::win::exclude_from_capture(Some(HWND_MAIN.load(Ordering::Relaxed)), !on),
                             "after_close" => m_set.borrow_mut().close_to = val.to_string(),
@@ -790,7 +791,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // The keyboard comes back to our window (from a page's), for the address field.
             host.counted("window_focus", |_| unsafe { let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(HWND(HWND_MAIN.load(Ordering::Relaxed) as _))); });
             // Sites' asks, one at a time: the first is `permission` (ticket 0 for none) until it is answered.
-            let asks: Rc<RefCell<std::collections::VecDeque<(u64, String, String)>>> = Rc::default();
+            let asks: Rc<RefCell<std::collections::VecDeque<(u64, String, String, Vec<String>)>>> = Rc::default();
             let permission = host.shared("permission", Value::from_json(NO_ASK).unwrap_or_default());
             for (name, allow) in [("permission_allow", true), ("permission_block", false)] {
                 let (asks, permission) = (asks.clone(), permission.clone());
@@ -798,6 +799,17 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                     let mut q = asks.borrow_mut();
                     if let Some((ticket, ..)) = q.pop_front() {
                         web::answer_permission(ticket, allow);
+                    }
+                    permission.set(ask_value(q.front()));
+                });
+            }
+            // The device picked in the ask (from 0): the list of what sites may reach, for Settings to follow.
+            {
+                let (asks, permission, sites) = (asks.clone(), permission.clone(), host.shared("device_sites", Value::Str("".into())));
+                host.action("permission_device", move |v| {
+                    let mut q = asks.borrow_mut();
+                    if let (Some((ticket, ..)), Some(at)) = (q.pop_front(), v.as_f64()) {
+                        if let Some(list) = web::pick_device(ticket, at as usize) { sites.set(Value::Str(list.into())); }
                     }
                     permission.set(ask_value(q.front()));
                 });
@@ -1562,9 +1574,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                                 let id = m.open("", true);
                                 w.adopt(id, state);
                             }
-                            web::Event::Permission { ticket, origin, what } => {
+                            web::Event::Permission { ticket, origin, what, devices } => {
                                 let mut q = asks.borrow_mut();
-                                q.push_back((ticket, origin, what));
+                                q.push_back((ticket, origin, what, devices));
                                 if q.len() == 1 {
                                     let (permission, v) = (permission.clone(), ask_value(q.front()));
                                     later.push(Box::new(move || { permission.set(v); }));
@@ -2251,7 +2263,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
 }
 
 /// One setting changed in the profile's settings.txt, the rest kept (egui's `App::set` writes the same file).
-fn save_setting(key: &str, value: &str) {
+pub(crate) fn save_setting(key: &str, value: &str) {
     if store::private() {
         return;
     }
@@ -2262,10 +2274,10 @@ fn save_setting(key: &str, value: &str) {
     store::save_settings(set.iter().map(|(k, v)| (k, v)));
 }
 
-const NO_ASK: &str = r#"{"ticket":0,"origin":"","what":""}"#;
+const NO_ASK: &str = r#"{"ticket":0,"origin":"","what":"","devices":[]}"#;
 
-fn ask_value(ask: Option<&(u64, String, String)>) -> Value {
-    let json = ask.map_or(NO_ASK.to_string(), |(t, o, w)| serde_json::json!({"ticket": t, "origin": o, "what": w}).to_string());
+fn ask_value(ask: Option<&(u64, String, String, Vec<String>)>) -> Value {
+    let json = ask.map_or(NO_ASK.to_string(), |(t, o, w, d)| serde_json::json!({"ticket": t, "origin": o, "what": w, "devices": d}).to_string());
     Value::from_json(&json).unwrap_or_default()
 }
 

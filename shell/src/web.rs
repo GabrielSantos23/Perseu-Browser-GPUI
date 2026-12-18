@@ -163,6 +163,33 @@ const MOUSE_NAV_SCRIPT: &str = r#"(() => { if (window.__perseusNav) return; wind
 addEventListener('mouseup', e => { if (e.button !== 3 && e.button !== 4) return; e.preventDefault();
 console.log('\u0001perseus-nav:' + (e.button === 3 ? 'back' : 'forward')); }, true); })()"#;
 
+/// A page's ask for a device (WebHID, WebUSB, Web Serial) goes to the shell's chooser (devices.rs), as CEF has none.
+/// The pick comes back through `__perseusDevice`: `getDevices()` has it by then, and nothing the shell didn't allow.
+const DEVICE_SCRIPT: &str = r#"(() => { const waiting = new Map(), say = console.log.bind(console);
+Object.defineProperty(window, '__perseusDevice', { value: (id, ids) => { const w = waiting.get(id); waiting.delete(id); if (w) w(ids); } });
+// Chromium adds `HID` and the rest after this runs, but before the page's first element, and so its scripts.
+new MutationObserver((_, seen) => { seen.disconnect();
+for (const [type, api, ask, list] of [['HID', 'hid', 'requestDevice', 'getDevices'], ['USB', 'usb', 'requestDevice', 'getDevices'], ['Serial', 'serial', 'requestPort', 'getPorts']]) {
+  const proto = window[type] && window[type].prototype, own = proto && proto[ask]; if (!own) continue;
+  const granted = proto[list];
+  // Without a press, asked wrong, or in a frame its page doesn't let reach devices, it fails as Chromium has it.
+  proto[ask] = function (options) {
+    const o = options || {};
+    const policy = document.featurePolicy;
+    if (!navigator.userActivation.isActive || (policy && !policy.allowsFeature(api)) || (api !== 'serial' && !Array.isArray(o.filters))) return own.apply(this, arguments);
+    const id = Math.random().toString(36).slice(2);
+    const picked = new Promise(done => waiting.set(id, done));
+    say('\u0001perseus-device:' + JSON.stringify({ id, frame: 'FRAME', api, filters: o.filters || [], not: o.exclusionFilters || [] }));
+    return picked.then(async ids => {
+      const got = ids ? (await granted.call(this)).filter(d => { const i = api === 'serial' ? d.getInfo() : d;
+        return (i.vendorId ?? i.usbVendorId) === ids[0] && (i.productId ?? i.usbProductId) === ids[1]; }) : [];
+      if (api === 'hid') return got;
+      if (!got.length) throw new DOMException(api === 'usb' ? 'No device selected.' : 'No port selected by the user.', 'NotFoundError');
+      return got[0];
+    });
+  };
+} }).observe(document, { childList: true }); })()"#;
+
 const STORE_SCRIPT: &str = r#"(() => {
 if (window.__perseusStore) return; window.__perseusStore = 1;
 const INSTALLED = __INSTALLED__;
@@ -274,7 +301,7 @@ pub enum Event {
     /// A shell shortcut pressed while the page had the keyboard: virtual key, Ctrl, Shift.
     Key { vk: i32, ctrl: bool, shift: bool },
     /// A site asks for a device or a power: answer with [`answer_permission`].
-    Permission { ticket: u64, origin: String, what: String },
+    Permission { ticket: u64, origin: String, what: String, devices: Vec<String> },
     /// A download started (for the toast and the downloads button).
     DownloadStarted(String),
     /// A page took the keyboard (a click in it): in split view, its side becomes the active tab.
@@ -577,6 +604,10 @@ wrap_render_process_handler! {
             if url.starts_with("http") {
                 let (mut value, mut exception) = (None, None);
                 context.eval(Some(&ACTIONS_HOOK.into()), Some(&"perseus:media".into()), 1, Some(&mut value), Some(&mut exception));
+                // In frames too: a maker's page may have its configurator in one. The answer goes back to the frame named.
+                let script = DEVICE_SCRIPT.replace("FRAME", &userfree(&frame.identifier()));
+                let (mut value, mut exception) = (None, None);
+                context.eval(Some(&script.as_str().into()), Some(&"perseus:devices".into()), 1, Some(&mut value), Some(&mut exception));
                 // shortcut: the main frame only, so a sign-in is the page's own address's; a sign-in inside a frame
                 // from another site isn't offered. Upgrade by sending the frame's origin with a check that it's real.
                 if frame.is_main() != 0 {
@@ -685,6 +716,8 @@ wrap_browser_process_handler! {
     struct ShellProcess;
 
     impl BrowserProcessHandler {
+        fn on_context_initialized(&self) { crate::devices::apply() }
+
         /// The browser started again while running (another launch, or a restart that came too soon): Chromium hands
         /// us its command line and, left to its default, opens a Chrome window of its own. The window comes forward.
         fn on_already_running_app_relaunch(&self, command_line: Option<&mut CommandLine>, _current_directory: Option<&CefString>) -> ::std::os::raw::c_int {
@@ -857,9 +890,48 @@ fn unique_path(dir: &std::path::Path, name: &str) -> std::path::PathBuf {
 enum Answer {
     Media(MediaAccessCallback, u32),
     Prompt(PermissionPromptCallback),
+    /// The frame that asked for a device, its page's origin (Chromium lets devices through by it), the ask, and what fits it (none to pick: the answer is none).
+    Device(Frame, String, crate::devices::Ask, Vec<crate::devices::Device>),
 }
 static PENDING: Mutex<Vec<(u64, AnyThread<Answer>)>> = Mutex::new(Vec::new());
 static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
+
+/// The device picked, the `at`th of those a [`Event::Permission`] named: the list to save in `device_sites`, if any.
+pub fn pick_device(ticket: u64, at: usize) -> Option<String> {
+    let mut pending = PENDING.lock().unwrap();
+    let i = pending.iter().position(|(t, _)| *t == ticket)?;
+    let Answer::Device(frame, origin, ask, devices) = pending.remove(i).1.0 else { return None };
+    let Some(d) = devices.get(at) else { answer_device(frame, &ask.id, None); return None };
+    let list = crate::devices::allow(&origin, &ask.api, d);
+    if let Some(l) = &list { crate::zgx_host::save_setting("device_sites", l) }
+    answer_device(frame, &ask.id, Some((d.vid, d.pid)));
+    list
+}
+
+/// Tells a page the device it asked for, once Chromium lets it through.
+fn answer_device(frame: Frame, id: &str, ids: Option<(u16, u16)>) {
+    let script = format!("__perseusDevice({}, {})", serde_json::Value::from(id), ids.map_or("null".into(), |(v, p)| format!("[{v},{p}]")));
+    post_task(ThreadId::UI, Some(&mut AnswerDevice::new(Some(AnyThread(frame)), script)));
+}
+
+/// `device_sites` changed in Settings: Chromium is told.
+pub fn apply_devices() { post_task(ThreadId::UI, Some(&mut AnswerDevice::new(None, String::new()))); }
+
+wrap_task! {
+    struct AnswerDevice {
+        frame: Option<AnyThread<Frame>>,
+        script: String,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            crate::devices::apply();
+            if let Some(AnyThread(f)) = &self.frame {
+                f.execute_java_script(Some(&self.script.as_str().into()), None, 0);
+            }
+        }
+    }
+}
 
 /// Answers a [`Event::Permission`].
 pub fn answer_permission(ticket: u64, allow: bool) {
@@ -869,18 +941,21 @@ pub fn answer_permission(ticket: u64, allow: bool) {
     match answer.0 {
         Answer::Media(cb, wanted) => cb.cont(if allow { wanted } else { 0 }),
         Answer::Prompt(cb) => cb.cont(if allow { PermissionRequestResult::ACCEPT } else { PermissionRequestResult::DENY }),
+        Answer::Device(frame, _, ask, _) => answer_device(frame, &ask.id, None),
     }
 }
 
 fn ask(origin: Option<&CefString>, what: String, answer: Answer) {
+    let devices = if let Answer::Device(.., found) = &answer { found.iter().map(|d| d.name.clone()).collect() } else { vec![] };
     let ticket = NEXT_TICKET.fetch_add(1, Ordering::Relaxed);
     PENDING.lock().unwrap().push((ticket, AnyThread(answer)));
-    push(Event::Permission { ticket, origin: string(origin), what });
+    push(Event::Permission { ticket, origin: string(origin), what, devices });
+    wake();
 }
 
 /// What a permission prompt's bits ask for, in words (cef_permission_request_types_t).
 fn prompt_words(bits: u32) -> String {
-    let names = [(4, "use your camera"), (4096, "use your microphone"), (256, "know your location"), (32768, "show notifications"), (16, "read the clipboard"), (8192, "use MIDI devices"), (16384, "download several files"), (131072, "lock your pointer"), (8388608, "place windows on your screens")];
+    let names = [(4, "use your camera"), (4096, "use your microphone"), (256, "know your location"), (32768, "show notifications"), (16, "read the clipboard"), (8192, "use MIDI devices"), (16384, "download several files"), (131072, "lock your pointer"), (8388608, "place windows on your screens"), (33554432 | 67108864, "reach devices on your network"), (134217728, "reach apps on this computer")];
     let words: Vec<&str> = names.iter().filter(|(b, _)| bits & b != 0).map(|(_, w)| *w).collect();
     if words.is_empty() { "use a device".into() } else { words.join(" and ") }
 }
@@ -1381,7 +1456,7 @@ wrap_display_handler! {
         }
 
         /// The media script's reports come as console lines, kept off the console.
-        fn on_console_message(&self, _browser: Option<&mut Browser>, _level: LogSeverity, message: Option<&CefString>, _source: Option<&CefString>, _line: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
+        fn on_console_message(&self, browser: Option<&mut Browser>, _level: LogSeverity, message: Option<&CefString>, _source: Option<&CefString>, _line: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
             let line = string(message);
             if let Some(id) = line.strip_prefix(INSTALL_PREFIX).filter(|id| crate::ext::is_extension_id(id)) {
                 push(Event::StoreInstall(id.to_string()));
@@ -1393,6 +1468,21 @@ wrap_display_handler! {
             }
             if let Some(way) = line.strip_prefix("\u{1}perseus-nav:") {
                 push(Event::MouseNav(self.state.clone(), way == "back"));
+                return 1;
+            }
+            if let Some(json) = line.strip_prefix("\u{1}perseus-device:") {
+                let Some(browser) = browser else { return 1 };
+                let url = browser.main_frame().map(|f| userfree(&f.url())).unwrap_or_default();
+                let (Some(wanted), Some((scheme, _))) = (crate::devices::Ask::parse(json), url.split_once("://")) else { return 1 };
+                let Some(frame) = browser.frame_by_identifier(Some(&wanted.frame.as_str().into())) else { return 1 };
+                let origin = format!("{scheme}://{}", host(&url));
+                let frame = AnyThread(frame);
+                // Off CEF's thread: a device slow to answer would hold every page.
+                std::thread::spawn(move || {
+                    let frame = { frame }.0;
+                    let found = wanted.devices();
+                    ask(Some(&origin.as_str().into()), "connect to a device".into(), Answer::Device(frame, origin.clone(), wanted, found));
+                });
                 return 1;
             }
             if let Some(json) = line.strip_prefix(MAIL_PREFIX) {

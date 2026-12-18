@@ -34,6 +34,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // Windows WebView for DRM sites (drm.rs), in beta: off, and the sites the user added to ours (space-separated).
     ("drm_webview", "0"),
     ("drm_sites_extra", ""),
+    // The devices sites were let reach (devices.rs).
+    ("device_sites", ""),
     // Hardware DRM: sharper protected video, but screenshots of the whole window come out black (drm.rs `prepare`).
     ("drm_hardware", "0"),
     ("tab_size", "normal"),

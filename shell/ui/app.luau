@@ -17,7 +17,7 @@ local c, S, R, t = Tk.c, Tk.size, Tk.radius, Tk.t
 
 local page = ui.shared("page", { url = "", title = "", loading = false, back = false, forward = false })
 local presses = ui.shared("page_press", 0)
-local permission = ui.shared("permission", { ticket = 0, origin = "", what = "" })
+local permission = ui.shared("permission", { ticket = 0, origin = "", what = "", devices = {} })
 local toast = ui.shared("toast", { n = 0, text = "" })
 local page_key = ui.shared("page_key", { n = 0, keys = "" })
 
@@ -291,7 +291,8 @@ end
 -- What's asked, as a glyph for its tile.
 local function askIcon(what: string): string
 	for _, k in { { "camera", "camera" }, { "microphone", "mic" }, { "location", "map-pin" }, { "notifications", "bell" },
-		{ "clipboard", "clipboard" }, { "download", "arrow-down-to-line" }, { "pointer", "mouse-pointer" }, { "windows", "app-window" } } do
+		{ "clipboard", "clipboard" }, { "download", "arrow-down-to-line" }, { "pointer", "mouse-pointer" }, { "windows", "app-window" },
+		{ "connect to a device", "keyboard" } } do
 		if what:find(k[1], 1, true) then return k[2] end
 	end
 	return "shield"
@@ -301,6 +302,27 @@ local function askButton(label: string, primary: boolean, run: () -> ()): any
 		bg = if primary then c("ink") else c("raised"), color = if primary then c("on_ink") else c("text"),
 		hover = { bg = if primary then c("ink_hover") else c("selected") }, on_click = run,
 		ui.text { label, text_size = Tk.t("label"), weight = 600, color = "currentColor" } }
+end
+-- What sites may reach (src/devices.rs), as a pick changes it: Settings' list follows.
+local deviceSites = ui.shared("device_sites", "")
+ui.effect(function()
+	local list = deviceSites:get()
+	if list ~= "" then M.setPref("device_sites", list) end
+end)
+-- An ask for a device (src/devices.rs): those that fit, to press the one it gets.
+local choosing = ui.computed(function() return permission:get().what == "connect to a device" end)
+local function deviceList(): any
+	local devices = permission:get().devices or {}
+	if #devices == 0 then
+		return ui.text { require("./l10n").wrap("No device that fits was found. Plug it in and connect again."), text_size = Tk.t("small"), color = c("text_secondary"), wrap = true }
+	end
+	local rows = {}
+	for i, name in devices do
+		table.insert(rows, ui.button { w_full = true, h = 30, px = 10, rounded = 8, items = "center", shrink = 0, label = name, focus = { border = 0 },
+			bg = c("raised"), color = c("text"), hover = { bg = c("selected") }, on_click = function() ui.invoke("permission_device", i - 1) end,
+			ui.text { name, literal = true, grow = 1, min_w = 0, truncate = true, text_size = Tk.t("label"), weight = 500, color = "currentColor" } })
+	end
+	return ui.scroll { w_full = true, h = math.min(#devices * 34 - 4, 200), ui.column { w_full = true, gap = 4, table.unpack(rows) } }
 end
 -- The site, what it asks under it, its glyph in a tile; Block and Allow at the end.
 local bubble = ui.menu {
@@ -315,9 +337,12 @@ local bubble = ui.menu {
 				color = c("text"), truncate = true },
 			ui.text { require("./l10n").wrap(function() return "Wants to " .. permission:get().what end),
 				text_size = Tk.t("small"), color = c("text_secondary"), wrap = true } } },
+	ui.show(choosing, deviceList),
 	ui.row { gap = 6, justify = "end",
-		askButton("Block", false, function() ui.invoke("permission_block") end),
-		askButton("Allow", true, function() ui.invoke("permission_allow") end) },
+		ui.show(choosing, function() return askButton("Cancel", false, function() ui.invoke("permission_block") end) end,
+			function() return ui.row { gap = 6,
+				askButton("Block", false, function() ui.invoke("permission_block") end),
+				askButton("Allow", true, function() ui.invoke("permission_allow") end) } end) },
 }
 
 -- `--permission`: a site's ask 3 s in, to look at.

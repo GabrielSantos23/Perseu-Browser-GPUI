@@ -485,6 +485,19 @@ local function drmSection(): any?
 	return { "Protected video", rows }
 end
 
+-- The devices sites were let reach (src/devices.rs: `api|origin|vid:pid|name`, space-separated), to take back.
+local function deviceSection(): any?
+	local rows, all = {}, string.split(M.pref("device_sites"), " ")
+	for i, entry in all do
+		local parts = string.split(entry, "|")
+		if #parts == 4 then
+			table.insert(rows, { title = (parts[4]:gsub("_", " ")), desc = (parts[2]:gsub("^%a+://", "")), node = K.iconButton { icon = "x", size = 28, glyph = 14, tip = "Remove",
+				run = function() local list = table.clone(all) table.remove(list, i) set("device_sites", table.concat(list, " ")) end } })
+		end
+	end
+	return if #rows > 0 then { "Devices sites can use", rows } else nil
+end
+
 ---------- Extensions ----------
 -- Each one added (the host's `extensions`): its icon, version, pin, menu and switch (on or off at the next start).
 local function extensionSections(): { any }
@@ -639,6 +652,8 @@ local function sections(id: string): { any }
 			{ sw = "block_trackers", title = "Block trackers and ads", desc = "Sites can still ask to be allowed." },
 			{ sw = "https_only", title = "Always use secure connections" },
 			{ btn = "Clear", title = "Clear browsing data", desc = "History and cookies.", run = clearData } } } }
+		local devices = deviceSection()
+		if devices then table.insert(sections, devices) end
 		-- Help improve Perseus (telemetry.rs): only in a build that can send, and never in a private window.
 		if ui.shared("telemetry", { ready = false }):get().ready then
 			table.insert(sections, { "Help improve Perseus", {
@@ -883,6 +898,7 @@ local function page(): any
 			local vault = if route:sub(1, 9) == "passwords" then ui.json.encode(pw:get()) .. get("password_manager")
 				elseif route == "general" then tostring(ui.shared("is_default", true):get()) .. ui.shared("download_dir", ""):get() .. M.pref("link_rules")
 					.. M.pref("custom_engine") .. #M.spaces:get() .. get("confirm_quit")
+				elseif route == "privacy" then M.pref("device_sites")
 				elseif route == "shortcuts" then M.pref("keymap")
 				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get()) .. M.pref("show_ext_ids")
 				elseif route == "performance" then get("memory_saver") .. M.pref("never_sleep") .. "|" .. M.pref("sleep_soon")
