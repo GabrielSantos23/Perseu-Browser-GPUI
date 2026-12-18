@@ -54,7 +54,7 @@ function C.body(state: string): any
 						ui.text { require("./l10n").wrap(function() return offer:get().title or "" end), text_size = 24, weight = 600, color = c("text"), truncate = true },
 						K.text(function() return offer:get().detail or "" end, "small", c("text_secondary"), { truncate = true }) },
 					K.button(K.tipProps({ h = 36, px = 22, rounded = 18, items = "center", label = "Fill",
-						bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"), focus = { border = 0 }, on_click = function() ui.invoke("code_fill") end,
+						bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"), on_click = function() ui.invoke("code_fill") end,
 						ui.text { require("./l10n").wrap("Fill"), text_size = t("body"), weight = 600, color = "currentColor" } }, "Put the code in the field")) } }
 		end
 		return K.row { w_full = true, gap = 12, items = "center",

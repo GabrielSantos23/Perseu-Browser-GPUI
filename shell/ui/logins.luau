@@ -34,7 +34,7 @@ local function answer(a: string)
 end
 
 local function pill(label: string, primary: boolean, run: () -> ()): any
-	return K.button { h = 32, px = 14, rounded = 16, items = "center", label = label, on_click = run, focus = { border = 0 },
+	return K.button { h = 32, px = 14, rounded = 16, items = "center", label = label, on_click = run,
 		bg = if primary then c("ink") else c("raised"), hover = { bg = if primary then c("ink_hover") else c("selected") },
 		color = if primary then c("on_ink") else c("text"),
 		ui.text { label, text_size = t("body"), weight = 600, color = "currentColor" } }
@@ -59,7 +59,7 @@ local function offerCard(): any
 				K.iconButton { icon = function() return if reveal:get() then "eye-off" else "eye" end, size = 28, glyph = 14,
 					tip = "Show password", run = function() reveal:set(not reveal:peek()) end }) },
 		K.row { w_full = true, items = "center", gap = 6, mt = 14,
-			K.button { h = 32, px = 2, items = "center", grow = 1, justify = "start", bg = "#00000000", focus = { border = 0 },
+			K.button { h = 32, px = 2, items = "center", grow = 1, justify = "start", bg = "#00000000",
 				color = c("text_secondary"), hover = { color = c("text") }, label = "Never for this site", on_click = function() answer("never") end,
 				ui.text { require("./l10n").wrap("Never for this site"), text_size = t("small"), color = "currentColor" } },
 			pill("Not now", false, function() answer("later") end),

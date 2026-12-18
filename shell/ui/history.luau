@@ -62,7 +62,7 @@ function H.view(): any
 							label = "Search history",
 							on_press = function() ui.invoke("window_focus") end } },
 					K.button { h = 32, px = 12, rounded = 8, bg = c("set_control"), hover = { bg = c("set_control_hover") },
-						color = c("text"), focus = { border = 0 }, label = "Clear browsing data", on_click = clear,
+						color = c("text"), label = "Clear browsing data", on_click = clear,
 						ui.text { require("./l10n").wrap("Clear browsing data"), literal = true, text_size = t("body"), weight = 500, color = "currentColor" } } },
 				ui.show(function() return #page:get().days == 0 end,
 					K.text(function() return if page:get().q == "" then "Pages you open show up here." else "No pages match." end,

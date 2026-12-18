@@ -1320,9 +1320,17 @@ if (pw) set(pw, p);
     }
 
     /// Ctrl+0 (`step` 0) goes back to Settings › Appearance › Zoom's size.
-    pub fn zoom(&self, id: u32, step: i32) {
-        if self.on_edge(id) { return edge(id, "zoom", step.to_string()) }
-        self.host(id, |h| h.set_zoom_level(if step == 0 { default_zoom() } else { h.zoom_level() + 0.5 * step as f64 }));
+    /// What it came to, in percent, and whether Ctrl+0 would change it; None for a WebView2 page (ui/edge.luau says).
+    pub fn zoom(&self, id: u32, step: i32) -> Option<(u32, bool)> {
+        if self.on_edge(id) { edge(id, "zoom", step.to_string()); return None }
+        let mut now = None;
+        self.host(id, |h| {
+            // Chromium's own ends, 25% and 500%.
+            let level = if step == 0 { default_zoom() } else { (h.zoom_level() + 0.5 * step as f64).clamp(0.25f64.log(1.2), 5f64.log(1.2)) };
+            h.set_zoom_level(level);
+            now = Some(((1.2f64.powf(level) * 100.0).round() as u32, (level - default_zoom()).abs() > 0.01));
+        });
+        now
     }
 
     /// Highlights `text` and moves to its next (or previous) match; an empty text stops.

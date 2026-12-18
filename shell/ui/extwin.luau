@@ -20,7 +20,7 @@ end
 
 local function round(icon: string, tip: string, run: () -> ()): any
 	return K.button(K.tipProps({ w = BUTTON, h = BUTTON, rounded = BUTTON / 2, items = "center", justify = "center", label = tip,
-		bg = "#262628", hover = { bg = "#3A3A3D" }, border = 1, border_color = "#FFFFFF12", focus = { border = 0 }, on_click = run,
+		bg = "#262628", hover = { bg = "#3A3A3D" }, border = 1, border_color = "#FFFFFF12", on_click = run,
 		K.icon(icon, 15, "#FFFFFFE1") }, tip))
 end
 

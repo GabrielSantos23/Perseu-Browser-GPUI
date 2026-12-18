@@ -88,7 +88,7 @@ local function spaceEditor(): any
 		table.insert(tiles, ui.show(function() local q = query:get():lower() return q == "" or ic:find(q, 1, true) ~= nil end,
 			K.button { w = 40, h = 40, rounded = 10, items = "center", justify = "center", label = ic:gsub("%-", " "),
 				bg = function() return if chosen() then Tk.mix(ui.theme.get("ask.elevated"), pick(), 0.28) else "#00000000" end,
-				hover = { bg = c("selected") }, focus = { border = 0 }, on_click = function() set("icon", ic) end,
+				hover = { bg = c("selected") }, on_click = function() set("icon", ic) end,
 				K.icon(ic, 18, function() return if chosen() then pick() else c("text_secondary") end) }))
 	end
 	return K.column { w_full = true, gap = 16, on_key = keys,
@@ -115,7 +115,7 @@ end
 local function pill(label: any, primary: boolean, run: () -> (), ...): any
 	return K.button { h = 32, px = 14, gap = 6, rounded = 16, items = "center", label = label,
 		bg = if primary then c("ink") else c("raised"), hover = { bg = if primary then c("ink_hover") else c("selected") },
-		color = if primary then c("on_ink") else c("text"), focus = { border = 0 }, on_click = run,
+		color = if primary then c("on_ink") else c("text"), on_click = run,
 		ui.text { label, text_size = t("label"), weight = 600, color = "currentColor" }, ... }
 end
 

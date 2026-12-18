@@ -318,11 +318,15 @@ function K.fade(props: any): any
 	return props
 end
 
+-- Keyboard focus on what a press runs: zgx rings its buttons alone. Inside the edge, where a list's clip can't cut it.
+local RING = { outline = 2, outline_color = c("text_secondary"), outline_offset = -2 }
+
 -- Every hover fill in the shell eases: the screens build through these, which take their props through K.fade.
 for _, name in { "row", "div", "column", "button" } do
 	local build = ui[name]
 	K[name] = function(props: any, ...)
 		if type(props) == "table" and type(props.hover) == "table" and props.hover.bg ~= nil then K.fade(props) end
+		if name ~= "button" and type(props) == "table" and props.on_click and props.focus == nil then props.focus = RING end
 		return build(props, ...)
 	end
 end
@@ -333,7 +337,7 @@ function K.iconButton(o: any): any
 		id = o.id, w = size, h = size, px = 0, py = 0, shrink = 0, justify = "center", items = "center",
 		rounded = if o.round then size / 2 else (o.rounded or R.control), bg = "#00000000",
 		color = o.color or c("text_secondary"), hover = { bg = c("raised"), color = c("text") },
-		focus = { border = 0 }, disabled = o.disabled, on_click = o.run,
+		disabled = o.disabled, on_click = o.run,
 		label = o.tip or o.icon,
 	}
 	-- Its glyph moves while it's hovered (and not disabled), on top of the hover fill.
@@ -511,7 +515,7 @@ function K.switch(value: any, on_change: (boolean) -> (), disabled: any?): any
 	local on = if type(value) == "function" then ui.computed(value) else value
 	return ui.div {
 		w = 32, h = 18, rounded = 9, shrink = 0, relative = true, role = "switch",
-		checked = function() return on:get() end, focusable = true, disabled = disabled,
+		checked = function() return on:get() end, focusable = true, disabled = disabled, focus = RING,
 		bg = ui.tween(on, { from = c("active"), to = c("accent"), duration = Tk.motion.fast }),
 		on_click = function() on_change(not on:peek()) end,
 		ui.div {
@@ -554,7 +558,7 @@ K.Segmented = ui.component(function(p: any)
 			shadow = { x = 0, y = 1, blur = 2, spread = 0, color = "#0000002E" }, pointer_events = false } }
 	for i, o in options do
 		table.insert(row, ui.div {
-			w = widths[i], h = H - 4, items = "center", justify = "center", rounded = 7, z = 1, direction = "row", gap = 6,
+			w = widths[i], h = H - 4, items = "center", justify = "center", rounded = 7, z = 1, direction = "row", gap = 6, focus = RING,
 			on_click = function() if p.get() ~= o[1] then p.set(o[1]) end end,
 			o[3] and K.icon(o[3], 13, function() return if index() == i then c("text") else c("text_secondary") end) or nil,
 			ui.text { weight = function() return if index() == i then 600 else 500 end, L.wrap(o[2]), literal = true, text_size = t("body"), pointer_events = false,
@@ -583,7 +587,7 @@ K.Select = ui.component(function(p: any)
 	local trigger = ui.row {
 		h = 28, pl = if hasLead then 7 else 10, pr = 8, gap = 6, rounded = R.control, items = "center", shrink = 0, min_w = p.w or 120,
 		bg = function() return if open:get() then c("set_control_hover") else c("set_control") end,
-		hover = { bg = c("set_control_hover") }, on_click = ui.toggle(open),
+		hover = { bg = c("set_control_hover") }, on_click = ui.toggle(open), focus = RING,
 		hasLead and ui.switch(function() return tostring(p.get()) end, (function()
 			local cases = {}
 			for _, o in p.options do if o[3] then cases[tostring(o[1])] = function() return o[3]() end end end

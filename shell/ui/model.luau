@@ -235,8 +235,8 @@ end)
 M.space = ui.computed(function() return host_model:get().space + 1 end)
 M.active = ui.computed(function() return host_model:get().active end)
 M.groups = ui.state("groups_v1", {})
--- How many tabs closed this run Reopen closed tab can bring back.
-M.closed = ui.computed(function() return host_model:get().closed or 0 end)
+-- The tabs closed last, newest first: what Reopen closed tab and Recently closed can bring back.
+M.closed = ui.computed(function() return host_model:get().closed or {} end)
 M.nextId = 200
 M.route = ui.state("settings_route", "appearance")
 M.toastSeq = 0
@@ -295,10 +295,13 @@ M.toastText = ui.state("toast_text", "")
 -- A short notice, a small pill at the window's bottom middle (ui/app.luau shows it, as Ask's toasts look); `corner`
 -- "top" hangs it from the top right instead, under the bar (a link copied, a link opened behind).
 M.notice = ui.state("notice", { n = 0, text = "" })
-function M.toast(text: string, icon: string?, corner: string?)
+-- `action` is a button at its end, `{ label, run }`: it stays longer then, for the press. `widest` is a text as wide as it
+-- gets, for one that changes while it shows (the zoom's percent): its window keeps its size.
+function M.toast(text: string, icon: string?, corner: string?, action: any?, widest: string?)
 	local n = M.notice:peek().n + 1
-	M.notice:set({ n = n, text = text, icon = icon, corner = corner })
-	ui.after(2600, function() if M.notice:peek().n == n then M.notice:set({ n = n, text = "" }) end end)
+	M.noticeRun = action and action.run
+	M.notice:set({ n = n, text = text, icon = icon, corner = corner, action = action and action.label, widest = widest })
+	ui.after(if action then 6000 else 2600, function() if M.notice:peek().n == n then M.notice:set({ n = n, text = "" }) end end)
 end
 -- The same pill with no icon while something is under the pointer (a bookmark's address); `nil` takes it away.
 function M.hint(text: string?)
@@ -311,10 +314,23 @@ function M.newTab(after: number?)
 	ui.invoke("tab_new")
 	return M.active:peek()
 end
+-- Closed with a way back: the notice's Undo opens them where they were (a new tab holds nothing to bring back).
 function M.closeTabs(ids: { number })
-	for _, id in ids do ui.invoke("tab_close", id) end
+	local back, front = {}, M.active:peek()
+	for _, id in ids do
+		local t = M.tab(id)
+		if t and t.url ~= "" then table.insert(back, id) end
+		ui.invoke("tab_close", id)
+	end
+	if #back == 0 then return end
+	M.toast(if #back == 1 then "Tab closed" else require("./l10n").f("{} tabs closed", (#back)), nil, nil, { label = "Undo", run = function()
+		-- Each comes in front as it opens: the one in front before them all does again, if it was one of them.
+		local stay = if table.find(back, front) then front else M.active:peek()
+		for i = #back, 1, -1 do ui.invoke("tab_reopen", back[i]) end
+		M.activate(stay)
+	end })
 end
-function M.close(id: number) ui.invoke("tab_close", id) end
+function M.close(id: number) M.closeTabs({ id }) end
 function M.reopen() ui.invoke("tab_reopen") end
 function M.duplicate(id: number) ui.invoke("tab_duplicate", id) end
 function M.pin(id: number, on: boolean)
@@ -362,6 +378,18 @@ function M.archiveBelow()
 			for _, id in ids do ui.invoke("tab_archive", id) end
 			M.toast(if #ids == 1 then "1 tab archived" else `{#ids} tabs archived`, "archive")
 		end }
+end
+-- Recently closed, as a menu's rows: each comes back where it was.
+function M.closedItems(): { any }
+	local out = {}
+	for _, t in M.closed:peek() do
+		table.insert(out, { label = t.title, icon = "rotate-ccw", run = function() ui.invoke("tab_reopen", t.id) end })
+	end
+	return if #out > 0 then out else { { header = "No closed tabs yet" } }
+end
+-- The page's zoom changed: what it came to, with Reset while it isn't the default.
+function M.zoomed(percent: number, changed: boolean)
+	M.toast(`{percent}%`, "search", "top", if changed then { label = "Reset", run = function() ui.invoke("page_zoom", 0) end } else nil, "500%")
 end
 -- Archived tabs, as a menu's rows: each opens again in a new tab.
 function M.archivedItems(): { any }

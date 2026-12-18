@@ -189,13 +189,20 @@ ui.effect(function()
 	if t.n > 0 then M.toast(t.text, nil, if t.text == "Link opened in a new tab" then "top" else nil) end
 end)
 
+local zoomed = ui.shared("zoomed", { n = 0 })
+ui.effect(function()
+	local z = zoomed:get()
+	if z.n > 0 then M.zoomed(z.percent, z.changed) end
+end)
+
 -- The notice (M.toast): a popup, so it shows over the page, hung from the window's bottom middle.
 -- The pill's window takes its size as it opens: a new text while it shows closes it for a frame, so it opens again
 -- as wide as the new one (a short toast, then a long one, stayed short and cut the long one).
 local noticeReopen = ui.state("notice_reopen", false)
 local noticeShown = ""
 ui.effect(function()
-	local text = M.notice:get().text
+	local n = M.notice:get()
+	local text = if n.text == "" then "" else (n.widest or n.text) .. "|" .. (n.action or "")
 	if text ~= "" and noticeShown ~= "" and text ~= noticeShown then
 		noticeReopen:set(true)
 		ui.after(0, function() noticeReopen:set(false) end)
@@ -215,18 +222,30 @@ local function noticeAt(open: any, anchor: any, placement: any): any
 	-- Its width is the text's, measured: left to zgx, a long toast's window came out a third short and cut it.
 	w = function()
 		local n = M.notice:get()
-		local text = require("./l10n").now(n.text)
 		local size = Tk.TYPE.label * Tk.textScaleNow()
+		local function wide(s: string): number return ui.measure_text(require("./l10n").now(s), { size = size, weight = 500, font = "Inter" }).w end
 		local icon = if n.icon == "" then 0 else 14 + 8
-		return math.ceil(ui.measure_text(text, { size = size, weight = 500, font = "Inter" }).w) + 12 + 14 + icon + 2
+		-- With a button: the gaps around the spacer, its sides, and the pill's end closer to it.
+		return math.ceil(wide(n.widest or n.text) + (if n.action then 16 + wide(n.action) + 20 - 10 else 0)) + 12 + 14 + icon + 2
 	end,
-	p = 0, bg = c("elevated"), border = 1, border_color = c("line"), shadow = {}, rounded = 16,
+	-- Its own shadow: without one Windows rounds the popup itself, at 8, and its corners showed past the pill's 16.
+	p = 0, bg = c("elevated"), border = 1, border_color = c("line"), shadow = K.SHADOW_RAISED, rounded = 16,
 	build = function()
-		return K.row { h = 32, pl = 12, pr = 14, gap = 8, items = "center", justify = "center", shrink = 0,
+		local action = M.notice:peek().action
+		return K.row { h = 32, pl = 12, pr = if action then 4 else 14, gap = 8, items = "center", justify = if action then "start" else "center", shrink = 0,
 			K.icon(function() return if M.notice:get().icon ~= nil then M.notice:get().icon else "check" end, 14, c("text_secondary"),
 				{ hidden = function() return M.notice:get().icon == "" end }),
 			ui.text { require("./l10n").wrap(function() return M.notice:get().text end), text_size = t("label"), weight = 500, color = c("text"),
-				wrap = false, shrink = 0 } }
+				wrap = false, shrink = 0 },
+			action and K.div { grow = 1 } or nil,
+			action and K.button { h = 24, px = 10, rounded = 12, items = "center", shrink = 0, label = action, bg = c("selected"), color = c("text"),
+				hover = { bg = c("active") },
+				on_click = function()
+					local run = M.noticeRun
+					M.hint(nil)
+					if run then run() end
+				end,
+				ui.text { require("./l10n").wrap(action), text_size = t("label"), weight = 500, color = "currentColor" } } or nil }
 	end,
 	}
 end
@@ -254,7 +273,7 @@ local updateToast = ui.popover {
 				K.text(L.wrap(function() return L.f("Perseus {} is ready", update:get().ready or "") end), "label", c("text"), { weight = 600 }),
 				K.text("It installs when you quit.", "small", c("text_secondary"), { wrap = true, w_full = true }) },
 			K.button { h = 30, px = 12, rounded = R.control, items = "center", shrink = 0, label = "Restart", bg = c("selected"), color = c("text"),
-				hover = { bg = c("active") }, focus = { border = 0 },
+				hover = { bg = c("active") }, 
 				on_click = function() ui.invoke("update_restart") end,
 				ui.text { L.wrap("Restart"), text_size = t("label"), weight = 500, color = "currentColor" } } }
 	end,
@@ -277,7 +296,7 @@ local restartToast = ui.popover {
 				K.text("Restart to apply", "label", c("text"), { weight = 600 }),
 				K.text("Hardware DRM changes when Perseus starts again.", "small", c("text_secondary"), { wrap = true, w_full = true }) },
 			K.button { h = 30, px = 12, rounded = R.control, items = "center", shrink = 0, label = "Restart", bg = c("selected"), color = c("text"),
-				hover = { bg = c("active") }, focus = { border = 0 },
+				hover = { bg = c("active") }, 
 				on_click = function() ui.invoke("restart") end,
 				ui.text { L.wrap("Restart"), text_size = t("label"), weight = 500, color = "currentColor" } } }
 	end,
@@ -298,7 +317,7 @@ local function askIcon(what: string): string
 	return "shield"
 end
 local function askButton(label: string, primary: boolean, run: () -> ()): any
-	return ui.button { h = 26, px = 12, rounded = 13, label = label, focus = { border = 0 },
+	return ui.button { h = 26, px = 12, rounded = 13, label = label, 
 		bg = if primary then c("ink") else c("raised"), color = if primary then c("on_ink") else c("text"),
 		hover = { bg = if primary then c("ink_hover") else c("selected") }, on_click = run,
 		ui.text { label, text_size = Tk.t("label"), weight = 600, color = "currentColor" } }
@@ -318,7 +337,7 @@ local function deviceList(): any
 	end
 	local rows = {}
 	for i, name in devices do
-		table.insert(rows, ui.button { w_full = true, h = 30, px = 10, rounded = 8, items = "center", shrink = 0, label = name, focus = { border = 0 },
+		table.insert(rows, ui.button { w_full = true, h = 30, px = 10, rounded = 8, items = "center", shrink = 0, label = name, 
 			bg = c("raised"), color = c("text"), hover = { bg = c("selected") }, on_click = function() ui.invoke("permission_device", i - 1) end,
 			ui.text { name, literal = true, grow = 1, min_w = 0, truncate = true, text_size = Tk.t("label"), weight = 500, color = "currentColor" } })
 	end
@@ -361,7 +380,7 @@ local RUN = {
 	-- Settings › Keyboard shortcuts › Ctrl+T opens: a new tab, or the command menu (what's picked opens in a new tab).
 	new_tab = function() if M.pref("ctrl_t") == "command" then CM.open(true) else M.newTab() end end,
 	close_tab = function() M.close(M.active:peek()) end,
-	reopen_tab = M.reopen,
+	reopen_tab = function() M.reopen() end,
 	-- Ctrl+Tab goes: through the recently used, with their pictures (the switcher), or along the tabs.
 	next_tab = function() if M.pref("ctrl_tab") == "order" then ui.invoke("tab_cycle", false) else require("./switcher").step(false) end end,
 	prev_tab = function() if M.pref("ctrl_tab") == "order" then ui.invoke("tab_cycle", true) else require("./switcher").step(true) end end,

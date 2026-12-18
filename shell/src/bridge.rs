@@ -31,8 +31,8 @@ pub struct Model {
     /// The tab in front; 0 for none (the space is empty).
     pub active: u32,
     next: u32,
-    /// Tabs closed this run, newest last (Reopen closed tab, Ctrl+Shift+T).
-    closed: Vec<Tab>,
+    /// The tabs closed last and where each was, newest last (Reopen closed tab, Recently closed); last run's too.
+    closed: Vec<(Tab, usize)>,
     /// Settings › Tabs › After closing a tab: "right", "left" or "recent" (the one used last).
     pub close_to: String,
     /// The tabs brought in front, the latest last (for `close_to` "recent").
@@ -70,6 +70,12 @@ impl Model {
             saved.retain(|t| t.pinned);
         }
         let mut m = Model::new(store::load_spaces(), saved);
+        for s in if store::private() { vec![] } else { store::load_closed() } {
+            m.add(&s.url, &s.title, s.space);
+            let mut t = m.tabs.pop().unwrap();
+            (t.pinned, t.muted) = (s.pinned, s.muted);
+            m.closed.push((t, usize::MAX));
+        }
         if let Some(to) = Some(setting("after_close")).filter(|s| !s.is_empty()) { m.close_to = to }
         m
     }
@@ -97,8 +103,9 @@ impl Model {
         if store::private() {
             return;
         }
-        let tabs: Vec<store::SavedTab> = self.tabs.iter().map(|t| store::SavedTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, active: t.id == self.active, space: t.space, muted: t.muted }).collect();
-        store::save_session(&tabs);
+        let saved = |t: &Tab| store::SavedTab { url: t.url.clone(), title: t.title.clone(), pinned: t.pinned, active: t.id == self.active, space: t.space, muted: t.muted };
+        store::save_session(&self.tabs.iter().map(saved).collect::<Vec<_>>());
+        store::save_closed(&self.closed.iter().skip(self.closed.len().saturating_sub(25)).map(|(t, _)| saved(t)).collect::<Vec<_>>());
         store::save_spaces(&self.spaces);
     }
 
@@ -154,9 +161,14 @@ impl Model {
             .unwrap_or(0);
         }
         if let Some(at) = self.tabs.iter().position(|t| t.id == id) {
-            self.closed.push(self.tabs.remove(at));
+            let t = self.tabs.remove(at);
+            // A new tab holds nothing to bring back.
+            if !t.url.is_empty() { self.closed.push((t, at)) }
         }
     }
+
+    /// Clear browsing data: no closed tab to bring back.
+    pub fn forget_closed(&mut self) { self.closed.clear() }
 
     /// The other tabs of `id`'s space, but pinned ones; the ids closed, for their pages.
     pub fn close_others(&mut self, id: u32) -> Vec<u32> {
@@ -169,13 +181,14 @@ impl Model {
         gone
     }
 
-    /// The last tab closed comes back in front, in its space.
-    pub fn reopen(&mut self) -> Option<u32> {
-        let t = self.closed.pop()?;
-        let id = self.add(&t.url, &t.title, t.space);
-        if let Some(n) = self.tab_mut(id) {
-            (n.pinned, n.muted) = (t.pinned, t.muted);
-        }
+    /// A closed tab (`id`, else the last one) comes back in front, in its space and where it was, as the same tab: its
+    /// folder still knows it.
+    pub fn reopen(&mut self, id: Option<u32>) -> Option<u32> {
+        let i = match id { Some(id) => self.closed.iter().position(|(t, _)| t.id == id)?, None => self.closed.len().checked_sub(1)? };
+        let (t, at) = self.closed.remove(i);
+        let id = t.id;
+        // Its page went with it, and its space may have since.
+        self.tabs.insert(at.min(self.tabs.len()), Tab { asleep: true, loading: false, audio: false, space: t.space.min(self.spaces.len() - 1), ..t });
         self.select(id);
         Some(id)
     }
@@ -300,7 +313,11 @@ impl Model {
         for (i, (n, ic, c)) in self.spaces.iter().enumerate() {
             let _ = write!(out, r#"{}{{"name":{},"icon":{},"color":{}}}"#, if i > 0 { "," } else { "" }, q(n), q(ic), serde_json::to_string(c).unwrap_or_default());
         }
-        let _ = write!(out, r#"],"space":{},"active":{},"closed":{}}}"#, self.space, self.active, self.closed.len());
+        let _ = write!(out, r#"],"space":{},"active":{},"closed":["#, self.space, self.active);
+        for (i, (t, _)) in self.closed.iter().rev().take(15).enumerate() {
+            let _ = write!(out, r#"{}{{"id":{},"title":{}}}"#, if i > 0 { "," } else { "" }, t.id, q(if t.title.is_empty() { &t.url } else { &t.title }));
+        }
+        out.push_str("]}");
         out
     }
 }
@@ -317,9 +334,13 @@ mod tests {
     fn the_model_as_text_is_what_serde_would_write() {
         let mut m = Model::new(vec![], vec![saved("https://a.com/\"x\"", 0, false), saved("b", 1, true)]);
         m.tabs[0].title = "Tab \u{e9} \\ \n".into();
+        for url in ["c\"", "d"] {
+            let id = m.open(url, false);
+            m.close(id);
+        }
         let t = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep, "icon": t.icon, "snap": t.snap, "audio": t.audio, "chat": store::is_chat(&t.url)});
         let spaces: Vec<_> = m.spaces.iter().map(|(n, i, c)| serde_json::json!({"name": n, "icon": i, "color": c})).collect();
-        let want = serde_json::json!({"tabs": m.tabs.iter().map(t).collect::<Vec<_>>(), "spaces": spaces, "space": m.space, "active": m.active, "closed": m.closed.len()});
+        let want = serde_json::json!({"tabs": m.tabs.iter().map(t).collect::<Vec<_>>(), "spaces": spaces, "space": m.space, "active": m.active, "closed": m.closed.iter().rev().map(|(t, _)| serde_json::json!({"id": t.id, "title": if t.title.is_empty() { &t.url } else { &t.title }})).collect::<Vec<_>>()});
         assert_eq!(serde_json::from_str::<serde_json::Value>(&m.json()).unwrap(), want);
     }
 
@@ -421,7 +442,14 @@ mod tests {
         m.toggle_pin(2);
         assert_eq!(m.close_others(3), vec![1, d]);
         assert_eq!(m.listed().len(), 2, "the pinned tab stays");
-        assert_eq!(m.reopen().map(|id| m.tab(id).unwrap().url.clone()), Some("a".into()));
+        // Undone, they are back where they were, as the same tabs; a blank tab leaves nothing to undo.
+        let blank = m.open("", true);
+        m.close(blank);
+        assert_eq!((m.reopen(None), m.reopen(None), m.reopen(None)), (Some(d), Some(1), None));
+        assert_eq!(m.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [1, d, 2, 3]);
+        m.close(1);
+        m.close(2);
+        assert_eq!((m.reopen(Some(1)), m.reopen(Some(1)), m.active), (Some(1), None, 1), "one picked from the list");
     }
 
     #[test]

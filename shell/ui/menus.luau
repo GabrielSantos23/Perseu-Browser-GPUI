@@ -108,11 +108,9 @@ function Menus.section(): { any }
 		"sep",
 		{ label = "Archive tabs", icon = "archive", disabled = loose == 0, run = M.archiveBelow },
 		{ label = "Clear tabs", icon = "trash-2", danger = loose > 0, disabled = loose == 0, note = if loose == 0 then "No loose tabs" else nil,
-			run = function()
-				local n = M.closeWhere(0, "loose")
-				M.toast(require("./l10n").f("Cleared {} tabs — Ctrl+Shift+T reopens them", (n)))
-			end },
-		{ label = "Reopen closed tab", icon = "rotate-ccw", keys = "Ctrl+Shift+T", disabled = M.closed:peek() == 0, run = M.reopen },
+			run = function() M.closeWhere(0, "loose") end },
+		{ label = "Reopen closed tab", icon = "rotate-ccw", keys = "Ctrl+Shift+T", disabled = #M.closed:peek() == 0, run = function() M.reopen() end },
+		{ label = "Recently closed", icon = "history", sub = M.closedItems() },
 		{ label = "Archived tabs", icon = "archive", sub = M.archivedItems() },
 		"sep",
 		{ header = "Show in sidebar" },
@@ -162,6 +160,7 @@ function Menus.spaces(): { any }
 		{ label = "New private window", icon = "venetian-mask", keys = "Ctrl+Shift+N", run = function() ui.invoke("private_window") end },
 		"sep",
 		{ label = "History", icon = "history", keys = "Ctrl+H", run = function() M.openOwn("history") end },
+		{ label = "Recently closed", icon = "rotate-ccw", sub = M.closedItems() },
 		{ label = "Archived tabs", icon = "archive", sub = M.archivedItems() },
 		{ label = "Extensions", icon = "puzzle", run = function() M.openSettings("extensions") end },
 		{ label = "Downloads", icon = "arrow-down-to-line", keys = "Ctrl+Shift+Y", run = function() ui.invoke("downloads_open") end },

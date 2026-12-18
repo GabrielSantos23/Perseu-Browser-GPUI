@@ -177,7 +177,7 @@ local function siteMenu(key: string): any
 		-- perseus: a third of the row each (site.rs `tw`), worked out: grow doesn't share in a panel here.
 		return K.button(K.tipProps({ w = (300 - 20 - 2 * 6) / 3, shrink = 0, h = 40, px = 0, py = 0, rounded = R.lg, bg = c("raised"),
 			hover = { bg = c("selected"), color = c("text") }, color = c("text_secondary"), justify = "center",
-			focus = { border = 0 }, label = tip, on_click = run, K.icon(icon, 16) }, tip))
+			label = tip, on_click = run, K.icon(icon, 16) }, tip))
 	end
 	-- Every extension that is on, each its icon (a letter without one), wrapping onto more rows; a click opens it.
 	local function ext(e: any): any
@@ -393,12 +393,41 @@ end
 -- A button that opens one of the panels above, hung from it.
 -- The downloads buttons that show, by where (a new download flies to one, ui/flight.luau).
 B.dlButtons = {}
+-- How far the downloads under way are, all together: 0 to 1, -1 while a size isn't known, nil with none; and whether
+-- they all wait.
+local dlProgress = ui.computed(function()
+	local got, total, unknown, going, paused = 0, 0, false, 0, 0
+	for _, d in dls:get() do
+		if d.state == "going" then
+			going += 1
+			if d.paused then paused += 1 end
+			if (d.total or 0) > 0 then got += d.received total += d.total else unknown = true end
+		end
+	end
+	if going == 0 then return "" end
+	return `{if unknown then -1 else math.floor(math.min(got / total, 1) * 100) / 100}{if paused == going then "p" else ""}`
+end)
+-- The ring around the downloads' glyph: a faint track and the part that's in, dashes while that isn't known.
+local function dlRing(size: number): any
+	local r = size / 2 - 1.5
+	local around = 2 * math.pi * r
+	return ui.show(function() return dlProgress:get() ~= "" end, ui.svg { absolute = true, left = 0, top = 0, w = size, h = size, pointer_events = false,
+		tint = function() return if dlProgress:get():find("p") then c("text_muted") else c("text") end,
+		src = function()
+			local at = tonumber((dlProgress:get():gsub("p", ""))) or 0
+			local dash = if at < 0 then `{around / 16} {around / 16}` else `{at * around} {around}`
+			return `code:<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" fill="none" stroke="#fff" stroke-width="2">`
+				.. `<circle cx="{size / 2}" cy="{size / 2}" r="{r}" stroke-opacity="0.2"/>`
+				.. (if at == 0 then "" else `<circle cx="{size / 2}" cy="{size / 2}" r="{r}" stroke-dasharray="{dash}" transform="rotate(-90 {size / 2} {size / 2})"/>`)
+				.. "</svg>"
+		end })
+end
 function B.panelButton(o: any): any
 	local key = o.key
 	local button = o.anchor or K.iconButton { icon = o.icon, size = o.size or 26, glyph = o.glyph or 15, round = o.round,
 		rounded = o.rounded, tip = o.tip, keys = o.keys, run = function() B.toggle(o.kind .. ":" .. key) end }
 	if o.kind == "downloads" then
-		button = K.div { on_mount = function(el) B.dlButtons[key] = el end, button }
+		button = K.div { relative = true, on_mount = function(el) B.dlButtons[key] = el end, button, dlRing(o.size or 26) }
 	elseif o.kind == "sitemenu" then
 		button = K.div { on_mount = function(el) extAnchors["site:" .. key] = el end, button }
 	end
@@ -729,7 +758,7 @@ local function pinnedExt(e: any, where: string): any
 	local key = `{where}:{e.id}`
 	return K.div { on_mount = function(el) extAnchors[key] = el end, shrink = 0,
 		K.button(K.tipProps({ w = S.bar_button, h = S.bar_button, px = 0, py = 0, rounded = S.bar_button / 2, bg = "#00000000",
-			hover = { bg = c("raised") }, focus = { border = 0 }, items = "center", justify = "center", label = e.name,
+			hover = { bg = c("raised") }, items = "center", justify = "center", label = e.name,
 			-- Greyed on a DRM site's page (ui/edge.luau), which extensions can't reach.
 			opacity = function() return if require("./edge").active() then 0.4 else 1 end,
 			on_click = function() if not require("./edge").active() then openExt(e.id, key) end end,
@@ -789,7 +818,7 @@ function B.captions(h: number, rounded: number?, corner: boolean?): any
 			hot = if close then B.closeHot else nil,
 			corners = if close and corner then function() return if ui.window.maximized:get() then { 0, 0, 0, 0 } else { 0, 8, 0, 0 } end else nil,
 			hover = if close then { bg = c("window_close"), color = c("on_window_close") } else { bg = c("raised"), color = c("text") },
-			focus = { border = 0 }, justify = "center", label = tip, on_click = function()
+			justify = "center", label = tip, on_click = function()
 				K.clearHover()
 				if close then M.askQuit() else ui.invoke(action) end
 			end,

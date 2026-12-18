@@ -270,16 +270,21 @@ pub struct SavedTab {
     pub muted: bool,
 }
 
-pub fn load_session() -> Vec<SavedTab> {
-    read("session.txt").lines().filter_map(|l| {
+pub fn load_session() -> Vec<SavedTab> { load_tabs("session.txt") }
+/// The tabs closed last, oldest first (Recently closed).
+pub fn load_closed() -> Vec<SavedTab> { load_tabs("closed.txt") }
+fn load_tabs(name: &str) -> Vec<SavedTab> {
+    read(name).lines().filter_map(|l| {
         let mut f = l.split('\t');
         Some(SavedTab { url: f.next()?.into(), title: f.next()?.into(), pinned: f.next()? == "1", active: f.next()? == "1", space: f.next().and_then(|s| s.parse().ok()).unwrap_or(0), muted: f.next() == Some("1") })
     }).filter(|t| !t.url.is_empty()).collect()
 }
 
-pub fn save_session(tabs: &[SavedTab]) {
+pub fn save_session(tabs: &[SavedTab]) { save_tabs("session.txt", tabs) }
+pub fn save_closed(tabs: &[SavedTab]) { save_tabs("closed.txt", tabs) }
+fn save_tabs(name: &str, tabs: &[SavedTab]) {
     let body: Vec<String> = tabs.iter().map(|t| format!("{}\t{}\t{}\t{}\t{}\t{}", clean(&t.url), clean(&t.title), t.pinned as u8, t.active as u8, t.space, t.muted as u8)).collect();
-    write("session.txt", &body.join("\n"));
+    write(name, &body.join("\n"));
 }
 
 /// The spaces: name, icon, colour (an index into `theme::SPACE_COLORS`).

@@ -133,7 +133,7 @@ local function updatesRow(): any
 	if (u0.ready or "") ~= "" then
 		return { title = `Perseus {u0.ready} is ready to install`, desc = "It installs when you quit Perseus, or now with Restart. Your tabs come back as they were.",
 			node = K.button { h = 28, px = 12, rounded = R.control, bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"),
-				focus = { border = 0 }, label = "Restart", on_click = function() ui.invoke("update_restart") end,
+				label = "Restart", on_click = function() ui.invoke("update_restart") end,
 				ui.text { require("./l10n").wrap("Restart"), text_size = t("body"), weight = 600, color = "currentColor" } } }
 	end
 	if u0.store then
@@ -158,7 +158,7 @@ local function updatesRow(): any
 			hidden = function() return not (busy() and (update:get().total or 0) > 0) end,
 			K.div { h = 4, rounded = 2, bg = c("accent"), w = function() return string.format("%.2f%%", frac() * 100) end } },
 		node = K.button { h = 28, px = 12, rounded = R.control, bg = c("set_control"), hover = { bg = c("set_control_hover") },
-			color = c("text"), focus = { border = 0 }, label = "Check for updates", disabled = busy,
+			color = c("text"), label = "Check for updates", disabled = busy,
 			opacity = function() return if busy() then 0.6 else 1 end,
 			on_click = function() if not busy() then ui.invoke("update_check") end end,
 			ui.text { function() local u = update:get()
@@ -194,7 +194,7 @@ local function tile(letter: string, color: string, logo: string?): any
 end
 local function smallButton(label: string, run: () -> (), icon: string?): any
 	return K.button { h = 28, px = 10, gap = 6, rounded = R.control, items = "center", bg = c("set_control"), hover = { bg = c("set_control_hover") },
-		color = c("text"), focus = { border = 0 }, label = label, on_click = run,
+		color = c("text"), label = label, on_click = run,
 		icon and K.icon(icon, 13, c("text_secondary")) or nil,
 		ui.text { require("./l10n").wrap(label), literal = true, text_size = t("body"), weight = 500, color = "currentColor" } }
 end
@@ -807,7 +807,7 @@ local function control(r: any): any
 	elseif r.btn then
 		local open = ui.state("settings_menu_" .. r.btn, false)
 		local b = K.button { h = 28, px = 12, rounded = R.control, bg = c("set_control"), hover = { bg = c("set_control_hover") },
-			color = c("text"), focus = { border = 0 }, label = r.btn,
+			color = c("text"), label = r.btn,
 			-- With a menu (Import…), `run` says whether it opens.
 			on_click = function() if r.menu then if r.run() then open:set(true) end else r.run() end end,
 			ui.text { require("./l10n").wrap(r.btn), literal = true, text_size = t("body"), weight = 500, color = "currentColor" } }

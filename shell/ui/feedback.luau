@@ -92,7 +92,7 @@ F.view = ui.popover {
 				K.text("send", "small", c("text_tertiary"), { grow = 1 }),
 				K.button { h = 32, px = 16, rounded = 16, items = "center", label = "Send", on_click = send,
 					disabled = empty, opacity = function() return if empty() then 0.45 else 1 end,
-					bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"), focus = { border = 0 },
+					bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"),
 					ui.text { require("./l10n").wrap("Send"), text_size = t("label"), weight = 600, color = "currentColor" } } } }
 	end,
 }

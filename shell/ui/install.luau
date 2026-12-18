@@ -27,7 +27,7 @@ local function name(): string
 	return if n == nil or n == "" then "the extension" else n
 end
 local function pill(label: string, primary: boolean, run: () -> ()): any
-	return K.button { h = 32, px = 14, rounded = 16, shrink = 0, focus = { border = 0 }, on_click = run, label = label,
+	return K.button { h = 32, px = 14, rounded = 16, shrink = 0, on_click = run, label = label,
 		bg = if primary then c("ink") else c("raised"), hover = { bg = if primary then c("ink_hover") else c("selected") },
 		color = if primary then c("on_ink") else c("text"),
 		ui.text { require("./l10n").wrap(label), literal = true, text_size = t("body"), weight = 500, color = "currentColor" } }

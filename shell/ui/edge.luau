@@ -47,6 +47,7 @@ ui.effect(function()
 				local step = tonumber(arg) or 0
 				zooms[id] = if step == 0 then 1 else math.clamp((zooms[id] or 1) * (1.1 ^ step), 0.25, 5)
 				h:zoom(zooms[id])
+				M.zoomed(math.round(zooms[id] * 100), math.abs(zooms[id] - 1) > 0.01)
 			end
 		end
 	end

@@ -565,7 +565,7 @@ pub fn run(url: Option<String>, shot: Option<String>) {
             // The tab menu's and the keys' (phase 4).
             let id_of = |v: &Value| v.as_f64().map(|id| id as u32);
             let m = model.clone();
-            host.counted("tab_reopen", move |_| { m.borrow_mut().reopen(); });
+            host.counted("tab_reopen", move |v| { m.borrow_mut().reopen(id_of(&v)); });
             let m = model.clone();
             host.counted("tab_duplicate", move |v| if let Some(id) = id_of(&v) { m.borrow_mut().duplicate(id); });
             let m = model.clone();
@@ -769,7 +769,14 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 if let Some(w) = w.borrow_mut().as_mut() { w.edge_report(id, &report) }
             });
             let (w, m) = (web.clone(), model.clone());
-            host.counted("page_zoom", move |v| if let (Some(step), Some(w)) = (v.as_f64(), w.borrow().as_ref()) { w.zoom(m.borrow().active, step as i32) });
+            // What it came to, for ui/model.luau's notice.
+            let (zoomed, zoom_n) = (host.shared("zoomed", Value::from_json(r#"{"n":0}"#).unwrap_or_default()), std::cell::Cell::new(0));
+            host.counted("page_zoom", move |v| if let (Some(step), Some(w)) = (v.as_f64(), w.borrow().as_ref()) {
+                if let Some((percent, changed)) = w.zoom(m.borrow().active, step as i32) {
+                    zoom_n.set(zoom_n.get() + 1);
+                    zoomed.set(Value::from_json(&serde_json::json!({"n": zoom_n.get(), "percent": percent, "changed": changed}).to_string()).unwrap_or_default());
+                }
+            });
             // Find in page (ui/find.luau, overlay.rs `draw_find`): "f" or "b" and the text, the next match either way (a
             // new text starts over); empty, or `page_find_stop`, clears the marks. The count is the page's `found`.
             let (w, m) = (web.clone(), model.clone());
@@ -1071,12 +1078,13 @@ pub fn run(url: Option<String>, shot: Option<String>) {
                 });
             }
             {
-                let (history, notes, w) = (history.clone(), notes.clone(), web.clone());
+                let (history, notes, w, m) = (history.clone(), notes.clone(), web.clone(), model.clone());
                 host.counted("data_clear", move |_| {
                     let mut h = history.borrow_mut();
                     h.clear();
                     h.save();
                     if let Some(w) = w.borrow().as_ref() { w.clear_cookies() }
+                    m.borrow_mut().forget_closed();
                     notes.borrow_mut().push("History and cookies cleared".into());
                 });
             }

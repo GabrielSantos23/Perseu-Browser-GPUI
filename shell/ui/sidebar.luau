@@ -113,6 +113,8 @@ SB.TabRow = ui.component(function(p: any)
 		border = 1, border_color = function() return if on() then c("line_active") else "#00000000" end,
 		on_hover = function(inside: boolean) hot:set(inside) end,
 		on_press = function() if not onButton:peek() then M.activate(id) end end,
+		-- The keyboard's way in (Tab, then Enter): a press alone takes no focus.
+		on_click = function() if not onButton:peek() then M.activate(id) end end,
 		on_aux_click = function(e) if e.button == "middle" then M.middle(id) end end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
 		layout = "height", layout_enter = true, layout_duration = Tk.motion.medium, layout_clip = true,
@@ -126,13 +128,13 @@ SB.TabRow = ui.component(function(p: any)
 		-- Its sound, when it plays or is muted: a click mutes it or gives it back.
 		K.button(K.tipProps({ w = 18, h = 18, px = 0, py = 0, rounded = 5, bg = "#00000000", shrink = 0,
 			color = function() return if tb().muted then c("text_muted") else c("audio") end,
-			hover = { bg = c("selected") }, focus = { border = 0 }, justify = "center", label = "Mute tab",
+			hover = { bg = c("selected") }, justify = "center", label = "Mute tab",
 			hidden = function() return not (tb().audio or tb().muted) end, on_click = function() M.mute(id) end,
 			on_hover = function(inside: boolean) onButton:set(inside) end,
 			K.icon(function() return if tb().muted then "volume-x" else "volume-2" end, 12) }, "Mute tab")),
 		-- Inline actions pull in 3 points each side (18-point boxes, 12-point glyphs).
 		K.button(K.tipProps({ w = 18, h = 18, px = 0, py = 0, mr = -3, rounded = 5, bg = "#00000000", color = c("text_muted"),
-			hover = { bg = c("selected"), color = c("text") }, focus = { border = 0 }, justify = "center", label = "Close tab",
+			hover = { bg = c("selected"), color = c("text") }, justify = "center", label = "Close tab",
 			-- Kept while it's under the pointer itself: the row's hover ends as the pointer goes onto it.
 			hidden = function() return not (hot:get() or onButton:get() or on()) end, on_click = function() onButton:set(false) M.close(id) end,
 			on_hover = function(inside: boolean) onButton:set(inside) end,
@@ -288,7 +290,7 @@ local function header(): any
 		local close = kind == "close"
 		return K.button(K.tipProps({ w = 24, h = 28, px = 0, py = 0, rounded = R.control, bg = "#00000000", color = c("text_secondary"),
 			hover = if close then { bg = c("window_close"), color = c("on_window_close") } else { bg = c("raised"), color = c("text") },
-			focus = { border = 0 }, justify = "center", label = tip,
+			justify = "center", label = tip,
 			on_click = function() K.clearHover() if close then M.askQuit() else ui.invoke(action) end end,
 			K.windowGlyph(kind) }, tip))
 	end
@@ -350,6 +352,7 @@ local function pinTile(id: number, n: number): any
 		bg = c("panel"), hover = { bg = c("raised") }, border = 1, border_over = true,
 		border_color = function() return if M.active:get() == id then c("line_focus") else "#00000000" end,
 		on_press = function() M.activate(id) end,
+		on_click = function() M.activate(id) end,
 		-- A middle click unloads it (it stays pinned and wakes when opened).
 		on_aux_click = function(e) if e.button == "middle" then M.middle(id) end end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,

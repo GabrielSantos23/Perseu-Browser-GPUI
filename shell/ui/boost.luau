@@ -77,11 +77,11 @@ B.view = ui.popover {
 			K.row { w_full = true, items = "center", gap = 8, mt = 18,
 				ui.show(had, K.button { h = 32, px = 12, rounded = 16, items = "center", label = "Remove boost",
 					on_click = function() save(true) end, bg = "transparent", hover = { bg = c("raised") }, color = c("text_secondary"),
-					focus = { border = 0 }, ui.text { require("./l10n").wrap("Remove boost"), text_size = t("label"), color = "currentColor" } }),
+					ui.text { require("./l10n").wrap("Remove boost"), text_size = t("label"), color = "currentColor" } }),
 				K.div { grow = 1 },
 				K.text("Ctrl+Enter", "small", c("text_tertiary")),
 				K.button { h = 32, px = 16, rounded = 16, items = "center", label = "Save and reload", on_click = function() save() end,
-					bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"), focus = { border = 0 },
+					bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"),
 					ui.text { require("./l10n").wrap("Save and reload"), text_size = t("label"), weight = 600, color = "currentColor" } } } }
 	end,
 }

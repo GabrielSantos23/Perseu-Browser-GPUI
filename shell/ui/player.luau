@@ -91,7 +91,7 @@ local function open(): any
 		-- The tab (Show Tab when it isn't in front), previous / play / next, mute.
 		K.row { w_full = true, h = 28, items = "center", ml = -2, mr = -6,
 			K.button(K.tipProps({ w = 28, h = 28, rounded = 7, items = "center", justify = "center", bg = "#00000000", label = "Show Tab",
-				hover = { bg = c("raised") }, focus = { border = 0 }, on_click = function() M.activate(player:peek().tab) end, fav(16) }, "Show Tab")),
+				hover = { bg = c("raised") }, on_click = function() M.activate(player:peek().tab) end, fav(16) }, "Show Tab")),
 			K.row { grow = 1, gap = 4, justify = "center", items = "center",
 				K.div { hidden = function() return not p().prev end,
 					button(function() return "player-track-prev" end, function() return "Previous Track" end, function() act("prev") end) },
