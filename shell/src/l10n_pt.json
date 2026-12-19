@@ -917,6 +917,7 @@
  "Wants to use MIDI devices": "Quer usar dispositivos MIDI",
  "Wants to reach devices on your network": "Quer acessar dispositivos da sua rede",
  "Wants to reach apps on this computer": "Quer acessar aplicativos deste computador",
+ "Wants to open {}": "Quer abrir {}",
  "Wants to connect to a device": "Quer se conectar a um dispositivo",
  "No device that fits was found. Plug it in and connect again.": "Nenhum dispositivo compatível encontrado. Conecte-o e tente de novo.",
  "Wants to download several files": "Quer baixar vários arquivos",

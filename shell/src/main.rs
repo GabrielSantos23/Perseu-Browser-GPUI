@@ -2,6 +2,7 @@
 //! Perseus: the window and its interface drawn by zgx from the Luau in `ui/` (`zgx_host`), web pages drawn by CEF
 //! (`web`). Values come from MECHANICS.md.
 mod anim;
+mod apps;
 mod blocker;
 mod boost;
 mod default_browser;

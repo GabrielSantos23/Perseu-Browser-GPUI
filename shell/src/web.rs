@@ -292,6 +292,10 @@ pub struct PageState {
     pub fullscreen: bool,
     /// Muted from the start, as its tab was.
     muted: bool,
+    /// The last web address its main frame went for, redirects too: who a link to another app comes from. And whether
+    /// it asked to open one since the last click: one ask each, or a script could bring the question back for good.
+    going: String,
+    asked_app: bool,
     /// The window it's in.
     parent: isize,
     /// A private window's: nothing of it is kept.
@@ -983,6 +987,8 @@ enum Answer {
     Prompt(PermissionPromptCallback, String, Vec<&'static str>),
     /// The frame that asked for a device, its page's origin (Chromium lets devices through by it), the ask, and what fits it (none to pick: the answer is none).
     Device(Frame, String, crate::devices::Ask, Vec<crate::devices::Device>),
+    /// The link another app opens (apps.rs).
+    App(String),
 }
 static PENDING: Mutex<Vec<(u64, AnyThread<Answer>)>> = Mutex::new(Vec::new());
 static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
@@ -1033,6 +1039,7 @@ pub fn answer_permission(ticket: u64, allow: bool) -> Option<String> {
         Answer::Media(cb, wanted, origin, kinds) => { cb.cont(if allow { wanted } else { 0 }); (origin, kinds) }
         Answer::Prompt(cb, origin, kinds) => { cb.cont(if allow { PermissionRequestResult::ACCEPT } else { PermissionRequestResult::DENY }); (origin, kinds) }
         Answer::Device(frame, _, ask, _) => { answer_device(frame, &ask.id, None); return None }
+        Answer::App(url) => { if allow { crate::apps::open(url) } return None }
     };
     if kinds.is_empty() || origin.is_empty() { return None }
     crate::permits::run(crate::store::private(), kinds.iter().map(|k| (origin.clone(), k.to_string(), Some(allow))).collect(), vec![]);
@@ -1044,6 +1051,19 @@ fn ask(state: &Shared, origin: Option<&CefString>, what: String, answer: Answer)
     let ticket = NEXT_TICKET.fetch_add(1, Ordering::Relaxed);
     PENDING.lock().unwrap().push((ticket, AnyThread(answer)));
     push_from(state, Event::Permission { ticket, origin: string(origin), what, devices });
+}
+
+/// Whether `url`, asked for by the page at `by`, is another app's: the person is asked to open it there.
+fn app_link(state: &Shared, url: &str, by: &str, clicked: bool) -> bool {
+    let Some(app) = crate::apps::opens(url) else { return false };
+    {
+        let mut s = state.lock().unwrap();
+        if s.asked_app && !clicked { return true }
+        s.asked_app = true;
+    }
+    let site = origin_of(by).map_or_else(|| by.to_string(), |(o, _)| o);
+    ask(state, Some(&site.as_str().into()), format!("open {app}"), Answer::App(url.to_string()));
+    true
 }
 
 /// What a permission prompt's bits ask for, in words (cef_permission_request_types_t).
@@ -1094,12 +1114,21 @@ wrap_request_handler! {
     }
 
     impl RequestHandler {
+        /// Another app's link (apps.rs) is asked about, and the page stays; a frame in it needs a click to be heard.
         /// A DRM site (drm.rs) goes to WebView2: CEF's page stays put, and its tab reopens the site there.
-        fn on_before_browse(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, _user_gesture: ::std::os::raw::c_int, _is_redirect: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
-            if !frame.is_some_and(|f| f.is_main() != 0) || self.state.lock().unwrap().fit {
+        fn on_before_browse(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, request: Option<&mut Request>, user_gesture: ::std::os::raw::c_int, is_redirect: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
+            let Some(frame) = frame else { return 0 };
+            let main = frame.is_main() != 0;
+            let url = request.map(|r| userfree(&r.url())).unwrap_or_default();
+            if main || user_gesture != 0 {
+                let shown = userfree(&frame.url());
+                let by = if main && (is_redirect != 0 || origin_of(&shown).is_none()) { self.state.lock().unwrap().going.clone() } else { shown };
+                if app_link(&self.state, &url, &by, user_gesture != 0) { return 1 }
+            }
+            if main && origin_of(&url).is_some() { self.state.lock().unwrap().going = url.clone() }
+            if !main || self.state.lock().unwrap().fit {
                 return 0;
             }
-            let url = request.map(|r| userfree(&r.url())).unwrap_or_default();
             if !crate::drm::wants_edge(&url) {
                 return 0;
             }
@@ -1108,10 +1137,13 @@ wrap_request_handler! {
         }
 
         /// A middle click or Ctrl+click on a link: a new tab, behind this one or (with Shift) in front, as Chrome does.
-        fn on_open_urlfrom_tab(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, target_url: Option<&CefString>, target_disposition: WindowOpenDisposition, _user_gesture: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
+        fn on_open_urlfrom_tab(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, target_url: Option<&CefString>, target_disposition: WindowOpenDisposition, user_gesture: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
             let url = string(target_url);
             if url.is_empty() {
                 return 0;
+            }
+            if user_gesture != 0 && app_link(&self.state, &url, &frame.map(|f| userfree(&f.url())).unwrap_or_default(), true) {
+                return 1;
             }
             if target_disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB {
                 push_from(&self.state, Event::OpenTabBehind(url));
@@ -1918,7 +1950,7 @@ wrap_life_span_handler! {
         fn on_before_popup(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             _popup_id: ::std::os::raw::c_int,
             target_url: Option<&CefString>,
             _target_frame_name: Option<&CefString>,
@@ -1934,6 +1966,7 @@ wrap_life_span_handler! {
             let url = string(target_url);
             let web = url.starts_with("http://") || url.starts_with("https://") || url.starts_with("chrome-extension://") || url == "about:blank" || url.is_empty();
             if user_gesture == 0 || !web {
+                if user_gesture != 0 { app_link(&self.state, &url, &frame.map(|f| userfree(&f.url())).unwrap_or_default(), true); }
                 return 1;
             }
             let (parent, private) = { let s = self.state.lock().unwrap(); (s.parent, s.private) };

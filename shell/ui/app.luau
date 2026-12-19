@@ -328,7 +328,7 @@ local function site(origin: string): string
 end
 -- What's asked, as a glyph for its tile.
 local function askIcon(what: string): string
-	for _, k in { { "camera", "camera" }, { "microphone", "mic" }, { "location", "map-pin" }, { "notifications", "bell" },
+	for _, k in { { "open ", "external-link" }, { "camera", "camera" }, { "microphone", "mic" }, { "location", "map-pin" }, { "notifications", "bell" },
 		{ "clipboard", "clipboard" }, { "download", "arrow-down-to-line" }, { "pointer", "mouse-pointer" }, { "windows", "app-window" },
 		{ "connect to a device", "keyboard" } } do
 		if what:find(k[1], 1, true) then return k[2] end
@@ -379,7 +379,12 @@ local bubble = ui.menu {
 		ui.column { grow = 1, min_w = 0, gap = 1,
 			ui.text { function() return site(permission:get().origin) end, literal = true, text_size = Tk.t("body"), weight = 600,
 				color = c("text"), truncate = true },
-			ui.text { require("./l10n").wrap(function() return "Wants to " .. permission:get().what end),
+			ui.text { require("./l10n").wrap(function()
+				-- Another app's link (src/apps.rs): the app's name is in it.
+				local what = permission:get().what
+				local app = what:match("^open (.+)$")
+				return if app then require("./l10n").f("Wants to open {}", app) else "Wants to " .. what
+			end),
 				text_size = Tk.t("small"), color = c("text_secondary"), wrap = true } } },
 	ui.show(choosing, deviceList),
 	ui.row { gap = 6, justify = "end",
