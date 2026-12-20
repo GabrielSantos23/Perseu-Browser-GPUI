@@ -87,7 +87,7 @@ do
 					if M.peek(key) ~= to then
 						M.settings:set_key(key, to)
 						if key == "text_size" then Tk.setTextScale(({ 0.92, 1, 1.08, 1.16 })[to] or 1) end
-						theme = theme or key == "theme" or key == "tint" or key == "seed" or key == "window"
+						theme = theme or key == "theme" or key == "tint" or key == "seed"
 					end
 				end
 			end
@@ -112,9 +112,6 @@ function M.applyTheme(instant: boolean?)
 	local light = s.theme == "light" or (s.theme == "system" and systemLight)
 	local seed = if type(s.seed) == "string" and #s.seed == 6 then s.seed else nil
 	local pal = Tk.build(light, s.tint, seed)
-	-- Window › Blurred: the window's own colour lets the desktop's blur through (the host's acrylic).
-	if s.window == "blurred" then pal.window = pal.window:sub(1, 7) .. (if light then "B0" else "C0") end
-	pcall(ui.invoke, "window_glass", s.window == "blurred") -- (no host in ui tests)
 	Tk.apply(pal, instant)
 	M.light:set(light)
 end
@@ -364,7 +361,7 @@ function M.reopen() ui.invoke("tab_reopen") end
 function M.duplicate(id: number) ui.invoke("tab_duplicate", id) end
 function M.pin(id: number, on: boolean)
 	local t = M.tab(id)
-	if t and t.pinned ~= on then ui.invoke("tab_pin", id) end
+	if t and t.pinned ~= on then ui.invoke("tab_pin", `{id},{if on then 1 else 0}`) end
 end
 function M.tabCount(): number return #ui.shared("model", { tabs = {} }):peek().tabs end
 -- What a drag carries, as the id of a tab of this window: a list row's (ui/tabdrag.luau, `{ tab = 12 }`) or a pin's

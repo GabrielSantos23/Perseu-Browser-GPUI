@@ -180,10 +180,6 @@ fn window_options(id: u32, width: f64, height: f64) -> WindowOptions {
         min_size: Some((720., 480.)),
         // Borderless, keeping Windows 11's shadow, corners and resize bands: the scripts draw the buttons (ask's).
         titlebar: Titlebar::Hidden,
-        // See-through, so Settings › Appearance › Window › Blurred can lay Windows' acrylic behind it at any
-        // time; the scripts paint the window's colour opaque while it's Solid.
-        transparent: true,
-        glass: (setting("window") == "blurred").then(zgx_desktop::Glass::default),
         ..Default::default()
     }
 }
@@ -299,8 +295,6 @@ fn build(cx: &mut WindowContext, start: Start) {
         SendMessageW(HWND(me().hwnd.get() as _), WM_NCLBUTTONDOWN, Some(WPARAM(HTCAPTION as usize)), Some(LPARAM(0)));
     });
     host.counted("edge_cover", |v| me().edge.set(v.as_f64().unwrap_or(0.0) as u8));
-    let window = cx.window.clone();
-    host.counted("window_glass", move |v| window.set_glass(matches!(v, Value::Bool(true)).then(zgx_desktop::Glass::default)));
     host.window_chrome(cx.window_info.titlebar_area.clone(), cx.window_info.controls.clone());
     host.window_state(&cx.ui);
     host.window_size(cx.viewport.clone());
@@ -666,7 +660,11 @@ fn build(cx: &mut WindowContext, start: Start) {
     let m = model.clone();
     host.counted("tab_duplicate", move |v| if let Some(id) = id_of(&v) { m.borrow_mut().duplicate(id); });
     let m = model.clone();
-    host.counted("tab_pin", move |v| if let Some(id) = id_of(&v) { m.borrow_mut().toggle_pin(id) });
+    // "id,1" pins, "id,0" unpins: said, not toggled, so a second ask before the model comes back changes nothing.
+    host.counted("tab_pin", move |v| {
+        let Value::Str(s) = &v else { return };
+        if let Some((id, on)) = s.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b == "1"))) { m.borrow_mut().set_pinned(id, on) }
+    });
     let m = model.clone();
     host.counted("tab_cycle", move |v| m.borrow_mut().cycle(matches!(v, Value::Bool(true))));
     // The tab switcher (ui/switcher.luau): while it is up, Ctrl let go is watched for here, the page may have
@@ -909,7 +907,12 @@ fn build(cx: &mut WindowContext, start: Start) {
         if let Some(w) = w.borrow().as_ref() { w.find(m.borrow().active, text, dir != "b") }
     });
     let (w, m) = (web.clone(), model.clone());
-    host.counted("page_find_stop", move |_| if let Some(w) = w.borrow().as_ref() { w.stop_finding(m.borrow().active) });
+    // Closed (Esc, ×), the page it looked in takes the keyboard back.
+    host.counted("page_find_stop", move |_| if let Some(w) = w.borrow().as_ref() {
+        let id = m.borrow().active;
+        w.stop_finding(id);
+        w.focus(id);
+    });
     // The page's source in a new tab (Ctrl+U), as egui's Act::ViewSource.
     let m = model.clone();
     host.counted("page_source", move |_| {
@@ -941,7 +944,11 @@ fn build(cx: &mut WindowContext, start: Start) {
     let (w, m) = (web.clone(), model.clone());
     host.counted("page_devtools", move |_| if let Some(w) = w.borrow().as_ref() { w.devtools(m.borrow().active) });
     // The keyboard comes back to our window (from a page's), for the address field.
-    host.counted("window_focus", |_| unsafe { let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(HWND(me().hwnd.get() as _))); });
+    host.counted("window_focus", |_| {
+        let hwnd = HWND(me().hwnd.get() as _);
+        wins::forget_keyboard(hwnd);
+        unsafe { let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd)); }
+    });
     // Sites' asks, one at a time: the first is `permission` (ticket 0 for none) until it is answered.
     let asks: Rc<RefCell<std::collections::VecDeque<(u64, String, String, Vec<String>)>>> = Rc::default();
     let permission = host.shared("permission", Value::from_json(NO_ASK).unwrap_or_default());
@@ -1735,6 +1742,7 @@ fn build(cx: &mut WindowContext, start: Start) {
             }
             let _in = wins::enter(&win);
             if unsafe { GetForegroundWindow() } == parent { wins::came_forward(&win) }
+            wins::note_keyboard(parent);
             let in_front = wins::in_front(&win);
             let mut guard = web.borrow_mut();
             let Some(w) = guard.as_mut() else { continue };

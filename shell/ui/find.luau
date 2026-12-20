@@ -27,6 +27,11 @@ function F.toggle()
 	F.open:set(true)
 	if query:peek() ~= "" then find("f") end
 end
+-- Each change to the text looks again from the start (the field writes `query` itself, so it has no on_change).
+ui.effect(function()
+	query:get()
+	if F.open:peek() then find("f") end
+end)
 -- Another tab or page: the bar goes with the page it looked in.
 ui.effect(function()
 	M.active:get()
@@ -42,7 +47,7 @@ end
 -- Hung from the page's top right, inside the card.
 function F.anchor(): any
 	return ui.popover {
-		open = F.open, autofocus = false, dismiss_on_backdrop = false, label = "Find in page",
+		open = F.open, autofocus = true, dismiss_on_backdrop = false, label = "Find in page",
 		anchor = ui.div { absolute = true, right = 12, top = 10, w = 1, h = 1, pointer_events = false },
 		placement = { side = "bottom", align = "end", offset = 0 },
 		w = 320, p = 0, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_OVERLAY,
@@ -55,7 +60,6 @@ function F.anchor(): any
 					placeholder = L.wrap("Find in page"), placeholder_color = c("text_muted"),
 					bg = "#00000000", border = 0, px = 0, text_size = t("field"), color = c("text"), focus = { border = 0 },
 					on_mount = function(el) ui.invoke("window_focus") el:focus() end,
-					on_change = function() find("f") end,
 					on_key = function(e)
 						if e.key == "Enter" then
 							if not empty() then find(if ui.modifiers.shift:peek() then "b" else "f") end

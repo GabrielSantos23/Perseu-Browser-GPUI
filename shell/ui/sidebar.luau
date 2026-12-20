@@ -349,7 +349,8 @@ local function pinTile(id: number, n: number): any
 		-- perseus: an even share of the row, worked out (grow doesn't share this row here): the panel's inner width
 		-- is the list's less its padding's 4 past the room's 12.
 		w = function() return (SB.width:get() - 4 - PIN_GAP * (n - 1)) / n end, shrink = 0, h = PIN_H, rounded = 9, items = "center", justify = "center",
-		on_drag = function() return { pin = id } end, -- perseus: dropped in the list, it unpins
+		on_drag = Drag.source(function() return { pin = id } end).on_drag, -- perseus: dropped in the list, it unpins
+		on_drag_end = function() Drag.active:set(false) end,
 		on_drag_outside = Drag.out(id).on_drag_outside,
 		bg = c("panel"), hover = { bg = c("raised") }, border = 1, border_over = true,
 		border_color = function() return if M.active:get() == id then c("line_focus") else "#00000000" end,
@@ -470,6 +471,14 @@ end
 function SB.layer(): any
 	local function floating(): boolean return M.collapsed() end
 	local press = { x = 0, w = 0 }
+	local hovered = false
+	-- The drag over, outside the card: it goes as the pointer leaving it would have.
+	local dragging = false
+	ui.effect(function()
+		local now = Drag.active:get()
+		if dragging and not now and not hovered and floating() then peekSoon(false, PEEK.LINGER) end
+		dragging = now
+	end)
 	local gutterHot = ui.state("sidebar_gutter_hot", false)
 	return K.div {
 		absolute = true, z = 20,
@@ -480,7 +489,9 @@ function SB.layer(): any
 		w = function() return SB.width:get() + 12 end,
 		invisible = function() return floating() and not SB.peeking:get() and SB.x:get() < -SB.width:get() end,
 		on_hover = function(inside: boolean)
-			if floating() then
+			hovered = inside
+			-- Not while a tab is dragged: the card would go from under it, and the drop with it.
+			if floating() and (inside or not Drag.active:peek()) then
 				if inside then peekSoon(true, 0) else peekSoon(false, PEEK.LINGER) end
 			end
 		end,

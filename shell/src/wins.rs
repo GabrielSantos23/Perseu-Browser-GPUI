@@ -3,7 +3,7 @@
 //! window, an action of its scripts or its turn of the loop, `enter`s it first, and `me` is that window.
 use crate::{bridge::Model, passwords::Vault, store, web::{self, Web}};
 use std::{cell::{Cell, RefCell}, rc::Rc, sync::Mutex};
-use windows::Win32::{Foundation::*, UI::WindowsAndMessaging::*};
+use windows::Win32::{Foundation::*, UI::{Input::KeyboardAndMouse::{GetFocus, SetFocus}, Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass}, WindowsAndMessaging::*}};
 use zgx_desktop::{WindowFactory, WindowHandle};
 use zgx_script::{ScriptHost, Value};
 
@@ -182,6 +182,85 @@ pub fn found(win: &Win, hwnd: HWND) {
     win.hwnd.set(hwnd.0 as isize);
     HWNDS.lock().unwrap().push(hwnd.0 as isize);
     nudge_loop(hwnd.0 as isize);
+    unsafe { let _ = SetWindowSubclass(hwnd, Some(keep_keyboard), 1, 0); }
+}
+
+thread_local! {
+    /// Each window's page that has the keyboard, while one does (`note_keyboard`).
+    static PAGE_KEYS: RefCell<std::collections::HashMap<isize, isize>> = RefCell::default();
+    /// Each window's page it was left with, and until when it's given back: each time the window takes the keyboard
+    /// in that moment (restoring from minimised activates, then focuses, once or twice).
+    static LEFT: RefCell<std::collections::HashMap<isize, (isize, Option<std::time::Instant>)>> = RefCell::default();
+}
+
+/// Each turn of window `hwnd`'s loop: which of its pages has the keyboard, if one does; the window's own (the shell
+/// typing) forgets it, none (the window at the back) keeps what was.
+pub fn note_keyboard(hwnd: HWND) {
+    let focus = unsafe { GetFocus() };
+    if focus == hwnd {
+        PAGE_KEYS.with_borrow_mut(|k| k.remove(&(hwnd.0 as isize)));
+    } else if unsafe { IsChild(hwnd, focus) }.as_bool() {
+        PAGE_KEYS.with_borrow_mut(|k| k.insert(hwnd.0 as isize, focus.0 as isize));
+    }
+}
+
+/// How long after coming back the window's keyboard goes on to the page it was left with.
+const GIVE_BACK: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The shell takes the keyboard on purpose (a field opens): no page gets it back.
+pub fn forget_keyboard(hwnd: HWND) {
+    PAGE_KEYS.with_borrow_mut(|k| k.remove(&(hwnd.0 as isize)));
+    LEFT.with_borrow_mut(|l| l.remove(&(hwnd.0 as isize)));
+}
+
+/// Windows gives the keyboard to the window itself as it comes back to the front (Alt+Tab, restored from minimised),
+/// not to the page that had it: a page's is kept as the window is left, and given back.
+unsafe extern "system" fn keep_keyboard(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, id: usize, _: usize) -> LRESULT {
+    let key = hwnd.0 as isize;
+    unsafe {
+        if msg == WM_ACTIVATE && wparam.0 & 0xFFFF == WA_INACTIVE as usize {
+            // Minimising takes the keyboard away before this: the page last seen with it, then (`note_keyboard`).
+            let focus = GetFocus();
+            let page = if IsChild(hwnd, focus).as_bool() { Some(focus.0 as isize) } else if focus.is_invalid() { PAGE_KEYS.with_borrow(|k| k.get(&(hwnd.0 as isize)).copied()) } else { None };
+            if let Some(page) = page {
+                LEFT.with_borrow_mut(|l| l.insert(key, (page, None)));
+            }
+        }
+        match msg {
+            // Clicked back to the front, or a click in the shell: the click says where the keyboard goes.
+            WM_ACTIVATE if wparam.0 & 0xFFFF == WA_CLICKACTIVE as usize => { LEFT.with_borrow_mut(|l| l.remove(&key)); }
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => { LEFT.with_borrow_mut(|l| l.remove(&key)); }
+            WM_ACTIVATE if wparam.0 & 0xFFFF == WA_ACTIVE as usize => {
+                LEFT.with_borrow_mut(|l| if let Some(e) = l.get_mut(&key) { e.1 = Some(std::time::Instant::now() + GIVE_BACK) });
+            }
+            WM_SIZE if wparam.0 as u32 != SIZE_MINIMIZED => {
+                LEFT.with_borrow_mut(|l| if let Some(e) = l.get_mut(&key).filter(|e| e.1.is_some()) { e.1 = Some(std::time::Instant::now() + GIVE_BACK) });
+            }
+            _ => {}
+        }
+        let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+        match msg {
+            WM_SETFOCUS => {
+                let now = std::time::Instant::now();
+                let left = LEFT.with_borrow_mut(|l| match l.get(&key).copied() {
+                    Some((page, Some(until))) if now < until => Some(HWND(page as _)),
+                    Some((_, Some(_))) => { l.remove(&key); None }
+                    _ => None,
+                });
+                // Not a page closed, or no longer in front, meanwhile.
+                if let Some(page) = left.filter(|p| IsChild(hwnd, *p).as_bool() && IsWindowVisible(*p).as_bool()) {
+                    let _ = SetFocus(Some(page));
+                }
+            }
+            WM_NCDESTROY => {
+                LEFT.with_borrow_mut(|l| l.remove(&key));
+                PAGE_KEYS.with_borrow_mut(|k| k.remove(&(hwnd.0 as isize)));
+                let _ = RemoveWindowSubclass(hwnd, Some(keep_keyboard), id);
+            }
+            _ => {}
+        }
+        result
+    }
 }
 
 /// A frame for the zgx windows, from any thread (CEF's callbacks).

@@ -269,9 +269,9 @@ impl Model {
         self.tabs.push(t);
     }
 
-    pub fn toggle_pin(&mut self, id: u32) {
+    pub fn set_pinned(&mut self, id: u32, on: bool) {
         if let Some(t) = self.tab_mut(id) {
-            t.pinned = !t.pinned;
+            t.pinned = on;
         }
     }
 
@@ -477,7 +477,7 @@ mod tests {
         assert_eq!(m.active, 1);
         m.nth(9);
         assert_eq!(m.active, 3);
-        m.toggle_pin(2);
+        m.set_pinned(2, true);
         assert_eq!(m.close_others(3), vec![1, d]);
         assert_eq!(m.listed().len(), 2, "the pinned tab stays");
         // Undone, they are back where they were, as the same tabs; a blank tab leaves nothing to undo.
@@ -498,7 +498,7 @@ mod tests {
         b.take_in(a.give(1).unwrap());
         assert_eq!((a.active, a.reopen(None)), (2, None), "given, not closed");
         assert_eq!((b.active, b.tab(1).unwrap().space), (1, 1));
-        a.toggle_pin(3);
+        a.set_pinned(3, true);
         b.inherit(&mut a);
         assert_eq!(b.tabs.iter().map(|t| t.url.as_str()).collect::<Vec<_>>(), ["a", "p"], "the pinned one comes along");
         assert_eq!((b.reopen(None), b.reopen(None)), (Some(2), None), "the rest can be reopened");

@@ -10,7 +10,6 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("expand_on_hover", "1"),
     ("theme", "dark"),
     ("tint", "sage"),
-    ("window", "solid"),
     ("omnibox_style", "floating"),
     // Once: the click on the address opens the command menu for everyone, whatever was saved before (app.luau).
     ("omnibox_v2", "0"),

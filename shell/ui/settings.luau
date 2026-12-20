@@ -25,7 +25,7 @@ local function set(key: string, v: string)
 	end
 	if key == "bookmarks_bar" then require("./bookmarks").setMode(v) end
 	-- The colours (ask's theme engine, tokens.luau): eased into from what shows.
-	if key == "theme" or key == "tint" or key == "seed" or key == "text_size" or key == "window" then
+	if key == "theme" or key == "tint" or key == "seed" or key == "text_size" then
 		if not M.setTheme(key, if key == "text_size" then tonumber(v) else v) then return end
 		M.setPref(key, v)
 		if key == "tint" then M.setPref("seed", "") end
@@ -673,8 +673,7 @@ local function sections(id: string): { any }
 				{ seg = "theme", title = "Theme", opts = { { "dark", "Dark" }, { "light", "Light" }, { "system", "System" } } },
 				{ tint = true, title = "Tint", desc = (function() for _, t in Tk.TINTS do if t[1] == get("tint") then return t[2] end end return "Stone" end)() },
 				{ seeds = true, title = "Accent colour", desc = "Over the tint: its page and window take this colour's hue." },
-				{ seg = "text_size", title = "Text size", opts = { { "1", "Small" }, { "2", "Default" }, { "3", "Large" }, { "4", "Larger" } } },
-				{ seg = "window", title = "Window", desc = "Blurred lets the desktop show through the sidebar, softened.", opts = { { "solid", "Solid" }, { "blurred", "Blurred" } } } } },
+				{ seg = "text_size", title = "Text size", opts = { { "1", "Small" }, { "2", "Default" }, { "3", "Large" }, { "4", "Larger" } } } } },
 			{ "Address bar", {
 				{ seg = "omnibox_style", title = "Search box", desc = "Where Ctrl+L and a click on the address open it.", opts = { { "docked", "In the bar" }, { "floating", "Centred" } } },
 				{ sw = "show_full_url", title = "Show full address" },

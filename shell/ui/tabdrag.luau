@@ -3,7 +3,18 @@
 -- into another window of the same kind (`Drag.inbox`). zgx's own `reorder` of a list has no way out of the window.
 local Tk = require("./tokens")
 local M = require("./model")
+local K = require("./kit")
 local Drag = {}
+
+-- A tab or pin is being dragged: the hidden sidebar's card stays out until it's let go (ui/sidebar.luau).
+Drag.active = ui.state("tab_dragging", false)
+-- What a drag's source takes: its payload, marked as dragging until it ends, dropped anywhere or not.
+function Drag.source(payload: () -> any): any
+	return {
+		on_drag = function() Drag.active:set(true) return payload() end,
+		on_drag_end = function() Drag.active:set(false) end,
+	}
+end
 
 -- Let go outside every window: a window of its own, held where it was.
 function Drag.out(id: number): any
@@ -57,10 +68,9 @@ function Drag.rows(list: any, build: (any) -> any, o: Rows): any
 			line.top = function() return if here(false) then 0 else nil end
 			line.bottom = function() return if here(true) then 0 else nil end
 		end
-		return ui.div {
+		return ui.div(K.merge(Drag.source(function() return { key = k, tab = id } end), {
 			relative = true,
 			focusable = true, role = "button", label = o.name(item), description = "Alt+Up and Alt+Down move it",
-			on_drag = function() return { key = k, tab = id } end,
 			-- A window's only tab takes the window along.
 			drag_moves_window = function() return M.tabCount() == 1 end,
 			on_drag_outside = Drag.out(id).on_drag_outside,
@@ -88,7 +98,7 @@ function Drag.rows(list: any, build: (any) -> any, o: Rows): any
 			ui.div(line),
 			-- What a keyboard move says, heard and not seen.
 			ui.text { absolute = true, w = 0, h = 0, overflow = "hidden", live = "polite", function() return heard:get() end },
-		}
+		}))
 	end, { key = o.key, animate = o.animate or { duration = Tk.motion.medium } })
 end
 

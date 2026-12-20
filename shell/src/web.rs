@@ -1507,6 +1507,8 @@ if (pw) set(pw, p);
     pub fn find(&self, id: u32, text: &str, forward: bool) {
         self.host(id, |h| if text.is_empty() { h.stop_finding(1) } else { h.find(Some(&text.into()), forward as _, 0, 1) });
     }
+    /// Gives tab `id`'s page the keyboard.
+    pub fn focus(&self, id: u32) { self.host(id, |h| h.set_focus(1)) }
     pub fn stop_finding(&self, id: u32) {
         self.host(id, |h| h.stop_finding(1));
         if let Some(p) = self.pages.get(&id) {
@@ -2279,7 +2281,15 @@ wrap_find_handler! {
     }
 
     impl FindHandler {
-        fn on_find_result(&self, _browser: Option<&mut Browser>, _identifier: ::std::os::raw::c_int, count: ::std::os::raw::c_int, _selection_rect: Option<&cef::Rect>, active: ::std::os::raw::c_int, _final_update: ::std::os::raw::c_int) {
+        fn on_find_result(&self, browser: Option<&mut Browser>, _identifier: ::std::os::raw::c_int, count: ::std::os::raw::c_int, selection_rect: Option<&cef::Rect>, active: ::std::os::raw::c_int, final_update: ::std::os::raw::c_int) {
+            // Alloy marks the match but leaves it where it is, often below the fold: the page is scrolled to it.
+            // `rect` is in the view's DIPs; a CSS pixel is devicePixelRatio / scale of them.
+            // shortcut: scrolls the window only; a match inside a scrolling box of the page stays hidden in it.
+            if let (true, Some(r), Some(b)) = (final_update != 0 && active > 0, selection_rect, browser) {
+                let scale = b.host().map_or(96, |h| unsafe { windows::Win32::UI::HiDpi::GetDpiForWindow(HWND(h.window_handle().0 as _)) }).max(96) as f32 / 96.0;
+                let js = format!("(()=>{{const k={scale}/devicePixelRatio,t={}*k,b={}*k;if(t<0||b>innerHeight)scrollBy(0,t-innerHeight/3)}})()", r.y, r.y + r.height);
+                if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.as_str().into()), None, 0) }
+            }
             self.state.lock().unwrap().found = (count.max(0), active.max(0));
             wake();
         }
