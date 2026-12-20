@@ -85,6 +85,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     // Help improve Perseus (telemetry.rs): asked in setup, off until then.
     ("telemetry_crashes", "0"),
     ("telemetry_usage", "0"),
+    // Settings › Your account › Sync (account.rs): on once signed in.
+    ("sync", "1"),
     ("telemetry_asked", "0"),
     ("survey_done", "0"),
     ("on_startup", "last"),

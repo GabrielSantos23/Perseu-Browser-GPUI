@@ -191,7 +191,7 @@ pub fn verify(hwnd: isize, message: &str) -> bool {
 }
 
 /// Seals (`protect`) or opens bytes with the user's DPAPI key.
-fn dpapi(data: &[u8], protect: bool) -> Option<Vec<u8>> {
+pub(crate) fn dpapi(data: &[u8], protect: bool) -> Option<Vec<u8>> {
     use windows::Win32::Foundation::{LocalFree, HLOCAL};
     use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
     let input = CRYPT_INTEGER_BLOB { cbData: data.len() as u32, pbData: data.as_ptr().cast_mut() };

@@ -494,8 +494,10 @@ function M.addSpace()
 	require("./dialog").ask { icon = "layout-grid", title = "New space", text = "Spaces keep their own tabs.", value = "", confirm = "Create",
 		run = function(v: string) ui.invoke("space_new", v) end }
 end
--- The Settings page (ui/settings.luau) on `route` ("general", "appearance"…), in its own tab.
+-- Settings (ui/settings.luau) on `route` ("general", "appearance"…): a card over the window, the pages stepped
+-- aside behind a picture of it (as a dialog's).
 M.settingsRoute = ui.state("settings_route", "general")
+M.settingsOpen = ui.state("settings_open", false)
 -- Chats › New chat: a new conversation on the AI site last talked to (the newest saved chat's), ChatGPT before any.
 function M.newChat()
 	local chats = ui.shared("chats", {}):peek()
@@ -507,7 +509,17 @@ function M.feedback(kind: string?) require("./feedback").open(kind) end
 function M.openOwn(name: string) ui.invoke("own_open", name) end
 function M.openSettings(route: string?)
 	if route then M.settingsRoute:set(route) end
-	ui.invoke("settings_open")
+	if M.settingsOpen:peek() then return end
+	ui.invoke("window_focus")
+	ui.invoke("window_shot", "settings_shot")
+	ui.invoke("modal_cover", true)
+	M.settingsOpen:set(true)
+end
+function M.closeSettings()
+	if not M.settingsOpen:peek() then return end
+	M.settingsOpen:set(false)
+	ui.invoke("modal_cover", false)
+	ui.invoke("page_focus")
 end
 function M.navigate(q: string)
 	q = q:gsub("^%s+", ""):gsub("%s+$", "")

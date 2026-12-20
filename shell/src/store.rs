@@ -252,6 +252,14 @@ impl History {
         new
     }
 
+    /// Sync's merge (account.rs): the visits as they now are, saved.
+    pub fn replace(&mut self, visits: Vec<Visit>) {
+        self.visits = visits;
+        self.dirty = true;
+        self.gen += 1;
+        self.save();
+    }
+
     pub fn clear(&mut self) {
         self.visits.clear();
         self.dirty = true;

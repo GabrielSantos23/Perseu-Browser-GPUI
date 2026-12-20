@@ -90,8 +90,6 @@ fn secure(url: String) -> String {
     }
 }
 
-/// The shell's own Settings page, as its tab keeps it.
-const SETTINGS_URL: &str = "perseus://settings";
 
 /// The host's actions, each run as its window (wins.rs `me`); `counted` ones are counted by their name as the interface
 /// asks for them (telemetry.rs, while usage is shared), never with what they carry.
@@ -333,10 +331,12 @@ fn build(cx: &mut WindowContext, start: Start) {
         // A theme change's picture of the window (ui/swipe.luau): zgx takes none on Windows (its
         // `on_snapshot` is macOS's), so the host does, as `host:swipe_shot`.
         let shot_host = host.clone();
-        host.counted("window_shot", move |_| {
+        // Named by its caller (Settings keeps its own, under a dialog's), else `swipe_shot`.
+        host.counted("window_shot", move |v| {
+            let name = if let Value::Str(n) = &v { n.to_string() } else { "swipe_shot".into() };
             let hwnd = HWND(me().hwnd.get() as _);
             let img = if hwnd.0.is_null() { None } else { window_rgba(hwnd).ok() };
-            shot_host.image("swipe_shot", img.and_then(|(w, h, rgba)| zgx::image::ImageData::new(w, h, rgba).ok()).map(std::sync::Arc::new));
+            shot_host.image(&name, img.and_then(|(w, h, rgba)| zgx::image::ImageData::new(w, h, rgba).ok()).map(std::sync::Arc::new));
         });
     }
     let shared_model = host.shared("model", Value::from_json(&model.borrow().json()).unwrap_or_default());
@@ -554,15 +554,6 @@ fn build(cx: &mut WindowContext, start: Start) {
         match m.tabs.iter().find(|t| t.url == url).map(|t| t.id) {
             Some(id) => m.select(id),
             None => { m.open(&url, true); }
-        }
-    });
-    // Settings (ui/settings.luau): its tab in front, or a new one. A `perseus://` tab is the shell's own page.
-    let m = model.clone();
-    host.counted("settings_open", move |_| {
-        let mut m = m.borrow_mut();
-        match m.tabs.iter().find(|t| t.url.starts_with(SETTINGS_URL)).map(|t| t.id) {
-            Some(id) => m.select(id),
-            None => { m.open(SETTINGS_URL, true); }
         }
     });
     let (w, m) = (web.clone(), model.clone());
@@ -913,6 +904,9 @@ fn build(cx: &mut WindowContext, start: Start) {
         w.stop_finding(id);
         w.focus(id);
     });
+    // The keyboard back to the page in front (Settings closed).
+    let (w, m) = (web.clone(), model.clone());
+    host.counted("page_focus", move |_| if let Some(w) = w.borrow().as_ref() { w.focus(m.borrow().active) });
     // The page's source in a new tab (Ctrl+U), as egui's Act::ViewSource.
     let m = model.clone();
     host.counted("page_source", move |_| {
@@ -1425,6 +1419,100 @@ fn build(cx: &mut WindowContext, start: Start) {
             });
         })
     };
+    // Your account (account.rs, ui/settings.luau's Account page): signing in with an emailed code, the account's
+    // card, and sync. The state is the process's, shared as `account` with every window; answers come off the
+    // network threads into ACCOUNT_INBOX and are taken in by whichever window's task looks first.
+    {
+        host.shared("account", Value::from_json(&account_json()).unwrap_or_default());
+        host.counted("account_send", |v| {
+            let Value::Str(e) = &v else { return };
+            let email = e.trim().to_lowercase();
+            if !email.contains('@') || email.len() < 5 {
+                return account_set(|a| { a.stage = ""; a.error = "Type the email you use".into(); });
+            }
+            account_set(|a| { a.email = email.clone(); a.stage = "sending"; a.error.clear(); });
+            account_job(move || AccountDone::Sent(crate::account::send_code(&email)));
+        });
+        host.counted("account_verify", |v| {
+            let Value::Str(c) = &v else { return };
+            let code: String = c.chars().filter(char::is_ascii_digit).collect();
+            if code.len() < 6 { return account_set(|a| a.error = "Type the code from the email".into()) }
+            let email = ACCOUNT.with(|a| a.borrow().email.clone());
+            account_set(|a| { a.stage = "verifying"; a.error.clear(); });
+            account_job(move || AccountDone::Signed(crate::account::verify(&email, &code)));
+        });
+        host.counted("account_back", |_| account_set(|a| { a.stage = ""; a.error.clear(); }));
+        host.counted("account_rename", |v| {
+            let Value::Str(n) = &v else { return };
+            let name: String = n.trim().chars().take(40).collect();
+            let Some(s) = ACCOUNT.with(|a| a.borrow().session.clone()) else { return };
+            if name.is_empty() { return }
+            account_job(move || match crate::account::fresh(&s) {
+                Ok(s) => { let r = crate::account::rename(&s, &name).and_then(|()| crate::account::profile(&s)); AccountDone::Card(s, r) }
+                Err(e) => AccountDone::Card(s, Err(e)),
+            });
+        });
+        host.counted("account_sign_out", |_| {
+            let Some(s) = ACCOUNT.with(|a| a.borrow_mut().session.take()) else { return };
+            std::thread::spawn(move || crate::account::sign_out(&s));
+            crate::account::forget();
+            // What's on this computer stays; it just stops syncing.
+            account_set(|a| *a = Account::default());
+        });
+        host.counted("sync_toggle", |v| {
+            let on = matches!(v, Value::Bool(true));
+            save_setting("sync", if on { "1" } else { "0" });
+            account_set(|_| {});
+            if on { sync_start() }
+        });
+        host.counted("sync_now", |_| sync_start());
+        let start = start_install.clone();
+        host.counted("sync_ext_add", move |v| {
+            let Value::Str(id) = &v else { return };
+            let name = ACCOUNT.with(|a| a.borrow().offers.iter().find(|o| o.0 == **id).map(|o| o.1.clone()));
+            if let Some(name) = name { start(id.to_string(), name) }
+        });
+        host.counted("sync_ext_dismiss", |v| {
+            let Value::Str(id) = &v else { return };
+            let mut base = crate::account::load_base();
+            base.entry("ext_dismissed".into()).or_default().insert(id.to_string());
+            crate::account::save_base(&base);
+            account_set(|a| a.offers.retain(|o| o.0 != **id));
+            sync_start();
+        });
+        // The card's picture ("x,y,w,h" in the window, and "save"): copied, or saved to Downloads and shown.
+        host.counted("account_card", |v| {
+            let Value::Str(s) = &v else { return };
+            let f: Vec<&str> = s.split(',').collect();
+            let n: Vec<f32> = f.iter().take(4).filter_map(|x| x.trim().parse().ok()).collect();
+            let [x, y, w, h] = n[..] else { return };
+            let hwnd = HWND(me().hwnd.get() as _);
+            let k = unsafe { GetDpiForWindow(hwnd) } as f32 / 96.0;
+            let Ok((iw, ih, rgba)) = window_rgba(hwnd) else { return };
+            let Some(img) = image::RgbaImage::from_raw(iw, ih, rgba) else { return };
+            let (x0, y0) = (((x * k).round() as u32).min(iw), ((y * k).round() as u32).min(ih));
+            let (cw, ch) = (((w * k).round() as u32).min(iw - x0), ((h * k).round() as u32).min(ih - y0));
+            if cw == 0 || ch == 0 { return }
+            let part = image::imageops::crop_imm(&img, x0, y0, cw, ch).to_image();
+            if f.get(4) == Some(&"save") {
+                let path = web::download_dir().join("Perseus card.png");
+                if part.save(&path).is_ok() { let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn(); }
+            } else {
+                crate::win::copy_rgba(cw, ch, part.as_raw());
+            }
+        });
+        if ACCOUNT.with(|a| a.borrow().session.is_some()) && !CARD_ASKED.swap(true, Ordering::Relaxed) { card_fetch() }
+        cx.tasks.spawn(async move {
+            loop {
+                zgx::timer::sleep(Duration::from_millis(400)).await;
+                let done: Vec<_> = std::mem::take(&mut *ACCOUNT_INBOX.lock().unwrap());
+                done.into_iter().for_each(account_take);
+                // Every 15 minutes while signed in, the first a few seconds after the start.
+                let due = ACCOUNT.with(|a| { let a = a.borrow(); a.session.is_some() && !a.busy && now_secs().saturating_sub(a.last_try) >= 900 });
+                if due && setting("sync") != "0" { sync_start() }
+            }
+        });
+    }
     // Settings › Passwords (settings.rs's): the vault's logins as the scripts see them (never a password), the
     // never-offer sites and the password check, shared as `passwords`; a copy, after Windows Hello, comes back
     // once as `pw_copied`.
@@ -2757,4 +2845,164 @@ fn a_picture_turns_into_dots() {
     assert_eq!((d.width(), d.height()), (20, 10));
     let (mid, corner) = (d.get_pixel(2, 2).0, d.get_pixel(0, 0).0);
     assert!(mid[0] > corner[0] * 3, "a bright dot in the cell, its colour darker round it: {mid:?} {corner:?}");
+}
+
+// ---------------------------------------------------------------- your account (account.rs)
+
+#[derive(Default)]
+struct Account {
+    session: Option<crate::account::Session>,
+    /// Where the code went, while signing in.
+    email: String,
+    /// "", "sending", "code" (sent: waiting for it), "verifying".
+    stage: &'static str,
+    error: String,
+    card: serde_json::Value,
+    busy: bool,
+    at: u64,
+    last_try: u64,
+    sync_error: String,
+    /// The other computers' extensions not added here: (id, name).
+    offers: Vec<(String, String)>,
+}
+
+thread_local! {
+    static ACCOUNT: RefCell<Account> = RefCell::new(Account {
+        session: crate::account::load(),
+        // The first sync a few seconds after the start.
+        last_try: now_secs().saturating_sub(890),
+        ..Default::default()
+    });
+}
+static CARD_ASKED: AtomicBool = AtomicBool::new(false);
+
+enum AccountDone {
+    Sent(Result<(), String>),
+    Signed(Result<crate::account::Session, String>),
+    Card(crate::account::Session, Result<serde_json::Value, String>),
+    Pulled(crate::account::Session, Result<Vec<(String, serde_json::Value)>, String>),
+    Pushed(crate::account::Session, Result<(), String>, std::collections::HashMap<String, std::collections::HashSet<String>>),
+}
+static ACCOUNT_INBOX: std::sync::Mutex<Vec<AccountDone>> = std::sync::Mutex::new(Vec::new());
+
+fn now_secs() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+
+fn account_job(f: impl FnOnce() -> AccountDone + Send + 'static) {
+    std::thread::spawn(move || {
+        let done = f();
+        ACCOUNT_INBOX.lock().unwrap().push(done);
+        web::wake_ui();
+    });
+}
+
+fn account_json() -> String {
+    ACCOUNT.with(|a| {
+        let a = a.borrow();
+        serde_json::json!({
+            "configured": crate::account::configured() && !store::private(),
+            "private": store::private(),
+            "signed_in": a.session.is_some(),
+            "email": a.session.as_ref().map(|s| s.email.clone()).unwrap_or_else(|| a.email.clone()),
+            "stage": a.stage, "error": a.error, "card": a.card,
+            "device": std::env::var("COMPUTERNAME").unwrap_or_default(),
+            "sync": {"on": setting("sync") != "0", "busy": a.busy, "at": a.at, "error": a.sync_error},
+            "offers": a.offers.iter().map(|(id, name)| serde_json::json!({"id": id, "name": name})).collect::<Vec<_>>(),
+        }).to_string()
+    })
+}
+
+/// Changes the account's state and shows it in every window.
+fn account_set(f: impl FnOnce(&mut Account)) {
+    ACCOUNT.with(|a| f(&mut a.borrow_mut()));
+    let v = Value::from_json(&account_json()).unwrap_or_default();
+    wins::all().iter().for_each(|w| w.tell("account", v.clone()));
+}
+
+fn card_fetch() {
+    let Some(s) = ACCOUNT.with(|a| a.borrow().session.clone()) else { return };
+    account_job(move || match crate::account::fresh(&s) {
+        Ok(s) => { let r = crate::account::profile(&s); AccountDone::Card(s, r) }
+        Err(e) => AccountDone::Card(s, Err(e)),
+    });
+}
+
+fn sync_start() {
+    if store::private() || setting("sync") == "0" { return }
+    let Some(s) = ACCOUNT.with(|a| { let a = a.borrow(); if a.busy { None } else { a.session.clone() } }) else { return };
+    account_set(|a| { a.busy = true; a.last_try = now_secs(); a.sync_error.clear(); });
+    account_job(move || match crate::account::fresh(&s) {
+        Ok(s) => { let r = crate::account::pull(&s); AccountDone::Pulled(s, r) }
+        Err(e) => AccountDone::Pulled(s, Err(e)),
+    });
+}
+
+/// A renewed session is kept (only while still signed in as the same account).
+fn keep_session(s: crate::account::Session) {
+    ACCOUNT.with(|a| {
+        let mut a = a.borrow_mut();
+        if a.session.as_ref().is_some_and(|old| old.user == s.user && *old != s) { crate::account::save(&s); a.session = Some(s); }
+    });
+}
+
+fn account_take(done: AccountDone) {
+    use crate::account as acc;
+    match done {
+        AccountDone::Sent(Ok(())) => account_set(|a| a.stage = "code"),
+        AccountDone::Sent(Err(e)) => account_set(|a| { a.stage = ""; a.error = e; }),
+        AccountDone::Signed(Ok(s)) => {
+            acc::save(&s);
+            account_set(|a| { a.session = Some(s); a.stage = ""; a.error.clear(); });
+            card_fetch();
+            sync_start();
+        }
+        AccountDone::Signed(Err(e)) => account_set(|a| { a.stage = "code"; a.error = e; }),
+        AccountDone::Card(s, r) => {
+            keep_session(s);
+            match r { Ok(card) => account_set(|a| a.card = card), Err(e) => account_set(|a| a.sync_error = e) }
+        }
+        AccountDone::Pulled(s, Err(e)) => { keep_session(s); account_set(|a| { a.busy = false; a.sync_error = e; }) }
+        AccountDone::Pulled(s, Ok(remote)) => {
+            keep_session(s.clone());
+            // Signed out while it was out.
+            if ACCOUNT.with(|a| a.borrow().session.is_none()) { return account_set(|a| a.busy = false) }
+            let doc = |k: &str| remote.iter().find(|(n, _)| n == k).map(|(_, d)| d.clone()).unwrap_or(serde_json::Value::Array(vec![]));
+            let mut base = acc::load_base();
+            // A kind the cloud has no copy of (never pushed, or wiped) merges as a first sync: nothing here is deleted for it.
+            let b = |k: &str| if remote.iter().any(|(n, _)| n == k) { base.get(k).cloned().unwrap_or_default() } else { Default::default() };
+            let history = wins::history();
+            let visits = acc::merge3(&b("history"), &history.borrow().visits, &acc::history_of(&doc("history")), |v| v.url.clone(), acc::join_visit);
+            history.borrow_mut().replace(visits);
+            let visits = history.borrow().visits.clone();
+            let marks = acc::merge3(&b("bookmarks"), &store::load_bookmarks(), &acc::marks_of(&doc("bookmarks")), |m| m.url.clone(), |l, _| l.clone());
+            store::save_bookmarks(&marks);
+            let folders = acc::merge3(&b("folders"), &store::load_folders(), &acc::strings_of(&doc("folders")), |f| f.clone(), |l, _| l.clone());
+            store::save_folders(&folders);
+            tell_bookmarks();
+            // Extensions are offered, never added unasked: the cloud keeps every computer's until one is dismissed.
+            // shortcut: removing an extension here leaves it in the cloud list, offered elsewhere until dismissed there.
+            let dismissed = b("ext_dismissed");
+            let local = acc::store_exts();
+            let mut exts = local.clone();
+            for e in acc::exts_of(&doc("extensions")) { if !exts.iter().any(|x| x.0 == e.0) && !dismissed.contains(&e.0) { exts.push(e) } }
+            let offers: Vec<_> = exts.iter().filter(|e| !local.iter().any(|l| l.0 == e.0)).cloned().collect();
+            account_set(|a| a.offers = offers);
+            base.insert("history".into(), visits.iter().map(|v| v.url.clone()).collect());
+            base.insert("bookmarks".into(), marks.iter().map(|m| m.url.clone()).collect());
+            base.insert("folders".into(), folders.iter().cloned().collect());
+            let docs = vec![
+                ("history".to_string(), acc::history_doc(&visits)),
+                ("bookmarks".to_string(), acc::marks_doc(&marks)),
+                ("folders".to_string(), serde_json::json!(folders)),
+                ("extensions".to_string(), acc::exts_doc(&exts)),
+            ];
+            account_job(move || { let r = acc::push(&s, &docs); AccountDone::Pushed(s, r, base) });
+        }
+        AccountDone::Pushed(s, r, base) => {
+            keep_session(s);
+            match r {
+                Ok(()) => { acc::save_base(&base); account_set(|a| { a.busy = false; a.at = now_secs(); }) }
+                Err(e) => account_set(|a| { a.busy = false; a.sync_error = e; }),
+            }
+        }
+    }
 }

@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 //! Perseus: the window and its interface drawn by zgx from the Luau in `ui/` (`zgx_host`), web pages drawn by CEF
 //! (`web`). Values come from MECHANICS.md.
+mod account;
 mod anim;
 mod apps;
 mod blocker;

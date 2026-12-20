@@ -789,6 +789,8 @@ local inbox = require("./tabdrag").inbox()
 return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true, drop_when = inbox.drop_when, on_drop = inbox.on_drop,
 	ui.show(function() return not OB.on:get() end, main),
 	OB.view(),
+	-- Settings, a card over the window (ui/settings.luau), under a dialog it opens.
+	require("./settings").modal(),
 	-- A dialog's blurred window behind it (ui/dialog.luau), over the sidebar too.
 	require("./dialog").backdrop,
 	-- Settings › Performance › Show frame counter: frames a second, measured each second.

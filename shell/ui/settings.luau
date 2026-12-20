@@ -10,6 +10,10 @@ local M = require("./model")
 local Menus = require("./menus")
 local c, t, R = Tk.c, Tk.t, Tk.radius
 local ST = {}
+local search = ui.state("settings_search", "")
+-- Your account (src/account.rs): signed in or not, the card, sync.
+local acct = ui.shared("account", { configured = false, signed_in = false, email = "", stage = "", error = "", card = {},
+	device = "", sync = { on = true, busy = false, at = 0, error = "" }, offers = {} })
 
 ---------- Values ----------
 local function get(key: string): string
@@ -848,20 +852,7 @@ local function sections(id: string): { any }
 				{ btn = "View", title = "Licenses", desc = "Perseus's licence, and the open-source software it's built on.", run = function() ui.invoke("page_open", REPO .. "/tree/main/licenses") end } } },
 		}
 	elseif id == "account" then
-		-- Perseus keeps no account online: this window's profile is who you are here, kept on this PC.
-		local profiles = ui.shared("profiles", { current = "Default", list = { "Default" } }):peek()
-		local rows = { { lead = function() return K.div { w = 36, h = 36, rounded = 18, items = "center", justify = "center", bg = c("set_control"),
-				K.text(profiles.current:sub(1, 1):upper(), "body", c("text"), { weight = 600 }) } end,
-			title = profiles.current, desc = "This window's profile, kept on this PC: nothing is sent anywhere.",
-			btn = "Open folder", run = function() ui.invoke("profile_folder") end } }
-		for _, name in profiles.list do
-			if name ~= profiles.current then
-				table.insert(rows, { icon = "circle-user", title = name, desc = "Opens in its own window", btn = "Open", run = function() ui.invoke("profile_open", name) end })
-			end
-		end
-		table.insert(rows, { btn = "New profile", title = "New profile", desc = "Its own history, passwords, extensions and sign-ins.",
-			run = function() ui.invoke("profile_new") M.toast("Opening the new profile…") end })
-		return { { nil, rows } }
+		return { { nil, { { el = function() return ST.account() end, bare = true, title = "Your account" } } } }
 	end
 	return { { nil, { { info = "", title = title(id) } } } }
 end
@@ -961,7 +952,6 @@ local function row(r: any, last: boolean): any
 end
 
 ---------- The page ----------
-local search = ui.state("settings_search", "")
 
 -- Every row whose title or line holds what's searched, under its page's name.
 local function results(q: string): { any }
@@ -971,7 +961,7 @@ local function results(q: string): { any }
 		for _, s in sections(id) do
 			for _, r in s[2] do
 				local function has(s: any) return type(s) == "string" and s:lower():find(lq, 1, true) end
-				if has(r.title) or has(r.desc) then
+				if not r.el and (has(r.title) or has(r.desc)) then
 					table.insert(out, { title(id), r })
 				end
 			end
@@ -1002,6 +992,7 @@ local function page(): any
 				elseif route == "tidy_tabs" then get("archive_idle") .. #M.archived:get()
 				elseif route == "spaces" then ui.json.encode(M.spaces:get()) .. M.space:get() .. #M.tabs:get() .. ui.json.encode(ui.shared("profiles", {}):get())
 				-- Not every tick of a download: the row follows those itself.
+				elseif route == "account" then ui.json.encode(acct:get())
 				elseif route == "about" then (function() local u = update:get() return `{u.ready}|{u.store}|{u.version}` end)() else ""
 			return { (if q ~= "" then "search:" .. q else route) .. "|" .. get("placement") .. get("sidebar_bar") .. "|" .. vault }
 		end), function(full: string)
@@ -1009,14 +1000,12 @@ local function page(): any
 			local blocks = { w_full = true, gap = 0 }
 			if key:sub(1, 7) == "search:" then
 				local found = results(key:sub(8))
-				table.insert(blocks, K.text("Results", "page_title", c("text"), { weight = 500, mb = 18 }))
 				local card = { w_full = true, gap = 0, rounded = 12, bg = c("panel"), border = 1, border_color = c("line"), overflow = "hidden" }
-				for i, f in found do table.insert(card, row(K.merge(table.clone(f[2]), { desc = f[1] .. (if f[2].desc then " · " .. f[2].desc else "") }), i == #found)) end
+				for i, f in found do table.insert(card, row(K.merge(table.clone(f[2]), { desc = f[1] .. (if type(f[2].desc) == "string" then " · " .. f[2].desc else "") }), i == #found)) end
 				if #found == 0 then table.insert(card, row({ info = "", title = "Nothing matches" }, true)) end
 				table.insert(blocks, K.column(card))
 				return K.column(blocks)
 			end
-			table.insert(blocks, K.text(title(key), "page_title", c("text"), { weight = 500, mb = 18 }))
 			for _, s in sections(key) do
 				-- `--settings-at <heading>` (_ for a space): the page scrolled to that heading, to look at.
 				local at = table.find(ui.args or {}, "--settings-at")
@@ -1029,61 +1018,382 @@ local function page(): any
 							K.text(s[3][1], "label", c("text_secondary"), { weight = 500 }), K.icon(s[3][3] or "arrow-up-right", 12, c("text_secondary")) } })
 				elseif s[1] then table.insert(blocks, K.text(s[1], "label", c("text_secondary"), { weight = 500, mt = 8, mb = if s.desc then 4 else 8, on_mount = mount })) end
 				if s.desc then table.insert(blocks, K.text(s.desc, "small", c("text_tertiary"), { wrap = true, w_full = true, mb = 10 })) end
-				local card = { w_full = true, gap = 0, rounded = 12, bg = c("panel"), border = 1, border_color = c("line"), overflow = "hidden", mb = 18 }
-				for i, r in s[2] do table.insert(card, row(r, i == #s[2])) end
-				table.insert(blocks, K.column(card))
+				-- A page of its own making (Your account) stands without the card round it.
+				if s[2][1] and s[2][1].bare then
+					table.insert(blocks, s[2][1].el())
+				else
+					local card = { w_full = true, gap = 0, rounded = 12, bg = c("panel"), border = 1, border_color = c("line"), overflow = "hidden", mb = 18 }
+					for i, r in s[2] do table.insert(card, row(r, i == #s[2])) end
+					table.insert(blocks, K.column(card))
+				end
 			end
 			return K.column(blocks)
 		end, { key = function(k) return k end }) }
 end
 
--- The nav's hover: the menus' sliding highlight (K.hoverSlide), under the rows.
-local navHl, navSlide = K.hoverSlide(0, 8)
-local function navItem(id: string, label: string, icon: string?, sub: boolean): any
-	local on = function() return M.settingsRoute:get() == id and search:get() == "" end
-	local el: any = nil
-	return K.row {
-		w_full = true, h = 32, pl = if sub then 27 else 10, gap = 10, rounded = 8, items = "center",
-		bg = function() return if on() then c("selected") else "#00000000" end,
-		on_mount = function(e) el = e end, on_hover = function(inside: boolean) navSlide(el, inside) end,
-		on_click = function() search:set("") M.settingsRoute:set(id) end,
-		icon and K.icon(icon, 15, function() return if on() then c("text") else c("text_secondary") end) or nil,
-		K.text(label, "body", function() return if on() then c("text") else c("text_secondary") end, { weight = function() return if on() then 500 else 400 end }),
-	}
+---------- Your account (src/account.rs) ----------
+local L = require("./l10n")
+local function isPt(): boolean return L.lang:get() == "pt" end
+-- A string in the language picked (what builds with it is built again as the language changes).
+local function tr(s: string): string return if isPt() then L.now(s) else s end
+local function whoLabel(): string
+	local a = acct:get()
+	if not a.signed_in then return tr("Sign in") end
+	local n = (a.card and a.card.name) or ""
+	return if n ~= "" then n else (a.email:match("^[^@]+") or a.email)
 end
 
-local function nav(): any
-	local items = { w = 220, shrink = 0, gap = 2, relative = true, navHl,
-		K.text("Settings", "page_title", c("text"), { weight = 500, mb = 14 }),
-		K.row { w_full = true, h = 32, px = 10, gap = 8, rounded = 8, items = "center", bg = c("raised"), mb = 14,
-			K.icon("search", 13, c("text_muted")),
-			ui.input { value = search, grow = 1, min_w = 0, placeholder = require("./l10n").wrap("Search settings"), placeholder_color = c("text_muted"),
-				bg = "#00000000", border = 0, px = 0, text_size = t("body"), color = c("text"), focus = { border = 0 },
-				label = "Search settings", on_press = function() ui.invoke("window_focus") end } } }
-	local group = 1
-	for _, r in ROUTES do
-		if r[4] ~= group then
-			group = r[4]
-			table.insert(items, K.div { h = 14 })
-		end
-		table.insert(items, navItem(r[1], r[2], r[3], false))
-		if r[5] then
-			local subs = { w_full = true, gap = 2, relative = true,
-				K.div { absolute = true, left = 17, top = 2, bottom = 2, w = 1, bg = c("line") } }
-			for _, s in r[5] do table.insert(subs, navItem(s[1], s[2], nil, true)) end
-			table.insert(items, K.column(subs))
+local MONTHS = {
+	en = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" },
+	pt = { "jan.", "fev.", "mar.", "abr.", "maio", "jun.", "jul.", "ago.", "set.", "out.", "nov.", "dez." },
+}
+local function dateParts(iso: string?): (number, number, number)
+	local y, m, d = (iso or os.date("%Y-%m-%d")):match("^(%d+)-(%d+)-(%d+)")
+	return tonumber(y) or 2026, tonumber(m) or 1, tonumber(d) or 1
+end
+-- "26 Nov 2026" / "26 de nov. de 2026".
+local function longDate(iso: string?): string
+	local y, m, d = dateParts(iso)
+	return if isPt() then `{d} de {MONTHS.pt[m]} de {y}` else `{d} {MONTHS.en[m]} {y}`
+end
+-- "MEMBER SINCE NOV 2026" / "MEMBRO DESDE NOV. DE 2026".
+local function since(iso: string?): string
+	local y, m = dateParts(iso)
+	return if isPt() then `MEMBRO DESDE {MONTHS.pt[m]:upper()} DE {y}` else `MEMBER SINCE {MONTHS.en[m]:upper()} {y}`
+end
+
+-- The card's planet, in pixels: each row's runs of one colour (x, y, length, colour) on a 22-cell grid.
+local PLANET = (function()
+	local G, out = 22, {}
+	local cr, sr = math.cos(math.rad(-22)), math.sin(math.rad(-22))
+	local stars = { ["2,3"] = true, ["19,2"] = true, ["17,19"] = true, ["3,17"] = true, ["20,11"] = true, ["9,1"] = true }
+	for y = 0, G - 1 do
+		local run, from = nil, 0
+		for x = 0, G do
+			local col = nil
+			if x < G then
+				local dx, dy = x - 10.5, y - 10.5
+				local r = math.sqrt(dx * dx + dy * dy)
+				local u, v = dx * cr + dy * sr, -dx * sr + dy * cr
+				local e = math.sqrt(u * u + (v * 3.4) ^ 2)
+				local ring = e >= 9.2 and e <= 11.4
+				-- The ring's near half crosses in front of the planet, its far half behind.
+				if r <= 7.2 and not (ring and v > 0) then
+					local l = (dx + dy) / 10 + (if (x + y) % 2 == 0 then 0.12 else -0.12)
+					col = if l < -0.45 then "#F0D3A0" elseif l < 0.25 then "#D1A266" elseif l < 0.75 then "#9A6C3E" else "#6B4728"
+				elseif ring then
+					col = if v > 0 then "#DCD5C4" else "#8D877A"
+				elseif stars[`{x},{y}`] then
+					col = "#55534D"
+				end
+			end
+			if col ~= run then
+				if run then table.insert(out, { from, y, x - from, run }) end
+				run, from = col, x
+			end
 		end
 	end
+	return out
+end)()
+local function planet(cell: number): any
+	local kids: any = { w = 22 * cell, h = 22 * cell, relative = true, shrink = 0, pointer_events = false }
+	for _, p in PLANET do
+		table.insert(kids, ui.div { absolute = true, left = p[1] * cell, top = p[2] * cell, w = p[3] * cell, h = cell, bg = p[4] })
+	end
+	return ui.div(kids)
+end
+
+-- The account's card: a dark ticket whatever the theme, as a printed card would be.
+local INK, INK2, INK3, EDGE = "#F3F1EA", "#B4B0A5", "#8A867C", "#2E2D2A"
+local cardEl: any = nil
+local function stamp(text: string, color: string, rot: number, right: number, top: number): any
+	return K.div { absolute = true, right = right, top = top, rotate = rot, px = 8, py = 4, rounded = 6, border = 1.5, border_color = color,
+		bg = "#161614", pointer_events = false, K.text(text, "section", color, { weight = 700, literal = true }) }
+end
+local function memberCard(a: any, preview: boolean): any
+	local cd = if preview then {} else (a.card or {})
+	local num = if cd.number then string.format("Nº %04d", cd.number) else "Nº ····"
+	local name = if preview then tr("You") else whoLabel()
+	local cohort = string.format(if isPt() then "TURMA %02d BETA" else "COHORT %02d BETA", cd.cohort or 3)
+	return K.column { w = 280, h = 400, shrink = 0, rounded = 20, p = 20, gap = 0, bg = "#161614", border = 1, border_color = EDGE,
+		relative = true, overflow = "hidden", opacity = if preview then 0.55 else 1, label = "Your Perseus card",
+		on_mount = function(el) if not preview then cardEl = el end end,
+		K.row { w_full = true, items = "center",
+			K.text("perseus.", "lead", INK, { weight = 700, grow = 1, literal = true }),
+			K.text(num, "label", INK2, { font = "mono", literal = true }) },
+		K.div { w_full = true, grow = 1, items = "center", justify = "center", planet(6) },
+		K.text(name, "display", INK, { weight = 600, literal = true, truncate = true, w_full = true }),
+		K.text(tr(cd.title or "Beta tester"):upper(), "section", INK3, { weight = 600, mt = 4, literal = true }),
+		K.div { w_full = true, h = 1, bg = EDGE, mt = 16, mb = 12 },
+		K.row { w_full = true, items = "center", gap = 8,
+			K.text("PERSEUS", "section", INK2, { weight = 700, literal = true }),
+			K.div { w = 1, h = 10, bg = EDGE },
+			K.text(longDate(cd.joined_at), "section", INK2, { literal = true }) },
+		stamp(cohort, "#D9B77E", -9, 14, 188),
+		stamp(since(cd.joined_at), "#8FB3E0", 6, 40, 228) }
+end
+-- The card as a picture: copied, or saved to Downloads.
+local function cardShot(save: boolean)
+	if not cardEl then return end
+	ui.invoke("account_card", `{cardEl.x},{cardEl.y},{cardEl.width},{cardEl.height}` .. (if save then ",save" else ""))
+	if not save then M.toast("Card copied", "check") end
+end
+local function pill(label: string, icon: string, run: () -> ()): any
+	return K.button { h = 32, px = 14, gap = 6, rounded = 16, items = "center", label = label, bg = c("raised"), hover = { bg = c("selected") },
+		color = c("text"), on_click = run, K.icon(icon, 14, c("text_secondary")),
+		ui.text { tr(label), literal = true, text_size = t("label"), weight = 600, color = "currentColor" } }
+end
+
+local function block(heading: string?, rows: { any }): any
+	local card: any = { w_full = true, gap = 0, rounded = 12, bg = c("panel"), border = 1, border_color = c("line"), overflow = "hidden", mb = 18 }
+	for i, r in rows do table.insert(card, row(r, i == #rows)) end
+	return K.column { w_full = true, gap = 0, heading and K.text(heading, "label", c("text_secondary"), { weight = 500, mb = 8 }) or nil, K.column(card) }
+end
+
+local function syncDesc(a: any): string
+	local s = a.sync or {}
+	if not s.on then return tr("Off. Nothing leaves this computer.") end
+	if s.busy then return tr("Syncing…") end
+	if (s.error or "") ~= "" then return tr(s.error) end
+	if (s.at or 0) == 0 then return tr("Not synced yet") end
+	local d = math.max(0, os.time() - s.at)
+	return if d < 60 then tr("Just now") elseif d < 3600 then L.f("{} min ago", d // 60) elseif d < 86400 then L.f("{} h ago", d // 3600) else L.f("{} days ago", d // 86400)
+end
+
+-- Signing in: the email, then the code it was sent (Esc goes back to the email).
+local emailIn = ui.state("acct_email", "")
+local codeIn = ui.state("acct_code", "")
+local function signIn(a: any): any
+	local codeStep = a.stage == "code" or a.stage == "verifying"
+	local busy = a.stage == "sending" or a.stage == "verifying"
+	local action = if a.stage == "sending" then "Sending…" elseif a.stage == "verifying" then "Signing in…" elseif codeStep then "Sign in" else "Email me a code"
+	local function go()
+		if busy then return end
+		if codeStep then ui.invoke("account_verify", codeIn:peek()) else codeIn:set("") ui.invoke("account_send", emailIn:peek()) end
+	end
+	local function keys(e: any): boolean
+		if e.key == "Enter" then go() return true end
+		if e.key == "Escape" then if codeStep then ui.invoke("account_back") else M.closeSettings() end return true end
+		return false
+	end
+	return K.column { grow = 1, min_w = 0, gap = 0, pt = 8,
+		K.text(if codeStep then "Check your email" else "Sign in to sync", "heading", c("text"), { weight = 600 }),
+		K.text(if codeStep then L.f("We sent a code to {}.", a.email) else tr("Your history, bookmarks and extensions on every computer. No password: we email you a code."),
+			"body", c("text_secondary"), { wrap = true, w_full = true, mt = 6, mb = 18, literal = true }),
+		ui.input { value = if codeStep then codeIn else emailIn, w_full = true, h = 38, px = 12, rounded = 10, bg = c("panel"), border = 1,
+			border_color = c("line"), color = c("text"), text_size = t("field"), placeholder_color = c("text_muted"),
+			placeholder = if codeStep then tr("Code from the email") else "you@example.com",
+			label = if codeStep then "Code from the email" else "Email", focus = { border = 1, border_color = c("line_focus") },
+			on_mount = function(el) ui.after(60, function() el:focus() end) end, on_key = keys },
+		(a.error or "") ~= "" and K.text(a.error, "small", c("error"), { wrap = true, w_full = true, mt = 8 }) or nil,
+		K.row { w_full = true, gap = 14, items = "center", mt = 14,
+			K.button { h = 34, px = 16, rounded = 17, items = "center", bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"),
+				label = action, on_click = go, opacity = if busy then 0.6 else 1,
+				ui.text { tr(action), literal = true, text_size = t("label"), weight = 600, color = "currentColor" } },
+			codeStep and K.row { role = "link", label = "Use another email", hover = { opacity = 0.75 }, on_click = function() ui.invoke("account_back") end,
+				K.text("Use another email", "label", c("text_secondary"), { weight = 500 }) } or nil } }
+end
+
+function ST.account(): any
+	local a = acct:peek()
+	if not a.configured then
+		return block(nil, { { icon = "circle-user", title = "Accounts aren't available here",
+			desc = if a.private then "Private windows don't sign in." else "This copy of Perseus was built without them." } })
+	end
+	if not a.signed_in then
+		return K.row { w_full = true, gap = 32, items = "start", memberCard(a, true), signIn(a) }
+	end
+	local name = whoLabel()
+	local syncRows = {
+		{ title = "Sync this computer", desc = "History, bookmarks, bookmark folders and extensions.",
+			node = K.switch(function() return acct:get().sync.on end, function(on) ui.invoke("sync_toggle", on) end) },
+		{ title = "Last sync", desc = syncDesc(a), btn = "Sync now", off = not a.sync.on, run = function() ui.invoke("sync_now") end },
+	}
+	for _, o in a.offers or {} do
+		table.insert(syncRows, { icon = "puzzle", title = o.name, desc = "On your other computers",
+			node = K.row { gap = 4, items = "center",
+				smallButton("Add", function() ui.invoke("sync_ext_add", o.id) end),
+				K.iconButton { icon = "x", size = 28, glyph = 14, tip = "Don't offer it again", run = function() ui.invoke("sync_ext_dismiss", o.id) end } } })
+	end
+	return K.row { w_full = true, gap = 32, items = "start",
+		K.column { shrink = 0, gap = 12, items = "center",
+			memberCard(a, false),
+			K.row { gap = 8, pill("Save picture", "share", function() cardShot(true) end), pill("Copy", "copy", function() cardShot(false) end) } },
+		K.column { grow = 1, min_w = 0, gap = 0,
+			block("Profile", { {
+				lead = function() return K.div { w = 36, h = 36, rounded = 18, items = "center", justify = "center", bg = c("set_control"),
+					K.text(name:sub(1, 1):upper(), "body", c("text"), { weight = 600, literal = true }) } end,
+				title = name, desc = a.email, btn = "Edit",
+				run = function()
+					require("./dialog").ask { icon = "pencil", title = "Your name", text = "It's the name on your card.", value = name, confirm = "Save",
+						run = function(v: string) ui.invoke("account_rename", v) end }
+				end } }),
+			block("Sync", syncRows),
+			block("Signed in on", { { icon = "monitor", title = a.device, desc = "This PC", btn = "Sign out",
+				run = function()
+					require("./dialog").ask { icon = "circle-user", title = "Sign out of Perseus?", confirm = "Sign out",
+						text = "Your history and bookmarks stay on this computer. They stop syncing.",
+						run = function() ui.invoke("account_sign_out") end }
+				end } }) } }
+end
+
+---------- Settings: a card over the window (M.openSettings) ----------
+local small = ui.state("settings_nav_small", M.pref("settings_nav_small") == "1")
+local searchEl: any = nil
+
+-- The nav's hover: the menus' sliding highlight (K.hoverSlide), under the rows.
+local navHl, navSlide = K.hoverSlide(0, 8)
+-- o: id, label, icon, sub (indented, no icon), on (when it's lit), lead (in place of the icon), trail, literal.
+local function navRow(o: any): any
+	local el: any = nil
+	local narrow = small:peek()
+	local on = o.on or function() return M.settingsRoute:get() == o.id and search:get() == "" end
+	local function go() search:set("") M.settingsRoute:set(o.id) end
+	local props: any = {
+		w_full = true, h = 32, pl = if o.sub then 36 elseif narrow then 0 else 10, pr = if narrow then 0 else 8, gap = 10, rounded = 8,
+		items = "center", justify = if narrow then "center" else "start", role = "button", label = o.label, focusable = true,
+		bg = function() return if on() then c("selected") else "#00000000" end,
+		on_mount = function(e) el = e end, on_hover = function(inside: boolean) navSlide(el, inside) end,
+		on_click = go, on_key = function(e) if e.key == "Enter" or e.key == " " then go() return true end return false end,
+		o.lead or (o.icon and K.icon(o.icon, 15, function() return if on() then c("text") else c("text_secondary") end)) or nil,
+		(not narrow) and K.text(o.label, "body", function() return if on() then c("text") else c("text_secondary") end,
+			{ weight = function() return if on() then 500 else 400 end, grow = 1, min_w = 0, truncate = true, literal = o.literal }) or nil,
+		(not narrow) and o.trail or nil,
+	}
+	-- Collapsed, each icon says its name beside it.
+	if narrow then
+		K.tipProps(props, o.label)
+		props.tooltip_placement = { side = "right", align = "center", offset = 8 }
+	end
+	return K.row(props)
+end
+
+local function toggleSmall()
+	local v = not small:peek()
+	small:set(v)
+	M.setPref("settings_nav_small", if v then "1" else "0")
+end
+
+local function modalNav(narrow: boolean): any
+	local items: any = { w = if narrow then 56 else 248, h_full = true, shrink = 0, gap = 2, relative = true, px = if narrow then 8 else 10,
+		pt = 14, pb = 10, bg = c("panel"), border_sides = { 0, 1, 0, 0 }, border_color = c("line"), label = "Settings pages", navHl }
+	if narrow then
+		table.insert(items, K.row { w_full = true, justify = "center", mb = 8,
+			K.iconButton { icon = "search", size = 32, glyph = 15, tip = "Search settings", keys = "/",
+				run = function() toggleSmall() ui.after(80, function() if searchEl then searchEl:focus() end end) end } })
+	else
+		table.insert(items, K.row { w_full = true, h = 32, px = 10, gap = 8, rounded = 8, items = "center", bg = c("raised"), mb = 8,
+			K.icon("search", 13, c("text_muted")),
+			ui.input { value = search, grow = 1, min_w = 0, placeholder = tr("Search"), placeholder_color = c("text_muted"),
+				bg = "#00000000", border = 0, px = 0, text_size = t("body"), color = c("text"), focus = { border = 0 },
+				label = "Search settings", on_mount = function(el) searchEl = el end,
+				on_key = function(e)
+					if e.key == "Escape" then if search:peek() ~= "" then search:set("") else M.closeSettings() end return true end
+					return false
+				end },
+			K.div { h = 18, min_w = 18, px = 4, rounded = 4, items = "center", justify = "center", border = 1, border_color = c("line_strong"),
+				K.text("/", "small", c("text_muted"), { literal = true }) } })
+	end
+	-- Who's signed in, at the top: the account's page.
+	table.insert(items, navRow { id = "account", label = whoLabel(), literal = true,
+		lead = ui.switch(function() return if acct:get().signed_in then "in" else "out" end, {
+			["in"] = function() return K.div { w = 20, h = 20, rounded = 10, shrink = 0, items = "center", justify = "center", bg = c("set_control"),
+				K.text(whoLabel():sub(1, 1):upper(), "small", c("text"), { weight = 600, literal = true }) } end,
+			out = function() return K.icon("circle-user", 15, c("text_secondary")) end }) })
+	table.insert(items, K.div { h = 6 })
+	local group = 2
+	for _, r in ROUTES do
+		if r[1] ~= "account" then
+			if r[4] ~= group then
+				group = r[4]
+				table.insert(items, K.div { h = 10 })
+			end
+			if r[5] then
+				-- A page with pages under it (Privacy & security): they show while one of them is open.
+				local ids = {}
+				for _, sub in r[5] do ids[sub[1]] = true end
+				local inside = function() local rt = M.settingsRoute:get() return ids[rt] == true or rt:sub(1, 9) == "passwords" end
+				table.insert(items, navRow { id = r[1], label = r[2], icon = r[3],
+					on = function() return M.settingsRoute:get() == r[1] and search:get() == "" end,
+					trail = K.icon(function() return if inside() then "chevron-down" else "chevron-right" end, 13, c("text_muted")) })
+				if not narrow then
+					local subs: any = { w_full = true, gap = 2 }
+					for _, sub in r[5] do
+						if sub[1] ~= r[1] then table.insert(subs, navRow { id = sub[1], label = sub[2], sub = true }) end
+					end
+					table.insert(items, ui.show(inside, K.column(subs)))
+				end
+			else
+				table.insert(items, navRow { id = r[1], label = r[2], icon = r[3] })
+			end
+		end
+	end
+	table.insert(items, K.div { grow = 1 })
+	table.insert(items, K.row { w_full = true, justify = if narrow then "center" else "start",
+		K.iconButton { icon = "panel-left", size = 32, glyph = 15, tip = if narrow then "Show labels" else "Hide labels", run = toggleSmall } })
 	return K.column(items)
 end
 
+local function pane(): any
+	return K.column { grow = 1, min_w = 0, h_full = true,
+		K.row { w_full = true, h = 64, shrink = 0, pl = 32, pr = 14, items = "center", gap = 12,
+			K.text(function()
+				local q = search:get():gsub("%s", "")
+				return if q ~= "" then tr("Results") else tr(title(M.settingsRoute:get()))
+			end, "page_title", c("text"), { weight = 500, grow = 1, literal = true }),
+			K.iconButton { icon = "x", size = 30, glyph = 15, tip = "Close", keys = "Esc", run = M.closeSettings } },
+		ui.scroll { grow = 1, w_full = true, min_h = 0,
+			K.column { w_full = true, px = 32, pt = 4, pb = 32, page() } } }
+end
+
+local veil = ui.state("settings_veil", 0)
+ui.effect(function()
+	if not M.settingsOpen:get() then return end
+	veil:set(0)
+	anime.animate(veil, { value = 1, duration = Tk.motion.medium, ease = Tk.ease.out })
+end)
+local function cardKeys(e: any): boolean
+	if e.key == "Escape" then
+		if M.settingsRoute:peek() == "account" and acct:peek().stage == "code" then ui.invoke("account_back") else M.closeSettings() end
+		return true
+	end
+	if e.key == "/" then
+		if small:peek() then toggleSmall() end
+		ui.after(60, function() if searchEl then searchEl:focus() end end)
+		return true
+	end
+	return false
+end
+
+-- Over the window: its picture blurred and dimmed behind (a press there closes), the card in the middle, opaque
+-- as it scales in.
+function ST.modal(): any
+	return ui.show(function() return M.settingsOpen:get() end, ui.div {
+		absolute = true, left = 0, top = 0, w_full = true, h_full = true, z = 98, items = "center", justify = "center",
+		ui.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, opacity = veil, bg = c("window"), on_click = M.closeSettings,
+			ui.image { src = "host:settings_shot", absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "fill", pointer_events = false, blur = 18 },
+			ui.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, bg = "#00000059", pointer_events = false } },
+		K.row { w = 1000, max_w = "94%", h = 680, max_h = "92%", rounded = 16, bg = c("page"), border = 1, border_color = c("line_strong"),
+			shadow = K.SHADOW_OVERLAY, overflow = "hidden", focusable = true, label = "Settings", on_key = cardKeys,
+			scale = function() return 0.97 + 0.03 * veil:get() end,
+			on_mount = function(el) ui.after(0, function() el:focus() end) end,
+			-- The nav built again when it's collapsed or who's signed in changes.
+			-- In a row of its own: an `each` straight in the card's row grows to share its room.
+			K.row { h_full = true, shrink = 0, items = "stretch",
+				ui.each(ui.computed(function() return { (if small:get() then "s" else "w") .. "|" .. whoLabel() } end),
+					function(k: string) return modalNav(k:sub(1, 1) == "s") end, { key = function(k) return k end }) },
+			pane() } })
+end
+
+-- A Settings tab from before Settings was a card (a session saved then): the card opens and the tab goes.
 function ST.view(): any
-	-- The nav stays put; only the page scrolls.
-	return K.row { w_full = true, h_full = true, justify = "center", px = 24, bg = c("page"),
-		K.row { w = 1040, max_w = "100%", h_full = true, gap = 56, items = "start",
-			K.div { pt = 80, shrink = 0, nav() },
-			ui.scroll { grow = 1, min_w = 0, max_w = 764, h_full = true,
-				K.column { w_full = true, pt = 80, pb = 80, page() } } } }
+	return ui.div { w_full = true, h_full = true, bg = c("page"), on_mount = function()
+		ui.after(0, function()
+			local tb = M.activeTab()
+			M.openSettings()
+			if tb and tb.kind == "settings" then ui.invoke("tab_close", tb.id) end
+		end)
+	end }
 end
 
 return ST

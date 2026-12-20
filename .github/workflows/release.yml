@@ -95,6 +95,10 @@ jobs:
         env:
           # Help improve Perseus (shell/src/telemetry.rs): crash reports from Chromium go to Sentry once this secret is set.
           PERSEUS_CRASH_URL: ${{ secrets.PERSEUS_CRASH_URL }}
+          # Accounts and sync (shell/src/account.rs, shell/supabase/schema.sql): the Supabase project's address and its
+          # public (anon) key; without them the build has no accounts.
+          PERSEUS_SUPABASE_URL: ${{ secrets.PERSEUS_SUPABASE_URL }}
+          PERSEUS_SUPABASE_KEY: ${{ secrets.PERSEUS_SUPABASE_KEY }}
         run: |
           # The PostHog project the gpui build sends to (xtask/telemetry.json): a key that can only send events.
           export ORBIT_POSTHOG_KEY=$(jq -r .posthog_key xtask/telemetry.json) ORBIT_POSTHOG_HOST=$(jq -r .posthog_host xtask/telemetry.json)

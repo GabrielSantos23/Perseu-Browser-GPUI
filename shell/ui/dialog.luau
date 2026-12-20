@@ -16,7 +16,11 @@ local shot = ui.state("dialog_shot", "")
 local veil = ui.state("dialog_veil", 0)
 ui.effect(function()
 	if open:get() then return end
-	if shot:peek() ~= "" then ui.invoke("modal_cover", false) shot:set("") end
+	-- Over Settings, the pages stay aside: Settings is still in front.
+	if shot:peek() ~= "" then
+		if not require("./model").settingsOpen:peek() then ui.invoke("modal_cover", false) end
+		shot:set("")
+	end
 end)
 
 -- opts: icon, title, text, confirm (the action's label), cancel (the other's, "Cancel"), value (a name to type, else
@@ -116,7 +120,7 @@ local function pill(label: any, primary: boolean, run: () -> (), ...): any
 	return K.button { h = 32, px = 14, gap = 6, rounded = 16, items = "center", label = label,
 		bg = if primary then c("ink") else c("raised"), hover = { bg = if primary then c("ink_hover") else c("selected") },
 		color = if primary then c("on_ink") else c("text"), on_click = run,
-		ui.text { label, text_size = t("label"), weight = 600, color = "currentColor" }, ... }
+		ui.text { require("./l10n").wrap(label), literal = true, text_size = t("label"), weight = 600, color = "currentColor" }, ... }
 end
 
 D.view = ui.popover {
