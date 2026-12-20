@@ -87,6 +87,9 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("telemetry_usage", "0"),
     // Settings › Your account › Sync (account.rs): on once signed in.
     ("sync", "1"),
+    // The card that told of accounts (ui/app.luau), shown once; Settings' nav collapsed to icons.
+    ("account_news", "0"),
+    ("settings_nav_small", "0"),
     ("telemetry_asked", "0"),
     ("survey_done", "0"),
     ("on_startup", "last"),

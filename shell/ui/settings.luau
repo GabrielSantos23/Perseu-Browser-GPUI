@@ -1178,7 +1178,7 @@ local function signIn(a: any): any
 	end
 	return K.column { grow = 1, min_w = 0, gap = 0, pt = 8,
 		K.text(if codeStep then "Check your email" else "Sign in to sync", "heading", c("text"), { weight = 600 }),
-		K.text(if codeStep then L.f("We sent a code to {}.", a.email) else tr("Your history, bookmarks and extensions on every computer. No password: we email you a code."),
+		K.text(if codeStep then L.f("We sent a code to {}. Not there? Check your spam folder.", a.email) else tr("Your history, bookmarks and extensions on every computer. No password: we email you a code."),
 			"body", c("text_secondary"), { wrap = true, w_full = true, mt = 6, mb = 18, literal = true }),
 		ui.input { value = if codeStep then codeIn else emailIn, w_full = true, h = 38, px = 12, rounded = 10, bg = c("panel"), border = 1,
 			border_color = c("line"), color = c("text"), text_size = t("field"), placeholder_color = c("text_muted"),

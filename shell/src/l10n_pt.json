@@ -1155,7 +1155,6 @@
 	"Email me a code": "Enviar código por e-mail",
 	"Check your email": "Veja seu e-mail",
 	"Sign in to sync": "Entre para sincronizar",
-	"We sent a code to {}.": "Enviamos um código para {}.",
 	"Code from the email": "Código do e-mail",
 	"Email": "E-mail",
 	"Use another email": "Usar outro e-mail",
@@ -1194,5 +1193,8 @@
 	"{} min ago": "Há {} min",
 	"{} h ago": "Há {} h",
 	"{} days ago": "Há {} dias",
-	"The code couldn't be emailed. Try again in a few minutes": "Não foi possível mandar o código. Tente de novo em alguns minutos"
+	"The code couldn't be emailed. Try again in a few minutes": "Não foi possível mandar o código. Tente de novo em alguns minutos",
+	"Perseus now has accounts": "O Perseus agora tem contas",
+	"Sign in to sync your history, bookmarks and extensions across computers. If the code doesn't arrive, check your spam folder.": "Entre para sincronizar seu histórico, favoritos e extensões entre computadores. Se o código não chegar, veja a pasta de spam.",
+	"We sent a code to {}. Not there? Check your spam folder.": "Enviamos um código para {}. Não chegou? Veja a pasta de spam."
 }

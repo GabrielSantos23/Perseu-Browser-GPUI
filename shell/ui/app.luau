@@ -784,6 +784,19 @@ do
 	end
 end
 
+-- Accounts are new (src/account.rs): once, to whoever already uses Perseus and isn't signed in, a word about them,
+-- with the spam folder named, where the first codes often land (sent from a Gmail address).
+ui.after(30000, function()
+	local a = ui.shared("account", {}):peek()
+	if M.pref("onboarded") ~= "1" or M.pref("account_news") == "1" or not a.configured or a.signed_in then return end
+	local D = require("./dialog")
+	if D.isOpen:peek() then return end
+	M.setPref("account_news", "1")
+	D.ask { icon = "circle-user", title = "Perseus now has accounts", confirm = "Sign in", cancel = "Not now",
+		text = "Sign in to sync your history, bookmarks and extensions across computers. If the code doesn't arrive, check your spam folder.",
+		run = function() M.openSettings("account") end }
+end)
+
 -- A tab dragged here from another window goes into this one, wherever it's let go.
 local inbox = require("./tabdrag").inbox()
 return ui.div { w_full = true, h_full = true, bg = c("window"), relative = true, drop_when = inbox.drop_when, on_drop = inbox.on_drop,
