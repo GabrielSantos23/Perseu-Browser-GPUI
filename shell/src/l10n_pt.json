@@ -1193,5 +1193,6 @@
 	"Just now": "Agora mesmo",
 	"{} min ago": "Há {} min",
 	"{} h ago": "Há {} h",
-	"{} days ago": "Há {} dias"
+	"{} days ago": "Há {} dias",
+	"The code couldn't be emailed. Try again in a few minutes": "Não foi possível mandar o código. Tente de novo em alguns minutos"
 }

@@ -34,3 +34,8 @@ create table public.sync_items (
 );
 alter table public.sync_items enable row level security;
 create policy "own sync: all" on public.sync_items for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
+
+-- The trigger function runs as its owner on insert; nobody needs to call it through /rest/v1/rpc.
+revoke execute on function public.new_profile() from public, anon, authenticated;
+-- TRUNCATE skips RLS; the app never needs it.
+revoke truncate on public.profiles, public.sync_items from anon, authenticated;

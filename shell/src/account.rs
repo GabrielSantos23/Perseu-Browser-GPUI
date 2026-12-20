@@ -78,6 +78,8 @@ fn call(method: &str, route: &str, token: Option<&str>, body: Option<Value>, pre
             let said = ["msg", "error_description", "message"].iter().find_map(|k| v.get(*k).and_then(Value::as_str)).unwrap_or("");
             Err(match (code, said) {
                 (429, _) => "Too many tries. Wait a minute and try again".into(),
+                // The project's mail server refused it (its SMTP settings): nothing the person can fix but waiting.
+                (_, s) if s.contains("sending") && s.contains("email") => "The code couldn't be emailed. Try again in a few minutes".into(),
                 (_, s) if s.contains("expired") || s.contains("invalid") => "That code is wrong or has expired".into(),
                 (_, "") => format!("The server said no ({code})"),
                 (_, s) => s.to_string(),
