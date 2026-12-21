@@ -101,8 +101,10 @@ function E.view(): any
 			local l = S.rect(id)
 			return l or (if M.active:get() == id then 0 else -100000)
 		end
-		return ui.div { absolute = true, top = 0, bottom = 0, z = 1, left = left,
-			w = function() local _, w = S.rect(id) return w or S.width() end,
+		return ui.div { absolute = true, z = 1, left = left,
+			top = function() local _, t = S.rect(id) return t or 0 end,
+			w = function() local _, _, w = S.rect(id) return w or S.width() end,
+			h = function() local _, _, _, h = S.rect(id) return h or S.height() end,
 			ui.webview { web = handle(id), w_full = true, h_full = true,
 				on_navigate = function(e) report(id, { url = e.url, loading = e.kind == "started" or e.kind == "committed" }) end,
 				on_load = function(url) if pages[id] then pages[id]:run(MOUSE_NAV) pages[id]:run(CONSOLE .. ";" .. media:peek()) end report(id, { url = url, loading = false }) end,

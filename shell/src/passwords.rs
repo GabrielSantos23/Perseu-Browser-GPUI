@@ -83,12 +83,97 @@ impl Vault {
     }
 
     /// Keeps the sign-in, replacing the account's old password.
+    /// One kept before its account was typed (a password just made, on a sign-up form) takes the account now.
     pub fn keep(&mut self, origin: &str, user: &str, pass: &str) {
+        if let Some(l) = self.logins.iter_mut().find(|l| l.origin == origin && l.user.is_empty() && l.pass == pass) { l.user = user.into() }
         match self.logins.iter_mut().find(|l| l.origin == origin && l.user == user) {
             Some(l) => (l.pass, l.at) = (pass.to_string(), now()),
             None => self.logins.push(Login { origin: origin.into(), user: user.into(), pass: pass.into(), at: now() }),
         }
         self.save();
+    }
+}
+
+/// What an import did: accounts added, and those left out as the one here has another password.
+#[derive(Default, PartialEq, Debug)]
+pub struct Imported {
+    pub added: usize,
+    pub kept: usize,
+}
+
+impl Vault {
+    /// Takes in a passwords file as browsers and password managers export them: CSV, its columns known by their names.
+    /// An account already here keeps its password. Err when it has no such columns.
+    pub fn import(&mut self, text: &str) -> Result<Imported, String> {
+        let mut rows = csv(text.trim_start_matches('\u{feff}')).into_iter();
+        let head: Vec<String> = rows.next().unwrap_or_default().iter().map(|h| h.trim().to_lowercase()).collect();
+        let col = |names: &[&str]| names.iter().find_map(|n| head.iter().position(|h| h == n));
+        let (Some(url), Some(pass)) = (col(&["url", "login_uri", "website", "web site", "hostname", "origin"]), col(&["password", "login_password"])) else {
+            return Err("This file has no passwords Perseus can read".into());
+        };
+        let user = col(&["username", "login_username", "login", "user name", "user", "email"]);
+        let mut done = Imported::default();
+        for row in rows {
+            let at = |i: usize| row.get(i).map(|s| s.trim()).unwrap_or_default();
+            // Bitwarden puts an entry's addresses in one field, between commas.
+            let address = at(url).split(',').next().unwrap_or_default().trim();
+            let address = if address.contains("://") { address.to_string() } else { format!("https://{address}") };
+            let (Some(origin), user, pass) = (origin(&address), user.map(at).unwrap_or_default(), row.get(pass).map(String::as_str).unwrap_or_default()) else { continue };
+            if pass.is_empty() { continue }
+            match self.logins.iter().find(|l| l.origin == origin && l.user == user) {
+                Some(l) => done.kept += (l.pass != pass) as usize,
+                None => {
+                    self.logins.push(Login { origin, user: user.into(), pass: pass.into(), at: now() });
+                    done.added += 1;
+                }
+            }
+        }
+        if done.added > 0 { self.save() }
+        Ok(done)
+    }
+}
+
+/// The saved passwords as Chrome exports them, which other browsers and password managers take.
+pub fn export(logins: &[Login]) -> String {
+    let field = |s: &str| if s.contains(['"', ',', '\n', '\r']) || s.trim() != s { format!("\"{}\"", s.replace('"', "\"\"")) } else { s.to_string() };
+    let rows = logins.iter().map(|l| format!("{},{},{},{}\r\n", field(site(&l.origin)), field(&format!("{}/", l.origin)), field(&l.user), field(&l.pass)));
+    std::iter::once("name,url,username,password\r\n".to_string()).chain(rows).collect()
+}
+
+/// CSV's rows: fields between commas, those in quotes holding commas, line breaks and doubled quotes.
+fn csv(text: &str) -> Vec<Vec<String>> {
+    let (mut rows, mut row, mut field, mut quoted) = (vec![], vec![], String::new(), false);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => { chars.next(); field.push('"') }
+            '"' if quoted => quoted = false,
+            '"' if field.is_empty() => quoted = true,
+            ',' if !quoted => row.push(std::mem::take(&mut field)),
+            '\r' if !quoted && chars.peek() == Some(&'\n') => {}
+            '\n' if !quoted => { row.push(std::mem::take(&mut field)); rows.push(std::mem::take(&mut row)) }
+            c => field.push(c),
+        }
+    }
+    if !field.is_empty() || !row.is_empty() { row.push(field); rows.push(row) }
+    rows
+}
+
+/// A strong password: three groups of six letters and digits, none that look alike, with the hyphens, capital and digit
+/// that sites ask for (about 100 bits).
+pub fn generate() -> Option<String> {
+    use ring::rand::SecureRandom as _;
+    const FROM: &[u8] = b"abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let random = ring::rand::SystemRandom::new();
+    loop {
+        let mut bytes = [0u8; 64];
+        random.fill(&mut bytes).ok()?;
+        // Bytes past the last whole run of `FROM` are left out, so each character is as likely.
+        let made: Vec<char> = bytes.iter().filter(|b| (**b as usize) < 256 / FROM.len() * FROM.len()).take(18).map(|b| FROM[*b as usize % FROM.len()] as char).collect();
+        let has = |f: fn(&char) -> bool| made.iter().any(f);
+        if made.len() == 18 && has(char::is_ascii_lowercase) && has(char::is_ascii_uppercase) && has(char::is_ascii_digit) {
+            return Some(made.chunks(6).map(|c| c.iter().collect::<String>()).collect::<Vec<_>>().join("-"));
+        }
     }
 }
 
@@ -146,7 +231,9 @@ pub fn weak(pass: &str) -> bool {
 
 /// The saved passwords, by place, that another saved account also uses.
 pub fn reused(logins: &[Login]) -> Vec<usize> {
-    (0..logins.len()).filter(|&i| logins.iter().enumerate().any(|(j, l)| j != i && l.pass == logins[i].pass)).collect()
+    let mut uses = std::collections::HashMap::new();
+    for l in logins { *uses.entry(&l.pass).or_insert(0) += 1 }
+    (0..logins.len()).filter(|&i| uses[&logins[i].pass] > 1).collect()
 }
 
 /// A password's SHA-1, in capital hex, as Have I Been Pwned keys them.
@@ -214,6 +301,25 @@ pub(crate) fn dpapi(data: &[u8], protect: bool) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_passwords_file_comes_in_and_goes_out() {
+        // `added` stays 0 for what's already here, so nothing is written to the profile.
+        let l = |o: &str, u: &str, p: &str| Login { origin: o.into(), user: u.into(), pass: p.into(), at: 0 };
+        let all = vec![l("https://a.com", "me", "x,\"y\"\n z "), l("http://b.org:8080", "", "=1+1")];
+        let mut v = Vault { logins: all.clone(), never: vec![] };
+        assert_eq!(v.import(&export(&all)), Ok(Imported::default()), "what goes out comes back the same");
+        assert_eq!(v.import("folder,favorite,type,name,login_uri,login_username,login_password\n,,login,A,\"a.com,b.com\",me,other\n"), Ok(Imported { added: 0, kept: 1 }), "Bitwarden's");
+        assert_eq!(v.import("\u{feff}\"url\",\"username\",\"password\"\r\n\"android://x@app/\",\"u\",\"p\"\r\n\"https://a.com\",\"u\",\"\"\r\n"), Ok(Imported::default()), "apps and empty ones are left out");
+        assert!(v.import("a,b\n1,2").is_err());
+        assert_eq!(v.logins, all);
+    }
+
+    #[test]
+    fn a_made_password_is_strong_and_its_own() {
+        let (a, b) = (generate().unwrap(), generate().unwrap());
+        assert!(a != b && a.len() == 20 && !weak(&a), "{a}");
+    }
 
     #[test]
     fn a_sign_in_is_new_changed_or_known() {

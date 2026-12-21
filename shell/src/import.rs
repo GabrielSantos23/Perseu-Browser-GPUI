@@ -1,7 +1,7 @@
 //! Bringing history and bookmarks over from another browser on this PC: Chromium's family (Chrome, Edge, Brave, Arc,
 //! Helium, Comet, Vivaldi, Opera…, one profile layout) and Firefox's (Firefox, Zen,
-//! LibreWolf…). A smaller take on the gpui build's `browser_import`, which also reads Safari, open tabs, extensions
-//! and every profile.
+//! LibreWolf…). A smaller take on the gpui build's `browser_import`, which also reads Safari, open tabs and
+//! extensions.
 use crate::store::{Bookmark, Visit};
 use std::path::{Path, PathBuf};
 
@@ -31,9 +31,8 @@ pub fn sources() -> Vec<Source> {
     let arc = std::fs::read_dir(local.join("Packages")).ok()
         .and_then(|d| d.flatten().map(|e| e.path()).find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("TheBrowserCompany.Arc_"))))
         .map(|p| p.join(r"LocalCache\Local\Arc\User Data\Default")).unwrap_or_default();
-    // shortcut: only each browser's first profile ("Default"); others need a profile picker.
     let ud = |rel: &str| chromium_profile(&local.join(rel));
-    // shortcut: one profile a browser; the others need a profile picker.
+    // One profile a browser: setup asks no more than that; Settings has them all (`profiles`).
     let chromium = [
         ("chrome", "Chrome", ud(r"Google\Chrome\User Data")),
         ("chrome_beta", "Chrome Beta", ud(r"Google\Chrome Beta\User Data")),
@@ -62,7 +61,7 @@ pub fn sources() -> Vec<Source> {
         ("chromium", "Chromium", ud(r"Chromium\User Data")),
         ("thorium", "Thorium", ud(r"Thorium\User Data")),
     ];
-    let mut found: Vec<Source> = chromium.into_iter().filter(|(_, _, d)| d.join("History").is_file() || d.join("Bookmarks").is_file())
+    let mut found: Vec<Source> = chromium.into_iter().filter(|(_, _, d)| has_data(d))
         .map(|(id, name, dir)| Source { id, name, dir, firefox: false }).collect();
     let firefoxes = [
         ("firefox", "Firefox", roaming.join(r"Mozilla\Firefox\Profiles")),
@@ -83,18 +82,35 @@ pub fn sources() -> Vec<Source> {
     found
 }
 
+/// Every profile of every browser here for Settings' menu, as id, name ("Chrome · Work" where there are several) and
+/// source. shortcut: Firefox's kind only by the profile in use; the others would need its profiles.ini read.
+pub fn profiles() -> Vec<(String, String, Source)> {
+    sources().into_iter().flat_map(|s| {
+        let all = if s.firefox { vec![] } else { chromium_profiles(s.dir.parent().unwrap_or(&s.dir)) };
+        if all.len() < 2 { return vec![(s.id.to_string(), s.name.to_string(), s)] }
+        all.into_iter().map(|(folder, name, dir)| (format!("{}|{folder}", s.id), format!("{} · {name}", s.name), Source { id: s.id, name: s.name, dir, firefox: false })).collect()
+    }).collect()
+}
+
+fn has_data(d: &Path) -> bool { d.join("History").is_file() || d.join("Bookmarks").is_file() }
+
+/// A User Data folder's profiles with something to bring, as folder, name (its own, from Local State) and path.
+fn chromium_profiles(user_data: &Path) -> Vec<(String, String, PathBuf)> {
+    let state: serde_json::Value = std::fs::read_to_string(user_data.join("Local State")).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
+    let mut all: Vec<_> = std::fs::read_dir(user_data).into_iter().flatten().flatten().filter_map(|e| {
+        let folder = e.file_name().to_string_lossy().into_owned();
+        if (folder != "Default" && !folder.starts_with("Profile ")) || !has_data(&e.path()) { return None }
+        let name = state["profile"]["info_cache"][&folder]["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&folder).to_string();
+        Some((folder, name, e.path()))
+    }).collect();
+    all.sort();
+    all
+}
+
 /// A Chromium User Data folder's profile: "Default", else its first other one ("Profile 1"…) with history or
 /// bookmarks.
 fn chromium_profile(user_data: &Path) -> PathBuf {
-    let has = |d: &Path| d.join("History").is_file() || d.join("Bookmarks").is_file();
-    let default = user_data.join("Default");
-    if has(&default) {
-        return default;
-    }
-    let mut others: Vec<PathBuf> = std::fs::read_dir(user_data).into_iter().flatten().flatten().map(|e| e.path())
-        .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("Profile ")) && has(p)).collect();
-    others.sort();
-    others.into_iter().next().unwrap_or(default)
+    chromium_profiles(user_data).into_iter().next().map_or(user_data.join("Default"), |(_, _, dir)| dir)
 }
 
 /// Where a browser's program usually is, for the icon of one Ask has no picture of.
@@ -230,6 +246,9 @@ mod tests {
         assert_eq!(chromium_profile(&ud), ud.join("Profile 2"), "an empty Default gives way");
         std::fs::write(ud.join("Default").join("Bookmarks"), "").unwrap();
         assert_eq!(chromium_profile(&ud), ud.join("Default"));
+        std::fs::write(ud.join("Local State"), r#"{"profile":{"info_cache":{"Profile 2":{"name":"Work"}}}}"#).unwrap();
+        let names: Vec<_> = chromium_profiles(&ud).into_iter().map(|(folder, name, _)| (folder, name)).collect();
+        assert_eq!(names, [("Default".to_string(), "Default".to_string()), ("Profile 2".into(), "Work".into())]);
         let _ = std::fs::remove_dir_all(&ud);
     }
 

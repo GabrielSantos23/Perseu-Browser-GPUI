@@ -255,8 +255,6 @@ fn memory() -> (u64, u32) {
     unsafe {
         use windows::Win32::Foundation::CloseHandle;
         use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS};
-        use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
-        use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
         let me = std::process::id();
         let mut pids = vec![me];
         if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {
@@ -271,19 +269,25 @@ fn memory() -> (u64, u32) {
             let _ = CloseHandle(snap);
         }
         let mut bytes = 0u64;
-        for pid in &pids {
-            if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, *pid) {
-                let mut c = PROCESS_MEMORY_COUNTERS { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
-                if GetProcessMemoryInfo(h, &mut c, c.cb).is_ok() {
-                    bytes += c.WorkingSetSize as u64;
-                }
-                let _ = CloseHandle(h);
-            }
-        }
+        for pid in &pids { bytes += process_memory(*pid) }
         return (bytes / (1024 * 1024), pids.len() as u32);
     }
     #[allow(unreachable_code)]
     (0, 1)
+}
+
+/// What process `pid` holds in memory, in bytes; 0 when it's gone.
+pub fn process_memory(pid: u32) -> u64 {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS};
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return 0 };
+        let mut c = PROCESS_MEMORY_COUNTERS { cb: std::mem::size_of::<PROCESS_MEMORY_COUNTERS>() as u32, ..Default::default() };
+        let read = GetProcessMemoryInfo(h, &mut c, c.cb).is_ok();
+        let _ = CloseHandle(h);
+        if read { c.WorkingSetSize as u64 } else { 0 }
+    }
 }
 
 fn since_start_ms() -> Option<u64> {

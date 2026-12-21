@@ -221,6 +221,75 @@ pub fn store_exts() -> Vec<(String, String)> {
         .map(|e| (e.id, e.name)).collect()
 }
 
+/// The settings that sync, joined: what changed here since the last sync (`base`, "key=value") wins, else what the
+/// others have. At a first sync, what isn't at its default here counts as changed. A key or value unknown is left out.
+pub fn join_settings(base: &HashSet<String>, local: impl Fn(&str) -> String, remote: &Value) -> Vec<(&'static str, String)> {
+    crate::settings::DEFAULTS.iter().filter(|(k, _)| crate::settings::SYNCED.contains(k)).map(|(k, default)| {
+        let here = local(k);
+        let known = base.iter().any(|b| b.split_once('=').is_some_and(|(n, _)| n == *k));
+        let changed = if known { !base.contains(&format!("{k}={here}")) } else { here != *default };
+        let there = remote.get(k).and_then(Value::as_str).filter(|v| !v.contains(['\n', '\r'])).map(str::to_string);
+        (*k, if changed { here } else { there.unwrap_or(here) })
+    }).collect()
+}
+
+/// A saved password as the last sync's list has it: the file isn't sealed, so not which site or account it is.
+pub fn login_key(l: &crate::passwords::Login) -> String { crate::passwords::sha1(&format!("{}\n{}", l.origin, l.user)) }
+/// The saved passwords, joined: of two for one account, the one changed last.
+pub fn join_logins(base: &HashSet<String>, local: &[crate::passwords::Login], remote: &[crate::passwords::Login]) -> Vec<crate::passwords::Login> {
+    merge3(base, local, remote, login_key, |a, b| if b.at > a.at { b.clone() } else { a.clone() })
+}
+pub fn logins_doc(v: &[crate::passwords::Login]) -> Value {
+    Value::Array(v.iter().map(|l| json!({"o": l.origin, "u": l.user, "p": l.pass, "a": l.at})).collect())
+}
+pub fn logins_of(doc: &Value) -> Vec<crate::passwords::Login> {
+    let s = |l: &Value, k: &str| l.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    doc.as_array().into_iter().flatten().filter_map(|l| Some(crate::passwords::Login {
+        origin: crate::passwords::origin(&s(l, "o"))?, user: s(l, "u"), pass: Some(s(l, "p")).filter(|p| !p.is_empty())?, at: l.get("a").and_then(Value::as_u64).unwrap_or(0),
+    })).collect()
+}
+
+type Space = (String, String, usize);
+/// What the others did to the spaces (name, icon, color), told apart by name: those here to rename (one gone and one
+/// come with the same icon and color), to delete, and to add.
+pub fn space_changes(base: &HashSet<String>, local: &[Space], remote: &[Space]) -> (Vec<(usize, String)>, Vec<usize>, Vec<Space>) {
+    let has = |list: &[Space], name: &str| list.iter().any(|s| s.0 == name);
+    let mut gone: Vec<usize> = (0..local.len()).filter(|&i| base.contains(&local[i].0) && !has(remote, &local[i].0)).collect();
+    let mut new: Vec<Space> = remote.iter().filter(|s| !base.contains(&s.0) && !has(local, &s.0)).cloned().collect();
+    let mut renamed = vec![];
+    new.retain(|s| match gone.iter().position(|&i| (&local[i].1, local[i].2) == (&s.1, s.2)) {
+        Some(at) => { renamed.push((gone.remove(at), s.0.clone())); false }
+        None => true,
+    });
+    (renamed, gone, new)
+}
+pub fn spaces_doc(v: &[Space]) -> Value { Value::Array(v.iter().map(|(n, i, c)| json!({"n": n, "i": i, "c": c})).collect()) }
+pub fn spaces_of(doc: &Value) -> Vec<Space> {
+    doc.as_array().into_iter().flatten().take(50).filter_map(|s| Some((
+        s.get("n")?.as_str().map(str::trim).filter(|n| !n.is_empty())?.to_string(), s.get("i").and_then(Value::as_str).unwrap_or("sparkle").into(), s.get("c").and_then(Value::as_u64).unwrap_or(0) as usize,
+    ))).collect()
+}
+
+/// Every computer's open tabs, `{name: {"at", "tabs": [{u, t}]}}`, with this one's as they are now. One not heard from
+/// in 30 days goes.
+pub fn tabs_doc(remote: &Value, me: &str, tabs: &[crate::store::SavedTab], now: u64) -> Value {
+    let mut all = remote.as_object().cloned().unwrap_or_default();
+    all.retain(|_, d| d.get("at").and_then(Value::as_u64).is_some_and(|at| at + 30 * 86_400 > now));
+    let open: Vec<_> = tabs.iter().filter(|t| t.url.starts_with("http")).take(200).map(|t| json!({"u": t.url, "t": t.title})).collect();
+    all.insert(me.into(), json!({"at": now, "tabs": open}));
+    Value::Object(all)
+}
+/// The other computers' tabs for the History page: `[{name, at, tabs: [{url, title, host}]}]`, only web pages.
+pub fn other_tabs(doc: &Value, me: &str) -> Value {
+    Value::Array(doc.as_object().into_iter().flatten().filter(|(name, _)| *name != me).filter_map(|(name, d)| {
+        let tabs: Vec<_> = d.get("tabs")?.as_array()?.iter().filter_map(|t| {
+            let url = t.get("u")?.as_str().filter(|u| u.starts_with("http://") || u.starts_with("https://"))?;
+            Some(json!({"url": url, "title": t.get("t").and_then(Value::as_str).filter(|t| !t.is_empty()).unwrap_or(url), "host": crate::web::host(url)}))
+        }).collect();
+        (!tabs.is_empty()).then(|| json!({"name": name, "tabs": tabs}))
+    }).collect())
+}
+
 /// History joined: the larger count and the later visit, the title of whichever was visited last.
 pub fn join_visit(a: &crate::store::Visit, b: &crate::store::Visit) -> crate::store::Visit {
     let newer = if b.last > a.last { b } else { a };
@@ -241,6 +310,51 @@ mod tests {
         assert_eq!(out, ["a", "l", "r"].map(String::from));
         // A first sync (no base) is a union.
         assert_eq!(merge3(&HashSet::new(), &local, &remote, |s| s.clone(), |l, _| l.clone()), ["a", "c", "l", "b", "r"].map(String::from));
+    }
+
+    #[test]
+    fn settings_changed_here_win_and_the_rest_follow() {
+        let local = |k: &str| match k { "theme" => "light", "tint" => "rose", "text_size" => "2", _ => "" }.to_string();
+        let remote = json!({"theme": "dark", "tint": "blue", "text_size": "3", "download_dir": "C:/x", "keymap": "a\nsync=0"});
+        let base = HashSet::from(["theme=dark".to_string(), "tint=rose".into(), "keymap=".into()]);
+        let out = join_settings(&base, local, &remote);
+        let get = |k: &str| out.iter().find(|(n, _)| *n == k).map(|(_, v)| v.as_str());
+        assert_eq!(get("theme"), Some("light"), "changed here");
+        assert_eq!(get("tint"), Some("blue"), "changed there");
+        assert_eq!(get("text_size"), Some("3"), "new here, still at its default");
+        assert_eq!(get("download_dir"), None, "this computer's own");
+        assert_eq!(get("keymap"), Some(""), "no line breaks into the settings file");
+    }
+
+    #[test]
+    fn passwords_join_by_account_and_the_newest_stays() {
+        let l = |u: &str, p: &str, at: u64| crate::passwords::Login { origin: "https://a.com".into(), user: u.into(), pass: p.into(), at };
+        let (here, there) = ([l("me", "old", 1), l("gone", "x", 1)], [l("me", "new", 2), l("deleted here", "y", 1), l("you", "z", 1)]);
+        let base = HashSet::from([login_key(&here[0]), login_key(&here[1]), login_key(&there[1])]);
+        assert_eq!(join_logins(&base, &here, &there), [l("me", "new", 2), l("you", "z", 1)]);
+        assert_eq!(logins_of(&logins_doc(&here)), here);
+        assert!(logins_of(&json!([{"o": "javascript:x", "u": "", "p": "1"}, {"o": "https://a.com", "u": "", "p": ""}])).is_empty());
+    }
+
+    #[test]
+    fn spaces_are_added_renamed_and_deleted_from_afar() {
+        let s = |n: &str, c: usize| (n.to_string(), "sparkle".to_string(), c);
+        let base = HashSet::from(["Home", "Work", "Old"].map(String::from));
+        let local = [s("Home", 0), s("Work", 1), s("Old", 2), s("Mine", 3)];
+        let remote = spaces_of(&spaces_doc(&[s("Home", 0), s("Job", 1), s("New", 4)]));
+        assert_eq!(space_changes(&base, &local, &remote), (vec![(1, "Job".into())], vec![2], vec![s("New", 4)]));
+        assert_eq!(space_changes(&HashSet::new(), &local, &[s("Home", 5)]), (vec![], vec![], vec![]), "a first sync deletes nothing");
+    }
+
+    #[test]
+    fn each_computer_keeps_its_own_tabs() {
+        let tab = |u: &str| crate::store::SavedTab { url: u.into(), title: "T".into(), pinned: false, active: false, space: 0, muted: false };
+        let day = 86_400;
+        let doc = tabs_doc(&json!({"A": {"at": 40 * day, "tabs": [{"u": "https://a.com"}, {"u": "file:///c:/x"}]}, "Old": {"at": day, "tabs": []}}), "B", &[tab("https://b.com"), tab("perseus:x")], 41 * day);
+        assert_eq!(doc["B"]["tabs"].as_array().unwrap().len(), 1);
+        assert!(doc.get("Old").is_none());
+        let others = other_tabs(&doc, "B");
+        assert_eq!((others[0]["name"].as_str(), others[0]["tabs"].as_array().unwrap().len(), others.as_array().unwrap().len()), (Some("A"), 1, 1));
     }
 
     #[test]

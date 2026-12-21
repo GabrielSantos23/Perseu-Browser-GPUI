@@ -1,4 +1,15 @@
 //! Every setting Perseus keeps, with its value until one is saved (ui/settings.luau shows and sets them).
+/// Those that follow the person to their other computers (account.rs): how it looks and works. Left out: what's this
+/// computer's (folders, files, devices, DRM), what's been shown once, and what protects it, set on each by hand.
+pub const SYNCED: &[&str] = &[
+    "placement", "sidebar_bar", "sidebar_side", "auto_hide_top", "top_on_newtab", "loading_bar", "expand_on_hover", "theme", "tint", "seed",
+    "omnibox_style", "show_full_url", "bookmarks_bar", "assistant_button", "downloads_button", "extensions_button", "reduce_motion",
+    "search_engine", "custom_engine", "ctrl_t", "new_tab_button", "suggestions", "links_open", "links_beside", "language", "tab_size", "scroll_tabs", "sticky_tab",
+    "sleep_after", "memory_saver", "never_sleep", "sleep_soon", "keep_pinned_awake", "translate", "translate_to", "translate_others", "translate_langs",
+    "reader_button", "ask_provider", "ask_open", "ask_tab", "ask_remember", "newtab_mode", "archive_idle", "archive_after", "archive_keep", "archive_audio",
+    "archive_pinned", "archive_scope", "pins_everywhere", "spaces_style", "keymap", "ctrl_tab", "ctrl_digits", "show_chats", "show_bookmarks", "text_size",
+];
+
 pub const DEFAULTS: &[(&str, &str)] = &[
     ("placement", "sidebar"),
     ("sidebar_bar", "sidebar"),
@@ -62,6 +73,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("code_mail_action", "leave"),
     ("password_manager", "builtin"),
     ("confirm_fill", "0"),
+    // Offer addresses and cards on forms (autofill.rs).
+    ("autofill", "1"),
     ("dev_frames", "0"),
     ("private_extensions", "0"),
     ("allow_screenshots", "0"),
@@ -89,6 +102,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("telemetry_usage", "0"),
     // Settings › Your account › Sync (account.rs): on once signed in.
     ("sync", "1"),
+    // The saved passwords too, once the person turns it on.
+    ("sync_passwords", "0"),
     // The card that told of accounts (ui/app.luau), shown once; Settings' nav collapsed to icons.
     ("account_news", "0"),
     ("settings_nav_small", "0"),
@@ -123,4 +138,5 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("text_size", "2"),
     ("show_bookmarks", "0"),
     ("chats_open", "0"),
+    ("reading_open", "1"),
 ];

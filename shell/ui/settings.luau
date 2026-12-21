@@ -85,6 +85,38 @@ local function loginRow(l: any, note: string?): any
 			end } } }
 end
 
+---------- Memory by tab (the host's `tab_memory`, asked for every 3 s while Performance is open) ----------
+local tabMemory = ui.shared("tab_memory", {})
+local asking = 0
+local function askMemory(turn: number)
+	if turn ~= asking then return end
+	ui.invoke("tab_memory")
+	ui.after(3000, function() askMemory(turn) end)
+end
+ui.effect(function()
+	local on = M.settingsOpen:get() and M.settingsRoute:get() == "performance"
+	asking += 1
+	local turn = asking
+	if on then ui.after(0, function() askMemory(turn) end) end
+end)
+-- One row that follows the list itself: the page isn't built again at every reading.
+local function memoryRows(): any
+	return K.column { w_full = true,
+		ui.show(function() return #tabMemory:get() == 0 end, K.row { w_full = true, min_h = 48, px = 16, items = "center",
+			K.text("No tabs awake", "body", c("text_secondary")) }),
+		ui.each(tabMemory, function(r: any)
+			local now = ui.computed(function()
+				for _, x in tabMemory:get() do if x.id == r.id then return `{x.mb} MB` end end
+				return ""
+			end)
+			return K.row { w_full = true, h = 40, pl = 16, pr = 10, gap = 12, items = "center",
+				K.text(r.title, "body", c("text"), { truncate = true, grow = 1, min_w = 0 }),
+				K.text(function() return now:get() end, "body", c("text_secondary")),
+				K.iconButton { icon = "moon", size = 28, glyph = 14, tip = "Put tab to sleep",
+					run = function() M.sleep(r.id) ui.after(500, function() ui.invoke("tab_memory") end) end } }
+		end, { key = function(r) return r.id .. "|" .. r.title end }) }
+end
+
 ---------- Pages (settings.rs ROUTES and `sections`) ----------
 local ROUTES = {
 	{ "account", "Your account", "circle-user", 1 },
@@ -92,10 +124,10 @@ local ROUTES = {
 	{ "tidy_tabs", "Tabs", "panels-top-left", 2 }, { "spaces", "Spaces", "layout-grid", 2 },
 	{ "shortcuts", "Keyboard shortcuts", "keyboard", 2 }, { "performance", "Performance", "gauge", 2 },
 	{ "translate", "Translation", "languages", 2 }, { "ask", "Ask AI", "sparkles", 2 }, { "extensions", "Extensions", "puzzle", 2 },
-	{ "privacy", "Privacy & security", "shield", 4, { { "privacy", "Privacy" }, { "private_browsing", "Private browsing" }, { "passwords", "Passwords" } } },
+	{ "privacy", "Privacy & security", "shield", 4, { { "privacy", "Privacy" }, { "private_browsing", "Private browsing" }, { "passwords", "Passwords" }, { "autofill", "Addresses & cards" } } },
 	{ "developer", "Developer", "square-terminal", 4 }, { "about", "About", "info", 4 },
 }
-local TITLES = { privacy = "Privacy", private_browsing = "Private browsing", passwords = "Passwords",
+local TITLES = { privacy = "Privacy", private_browsing = "Private browsing", passwords = "Passwords", autofill = "Addresses & cards",
 	passwords_saved = "Saved passwords", passwords_check = "Password check" }
 local function title(id: string): string
 	if TITLES[id] then return TITLES[id] end
@@ -734,6 +766,7 @@ local function sections(id: string): { any }
 				{ sw = "wake_picture", title = "Show a picture while a tab wakes", desc = "The page's last picture, in dots, until it has loaded." },
 				{ btn = "Sleep now", title = "Put other tabs to sleep", desc = "Every tab but the one you're on, now.",
 					run = function() ui.invoke("tab_sleep_others", M.active:peek()) M.toast("Other tabs asleep", "moon") end } } },
+			{ "Memory by tab", { { el = memoryRows } } },
 			{ "Never put to sleep", siteList("never_sleep", "Sites that keep running, like music or chat.") },
 			{ "Put to sleep sooner", siteList("sleep_soon", "Sites that sleep after 5 minutes, whatever the time above.") },
 			{ "Back and forward", { { sw = "instant_back", title = "Instant back and forward", desc = "Keeps pages you leave ready to show at once. From the next start." } } },
@@ -785,8 +818,53 @@ local function sections(id: string): { any }
 		if #never == 0 then never = { { info = "", title = "No sites" } } end
 		return {
 			{ "Saved passwords", saved },
+			{ "Move passwords", {
+				{ btn = "Import", title = "Import passwords", desc = "A CSV file from another browser or password manager.", run = function() ui.invoke("pw_import") end },
+				if #(p.logins or {}) > 0 then { btn = "Export", title = "Export passwords", desc = "A CSV file that other apps can read.", run = function()
+					require("./dialog").ask { icon = "lock", title = "Export your passwords?", text = "Anyone who opens the file can read every password. Delete it once you've used it.",
+						confirm = "Export", run = function() ui.invoke("pw_export") end }
+				end } else nil } },
 			{ "Never saved", never },
 			{ "Offering", { { sw = "save_passwords", title = "Offer to save passwords", desc = "After you sign in on a site. Passwords are kept on this computer, sealed to your Windows account." } } },
+		}
+	elseif id == "autofill" then
+		local A, D = require("./autofill"), require("./dialog")
+		local function send(kind: string, i: number?) return function(v: any) v.kind, v.i = kind, i ui.invoke("autofill_save", ui.json.encode(v)) end end
+		local function editAddress(i: number?)
+			local e = i and A.kept:peek().addresses[i] or {}
+			local fields = {}
+			for _, f in { { "name", "Full name", true }, { "street-address", "Street and number", true }, { "address-line2", "Apartment, suite", true }, { "address-level2", "City" },
+				{ "address-level1", "State" }, { "postal-code", "Postal code" }, { "country-name", "Country" }, { "email", "Email" }, { "tel", "Phone" } } do
+				table.insert(fields, { key = f[1], label = f[2], wide = f[3], value = e[f[1]] })
+			end
+			D.ask { icon = "map-pin", title = if i then "Edit address" else "Add an address", confirm = "Save", fields = fields, run = send("address", i and i - 1) }
+		end
+		local function rows(kind: string, list: { any }, none: string): { any }
+			local out = {}
+			for i, e in list do
+				local a, b = A.lines(kind, e)
+				local actions = { { icon = "trash-2", tip = "Delete", run = function()
+					D.ask { icon = "trash-2", title = if kind == "card" then "Delete this card?" else "Delete this address?", text = a, confirm = "Delete",
+						run = function() ui.invoke("autofill_delete", `{kind} {i - 1}`) end }
+				end } }
+				if kind == "address" then table.insert(actions, 1, { icon = "pencil", tip = "Edit", run = function() editAddress(i) end }) end
+				table.insert(out, { title = a, desc = b, actions = actions })
+			end
+			if #out == 0 then out = { { info = "", title = none } } end
+			return out
+		end
+		local addresses = rows("address", A.kept:peek().addresses or {}, "No addresses")
+		table.insert(addresses, { btn = "Add", title = "Add an address", run = function() editAddress() end })
+		local cards = rows("card", A.kept:peek().cards or {}, "No cards")
+		table.insert(cards, { btn = "Add", title = "Add a card", desc = "Without its security code: you type that when you pay.", run = function()
+			D.ask { icon = "credit-card", title = "Add a card", confirm = "Save", run = send("card"), fields = {
+				{ key = "cc-number", label = "Card number", wide = true }, { key = "cc-name", label = "Name on card", wide = true },
+				{ key = "cc-exp-month", label = "Month (MM)" }, { key = "cc-exp-year", label = "Year (YYYY)" } } }
+		end })
+		return {
+			{ nil, { { sw = "autofill", title = "Offer on forms", desc = "You choose what to fill. A card asks for Windows Hello first." } } },
+			{ "Addresses", addresses },
+			{ "Cards", cards },
 		}
 	elseif id == "passwords_check" then
 		local p = pw:peek()
@@ -985,6 +1063,7 @@ local function page(): any
 			local vault = if route:sub(1, 9) == "passwords" then ui.json.encode(pw:get()) .. get("password_manager")
 				elseif route == "general" then tostring(ui.shared("is_default", true):get()) .. ui.shared("download_dir", ""):get() .. M.pref("link_rules")
 					.. M.pref("custom_engine") .. #M.spaces:get() .. get("confirm_quit")
+				elseif route == "autofill" then ui.json.encode(require("./autofill").kept:get())
 				elseif route == "privacy" then M.pref("device_sites") .. "|" .. M.pref("block_off_sites") .. "|" .. ui.json.encode(permitted:get() or {})
 				elseif route == "shortcuts" then M.pref("keymap")
 				elseif route == "translate" then M.pref("translate") .. M.pref("translate_others") .. M.pref("translate_langs") .. M.translateTo() .. require("./l10n").lang:get()
@@ -1206,10 +1285,14 @@ function ST.account(): any
 	end
 	local name = whoLabel()
 	local syncRows = {
-		{ title = "Sync this computer", desc = "History, bookmarks, bookmark folders and extensions. Only your computers can read them.",
+		{ title = "Sync this computer", desc = "History, bookmarks, extensions, settings and open tabs. Only your computers can read them.",
 			node = K.switch(function() return acct:get().sync.on end, function(on) ui.invoke("sync_toggle", on) end) },
 		{ title = "Last sync", desc = syncDesc(a), btn = "Sync now", off = not a.sync.on, run = function() ui.invoke("sync_now") end },
 	}
+	if a.sync.on then
+		table.insert(syncRows, 2, { title = "Sync saved passwords", desc = "Windows asks for your PIN before turning it on.",
+			node = K.switch(function() return acct:get().sync.passwords end, function(on) ui.invoke("sync_passwords", on) end) })
+	end
 	-- The recovery code (src/vault.rs): what's synced opens only with it.
 	if a.sync.on and a.sync.locked then
 		table.insert(syncRows, 2, { title = "Recovery code needed", desc = "It's in Settings › Account on a computer that already syncs.",

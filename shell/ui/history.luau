@@ -9,6 +9,8 @@ local c, t = Tk.c, Tk.t
 local H = {}
 local page = ui.shared("history_page", { q = "", days = {} })
 local search = ui.state("history_search", "")
+-- The tabs open on the person's other computers, as the last sync had them (account.rs `other_tabs`).
+local others = ui.shared("other_tabs", {})
 
 local function ask() ui.invoke("history_query", (search:peek():gsub("^%s+", ""):gsub("%s+$", ""))) end
 -- Each change to the search asks again.
@@ -43,6 +45,26 @@ local function row(r: any, first: boolean): any
 	}
 end
 
+-- Another computer's tabs, the first `n`, with Show more under them.
+local function tabRows(tabs: { any }, n: number, more: (() -> ())?): any
+	local rows = { w_full = true, gap = 0, rounded = 12, bg = c("group"), mb = 28 }
+	for i = 1, math.min(n, #tabs) do
+		local r = tabs[i]
+		table.insert(rows, K.row { w_full = true, h = 44, px = 16, gap = 12, items = "center", rounded = 10,
+			border = if i == 1 then 0 else 1, border_sides = { 1, 0, 0, 0 }, border_color = c("line"),
+			hover = { bg = c("group_hover") }, cursor = "pointer", role = "link", label = r.title,
+			on_click = function() ui.invoke("tab_open", r.url) end, icon(r),
+			K.text(r.title, "field", c("text"), { truncate = true, shrink = 1, min_w = 0, max_w = "60%" }),
+			K.text(r.host, "small", c("text_muted"), { truncate = true, grow = 1, shrink = 1, min_w = 0 }) })
+	end
+	if more then
+		table.insert(rows, K.row { w_full = true, h = 40, px = 16, items = "center", rounded = 10, border = 1, border_sides = { 1, 0, 0, 0 },
+			border_color = c("line"), hover = { bg = c("group_hover") }, cursor = "pointer", role = "button", label = "Show more", on_click = more,
+			K.text("Show more", "body", c("text_secondary")) })
+	end
+	return K.column(rows)
+end
+
 local function clear()
 	require("./dialog").ask { icon = "trash-2", title = "Clear browsing data?",
 		text = "Your history and every site's cookies are deleted. Sites you're signed in to sign you out.",
@@ -64,6 +86,14 @@ function H.view(): any
 					K.button { h = 32, px = 12, rounded = 8, bg = c("set_control"), hover = { bg = c("set_control_hover") },
 						color = c("text"), label = "Clear browsing data", on_click = clear,
 						ui.text { require("./l10n").wrap("Clear browsing data"), literal = true, text_size = t("body"), weight = 500, color = "currentColor" } } },
+				-- Each other computer's tabs over the visits, five at first; a search is of the history only.
+				ui.each(ui.computed(function() return if page:get().q == "" then others:get() or {} else {} end), function(d: any)
+					local all = ui.state(`hist_all_{d.name}`, false)
+					return K.column { w_full = true, gap = 10,
+						K.text(require("./l10n").f("Open on {}", d.name), "body", c("text_secondary"), { weight = 500, ml = 2 }),
+						ui.show(function() return all:get() or #d.tabs <= 5 end, function() return tabRows(d.tabs, #d.tabs) end),
+						ui.show(function() return not all:get() and #d.tabs > 5 end, function() return tabRows(d.tabs, 5, function() all:set(true) end) end) }
+				end, { key = function(d) return d.name .. ui.json.encode(d.tabs) end }),
 				ui.show(function() return #page:get().days == 0 end,
 					K.text(function() return if page:get().q == "" then "Pages you open show up here." else "No pages match." end,
 						"body", c("text_tertiary"), { ml = 2 })),

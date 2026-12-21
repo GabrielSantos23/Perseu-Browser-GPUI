@@ -736,6 +736,7 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 	require("./feedback").view,
 	require("./boost").view,
 	require("./logins").view,
+	require("./autofill").view,
 	require("./codes").view,
 	-- An extension's own window over the page (ui/extwin.luau).
 	require("./extwin").view(),

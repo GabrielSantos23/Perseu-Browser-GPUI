@@ -6,6 +6,7 @@ use crate::web::{self, Web};
 use crate::store;
 use crate::bridge::{Model, Tab};
 use crate::wins::{self, me, Win};
+use crate::split::Split;
 use egui::{pos2, Pos2, Rect};
 use std::{cell::RefCell, path::PathBuf, rc::Rc, sync::atomic::{AtomicBool, Ordering}, time::Duration};
 use windows::Win32::{Foundation::*, UI::HiDpi::GetDpiForWindow, UI::WindowsAndMessaging::*};
@@ -22,15 +23,6 @@ static LOADING: AtomicBool = AtomicBool::new(true);
 
 /// Types `QUESTION` into Gemini's field once it's there, then presses Send once that's on (15 s at most each).
 const GEMINI_TYPE: &str = r#"(()=>{const q=QUESTION;let n=0;const t=setInterval(()=>{const e=document.querySelector('rich-textarea .ql-editor[contenteditable="true"],div.ql-editor[contenteditable="true"]');if(!e){if(++n>60)clearInterval(t);return}clearInterval(t);e.focus();document.execCommand('insertText',false,q);let k=0;const s=setInterval(()=>{const b=document.querySelector('button.send-button:not([aria-disabled="true"]),button[aria-label*="Send"]:not([disabled]):not([aria-disabled="true"])');if(b){clearInterval(s);b.click()}else if(++k>60)clearInterval(s)},250)},250)})()"#;
-
-/// The gap between a split's two pages, where its handle is (page.rs `web`).
-const SPLIT_GAP: f32 = 8.0;
-
-/// The card's `page` rect as a split's two halves, the gap between them.
-fn split_halves(page: Rect, share: f32) -> (Rect, Rect) {
-    let x = page.left() + page.width() * share;
-    (Rect::from_min_max(page.min, pos2(x - SPLIT_GAP / 2.0, page.bottom())), Rect::from_min_max(pos2(x + SPLIT_GAP / 2.0, page.top()), page.max))
-}
 
 /// The scripts: `ui/` beside the program (a copied build), else the crate's own while it is developed.
 fn ui_dir() -> PathBuf {
@@ -194,7 +186,7 @@ fn open_window(start: Start, grab: Option<(f64, f64)>) {
 /// Tab `id` and its page, out of `from`.
 fn take_tab(from: &Win, id: u32) -> Option<(Tab, Option<web::Page>)> {
     let tab = from.model.borrow_mut().give(id)?;
-    if from.split.get().is_some_and(|(a, b, _)| a == id || b == id) { from.split.set(None) }
+    from.split.set(from.split.get().and_then(|s| s.only(|i| i != id)));
     let page = from.web.borrow_mut().as_mut().and_then(|w| w.give(id));
     Some((tab, page))
 }
@@ -791,18 +783,25 @@ fn build(cx: &mut WindowContext, start: Start) {
         }
     });
     host.counted("top_cover", |v| me().top_cover.set(v.as_f64().unwrap_or(0.0) as f32));
-    // Split view (main.rs `Act::Split`): the tab in front beside tab `v`, both web pages; `split_share` drags the
-    // handle; `unsplit` goes back to one page.
+    // Split view (split.rs): the tab in front beside tab `v`, both web pages, or `v` with those already beside it;
+    // `split_share` drags a handle; `split_out` takes one tab out; `unsplit` goes back to one page.
     let m = model.clone();
     host.counted("split", move |v| {
         let m = m.borrow();
         let web = |id: u32| m.tab(id).is_some_and(|t| t.url.starts_with("http") || t.url.starts_with("file:"));
         // ui/menus.luau says so when it isn't two web pages.
         if let Some(id) = v.as_f64().map(|id| id as u32).filter(|&id| id != m.active && web(id) && web(m.active)) {
-            me().split.set(Some((m.active, id, 0.5)));
+            me().split.set(Some(me().split.get().filter(|s| s.has(m.active)).unwrap_or(Split::new(m.active, id)).with(id)));
         }
     });
-    host.counted("split_share", |v| if let (Some((a, b, _)), Some(x)) = (me().split.get(), v.as_f64()) { me().split.set(Some((a, b, (x as f32).clamp(0.2, 0.8)))) });
+    // "x 0.4": the left column's share; "y 0.4": the top row's.
+    host.counted("split_share", |v| {
+        let (Value::Str(s), Some(mut split)) = (&v, me().split.get()) else { return };
+        let Some((axis, Ok(share))) = s.split_once(' ').map(|(a, n)| (a, n.parse::<f32>())) else { return };
+        *if axis == "y" { &mut split.y } else { &mut split.x } = share.clamp(0.2, 0.8);
+        me().split.set(Some(split));
+    });
+    host.counted("split_out", |v| if let Some(id) = v.as_f64() { me().split.set(me().split.get().and_then(|s| s.only(|i| i != id as u32))) });
     host.counted("unsplit", |_| me().split.set(None));
     host.counted("split_preview", |v| me().split_preview.set(matches!(v, Value::Bool(true))));
     // The page menu's "Open Link in Split View": the link in a tab beside the page it's on.
@@ -812,7 +811,7 @@ fn build(cx: &mut WindowContext, start: Start) {
         let mut m = m.borrow_mut();
         let front = m.active;
         let id = m.open(url, false);
-        me().split.set(Some((front, id, 0.5)));
+        me().split.set(Some(me().split.get().filter(|s| s.has(front)).unwrap_or(Split::new(front, id)).with(id)));
     });
     host.counted("modal_cover", |v| me().modal.set(matches!(v, Value::Bool(true))));
     // ui/wake.luau has faded the picture: the page shows.
@@ -843,6 +842,18 @@ fn build(cx: &mut WindowContext, start: Start) {
     }
     // A tab asleep keeps its place and lets its page go; it loads again in front.
     let (w, m) = (web.clone(), model.clone());
+    {
+        // Settings › Performance's memory by tab, as it asks while it's open: the tabs that hold most first.
+        let (m, w, sh) = (model.clone(), web.clone(), host.shared("tab_memory", Value::from_json("[]").unwrap_or_default()));
+        host.counted("tab_memory", move |_| {
+            let (m, w) = (m.borrow(), w.borrow());
+            let mut all = w.as_ref().map(|w| w.memory()).unwrap_or_default();
+            all.sort_by_key(|t| std::cmp::Reverse(t.1));
+            let rows: Vec<_> = all.into_iter().filter_map(|(id, bytes)| m.tab(id).map(|t| serde_json::json!({
+                "id": id, "title": if t.title.is_empty() { &t.url } else { &t.title }, "mb": bytes / (1024 * 1024)}))).take(10).collect();
+            sh.set(Value::from_json(&serde_json::Value::Array(rows).to_string()).unwrap_or_default());
+        });
+    }
     host.counted("tab_sleep", move |v| {
         let Some(id) = id_of(&v) else { return };
         // The tab in front goes behind the next one first (a middle click on the pin in front unloads it).
@@ -1167,14 +1178,14 @@ fn build(cx: &mut WindowContext, start: Start) {
         }
     }
     let (import_tx, import_rx) = std::sync::mpsc::channel::<crate::zgx_onboarding::Heard>();
-    let sources: Vec<_> = crate::import::sources().iter().map(|s| serde_json::json!({"id": s.id, "name": s.name})).collect();
+    let sources: Vec<_> = crate::import::profiles().iter().map(|(id, name, _)| serde_json::json!({"id": id, "name": name})).collect();
     host.shared("import_sources", Value::from_json(&serde_json::Value::Array(sources).to_string()).unwrap_or_default());
     {
         // Read off the UI thread (a big history takes a while); taken in the loop (`take_found`).
         let tx = import_tx.clone();
         host.counted("import_from", move |v| {
             let Value::Str(id) = &v else { return };
-            let picked: Vec<_> = crate::import::sources().into_iter().filter(|s| s.id == &**id).collect();
+            let picked: Vec<_> = crate::import::profiles().into_iter().filter(|(i, ..)| *i == **id).map(|(_, _, s)| s).collect();
             crate::zgx_onboarding::read(picked, false, tx.clone());
         });
         // Setup's import: the browsers ticked, "chrome,edge", a row each.
@@ -1322,8 +1333,8 @@ fn build(cx: &mut WindowContext, start: Start) {
     // seconds (for good once paused from the player), shared as `player`; Identify Song (song_id) as `song`.
     let player: Rc<std::cell::Cell<Option<(u32, Option<std::time::Instant>)>>> = Rc::default();
     let player_shared = host.shared("player", Value::from_json(r#"{"tab":0}"#).unwrap_or_default());
-    // Split view for ui/split.luau: its two tabs (0 for none) and the left one's share.
-    let split_shared = host.shared("split", Value::from_json(r#"{"a":0,"b":0,"share":0.5}"#).unwrap_or_default());
+    // Split view for ui/split.luau: its tabs, and the left column's and top row's shares.
+    let split_shared = host.shared("split", Value::from_json(r#"{"ids":[],"x":0.5,"y":0.5}"#).unwrap_or_default());
     let song: std::sync::Arc<std::sync::Mutex<Option<(u32, String, String, String, Option<std::time::Instant>)>>> = Default::default();
     let song_shared = host.shared("song", Value::from_json(r#"{"tab":0}"#).unwrap_or_default());
     {
@@ -1468,6 +1479,12 @@ fn build(cx: &mut WindowContext, start: Start) {
             account_set(|_| {});
             if on { sync_start() }
         });
+        // On only by who can unlock Windows, as an export: signed in to another account, it would take them all away.
+        host.counted("sync_passwords", |v| {
+            if !matches!(v, Value::Bool(true)) { save_setting("sync_passwords", "0"); return account_set(|_| {}) }
+            let hwnd = me().hwnd.get();
+            std::thread::spawn(move || web::say(hwnd, web::Event::SyncPasswords(crate::passwords::verify(hwnd, "Perseus wants to sync your saved passwords"))));
+        });
         host.counted("sync_now", |_| sync_start());
         // The recovery code: typed on a computer that doesn't have it, said to be saved, or given up on.
         host.counted("sync_code", |v| {
@@ -1565,7 +1582,80 @@ fn build(cx: &mut WindowContext, start: Start) {
             let i = v.as_f64().unwrap_or(-1.0) as usize;
             let m = model.borrow();
             let vt = vault.borrow();
-            if let (Some(l), Some(w)) = (vt.logins.get(i), web.borrow().as_ref()) { w.fill_login(m.active, l) }
+            let web = web.borrow();
+            let (Some(l), Some(w)) = (vt.logins.get(i), web.as_ref()) else { return };
+            if setting("confirm_fill") != "1" { return w.fill_login(m.active, l) }
+            let (id, l, hwnd) = (m.active, l.clone(), me().hwnd.get());
+            std::thread::spawn(move || if crate::passwords::verify(hwnd, "Perseus wants to fill a saved password") { web::say(hwnd, web::Event::Fill(id, l)) });
+        });
+    }
+    // Addresses and cards (autofill.rs): what's kept, for Settings; the form in front that takes one, for its offer.
+    host.shared("autofill", Value::from_json(&crate::autofill::Kept::load().unwrap_or_default().shown().to_string()).unwrap_or_default());
+    let site_form = host.shared("site_form", Value::from_json(r#"{"n":0,"kind":"","site":""}"#).unwrap_or_default());
+    let mut last_form = String::new();
+    {
+        // Every window's list follows; a private one has none.
+        let tell_kept = || { let v = Value::from_json(&crate::autofill::Kept::load().unwrap_or_default().shown().to_string()).unwrap_or_default(); for w in wins::all().iter().filter(|w| !w.private) { w.tell("autofill", v.clone()) } };
+        let notes = notes.clone();
+        host.counted("autofill_save", move |v| {
+            let Value::Str(s) = &v else { return };
+            match crate::autofill::Kept::put(&serde_json::from_str(s).unwrap_or_default()) { Ok(()) => tell_kept(), Err(e) => notes.borrow_mut().push(e.into()) }
+        });
+        host.counted("autofill_delete", move |v| if let Value::Str(s) = &v {
+            let Some((kind, Ok(i))) = s.split_once(' ').map(|(k, i)| (k, i.parse())) else { return };
+            crate::autofill::Kept::delete(kind, i);
+            tell_kept();
+        });
+        // The one picked for the form in front, by its place in the list.
+        let (model, web) = (model.clone(), web.clone());
+        host.counted("autofill_fill", move |v| {
+            let (id, web) = (model.borrow().active, web.borrow());
+            let (Some(i), Some(w), Some(kept)) = (v.as_f64(), web.as_ref(), crate::autofill::Kept::load()) else { return };
+            let Some(form) = w.form(id) else { return };
+            let card = form.kind == "card";
+            let Some(entry) = (if card { &kept.cards } else { &kept.addresses }).get(i as usize).cloned() else { return };
+            if !card { return w.fill_form(id, &form, &entry) }
+            let hwnd = me().hwnd.get();
+            std::thread::spawn(move || if crate::passwords::verify(hwnd, "Perseus wants to fill a saved card") { web::say(hwnd, web::Event::FillForm(id, form, entry)) });
+        });
+    }
+    {
+        // A strong password made for the sign-up form in front, which then says it back as a sign-in to save.
+        let (model, web, notes) = (model.clone(), web.clone(), notes.clone());
+        host.counted("login_generate", move |_| {
+            let id = model.borrow().active;
+            match (crate::passwords::generate(), web.borrow().as_ref()) {
+                (Some(made), Some(w)) => w.fill_new_password(id, &made),
+                _ => notes.borrow_mut().push("Couldn't make a password".into()),
+            }
+        });
+    }
+    {
+        let (vault, notes) = (vault.clone(), notes.clone());
+        host.counted("pw_import", move |_| {
+            let Some(file) = crate::ext::pick_file(Some(me().hwnd.get()), "CSV", "*.csv", None) else { return };
+            let read = std::fs::read(&file).map_err(|_| "Couldn't open this file".to_string());
+            let done = read.and_then(|b| vault.borrow_mut().import(&String::from_utf8_lossy(&b)));
+            notes.borrow_mut().push(match done {
+                Ok(d) if d.kept > 0 => crate::l10n::f("{} passwords added · {} kept as they were", &[&d.added, &d.kept]),
+                Ok(d) => crate::l10n::f("{} passwords added", &[&d.added]),
+                Err(e) => e,
+            });
+        });
+    }
+    {
+        // Every password, unsealed, in a file: only after Windows Hello.
+        let vault = vault.clone();
+        host.counted("pw_export", move |_| {
+            let (logins, hwnd) = (vault.borrow().logins.clone(), me().hwnd.get());
+            std::thread::spawn(move || {
+                if !crate::passwords::verify(hwnd, "Perseus wants to export your saved passwords") { return }
+                // The dialog wants an apartment of its own, which this thread isn't since Windows Hello.
+                let file = std::thread::spawn(move || crate::ext::pick_file(Some(hwnd), "CSV", "*.csv", Some("Perseus Passwords.csv"))).join().ok().flatten();
+                let Some(file) = file else { return };
+                let done = std::fs::write(file, crate::passwords::export(&logins)).is_ok();
+                web::say(hwnd, web::Event::Said(if done { "Passwords exported" } else { "Couldn't save the file" }.into()));
+            });
         });
     }
     {
@@ -1867,7 +1957,14 @@ fn build(cx: &mut WindowContext, start: Start) {
                     }
                     // Only the tab in front: another's dialog would come from nowhere.
                     web::Event::Print(state) => if let Some(id) = w.id_of(&state).filter(|id| *id == m.active) { w.print(id) },
+                    web::Event::Fill(id, login) => w.fill_login(id, &login),
+                    web::Event::FillForm(id, form, entry) => w.fill_form(id, &form, &entry),
                     web::Event::Said(text) => notes.borrow_mut().push(text),
+                    web::Event::SyncPasswords(yes) => {
+                        if yes { save_setting("sync_passwords", "1") }
+                        account_set(|_| {});
+                        if yes { sync_start() }
+                    }
                     web::Event::Note(state, what) => if w.id_of(&state) == Some(m.active) {
                         keys_n += 1.0;
                         let (page_note, v) = (page_note.clone(), Value::from_json(&serde_json::json!({"n": keys_n, "what": what}).to_string()).unwrap_or_default());
@@ -1881,8 +1978,8 @@ fn build(cx: &mut WindowContext, start: Start) {
                     }
                     // A click in the other half of a split makes it the tab in front.
                     web::Event::Focused(state) => {
-                        if let (Some(id), Some((a, b, _))) = (w.id_of(&state), me().split.get()) {
-                            if (id == a || id == b) && m.active != id { m.select(id) }
+                        if let (Some(id), Some(split)) = (w.id_of(&state), me().split.get()) {
+                            if split.has(id) && m.active != id { m.select(id) }
                         }
                     }
                     web::Event::OpenTab(u) => { if setting("links_beside") == "1" { m.open_beside(&u, true) } else { m.open(&u, true) }; }
@@ -2002,19 +2099,18 @@ fn build(cx: &mut WindowContext, start: Start) {
                 }
             }
             // The tab in front has its page (a tab from last run sleeps until then); a new tab has none. A split
-            // whose tab closed or left the web ends; while one of its two is in front, both show.
+            // lets go of a tab that closed or left the web; while one of its tabs is in front, all show.
             let tab = m.active;
             let web_tab = |id: u32| m.tab(id).is_some_and(|t| t.url.starts_with("http") || t.url.starts_with("file:"));
-            if me().split.get().is_some_and(|(a, b, _)| !web_tab(a) || !web_tab(b)) { me().split.set(None) }
-            let split = me().split.get().filter(|&(a, b, _)| tab == a || tab == b);
-            let (a, b, share) = me().split.get().unwrap_or((0, 0, 0.5));
-            let sj = serde_json::json!({"a": a, "b": b, "share": share}).to_string();
+            me().split.set(me().split.get().and_then(|s| s.only(web_tab)));
+            let split = me().split.get().filter(|s| s.has(tab));
+            let sj = me().split.get().map(|s| serde_json::json!({"ids": s.ids().collect::<Vec<_>>(), "x": s.x, "y": s.y})).unwrap_or_else(|| serde_json::json!({"ids": [], "x": 0.5, "y": 0.5})).to_string();
             if sj != last_split {
                 let (sh, v) = (split_shared.clone(), Value::from_json(&sj).unwrap_or_default());
                 later.push(Box::new(move || { sh.set(v); }));
                 last_split = sj;
             }
-            for id in split.map_or(vec![tab], |(a, b, _)| vec![a, b]) {
+            for id in split.map_or(vec![tab], |s| s.ids().collect()) {
                 if let Some(url) = m.tab(id).map(|t| t.url.clone()).filter(|u| !u.is_empty() && !u.starts_with("perseus:")) {
                     if !w.has(id) {
                         w.open(id, &url);
@@ -2264,8 +2360,8 @@ fn build(cx: &mut WindowContext, start: Start) {
             let card = Rect::from_min_max(pos2(left, top), pos2(rc.right as f32 / ppp - right, rc.bottom as f32 / ppp - GUTTER));
             // A screenshot frozen in the card stands where the page was.
             let sides = match split {
-                Some((a, b, share)) => { let (l, r) = split_halves(card, share); vec![(a, l), (b, r)] }
-                None if me().split_preview.get() => vec![(tab, split_halves(card, 0.5).0)],
+                Some(s) => s.places(card),
+                None if me().split_preview.get() => vec![(tab, Split::new(tab, u32::MAX).places(card)[0].1)],
                 None => vec![(tab, card)],
             };
             let mut shown: Vec<_> = sides.into_iter().filter(|&(id, _)| w.has(id) && (split.is_some() || w.read(id, |s| s.broke) == Some(0)) && !me().grab_shown.get() && !me().modal.get() && !me().onboarding.get())
@@ -2446,7 +2542,9 @@ fn build(cx: &mut WindowContext, start: Start) {
                 let frames = w.frames(model.borrow().active);
                 let logins: Vec<_> = vt.for_origin(&here).into_iter().map(|(i, l)| serde_json::json!({"i": i, "user": l.user}))
                     .chain(frames.iter().filter(|f| **f != here).flat_map(|f| vt.for_origin(f)).map(|(i, l)| serde_json::json!({"i": i, "user": l.user, "site": crate::passwords::site(&l.origin)}))).collect();
-                serde_json::json!({"site": crate::passwords::site(&here), "logins": logins}).to_string()
+                let builtin = matches!(setting("password_manager").as_str(), "" | "builtin");
+                let signup = if builtin && !store::private() && setting("save_passwords") != "0" { w.signup(model.borrow().active) } else { 0 };
+                serde_json::json!({"site": crate::passwords::site(&here), "logins": logins, "signup": signup}).to_string()
             };
             {
                 let m = model.borrow();
@@ -2461,6 +2559,15 @@ fn build(cx: &mut WindowContext, start: Start) {
                     later.push(Box::new(move || { sh.set(v); }));
                     last_code = json;
                 }
+            }
+            let form_json = match w.form(model.borrow().active).filter(|_| setting("autofill") != "0") {
+                Some(f) => serde_json::json!({"n": f.n, "kind": f.kind, "site": crate::passwords::site(&f.origin)}).to_string(),
+                None => r#"{"n":0,"kind":"","site":""}"#.to_string(),
+            };
+            if form_json != last_form {
+                let (sh, v) = (site_form.clone(), Value::from_json(&form_json).unwrap_or_default());
+                later.push(Box::new(move || { sh.set(v); }));
+                last_form = form_json;
             }
             if sl_json != last_sl {
                 let (sh, v) = (site_logins.clone(), Value::from_json(&sl_json).unwrap_or_default());
@@ -2764,10 +2871,10 @@ fn archived_json_now() -> Value {
 }
 
 /// Every 30 s: tabs idle past Settings › Performance's time go to sleep (their page let go), and past Settings ›
-/// Tabs › Archive's time go to the Archive (returned). The tab in front, and the other half of a split, stay.
+/// Tabs › Archive's time go to the Archive (returned). The tab in front, and those in a split, stay.
 fn idle_tabs(m: &crate::bridge::Model, w: &mut web::Web, used: &mut std::collections::HashMap<u32, std::time::Instant>) -> Vec<u32> {
     let now = std::time::Instant::now();
-    let split = me().split.get().map(|(a, b, _)| [a, b]).unwrap_or_default();
+    let split = me().split.get().map(|s| s.ids().collect::<Vec<_>>()).unwrap_or_default();
     let idle = |id: u32, used: &mut std::collections::HashMap<u32, std::time::Instant>| now.duration_since(*used.entry(id).or_insert(now));
     let mins = |key: &str| setting(key).parse::<u64>().ok().map(|n| Duration::from_secs(n * 60));
     // Sleep: Memory saver on, a time chosen; pinned tabs kept awake when Settings › Performance says.
@@ -2927,7 +3034,7 @@ fn account_json() -> String {
             "email": a.session.as_ref().map(|s| s.email.clone()).unwrap_or_else(|| a.email.clone()),
             "stage": a.stage, "error": a.error, "card": a.card,
             "device": std::env::var("COMPUTERNAME").unwrap_or_default(),
-            "sync": {"on": setting("sync") != "0", "busy": a.busy, "at": a.at, "error": a.sync_error,
+            "sync": {"on": setting("sync") != "0", "passwords": setting("sync_passwords") == "1", "busy": a.busy, "at": a.at, "error": a.sync_error,
                 "locked": a.locked, "code": a.code.as_ref().map(|(c, _)| crate::vault::shown(c)).unwrap_or_default(), "code_saved": a.code.as_ref().is_some_and(|c| c.1)},
             "offers": a.offers.iter().map(|(id, name)| serde_json::json!({"id": id, "name": name})).collect::<Vec<_>>(),
         }).to_string()
@@ -3004,7 +3111,8 @@ fn account_take(done: AccountDone) {
             // With another code it isn't what this computer last synced with: joined, nothing here deleted for it.
             if new_code { base.retain(|k, _| k == "ext_dismissed") }
             // A kind the cloud has no copy of (never pushed, or wiped) merges as a first sync: nothing here is deleted for it.
-            let b = |k: &str| if remote.iter().any(|(n, _)| n == k) { base.get(k).cloned().unwrap_or_default() } else { Default::default() };
+            let last = base.clone();
+            let b = |k: &str| if remote.iter().any(|(n, _)| n == k) { last.get(k).cloned().unwrap_or_default() } else { Default::default() };
             let history = wins::history();
             let visits = acc::merge3(&b("history"), &history.borrow().visits, &acc::history_of(&doc("history")), |v| v.url.clone(), acc::join_visit);
             history.borrow_mut().replace(visits);
@@ -3025,12 +3133,51 @@ fn account_take(done: AccountDone) {
             base.insert("history".into(), visits.iter().map(|v| v.url.clone()).collect());
             base.insert("bookmarks".into(), marks.iter().map(|m| m.url.clone()).collect());
             base.insert("folders".into(), folders.iter().cloned().collect());
-            let docs = vec![
+            // The settings that follow the person, and the ones another computer changed taken by every window here.
+            let set = acc::join_settings(&b("settings"), setting, &doc("settings"));
+            let changed: Vec<_> = set.iter().filter(|(k, v)| setting(k) != *v).collect();
+            for (k, v) in &changed { save_setting(k, v) }
+            if !changed.is_empty() { let all = prefs_value(); for w in wins::all() { w.tell("prefs_now", all.clone()) } }
+            base.insert("settings".into(), set.iter().map(|(k, v)| format!("{k}={v}")).collect());
+            let me = std::env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into());
+            let tabs = acc::tabs_doc(&doc("tabs"), &me, &store::load_session(), now_secs());
+            let others = Value::from_json(&acc::other_tabs(&tabs, &me).to_string()).unwrap_or_default();
+            for w in wins::all().iter().filter(|w| !w.private) { w.tell("other_tabs", others.clone()) }
+            // The spaces, by name, in every window; a deleted one's tabs go to the one before it.
+            let windows: Vec<_> = wins::all().into_iter().filter(|w| !w.private).collect();
+            let here = windows.first().map_or_else(store::load_spaces, |w| w.model.borrow().spaces.clone());
+            let (renamed, gone, new) = acc::space_changes(&b("spaces"), &here, &acc::spaces_of(&doc("spaces")));
+            for w in &windows {
+                let mut m = w.model.borrow_mut();
+                for (i, name) in &renamed { m.edit_space(*i, Some(name), None, None) }
+                for (name, icon, color) in &new {
+                    m.add_space(name);
+                    let last = m.spaces.len() - 1;
+                    m.edit_space(last, None, Some(icon), Some(*color));
+                }
+                for i in gone.iter().rev() { m.delete_space(*i) }
+            }
+            let spaces = windows.first().map_or(here, |w| w.model.borrow().spaces.clone());
+            base.insert("spaces".into(), spaces.iter().map(|s| s.0.clone()).collect());
+            let mut docs = vec![
+                ("spaces".to_string(), acc::spaces_doc(&spaces)),
+                ("settings".to_string(), serde_json::Value::Object(set.into_iter().map(|(k, v)| (k.to_string(), v.into())).collect())),
+                ("tabs".to_string(), tabs),
                 ("history".to_string(), acc::history_doc(&visits)),
                 ("bookmarks".to_string(), acc::marks_doc(&marks)),
                 ("folders".to_string(), serde_json::json!(folders)),
                 ("extensions".to_string(), acc::exts_doc(&exts)),
             ];
+            if setting("sync_passwords") == "1" {
+                let vault = wins::vault();
+                let mut vault = vault.borrow_mut();
+                // None here at all (a file Windows couldn't open, too) isn't every one deleted.
+                let known = if vault.logins.is_empty() { Default::default() } else { b("passwords") };
+                let logins = acc::join_logins(&known, &vault.logins, &acc::logins_of(&doc("passwords")));
+                if logins != vault.logins { vault.logins = logins; vault.save() }
+                base.insert("passwords".into(), vault.logins.iter().map(acc::login_key).collect());
+                docs.push(("passwords".into(), acc::logins_doc(&vault.logins)));
+            }
             account_job(move || { let r = acc::push(&s, &code, &docs); AccountDone::Pushed(s, r, base) });
         }
         AccountDone::Pushed(s, r, base) => {

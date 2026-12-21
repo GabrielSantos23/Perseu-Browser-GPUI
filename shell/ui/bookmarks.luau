@@ -23,6 +23,20 @@ end
 
 local function marks(): { any } return shared:get().marks or {} end
 local function folders(): { string } return shared:get().folders or {} end
+-- The reading list: a bookmarks folder of this name, so it's kept and synced as they are, there while it has pages. The
+-- sidebar has a section for it; without a sidebar it's on the bar.
+local READING = "Reading list"
+local function barFolders(): { string }
+	local out = table.clone(folders())
+	local at = if M.get("placement") == "sidebar" then table.find(out, READING) else nil
+	if at then table.remove(out, at) end
+	return out
+end
+local function kept(): { any }
+	local out = {}
+	for _, b in marks() do if b.folder ~= READING then table.insert(out, b) end end
+	return out
+end
 local function save(list: { any }, dirs: { string }?)
 	ui.invoke("bookmarks_set", { marks = list, folders = dirs or folders() })
 end
@@ -58,9 +72,32 @@ function BM.toggle()
 	end
 end
 
+function BM.later(url: string, title: string)
+	if BM.find(url) then M.toast("Already saved") return end
+	local list, dirs = table.clone(marks()), table.clone(folders())
+	table.insert(list, { url = url, title = title, folder = READING, icon_only = false })
+	if not table.find(dirs, READING) then table.insert(dirs, READING) end
+	save(list, dirs)
+	M.toast("Added to the reading list", "book-open")
+end
+BM.reading = ui.computed(function()
+	local out = {}
+	for _, b in marks() do if b.folder == READING then table.insert(out, 1, b) end end
+	return out
+end)
+local function doneReading(url: string)
+	local list, dirs = {}, table.clone(folders())
+	for _, b in marks() do if not (b.url == url and b.folder == READING) then table.insert(list, b) end end
+	if #BM.reading:peek() <= 1 then
+		local at = table.find(dirs, READING)
+		if at then table.remove(dirs, at) end
+	end
+	save(list, dirs)
+end
+
 -- Whether it shows, and so the room it takes over the page.
 function BM.shown(): boolean
-	if #marks() == 0 and #folders() == 0 then return false end
+	if #kept() == 0 and #barFolders() == 0 then return false end
 	local m = mode()
 	if m == "always" then return true end
 	local tb = M.activeTab()
@@ -193,12 +230,22 @@ local function siteIcon(b: any): any
 end
 -- The sidebar's Bookmarks (Show in sidebar): every one, as the bar's: a click opens it here, Ctrl or a middle click in a new tab.
 function BM.rows(): any
-	return ui.each(ui.computed(marks), function(b: any)
+	return ui.each(ui.computed(kept), function(b: any)
 		return K.row { w_full = true, h = S.row, px = 7, gap = 8, rounded = R.sm, items = "center", hover = { bg = c("raised") },
 			on_click = function(e) open(b.url, e and e.ctrl or false) end,
 			on_aux_click = function(e) if e.button == "middle" then open(b.url, true) end end,
 			context_menu = K.context(function() return markMenu(b) end), context_menu_style = K.contextStyle,
 			siteIcon(b), K.text(if b.title ~= "" then b.title else hostOf(b.url), "body", c("text_tab"), { truncate = true, grow = 1, min_w = 0 }) }
+	end, { key = function(b) return b.url .. "|" .. b.title end })
+end
+-- The sidebar's reading list, newest first: a click opens the page, its check takes it off the list.
+function BM.readingRows(): any
+	return ui.each(BM.reading, function(b: any)
+		return K.row { w_full = true, h = S.row, pl = 7, pr = 3, gap = 8, rounded = R.sm, items = "center", hover = { bg = c("raised") },
+			on_click = function() open(b.url, true) end,
+			context_menu = K.context(function() return markMenu(b) end), context_menu_style = K.contextStyle,
+			siteIcon(b), K.text(if b.title ~= "" then b.title else hostOf(b.url), "body", c("text_tab"), { truncate = true, grow = 1, min_w = 0 }),
+			K.iconButton { icon = "check", size = 22, glyph = 13, tip = "Mark as read", run = function() doneReading(b.url) end } }
 	end, { key = function(b) return b.url .. "|" .. b.title end })
 end
 -- shortcut: widths are estimated from the name's length (no text measure here), so the overflow point is close, not exact.
@@ -218,7 +265,7 @@ local function layout(width: number): (any, any, any, any)
 	local room = width - 6 - 6 - S.bar_button - 8
 	local x = 0
 	local shownF, overF, shownM, overM = {}, {}, {}, {}
-	for _, f in folders() do
+	for _, f in barFolders() do
 		local w = 7 + 14 + 6 + nameW(f) + 8
 		if #overF == 0 and x + w <= room then table.insert(shownF, f) x += w + 2 else table.insert(overF, f) end
 	end

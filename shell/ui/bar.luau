@@ -721,6 +721,7 @@ B.Field = ui.component(function(p: any)
 			reader, translate,
 			B.panelButton { kind = "sitemenu", key = key, icon = "sliders-horizontal", size = 24, glyph = 14, round = true, tip = "Site controls", align = "end" },
 			require("./logins").key(24, 14, nil, true),
+			require("./autofill").key(24, 14, nil, true),
 			K.iconButton { icon = "star", size = 24, glyph = 14, round = true, tip = "Bookmark this page", keys = "Ctrl+D", run = function() require("./bookmarks").toggle() end } }),
 		p.reload and K.iconButton { icon = "rotate-cw", size = 24, glyph = 14, round = true, tip = "Reload", keys = "Ctrl+R", run = M.reload,
 			glyph_extra = { rotate = ui.tween(M.spin, { duration = 520, ease = Tk.ease.move }) } } or nil,
@@ -747,6 +748,7 @@ function B.sidebarAddress(): any
 		ui.show(function() return not empty() end, K.row { gap = 0, items = "center",
 			B.panelButton { kind = "sitemenu", key = key, icon = "sliders-horizontal", size = 24, glyph = 14, rounded = 6, tip = "Site controls", align = "start" },
 			require("./logins").key(24, 14, 12),
+			require("./autofill").key(24, 14, 12),
 			K.iconButton { icon = "star", size = 24, glyph = 14, rounded = 12, tip = "Bookmark this page", keys = "Ctrl+D", run = function() require("./bookmarks").toggle() end } }),
 	}
 	return omniPopover(key, pill, 560)
@@ -788,6 +790,7 @@ function B.compactAddress(): any
 			end, text_size = t("label"), color = c("text_muted"), truncate = true, shrink = 1, min_w = 0 } },
 		ui.show(function() return not empty() end, K.row { gap = 0, items = "center",
 			require("./logins").key(26, 15, R.sm),
+			require("./autofill").key(26, 15, R.sm),
 			K.iconButton { icon = "star", size = 26, rounded = R.sm, tip = "Bookmark this page", keys = "Ctrl+D", run = function() require("./bookmarks").toggle() end },
 			reader, translate,
 			B.panelButton { kind = "sitemenu", key = key, icon = "sliders-horizontal", size = 26, rounded = R.sm, tip = "Site controls", align = "end" } }),

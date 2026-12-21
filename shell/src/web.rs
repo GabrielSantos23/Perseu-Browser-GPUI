@@ -119,8 +119,8 @@ pub const MAIL_PREFIX: &str = "\u{1}perseus-mail:";
 /// Put in each web page's main frame before its scripts (they may silence `console.log` later): as a form goes off
 /// (submitted, its button pressed, Enter in a field) with a password typed in it, it reports the account and password.
 /// A sign-in that asks for the account on one page and the password on the next keeps the account in the tab's
-/// sessionStorage between them.
-const LOGIN_SCRIPT: &str = r#"((say) => { try {
+/// sessionStorage between them. The first time a new password's field is gone into, it says so (`signup`).
+const LOGIN_SCRIPT: &str = r#"((say, signup) => { try {
 const KEY = '__perseusUser';
 let last = '';
 const shown = (i) => i.getClientRects().length > 0;
@@ -143,6 +143,14 @@ const send = (root) => {
   last = said;
   say(user, pw.value);
 };
+let asked = false;
+addEventListener('focusin', (e) => {
+  const i = e.target;
+  if (asked || !(i instanceof HTMLInputElement) || i.type !== 'password' || i.value) return;
+  const all = [...(i.form || document).querySelectorAll('input[type=password]')].filter(shown);
+  if (i.autocomplete === 'new-password' || (all.length > 1 && i.autocomplete !== 'current-password')) { asked = true; signup(); }
+}, true);
+addEventListener('perseus-made', (e) => send(e.target.form), true);
 addEventListener('submit', (e) => send(e.target), true);
 addEventListener('click', (e) => {
   const b = e.target instanceof Element && e.target.closest('button,input[type=submit],input[type=image],[role=button]');
@@ -266,6 +274,12 @@ pub struct PageState {
     upgraded: Option<String>,
     /// The origins of the frames loaded in it, for their saved sign-ins.
     pub frames: Vec<String>,
+    /// The processes its frames have been in, some gone by now or left for another page.
+    pids: Vec<u32>,
+    /// A form in it asks for a new password: which such form this is, counted (0: none).
+    pub signup: u32,
+    /// The form gone into last that takes an address or a card (autofill.rs).
+    pub form: Option<Form>,
     /// What the looks at it found (page_scripts): its language's code, and whether it's an article to read. And how its
     /// translation goes: "", "working" or "done".
     pub lang: String,
@@ -374,7 +388,13 @@ pub enum Event {
     Login(Shared, String, String, String),
     /// The page called `window.print()`.
     Print(Shared),
+    /// A saved sign-in to fill in a tab, after Windows Hello.
+    Fill(u32, crate::passwords::Login),
     /// Something to say in a toast.
+    /// A card to fill in a tab's form, after Windows Hello.
+    FillForm(u32, Form, serde_json::Map<String, serde_json::Value>),
+    /// Whether Windows Hello let saved passwords sync.
+    SyncPasswords(bool),
     Said(String),
     /// A code field took the focus: its page, and where it is in the page (left, top, width, height).
     CodeField(Shared, [f32; 4]),
@@ -705,6 +725,11 @@ wrap_render_process_handler! {
             let (Some(frame), Some(context)) = (frame, context) else { return };
             let url = userfree(&frame.url());
             let top = _browser.as_ref().and_then(|b| b.main_frame()).map(|f| userfree(&f.url())).filter(|u| !u.is_empty()).unwrap_or_else(|| url.clone());
+            // The process the frame is in, for its tab's memory (`Web::memory`).
+            if let Some(mut m) = process_message_create(Some(&"pid".into())) {
+                if let Some(l) = m.argument_list() { l.set_int(0, std::process::id() as i32); }
+                frame.send_process_message(ProcessId::BROWSER, Some(&mut m));
+            }
             if url.starts_with("chrome-extension://") && _browser.is_some_and(|b| POPUPS.lock().unwrap().contains(&b.identifier())) {
                 // Chrome's popup isn't in a tab: extensions (Bitwarden) size themselves only when `tabs.getCurrent` says so.
                 let (mut value, mut exception) = (None, None);
@@ -724,10 +749,11 @@ wrap_render_process_handler! {
                 let script = DEVICE_SCRIPT.replace("FRAME", &userfree(&frame.identifier()));
                 let (mut value, mut exception) = (None, None);
                 context.eval(Some(&script.as_str().into()), Some(&"perseus:devices".into()), 1, Some(&mut value), Some(&mut exception));
-                tell(context, "login", LOGIN_SCRIPT);
+                tell(context, &["login", "signup"], LOGIN_SCRIPT);
+                tell(context, &["form"], &crate::autofill::detect());
                 if frame.is_main() != 0 {
                     // shortcut: a frame's own print() still does nothing, as only whole pages are made a PDF.
-                    tell(context, "print", PRINT_SCRIPT);
+                    tell(context, &["print"], PRINT_SCRIPT);
                     let script = crate::mailcodes::FIELD_SCRIPT.replace("PREFIX", &CODE_PREFIX.escape_unicode().to_string());
                     let (mut value, mut exception) = (None, None);
                     context.eval(Some(&script.as_str().into()), Some(&"perseus:codes".into()), 1, Some(&mut value), Some(&mut exception));
@@ -757,13 +783,18 @@ wrap_render_process_handler! {
     }
 }
 
-/// Runs `script`, a function, with one that sends `name` and what it's called with to the browser process. A page can't
+/// A form that takes an address or a card: a number of its own, which kind, its site and its frame.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Form { pub n: u32, pub kind: String, pub origin: String, pub frame: String }
+
+/// Runs `script`, a function, with one for each of `names` that sends it and what it's called with to the browser process. A page can't
 /// reach it, and the browser process knows itself which frame a message is from.
-fn tell(context: &mut V8Context, name: &str, script: &str) {
+fn tell(context: &mut V8Context, names: &[&str], script: &str) {
     let (mut run, mut exception) = (None, None);
     context.eval(Some(&script.into()), Some(&"perseus:tell".into()), 1, Some(&mut run), Some(&mut exception));
     let Some(run) = run.filter(|f| f.is_function() != 0) else { return };
-    run.execute_function_with_context(Some(context), None, Some(&[v8_value_create_function(Some(&name.into()), Some(&mut Tell::new()))]));
+    let told: Vec<_> = names.iter().map(|n| v8_value_create_function(Some(&(*n).into()), Some(&mut Tell::new()))).collect();
+    run.execute_function_with_context(Some(context), None, Some(&told));
 }
 wrap_v8_handler! {
     struct Tell;
@@ -1550,6 +1581,44 @@ if (pw) set(pw, p);
         });
     }
 
+    /// Fills a password just made into the empty new-password fields of tab `id`'s page, and says it back (LOGIN_SCRIPT).
+    pub fn fill_new_password(&self, id: u32, pass: &str) {
+        let js = format!(r#"(() => {{
+const shown = (i) => i.getClientRects().length > 0, all = [...document.querySelectorAll('input[type=password]')].filter(shown);
+const fresh = all.filter((i) => i.autocomplete === 'new-password'), into = fresh.length ? fresh : all.filter((i) => i.autocomplete !== 'current-password' && !i.value);
+for (const el of into) {{ Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, {}); el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); }}
+if (into[0]) into[0].dispatchEvent(new CustomEvent('perseus-made', {{ bubbles: true }}));
+}})()"#, serde_json::json!(pass));
+        self.with(id, |b| if let Some(f) = b.focused_frame().or_else(|| b.main_frame()) { f.execute_java_script(Some(&js.as_str().into()), None, 0) });
+    }
+
+    /// The memory each open tab's processes hold, in bytes. A process several tabs share is split between them.
+    /// shortcut: a process it left but that lives on for other tabs still counts for it; needs Chromium's own list.
+    pub fn memory(&self) -> Vec<(u32, u64)> {
+        let mut users: HashMap<u32, u64> = HashMap::new();
+        let tabs: Vec<(u32, Vec<u32>)> = self.pages.iter().map(|(id, p)| {
+            let mut s = p.state.lock().unwrap();
+            s.pids.retain(|pid| crate::telemetry::process_memory(*pid) > 0);
+            (*id, s.pids.clone())
+        }).collect();
+        for pid in tabs.iter().flat_map(|t| &t.1) { *users.entry(*pid).or_default() += 1 }
+        tabs.into_iter().map(|(id, pids)| (id, pids.iter().map(|p| crate::telemetry::process_memory(*p) / users[p]).sum())).collect()
+    }
+
+    /// The form in tab `id`'s page that takes an address or a card.
+    pub fn form(&self, id: u32) -> Option<Form> { self.pages.get(&id).and_then(|p| p.state.lock().unwrap().form.clone()) }
+    /// Fills `entry` into `form`, in the frame it was in, while that's still a page of the same site.
+    pub fn fill_form(&self, id: u32, form: &Form, entry: &serde_json::Map<String, serde_json::Value>) {
+        self.with(id, |b| if let Some(f) = b.frame_by_identifier(Some(&form.frame.as_str().into())) {
+            if crate::passwords::origin(&userfree(&f.url())).as_ref() == Some(&form.origin) {
+                f.execute_java_script(Some(&crate::autofill::fill(&form.origin, entry).as_str().into()), None, 0)
+            }
+        });
+    }
+
+    /// Which sign-up form tab `id`'s page has (`PageState::signup`).
+    pub fn signup(&self, id: u32) -> u32 { self.pages.get(&id).map(|p| p.state.lock().unwrap().signup).unwrap_or(0) }
+
     /// The origins of the frames in tab `id`'s page.
     pub fn frames(&self, id: u32) -> Vec<String> { self.pages.get(&id).map(|p| p.state.lock().unwrap().frames.clone()).unwrap_or_default() }
 
@@ -1943,6 +2012,8 @@ wrap_load_handler! {
                 (s.media, s.failed, s.broke) = (None, false, 0);
                 (s.lang, s.article, s.translated) = (String::new(), false, "");
                 s.frames.clear();
+                s.signup = 0;
+                s.form = None;
                 drop(s);
                 wake();
             }
@@ -2575,6 +2646,31 @@ wrap_client! {
                 "login" => {
                     let Some(list) = message.argument_list() else { return 1 };
                     push_from(&self.state, Event::Login(self.state.clone(), userfree(&frame.url()), userfree(&list.string(0)), userfree(&list.string(1))));
+                    wake();
+                }
+                "pid" => if let Some(list) = message.argument_list() {
+                    let mut s = self.state.lock().unwrap();
+                    let pid = list.int(0) as u32;
+                    if !s.pids.contains(&pid) { s.pids.push(pid) }
+                },
+                "signup" => {
+                    static ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                    self.state.lock().unwrap().signup = ASKED.fetch_add(1, Ordering::Relaxed) + 1;
+                    wake();
+                }
+                "form" => {
+                    let kind = message.argument_list().map(|l| userfree(&l.string(0))).unwrap_or_default();
+                    let Some(origin) = crate::passwords::origin(&userfree(&frame.url())) else { return 1 };
+                    // A card goes only over https, or to this computer.
+                    let safe = origin.starts_with("https://") || matches!(host(&origin).split(':').next(), Some("localhost" | "127.0.0.1"));
+                    if kind != "address" && (kind != "card" || !safe) { return 1 }
+                    static ASKED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+                    let mut s = self.state.lock().unwrap();
+                    let form = Form { n: 0, kind, origin, frame: userfree(&frame.identifier()) };
+                    // The same form again keeps its number: it's offered once.
+                    if s.form.as_ref().is_some_and(|f| Form { n: 0, ..f.clone() } == form) { return 1 }
+                    s.form = Some(Form { n: ASKED.fetch_add(1, Ordering::Relaxed) + 1, ..form });
+                    drop(s);
                     wake();
                 }
                 "print" if frame.is_main() != 0 => push_from(&self.state, Event::Print(self.state.clone())),

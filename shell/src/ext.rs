@@ -519,18 +519,29 @@ pub fn pick_folder(owner: Option<isize>) -> Option<PathBuf> {
 }
 
 /// Windows' file picker for one picture, over the browser window.
-pub fn pick_image(owner: Option<isize>) -> Option<PathBuf> {
-    use windows::core::w;
+pub fn pick_image(owner: Option<isize>) -> Option<PathBuf> { pick_file(owner, "Images", "*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp", None) }
+
+/// Windows' file picker for one of `kinds` ("*.csv"), called `name`; with `save`, where to put one so called.
+pub fn pick_file(owner: Option<isize>, name: &str, kinds: &str, save: Option<&str>) -> Option<PathBuf> {
+    use windows::core::{HSTRING, PCWSTR};
     use windows::Win32::Foundation::HWND;
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoTaskMemFree, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-    use windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
+    use windows::Win32::UI::Shell::{FileOpenDialog, FileSaveDialog, IFileDialog, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        dialog.SetOptions(dialog.GetOptions().ok()? | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM).ok()?;
-        let kinds = [COMDLG_FILTERSPEC { pszName: w!("Images"), pszSpec: w!("*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp") }];
-        dialog.SetFileTypes(&kinds).ok()?;
+        let dialog: IFileDialog = CoCreateInstance(if save.is_some() { &FileSaveDialog } else { &FileOpenDialog }, None, CLSCTX_INPROC_SERVER).ok()?;
+        let (name, spec) = (HSTRING::from(name), HSTRING::from(kinds));
+        dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(name.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) }]).ok()?;
+        let options = dialog.GetOptions().ok()? | FOS_FORCEFILESYSTEM;
+        match save {
+            Some(file) => {
+                dialog.SetFileName(&HSTRING::from(file)).ok()?;
+                dialog.SetDefaultExtension(&HSTRING::from(kinds.trim_start_matches("*."))).ok()?;
+                dialog.SetOptions(options).ok()?;
+            }
+            None => dialog.SetOptions(options | FOS_FILEMUSTEXIST).ok()?,
+        }
         dialog.Show(owner.map(|h| HWND(h as _))).ok()?;
         let name = dialog.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
         let path = name.to_string().ok();

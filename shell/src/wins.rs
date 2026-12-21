@@ -31,8 +31,8 @@ pub struct Win {
     pub cover: Cell<Option<(f32, f32, f32)>>,
     /// The hidden top bar's height while it slides over the page (`top_cover`), which the page's window keeps off.
     pub top_cover: Cell<f32>,
-    /// Split view (egui's `App::split`): the two tabs, left then right, and the left one's share of the card.
-    pub split: Cell<Option<(u32, u32, f32)>>,
+    /// Split view (split.rs): the tabs sharing the card.
+    pub split: Cell<Option<crate::split::Split>>,
     /// A tab dragged over the page's right half (ui/split.luau): the page in front shows in the left half, as it would
     /// split, the drop's place beside it.
     pub split_preview: Cell<bool>,

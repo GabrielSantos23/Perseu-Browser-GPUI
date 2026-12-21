@@ -25,13 +25,14 @@ function Menus.tab(id: number): { any }
 		{ label = "Add to new group", icon = "folder", run = function() M.newGroup(id) end },
 		{ label = "Move to space", icon = "layout-grid", sub = spaces },
 		{ label = "Move to new window", icon = "app-window", disabled = M.tabCount() < 2, run = function() ui.invoke("tab_out", tostring(id)) end },
-		if require("./split").has(id) then { label = "Close split view", icon = "columns-2", run = require("./split").close }
+		if require("./split").has(id) then { label = "Take out of split view", icon = "columns-2", run = function() require("./split").out(id) end }
 			else { label = "Open in split view", icon = "columns-2", disabled = not require("./split").can(id),
 				run = function() require("./split").open(id) end },
 		{ label = if tb.muted then "Unmute tab" else "Mute tab", icon = if tb.muted then "volume-2" else "volume-x", run = function() M.mute(id) end },
 		{ label = "Put tab to sleep", icon = "moon", run = function() M.sleep(id) end },
 		{ label = "Sleep other tabs", icon = "moon", run = function() M.sleepOthers(id) end },
 		"sep",
+		{ label = "Read later", icon = "book-open", disabled = tb.url:sub(1, 4) ~= "http", run = function() require("./bookmarks").later(tb.url, tb.title or "") end },
 		{ label = "Copy link", icon = "link", run = function() ui.clipboard.write(tb.url) M.toast("Link copied") end },
 		{ label = "Copy as Markdown", icon = "link", run = function() ui.clipboard.write(`[{tb.title}]({tb.url})`) M.toast("Copied as Markdown") end },
 		"sep",

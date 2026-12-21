@@ -143,12 +143,15 @@ SB.TabRow = ui.component(function(p: any)
 	}, if preview then { tooltip = preview, tooltip_delay = 800, tooltip_placement = { side = "right", align = "start", offset = 10 } } else {}))
 end)
 
--- Split view's two tabs, side by side in a frame of their own (egui's shell.rs, the pair's one row).
+-- Split view's tabs in a frame of their own, two to a row.
 SB.SplitRow = ui.component(function(p: any)
-	return K.row { w_full = true, p = 2, gap = 2, rounded = R.md, shrink = 0, items = "center",
-		border = 1, border_color = c("line"), label = "Split view",
-		-- Each half in a box that takes half the row (a component's own box is as wide as what it holds).
-		K.div { w = 0, grow = 1, min_w = 0, SB.TabRow { id = p.a } }, K.div { w = 0, grow = 1, min_w = 0, SB.TabRow { id = p.b } } }
+	local frame = { w_full = true, p = 2, gap = 2, rounded = R.md, shrink = 0, border = 1, border_color = c("line"), label = "Split view" }
+	-- Each half in a box that takes half the row (a component's own box is as wide as what it holds).
+	local function half(id: number?): any return if id then K.div { w = 0, grow = 1, min_w = 0, SB.TabRow { id = id } } else nil end
+	for i = 1, #p.ids, 2 do
+		table.insert(frame, K.row { w_full = true, gap = 2, items = "center", half(p.ids[i]), half(p.ids[i + 1]) })
+	end
+	return K.column(frame)
 end)
 
 -- A folder (Rows.group): p 4, r 8, a tint of its colour; its header folds it (300 ms).
@@ -247,13 +250,13 @@ end
 local blocks = ui.computed(function()
 	local out, seen = {}, {}
 	local list = M.listed()
-	-- Split view's two tabs share one row where the first is (egui's shell.rs `split_pair`).
-	local a, b = require("./split").pair(list)
+	-- Split view's tabs share a frame where the first is.
+	local split = require("./split").together(list)
 	for _, tb in list do
-		if tb.id == a then
-			table.insert(out, { key = `s{a}_{b}`, pair = { a, b } })
-		elseif tb.id == b then
-			-- in the row above
+		if tb.id == split[1] then
+			table.insert(out, { key = "s" .. table.concat(split, "_"), split = split })
+		elseif table.find(split, tb.id) then
+			-- in the frame above
 		elseif tb.group then
 			if not seen[tb.group] and M.group(tb.group) then
 				seen[tb.group] = true
@@ -279,7 +282,7 @@ local function sectionHead(name: string, key: string, action: any?): any
 	return K.row { w_full = true, h = 24, pl = 7, gap = 6, items = "center", shrink = 0,
 		K.row { gap = 4, items = "center", on_click = function() M.flip(key) end, hover = { color = c("text_secondary") },
 			color = c("text_tertiary"),
-			ui.text { name, text_size = t("small"), weight = 500, color = "currentColor" },
+			ui.text { require("./l10n").wrap(name), text_size = t("small"), weight = 500, color = "currentColor" },
 			K.icon("chevron-down", 10, c("text_muted"), { rotate = ui.tween(ui.computed(function() return if M.get(key) then 0 else -90 end), { duration = 180 }) }) },
 		K.div { grow = 1, h = 24, window_drag = true },
 		action }
@@ -427,6 +430,9 @@ function SB.panel(): any
 		ui.show(function() return M.get("show_bookmarks") end, M.revealRow(K.column { w_full = true, shrink = 0,
 			sectionHead("Bookmarks", "bookmarks_open"),
 			ui.show(function() return M.get("bookmarks_open") end, function() return K.column { w_full = true, gap = ROW_GAP, require("./bookmarks").rows() } end) })),
+		ui.show(function() return #require("./bookmarks").reading:get() > 0 end, M.revealRow(K.column { w_full = true, shrink = 0,
+			sectionHead("Reading list", "reading_open"),
+			ui.show(function() return M.get("reading_open") end, function() return K.column { w_full = true, gap = ROW_GAP, require("./bookmarks").readingRows() } end) })),
 		ui.show(function() return M.get("show_chats") end, M.revealRow(K.column { w_full = true, shrink = 0,
 			sectionHead("Chats", "chats_open", K.iconButton { icon = "square-pen", size = 22, glyph = 13, tip = "New chat",
 				run = function() M.newChat() end }),
@@ -456,7 +462,7 @@ function SB.panel(): any
 			-- perseus: tabs drag into a new order (the host keeps it); a folder stays where it is.
 			Drag.rows(blocks, function(b: any)
 				if b.group then return M.revealRow(SB.GroupBlock { id = b.group }) end
-				if b.pair then return M.revealRow(SB.SplitRow { a = b.pair[1], b = b.pair[2] }) end
+				if b.split then return M.revealRow(SB.SplitRow { ids = b.split }) end
 				return M.revealRow(SB.TabRow { id = b.tab })
 			end, { key = function(b) return b.key end, tab = function(b) return b.tab end,
 				name = function(b) return (M.tab(b.tab) or {}).title or "" end }),

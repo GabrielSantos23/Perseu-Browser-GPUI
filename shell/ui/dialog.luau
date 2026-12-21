@@ -9,7 +9,8 @@ local D = {}
 local open = ui.state("dialog_open", false)
 local spec = ui.state("dialog_spec", { n = 0, icon = "folder", title = "", text = "", confirm = "OK", input = false })
 local value = ui.state("dialog_value", "")
-local done: ((string) -> ())? = nil
+local done: ((any) -> ())? = nil
+local filled: { [string]: any } = {}
 -- Behind it, the window as it was, blurred and dimmed: the host pictures it (`window_shot`) and the pages step aside
 -- (`modal_cover`), as a page's window would show through anything drawn over it.
 local shot = ui.state("dialog_shot", "")
@@ -24,12 +25,14 @@ ui.effect(function()
 end)
 
 -- opts: icon, title, text, confirm (the action's label), cancel (the other's, "Cancel"), value (a name to type, else
--- no field), run(value).
+-- no field), run(value). Or fields ({ key, label, value?, wide? }), two to a row but the wide ones, and run(their values).
 function D.ask(opts: any)
 	done = opts.run
 	value:set(opts.value or "")
+	filled = {}
+	for _, f in opts.fields or {} do filled[f.key] = ui.state("dialog_field_" .. f.key, "") filled[f.key]:set(f.value or "") end
 	spec:set({ n = spec:peek().n + 1, icon = opts.icon or "folder", title = opts.title, text = opts.text or "",
-		confirm = opts.confirm or "OK", cancel = opts.cancel or "Cancel", input = opts.value ~= nil, kind = opts.kind })
+		confirm = opts.confirm or "OK", cancel = opts.cancel or "Cancel", input = opts.value ~= nil or opts.fields ~= nil, fields = opts.fields, kind = opts.kind })
 	ui.invoke("window_focus")
 	open:set(false)
 	ui.invoke("window_shot")
@@ -58,8 +61,11 @@ function D.editSpace(i: number)
 end
 
 local function take()
-	local v = value:peek():gsub("^%s+", ""):gsub("%s+$", "")
-	if spec:peek().input and v == "" then return end
+	local v: any = value:peek():gsub("^%s+", ""):gsub("%s+$", "")
+	if spec:peek().fields then
+		v = {}
+		for key, state in filled do v[key] = state:peek() end
+	elseif spec:peek().input and v == "" then return end
 	open:set(false)
 	local run = done
 	done = nil
@@ -123,6 +129,29 @@ local function pill(label: any, primary: boolean, run: () -> (), ...): any
 		ui.text { require("./l10n").wrap(label), literal = true, text_size = t("label"), weight = 600, color = "currentColor" }, ... }
 end
 
+-- The fields, each under its label.
+local function form(fields: { any }): any
+	local out: any = { w_full = true, gap = 10 }
+	local row: any = nil
+	for i, f in fields do
+		local box = K.column { w = 0, grow = 1, min_w = 0, gap = 4,
+			K.text(f.label, "small", c("text_secondary")),
+			ui.input { value = filled[f.key], w_full = true, h = 34, px = 10, rounded = 10, bg = c("panel"), border = 0, color = c("text"),
+				text_size = t("field"), label = f.label, focus = { border = 1, border_color = c("line_focus") }, on_key = keys, on_mount = i == 1 and function(el) el:focus() end or nil } }
+		if row and not f.wide then
+			table.insert(row, box)
+			table.insert(out, K.row(row))
+			row = nil
+		else
+			if row then table.insert(out, K.row(row)) row = nil end
+			row = { w_full = true, gap = 10, box }
+			if f.wide then table.insert(out, K.row(row)) row = nil end
+		end
+	end
+	if row then table.insert(out, K.row(row)) end
+	return K.column(out)
+end
+
 D.view = ui.popover {
 	open = open, autofocus = true, label = "Dialog",
 	anchor = ui.div { absolute = true, left = "50%", top = "38%", w = 1, h = 1 },
@@ -140,7 +169,8 @@ D.view = ui.popover {
 				K.column { grow = 1, min_w = 0, gap = 3, pt = 1,
 					K.text(s.title, "body", c("text"), { weight = 600 }),
 					s.text ~= "" and K.text(s.text, "small", c("text_secondary"), { wrap = true, w_full = true }) or nil } },
-			s.input and ui.input { value = value, w_full = true, h = 36, px = 12, rounded = 12, bg = c("panel"), border = 0,
+			s.fields and form(s.fields) or nil,
+			s.input and not s.fields and ui.input { value = value, w_full = true, h = 36, px = 12, rounded = 12, bg = c("panel"), border = 0,
 				color = c("text"), text_size = t("field"), select_on_focus = true, label = s.title, focus = { border = 0 },
 				on_mount = function(el) el:focus() end, on_key = keys } or nil,
 			K.row { w_full = true, gap = 8, justify = "end",

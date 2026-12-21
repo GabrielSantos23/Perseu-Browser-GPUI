@@ -27,6 +27,15 @@ ui.effect(function()
 		ui.after(0, function() user:set(o.user or "") reveal:set(false) listing:set(false) end)
 	end
 end)
+-- A form asking for a new password opens the list once, for its Use a strong password.
+local seenSignup = 0
+ui.effect(function()
+	local n = logins:get().signup or 0
+	if n > seenSignup then
+		seenSignup = n
+		ui.after(0, function() if not waiting() then listing:set(true) end end)
+	end
+end)
 local open = ui.computed(function() return waiting() or listing:get() end)
 
 local function answer(a: string)
@@ -70,7 +79,10 @@ local function accountsCard(): any
 	local s = logins:peek()
 	local col: any = { w_full = true, gap = 2,
 		K.text(require("./l10n").f("Passwords for {}", (s.site)), "field", c("text"), { weight = 600, mb = 8, truncate = true }) }
-	if #s.logins == 0 then
+	local signup = (s.signup or 0) > 0
+	if signup then
+		table.insert(col, K.text("Perseus can make a strong password, fill it in and offer to save it.", "body", c("text_secondary"), { wrap = true, w_full = true, mb = 10 }))
+	elseif #s.logins == 0 then
 		table.insert(col, K.text("Sign in here and Perseus offers to save it.", "body", c("text_secondary"), { wrap = true, w_full = true, py = 10 }))
 	end
 	for n, l in s.logins do
@@ -86,7 +98,9 @@ local function accountsCard(): any
 			K.iconButton { icon = "copy", size = 28, glyph = 14, tip = "Copy password", run = function() ui.invoke("pw_copy", l.i) end } }, "Fill in this page")))
 	end
 	table.insert(col, K.row { w_full = true, justify = "end", mt = 10,
-		pill("Manage passwords", false, function() listing:set(false) M.openSettings("passwords") end) })
+		gap = 6,
+		pill("Manage passwords", false, function() listing:set(false) M.openSettings("passwords") end),
+		if signup then pill("Use strong password", true, function() listing:set(false) ui.invoke("login_generate") end) else nil })
 	return K.column(col)
 end
 
@@ -111,7 +125,7 @@ L.view = ui.popover {
 -- The address's key: shown where the site has saved accounts, or a sign-in waits to be saved.
 function L.key(size: number, glyph: number, rounded: number?, round: boolean?): any
 	return K.div { shrink = 0,
-		hidden = function() return not (#logins:get().logins > 0 or waiting()) end,
+		hidden = function() return not (#logins:get().logins > 0 or (logins:get().signup or 0) > 0 or waiting()) end,
 		K.iconButton { icon = "key-round", size = size, glyph = glyph, rounded = rounded, round = round, tip = "Passwords",
 			run = function() if not waiting() then listing:set(not listing:peek()) end end } }
 end

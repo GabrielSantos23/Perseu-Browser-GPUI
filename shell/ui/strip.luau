@@ -20,16 +20,16 @@ end
 local rows = ui.computed(function()
 	local out = {}
 	local list = M.listed()
-	-- Split view's two tabs stand together where the first is, in a frame (ui/split.luau `pair`).
-	local a, b = require("./split").pair(list)
-	local second
-	for _, tb in list do if tb.id == b then second = rec(tb) end end
+	-- Split view's tabs stand together where the first is, in a frame (ui/split.luau `together`).
+	local split = require("./split").together(list)
+	local rest = {}
+	for _, tb in list do if table.find(split, tb.id) and tb.id ~= split[1] then table.insert(rest, rec(tb)) end end
 	for _, tb in list do
-		if tb.id == a then
+		if tb.id == split[1] then
 			local r = rec(tb)
-			r.pair = second
+			r.rest = rest
 			table.insert(out, r)
-		elseif tb.id ~= b then
+		elseif not table.find(split, tb.id) then
 			table.insert(out, rec(tb))
 		end
 	end
@@ -44,7 +44,7 @@ local pins = ui.computed(function()
 end)
 local function key(r: any): string
 	local k = `{r.id}|{r.title}|{r.fav}|{r.kind}|{r.asleep}|{r.icon}`
-	if r.pair then k = "p" .. k .. "+" .. `{r.pair.id}|{r.pair.title}|{r.pair.fav}|{r.pair.kind}|{r.pair.asleep}|{r.pair.icon}` end
+	for _, o in r.rest or {} do k = "p" .. k .. "+" .. `{o.id}|{o.title}|{o.fav}|{o.kind}|{o.asleep}|{o.icon}` end
 	return k
 end
 
@@ -69,17 +69,19 @@ local function foot(left: boolean): any
 end
 
 local tab
--- Split view's pair: its two tabs, narrower, in one frame.
-local function pairOf(r: any, docked: boolean): any
+-- Split view's tabs, narrower, in one frame.
+local function splitOf(r: any, docked: boolean): any
 	local first = table.clone(r)
-	first.pair = nil
-	return K.row { gap = 2, items = "end", shrink = 1, min_w = 0, rounded = R.sm, label = "Split view",
+	first.rest = nil
+	local frame = { gap = 2, items = "end", shrink = 1, min_w = 0, rounded = R.sm, label = "Split view",
 		border = 1, border_color = c("line"), px = 1,
-		tab(first, docked, true), tab(r.pair, docked, true) }
+		tab(first, docked, true) }
+	for _, o in r.rest do table.insert(frame, tab(o, docked, true)) end
+	return K.row(frame)
 end
 
 function tab(r: any, docked: boolean, half: boolean?): any
-	if r.pair then return pairOf(r, docked) end
+	if r.rest then return splitOf(r, docked) end
 	local id = r.id
 	local function on(): boolean return M.active:get() == id end
 	local hot = ui.state(`strip_hot_{id}`, false)
@@ -162,7 +164,7 @@ function St.strip(compact: boolean): any
 			max_w = function()
 				local w = ({ long = 200, short = 108 })[M.get("tab_size")] or 148
 				local total = if compact then 0 else 2 * FOOT
-				for _, r in rows:get() do total += if r.pair then 2 * w * 0.8 + 12 else w + 3 end
+				for _, r in rows:get() do total += if r.rest then (#r.rest + 1) * w * 0.8 + 12 else w + 3 end
 				-- shortcut: estimated from the tab size (a tab may come out a little wider), with a foot of slack so the
 				-- active tab's left foot is never scrolled off; measure the row if the estimate ever falls short.
 				return total + 3 + FOOT
@@ -172,7 +174,7 @@ function St.strip(compact: boolean): any
 			h = 36, px = if compact then 0 else FOOT,
 			bg = function() return if unpinOver:get() then c("raised") else "#00000000" end,
 			Drag.rows(rows, function(r) return tab(r, not compact) end, { key = key, across = true,
-				tab = function(r) return if r.pair then nil else r.id end, name = function(r) return r.title or "" end }) }, M.unpinDrop(unpinOver))) } },
+				tab = function(r) return if r.rest then nil else r.id end, name = function(r) return r.title or "" end }) }, M.unpinDrop(unpinOver))) } },
 		-- New tab, outside the scrolling row: it never scrolls away with the tabs.
 		K.div { shrink = 0,
 			K.iconButton { icon = "plus", size = 30, glyph = 15, tip = "New tab", keys = "Ctrl+T", run = function() M.newTab() end } },
