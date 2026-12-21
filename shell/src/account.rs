@@ -1,5 +1,5 @@
 //! Perseus accounts (supabase/schema.sql): signing in with a code sent by email, the account's card, and the
-//! sync of history, bookmarks, their folders and extensions. The project is Supabase's, spoken to over its REST
+//! sync of history, bookmarks, their folders and extensions, sealed before it leaves (vault.rs). The project is Supabase's, spoken to over its REST
 //! API; its address and public key are baked in at build time (`PERSEUS_SUPABASE_URL`, `PERSEUS_SUPABASE_KEY`)
 //! or, in a dev run, read from the environment. The session is kept in the profile, sealed to the Windows account.
 use serde_json::{json, Value};
@@ -77,6 +77,8 @@ fn call(method: &str, route: &str, token: Option<&str>, body: Option<Value>, pre
             let v: Value = r.into_string().ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
             let said = ["msg", "error_description", "message"].iter().find_map(|k| v.get(*k).and_then(Value::as_str)).unwrap_or("");
             Err(match (code, said) {
+                // The project hasn't run supabase/sealed_sync.sql.
+                (_, s) if s.contains("sync_sealed") => "Sync isn't ready on Perseus's servers yet. Nothing was sent".into(),
                 (429, _) => "Too many tries. Wait a minute and try again".into(),
                 // The project's mail server refused it (its SMTP settings): nothing the person can fix but waiting.
                 (_, s) if s.contains("sending") && s.contains("email") => "The code couldn't be emailed. Try again in a few minutes".into(),
@@ -110,14 +112,50 @@ pub fn rename(s: &Session, name: &str) -> Result<(), String> {
     call("PATCH", &format!("/rest/v1/profiles?id=eq.{}", s.user), Some(&s.access), Some(json!({"name": name})), None).map(drop)
 }
 pub fn sign_out(s: &Session) { let _ = call("POST", "/auth/v1/logout", Some(&s.access), None, None); }
-/// What the other computers synced, by kind.
-pub fn pull(s: &Session) -> Result<Vec<(String, Value)>, String> {
-    let rows = call("GET", "/rest/v1/sync_items?select=kind,data", Some(&s.access), None, None)?;
+/// What the other computers synced, opened.
+pub struct Synced {
+    pub docs: Vec<(String, Value)>,
+    pub code: String,
+    /// The code came with this pull (made now, or typed): not what this computer last synced with.
+    pub new_code: bool,
+}
+fn rows(s: &Session, table: &str) -> Result<Vec<(String, Value)>, String> {
+    let rows = call("GET", &format!("/rest/v1/{table}?select=kind,data"), Some(&s.access), None, None)?;
     Ok(rows.as_array().into_iter().flatten().filter_map(|r| Some((r.get("kind")?.as_str()?.to_string(), r.get("data")?.clone()))).collect())
 }
-pub fn push(s: &Session, docs: &[(String, Value)]) -> Result<(), String> {
-    let rows: Vec<Value> = docs.iter().map(|(k, d)| json!({"kind": k, "data": d})).collect();
-    call("POST", "/rest/v1/sync_items?on_conflict=user_id,kind", Some(&s.access), Some(Value::Array(rows)), Some("resolution=merge-duplicates,return=minimal")).map(drop)
+/// Every document opened with `code`, or None when one doesn't: another code sealed it.
+fn opened(rows: &[(String, Value)], code: &str, user: &str) -> Option<Vec<(String, Value)>> {
+    rows.iter().map(|(k, d)| Some((k.clone(), crate::vault::open(code, user, k, d.as_str()?)?))).collect()
+}
+/// The synced documents; Ok(None) when they need a recovery code this computer doesn't have. `typed`: one to try. The
+/// first computer to come makes the code, and brings over what versions up to 0.1.45 left unsealed.
+pub fn pull(s: &Session, typed: Option<String>) -> Result<Option<Synced>, String> {
+    let sealed = rows(s, "sync_sealed")?;
+    let new_code = typed.is_some();
+    let kept = if new_code { None } else { crate::vault::load(&s.user).map(|(c, _)| c) };
+    let (docs, code, new_code) = if sealed.is_empty() {
+        let fresh = kept.is_none();
+        let code = kept.or(typed).or_else(crate::vault::new_code).ok_or("Couldn't make a recovery code")?;
+        (rows(s, "sync_items")?, code, fresh)
+    } else {
+        let Some(code) = kept.or(typed) else { return Ok(None) };
+        let Some(docs) = opened(&sealed, &code, &s.user) else { return Ok(None) };
+        (docs, code, new_code)
+    };
+    // Before anything is sealed with it. One that was typed is written down somewhere already.
+    if new_code && !crate::vault::save(&s.user, &code, !sealed.is_empty()) { return Err("Couldn't keep the recovery code on this computer".into()) }
+    Ok(Some(Synced { docs, code, new_code }))
+}
+pub fn push(s: &Session, code: &str, docs: &[(String, Value)]) -> Result<(), String> {
+    let sealed: Option<Vec<Value>> = docs.iter().map(|(k, d)| Some(json!({"kind": k, "data": crate::vault::seal(code, &s.user, k, d)?}))).collect();
+    let sealed = sealed.ok_or("Couldn't encrypt what's synced. Nothing was sent")?;
+    call("POST", "/rest/v1/sync_sealed?on_conflict=user_id,kind", Some(&s.access), Some(Value::Array(sealed)), Some("resolution=merge-duplicates,return=minimal"))?;
+    // What versions up to 0.1.45 left readable, now that it's sealed; one still in use puts it back, so every time.
+    call("DELETE", &format!("/rest/v1/sync_items?user_id=eq.{}", s.user), Some(&s.access), None, None).map(drop)
+}
+/// Start over, with the code lost: what's in the cloud goes, as nothing opens it. What's on the computers stays.
+pub fn wipe(s: &Session) -> Result<(), String> {
+    call("DELETE", &format!("/rest/v1/sync_sealed?user_id=eq.{}", s.user), Some(&s.access), None, None).map(drop)
 }
 
 // ---------------------------------------------------------------- merging
@@ -215,6 +253,15 @@ mod tests {
         let m = crate::store::Bookmark { url: "https://b.com".into(), title: "B".into(), folder: "Work".into(), icon_only: true };
         assert_eq!(marks_of(&marks_doc(&[m.clone()])), vec![m]);
         assert_eq!(exts_of(&json!([{"id": "nngceckbapebfimnlniiiahkandclblb", "name": "Bitwarden"}, {"id": "../x"}])).len(), 1);
+    }
+
+    #[test]
+    fn synced_documents_open_all_together_or_ask_for_the_code() {
+        let (a, b) = (crate::vault::new_code().unwrap(), crate::vault::new_code().unwrap());
+        let row = |code: &str, k: &str| (k.to_string(), json!(crate::vault::seal(code, "me", k, &json!(["x"])).unwrap()));
+        assert_eq!(opened(&[row(&a, "history"), row(&a, "folders")], &a, "me").unwrap()[1], ("folders".into(), json!(["x"])));
+        assert!(opened(&[row(&a, "history"), row(&b, "folders")], &a, "me").is_none());
+        assert!(opened(&[("history".into(), json!([]))], &a, "me").is_none(), "an unsealed one isn't taken");
     }
 
     #[test]

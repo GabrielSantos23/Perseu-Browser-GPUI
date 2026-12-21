@@ -13,7 +13,7 @@ local ST = {}
 local search = ui.state("settings_search", "")
 -- Your account (src/account.rs): signed in or not, the card, sync.
 local acct = ui.shared("account", { configured = false, signed_in = false, email = "", stage = "", error = "", card = {},
-	device = "", sync = { on = true, busy = false, at = 0, error = "" }, offers = {} })
+	device = "", sync = { on = true, busy = false, at = 0, error = "", locked = false, code = "", code_saved = false }, offers = {} })
 
 ---------- Values ----------
 local function get(key: string): string
@@ -1206,10 +1206,31 @@ function ST.account(): any
 	end
 	local name = whoLabel()
 	local syncRows = {
-		{ title = "Sync this computer", desc = "History, bookmarks, bookmark folders and extensions.",
+		{ title = "Sync this computer", desc = "History, bookmarks, bookmark folders and extensions. Only your computers can read them.",
 			node = K.switch(function() return acct:get().sync.on end, function(on) ui.invoke("sync_toggle", on) end) },
 		{ title = "Last sync", desc = syncDesc(a), btn = "Sync now", off = not a.sync.on, run = function() ui.invoke("sync_now") end },
 	}
+	-- The recovery code (src/vault.rs): what's synced opens only with it.
+	if a.sync.on and a.sync.locked then
+		table.insert(syncRows, 2, { title = "Recovery code needed", desc = "It's in Settings › Account on a computer that already syncs.",
+			btn = "Enter code", run = function()
+				require("./dialog").ask { icon = "lock", title = "Enter your recovery code", text = "It has 26 letters and numbers.", value = "", confirm = "Start syncing",
+					run = function(v: string) ui.invoke("sync_code", v) end }
+			end })
+		table.insert(syncRows, 3, { title = "Lost the code?", desc = "Delete what's in the cloud and make a new code.",
+			btn = "Start over", run = function()
+				require("./dialog").ask { icon = "trash-2", title = "Delete what's synced and start over?", confirm = "Delete and start over",
+					text = "Only what's in the cloud is deleted, and it can't be brought back. Your other computers will ask for the new code.",
+					run = function() ui.invoke("sync_over") end }
+			end })
+	elseif (a.sync.code or "") ~= "" then
+		table.insert(syncRows, { title = "Recovery code",
+			desc = if a.sync.code_saved then "You'll need it to sync a new computer." else "Save it somewhere safe. A new computer can't sync without it.",
+			btn = "Show code", run = function()
+				require("./dialog").ask { icon = "lock", title = "Your recovery code", confirm = "Copy code", cancel = "Close",
+					text = a.sync.code, run = function() ui.clipboard.write(a.sync.code) ui.invoke("sync_code_saved") M.toast("Recovery code copied") end }
+			end })
+	end
 	for _, o in a.offers or {} do
 		table.insert(syncRows, { icon = "puzzle", title = o.name, desc = "On your other computers",
 			node = K.row { gap = 4, items = "center",

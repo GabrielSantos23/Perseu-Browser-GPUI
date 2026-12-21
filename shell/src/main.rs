@@ -26,6 +26,7 @@ mod pages;
 mod settings;
 mod theme;
 mod updates;
+mod vault;
 mod song_id;
 mod telemetry;
 mod search;

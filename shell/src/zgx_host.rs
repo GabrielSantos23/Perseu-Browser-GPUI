@@ -1469,6 +1469,19 @@ fn build(cx: &mut WindowContext, start: Start) {
             if on { sync_start() }
         });
         host.counted("sync_now", |_| sync_start());
+        // The recovery code: typed on a computer that doesn't have it, said to be saved, or given up on.
+        host.counted("sync_code", |v| {
+            let Value::Str(typed) = &v else { return };
+            match crate::vault::read_code(typed) {
+                Some(code) => sync_with(Some(code), false),
+                None => account_set(|a| a.sync_error = "A recovery code has 26 letters and numbers. Check it and try again".into()),
+            }
+        });
+        host.counted("sync_code_saved", |_| account_set(|a| {
+            let (Some(s), Some(c)) = (&a.session, &mut a.code) else { return };
+            if crate::vault::save(&s.user, &c.0, true) { c.1 = true }
+        }));
+        host.counted("sync_over", |_| sync_with(None, true));
         let start = start_install.clone();
         host.counted("sync_ext_add", move |v| {
             let Value::Str(id) = &v else { return };
@@ -2865,6 +2878,9 @@ struct Account {
     at: u64,
     last_try: u64,
     sync_error: String,
+    /// What's synced needs a recovery code this computer doesn't have (vault.rs). Else the code, and whether it was saved.
+    locked: bool,
+    code: Option<(String, bool)>,
     /// The other computers' extensions not added here: (id, name).
     offers: Vec<(String, String)>,
 }
@@ -2872,6 +2888,7 @@ struct Account {
 thread_local! {
     static ACCOUNT: RefCell<Account> = RefCell::new(Account {
         session: crate::account::load(),
+        code: crate::account::load().and_then(|s| crate::vault::load(&s.user)),
         // The first sync a few seconds after the start.
         last_try: now_secs().saturating_sub(890),
         ..Default::default()
@@ -2883,7 +2900,7 @@ enum AccountDone {
     Sent(Result<(), String>),
     Signed(Result<crate::account::Session, String>),
     Card(crate::account::Session, Result<serde_json::Value, String>),
-    Pulled(crate::account::Session, Result<Vec<(String, serde_json::Value)>, String>),
+    Pulled(crate::account::Session, Result<Option<crate::account::Synced>, String>),
     Pushed(crate::account::Session, Result<(), String>, std::collections::HashMap<String, std::collections::HashSet<String>>),
 }
 static ACCOUNT_INBOX: std::sync::Mutex<Vec<AccountDone>> = std::sync::Mutex::new(Vec::new());
@@ -2908,7 +2925,8 @@ fn account_json() -> String {
             "email": a.session.as_ref().map(|s| s.email.clone()).unwrap_or_else(|| a.email.clone()),
             "stage": a.stage, "error": a.error, "card": a.card,
             "device": std::env::var("COMPUTERNAME").unwrap_or_default(),
-            "sync": {"on": setting("sync") != "0", "busy": a.busy, "at": a.at, "error": a.sync_error},
+            "sync": {"on": setting("sync") != "0", "busy": a.busy, "at": a.at, "error": a.sync_error,
+                "locked": a.locked, "code": a.code.as_ref().map(|(c, _)| crate::vault::shown(c)).unwrap_or_default(), "code_saved": a.code.as_ref().is_some_and(|c| c.1)},
             "offers": a.offers.iter().map(|(id, name)| serde_json::json!({"id": id, "name": name})).collect::<Vec<_>>(),
         }).to_string()
     })
@@ -2929,12 +2947,21 @@ fn card_fetch() {
     });
 }
 
-fn sync_start() {
+fn sync_start() { sync_with(None, false) }
+
+/// `typed`: a recovery code to open what's synced with. `over`: what's in the cloud is deleted first, and its code.
+fn sync_with(typed: Option<String>, over: bool) {
     if store::private() || setting("sync") == "0" { return }
     let Some(s) = ACCOUNT.with(|a| { let a = a.borrow(); if a.busy { None } else { a.session.clone() } }) else { return };
-    account_set(|a| { a.busy = true; a.last_try = now_secs(); a.sync_error.clear(); });
+    account_set(|a| { a.busy = true; a.last_try = now_secs(); a.sync_error.clear(); a.locked |= typed.is_some(); });
     account_job(move || match crate::account::fresh(&s) {
-        Ok(s) => { let r = crate::account::pull(&s); AccountDone::Pulled(s, r) }
+        Ok(s) => {
+            let wiped = if over { crate::account::wipe(&s).map(|()| crate::vault::forget()) } else { Ok(()) };
+            let tried = typed.is_some();
+            let r = wiped.and_then(|()| crate::account::pull(&s, typed));
+            let r = if tried && matches!(r, Ok(None)) { Err("That code doesn't open what's synced. Check it and try again".into()) } else { r };
+            AccountDone::Pulled(s, r)
+        }
         Err(e) => AccountDone::Pulled(s, Err(e)),
     });
 }
@@ -2964,12 +2991,16 @@ fn account_take(done: AccountDone) {
             match r { Ok(card) => account_set(|a| a.card = card), Err(e) => account_set(|a| a.sync_error = e) }
         }
         AccountDone::Pulled(s, Err(e)) => { keep_session(s); account_set(|a| { a.busy = false; a.sync_error = e; }) }
-        AccountDone::Pulled(s, Ok(remote)) => {
+        AccountDone::Pulled(s, Ok(None)) => { keep_session(s); account_set(|a| { a.busy = false; a.locked = true; a.code = None; }) }
+        AccountDone::Pulled(s, Ok(Some(acc::Synced { docs: remote, code, new_code }))) => {
             keep_session(s.clone());
             // Signed out while it was out.
             if ACCOUNT.with(|a| a.borrow().session.is_none()) { return account_set(|a| a.busy = false) }
             let doc = |k: &str| remote.iter().find(|(n, _)| n == k).map(|(_, d)| d.clone()).unwrap_or(serde_json::Value::Array(vec![]));
+            account_set(|a| { a.locked = false; a.code = crate::vault::load(&s.user); });
             let mut base = acc::load_base();
+            // With another code it isn't what this computer last synced with: joined, nothing here deleted for it.
+            if new_code { base.retain(|k, _| k == "ext_dismissed") }
             // A kind the cloud has no copy of (never pushed, or wiped) merges as a first sync: nothing here is deleted for it.
             let b = |k: &str| if remote.iter().any(|(n, _)| n == k) { base.get(k).cloned().unwrap_or_default() } else { Default::default() };
             let history = wins::history();
@@ -2998,7 +3029,7 @@ fn account_take(done: AccountDone) {
                 ("folders".to_string(), serde_json::json!(folders)),
                 ("extensions".to_string(), acc::exts_doc(&exts)),
             ];
-            account_job(move || { let r = acc::push(&s, &docs); AccountDone::Pushed(s, r, base) });
+            account_job(move || { let r = acc::push(&s, &code, &docs); AccountDone::Pushed(s, r, base) });
         }
         AccountDone::Pushed(s, r, base) => {
             keep_session(s);
