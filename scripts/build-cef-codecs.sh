@@ -44,8 +44,8 @@ fail() {
 }
 
 check_version_matches_the_crate() {
-  grep -A1 '^name = "cef"$' "$ROOT/Cargo.lock" | grep -q "+$CEF_VERSION\"" ||
-    fail "Cargo.lock's cef crate is not CEF $CEF_VERSION; update the pin at the top of this script"
+  grep -A1 '^name = "cef"$' "$ROOT/shell/Cargo.lock" | grep -q "+$CEF_VERSION\"" ||
+    fail "shell/Cargo.lock's cef crate is not CEF $CEF_VERSION; update the pin at the top of this script"
 }
 
 check_machine() {
@@ -183,8 +183,7 @@ sha1_of() {
 }
 
 # Does what cef-dll-sys does to a downloaded archive, so it takes this as one
-# of its own. archive.json is what it checks the version against, and xtask
-# reads the marker to tell which kind of CEF went into a bundle.
+# of its own. archive.json is what it checks the version against.
 package() {
   local archive="$1" name extracted dest framework
   name="$(basename "$archive" .tar.bz2)"
@@ -225,12 +224,7 @@ JSON
   echo "CEF with codecs is in $dest. To build the browser against it:"
   echo
   echo "  export CEF_PATH=\"$OUTPUT\""
-  echo "  cargo run -p xtask -- release     # prints which CEF went in"
-  echo
-  echo "and to prove it, on the bundle that made:"
-  echo
-  echo "  python3 scripts/smoke_test.py --only codec-h264,codec-aac,codec-hevc,codec-h264-mse \\"
-  echo "    --bundle \"target/release-bundle/Orbit Browser.app\""
+  echo "  cd shell && cargo build --release"
 }
 
 check_version_matches_the_crate

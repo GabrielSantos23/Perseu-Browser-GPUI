@@ -1,6 +1,6 @@
 target/
 
-# Recreated by scripts/vendor-gpui.sh
+# Zed's gpui, from before shell/: no longer used, and safe to delete
 vendor/
 
 # The audit the work is run from: kept on the owner's machine, not in git.

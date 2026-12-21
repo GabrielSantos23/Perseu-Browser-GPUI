@@ -95,7 +95,7 @@ the page (`--page`) and everything else sits in from it (`--column`).
 
 **The demo.** `demo.js` draws Perseus's window in HTML. It imitates the browser
 and shares no code with it, so it is kept true by hand: when the sidebar, the
-command bar or a space's colors change in `app/`, look at the demo too.
+command bar or a space's colors change in `shell/ui`, look at the demo too.
 
 Its tabs are real: each is the site in an iframe, loaded when the tab is
 first shown and kept while the tab is open. Only a site that allows being

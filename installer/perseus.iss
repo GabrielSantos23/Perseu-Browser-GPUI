@@ -1,6 +1,6 @@
 ; The Windows installer, built by .github/workflows/release.yml with
 ; `iscc /DVersion=x.y.z installer/perseus.iss`. Installs for the current user
-; only, in a folder the user can write, so the updater (app/src/updates.rs)
+; only, in a folder the user can write, so the updater (shell/src/updates.rs)
 ; can copy new versions over it without asking for admin rights.
 #ifndef Version
   #define Version "0.0.0"
@@ -17,7 +17,7 @@ DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..
 OutputBaseFilename=Perseus-{#Version}-windows-x64-setup
-SetupIconFile=..\app\assets\perseus.ico
+SetupIconFile=..\shell\assets\perseus.ico
 UninstallDisplayIcon={app}\perseus.exe
 Compression=lzma2
 SolidCompression=yes

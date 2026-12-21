@@ -1,7 +1,7 @@
 //! What Perseus sends about itself, only when asked to (Settings › Privacy › Help improve Perseus; setup asks, and
 //! one dialog asks who set up before it existed), never from a private window or with `DO_NOT_TRACK=1`, and nothing
-//! at all from a build made without the keys: the release workflow passes the PostHog project of xtask/telemetry.json
-//! (`ORBIT_POSTHOG_KEY`, `ORBIT_POSTHOG_HOST`, as the gpui build's app/src/telemetry.rs has them) and the secret
+//! at all from a build made without the keys: the release workflow passes the PostHog project of shell/telemetry.json
+//! (`ORBIT_POSTHOG_KEY`, `ORBIT_POSTHOG_HOST`) and the secret
 //! `PERSEUS_CRASH_URL`. Keep website/src/i18n's privacy page true to this.
 //!
 //! - Crash reports (`telemetry_crashes`): Chromium's own (Crashpad, `crash_reporter.cfg` beside the exe, read as the

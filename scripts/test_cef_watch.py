@@ -244,7 +244,8 @@ class FetchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             root = pathlib.Path(root)
             (root / "scripts").mkdir()
-            (root / "Cargo.lock").write_text('name = "cef"\nversion = "156.3.0+156.0.15"\n')
+            (root / "shell").mkdir()
+            (root / "shell/Cargo.lock").write_text('name = "cef"\nversion = "156.3.0+156.0.15"\n')
             with unittest.mock.patch.object(watch, "ROOT", root), \
                     unittest.mock.patch.object(watch, "fetch_json", return_value=None), \
                     unittest.mock.patch("builtins.print"):

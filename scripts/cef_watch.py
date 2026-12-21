@@ -81,9 +81,9 @@ def crate_cef_version(crate_version):
 
 def read_pin(root=None):
     root = root or ROOT
-    lock = cargo_lock_pin((root / "Cargo.lock").read_text())
+    lock = cargo_lock_pin((root / "shell/Cargo.lock").read_text())
     if not lock or not crate_cef_version(lock):
-        raise SystemExit("Cargo.lock has no cef package with a CEF version")
+        raise SystemExit("shell/Cargo.lock has no cef package with a CEF version")
     script = root / "scripts/build-cef-codecs.sh"
     codecs = codecs_script_pin(script.read_text()) if script.exists() else None
     return {"crate": lock, "cef": crate_cef_version(lock), "codecs": codecs}

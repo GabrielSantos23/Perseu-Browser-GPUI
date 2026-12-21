@@ -5,7 +5,7 @@
 
 `new` writes website/src/content/changelog/VERSION.md: the sections to fill
 in, and in a comment, which the site leaves out, every commit since the
-version before it, to write the notes from. VERSION is Cargo.toml's unless
+version before it, to write the notes from. VERSION is shell/Cargo.toml's unless
 given. The site shows the entry as "Not released yet" until `date` gives it
 its release date, today's unless --on says another.
 
@@ -30,7 +30,7 @@ def parts(version):
 
 
 def cargo_version():
-    found = re.search(r'^version = "([^"]+)"', (ROOT / "Cargo.toml").read_text(), re.M)
+    found = re.search(r'^version = "([^"]+)"', (ROOT / "shell/Cargo.toml").read_text(), re.M)
     return found.group(1)
 
 

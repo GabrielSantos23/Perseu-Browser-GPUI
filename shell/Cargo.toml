@@ -5,7 +5,6 @@ version = "0.1.45"
 edition = "2021"
 license = "GPL-3.0-only"
 
-# Not in the gpui workspace: it builds without vendor/zed.
 [workspace]
 
 # perseus.dll, the browser: perseus.exe is CEF's bootstrap, which loads it in Chromium's sandbox (scripts/make-exe.ps1).

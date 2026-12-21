@@ -1,4 +1,4 @@
-"""Refreshes app/src/bangs.json from DuckDuckGo's bang list.
+"""Refreshes shell/src/bangs.json from DuckDuckGo's bang list.
 
 Keeps only web searches with a query slot, written as %s, and drops any entry
 with a quote or backslash so the app can read its strings without copying.
@@ -9,7 +9,7 @@ import pathlib
 import urllib.request
 
 SOURCE = "https://duckduckgo.com/bang.js"
-TARGET = pathlib.Path(__file__).resolve().parent.parent / "app" / "src" / "bangs.json"
+TARGET = pathlib.Path(__file__).resolve().parent.parent / "shell" / "src" / "bangs.json"
 
 
 def trim(bangs):

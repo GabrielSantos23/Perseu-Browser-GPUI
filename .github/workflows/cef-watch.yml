@@ -33,7 +33,7 @@ jobs:
       - name: Look for a newer CEF
         id: cef
         run: |
-          current=$(grep -A1 '^name = "cef"$' Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
+          current=$(grep -A1 '^name = "cef"$' shell/Cargo.lock | sed -n 's/^version = "\(.*\)"/\1/p')
           latest=$(curl -sf -H "User-Agent: perseus-cef-watch" https://crates.io/api/v1/crates/cef | python -c "import json,sys; print(json.load(sys.stdin)['crate']['max_stable_version'])")
           echo "current $current, latest $latest"
           if [ "$current" = "$latest" ]; then exit 0; fi
@@ -53,40 +53,25 @@ jobs:
         if: steps.cef.outputs.latest
         run: |
           latest=${{ steps.cef.outputs.latest }}
-          sed -i "s/^cef = { version = \"[^\"]*\"/cef = { version = \"$latest\"/" Cargo.toml
-          # The shell is a crate of its own, outside the workspace: it moves with it.
-          if [ -f shell/Cargo.toml ]; then
-            sed -i "s/^cef = { version = \"[^\"]*\"/cef = { version = \"$latest\"/" shell/Cargo.toml
-          fi
-          old=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          sed -i "s/^cef = { version = \"[^\"]*\"/cef = { version = \"$latest\"/" shell/Cargo.toml
+          old=$(sed -n 's/^version = "\(.*\)"/\1/p' shell/Cargo.toml | head -1)
           new=$(echo "$old" | awk -F. '{print $1"."$2"."$3+1}')
-          sed -i "0,/^version = \"$old\"/s//version = \"$new\"/" Cargo.toml
-          if [ -f shell/Cargo.toml ]; then
-            sed -i "0,/^version = \"[^\"]*\"/s//version = \"$new\"/" shell/Cargo.toml
-          fi
+          sed -i "0,/^version = \"$old\"/s//version = \"$new\"/" shell/Cargo.toml
           echo "NEW=$new" >> "$GITHUB_ENV"
 
       - if: steps.cef.outputs.latest
         run: choco install ninja -y
       - if: steps.cef.outputs.latest
-        run: bash scripts/vendor-gpui.sh
-      - if: steps.cef.outputs.latest
         uses: Swatinem/rust-cache@v2
         with:
-          workspaces: |
-            .
-            shell
+          workspaces: shell
 
       - name: Build and test
         if: steps.cef.outputs.latest
+        working-directory: shell
         run: |
           cargo update -p cef
-          cargo update --workspace
-          cargo clippy --workspace --all-targets -- -D warnings
-          cargo test --workspace
-          if [ -f shell/Cargo.toml ]; then
-            (cd shell && cargo update -p cef && cargo test)
-          fi
+          cargo test
 
       - name: Tag and release
         if: steps.cef.outputs.latest

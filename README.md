@@ -69,8 +69,7 @@ website/               the site and the changelog; a push to main publishes it
 installer/             the installer and the Store package
 scripts/               release, CEF and codec scripts
 patches/cef/           changes to CEF for the codec build
-app/, crates/, xtask/  the gpui build, before shell/; releases still use xtask to lay out CEF's files
-docs/                  mostly about the gpui build
+docs/                  mostly about the gpui build that came before shell/, last in the history at 97ff5f8
 ```
 
 ## Limits
@@ -81,12 +80,12 @@ docs/                  mostly about the gpui build
 
 ## Release
 
-Push a `v*` tag that matches the version in `Cargo.toml` and `shell/Cargo.toml`. `.github/workflows/release.yml`
+Push a `v*` tag that matches the version in `shell/Cargo.toml`. `.github/workflows/release.yml`
 builds, signs if the secrets are there, and publishes the zip and the installer, which open browsers update from.
 
 ## License
 
 [GNU General Public License, version 3](LICENSE). What you pass on that is built from Perseus comes with its source,
 under the same license. CEF and Chromium are BSD-style; the interface's icons are from
-[lucide-animated](licenses/lucide-animated/LICENSE), [Lucide](licenses/lucide/LICENSE) and
-[Hugeicons](licenses/hugeicons/LICENSE), its type is Inter ([OFL](shell/assets/Inter-OFL.txt)).
+[lucide-animated](licenses/lucide-animated/LICENSE), [Lucide](licenses/lucide/LICENSE),
+[Hugeicons](licenses/hugeicons/LICENSE) and [Tabler](licenses/tabler/LICENSE), its type is Inter ([OFL](shell/assets/Inter-OFL.txt)).
