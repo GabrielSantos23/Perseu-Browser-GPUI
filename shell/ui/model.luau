@@ -10,7 +10,7 @@ M.DEFAULTS = {
 	show_full_url = false, bookmarks_bar = "never", downloads_button = true,
 	extensions_button = true, zoom = "100", reduce_motion = false, search_engine = "google", suggestions = true,
 	links_open = "tab", confirm_quit = true, warn_quit = false, language = "en", tab_size = "normal", scroll_tabs = true,
-	sticky_tab = true, sleep_after = "60", memory_saver = true, block_trackers = true, https_only = true,
+	sticky_tab = true, sleep_after = "60", memory_saver = true, block_trackers = true, https_only = true, safe_sites = true,
 	save_passwords = true, dev_frames = false, show_chats = true, show_bookmarks = false, chats_open = false,
 	bookmarks_open = true, new_tab_button = "top", auto_hide_top = false, top_on_newtab = false, loading_bar = true,
 }

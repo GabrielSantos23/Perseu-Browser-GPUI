@@ -747,7 +747,8 @@ local function sections(id: string): { any }
 	elseif id == "privacy" then
 		local sections = { { nil, {
 			{ sw = "block_trackers", title = "Block trackers and ads", desc = "The address bar's site menu turns it off for one site." },
-			{ sw = "https_only", title = "Always use secure connections" },
+			{ sw = "https_only", title = "Always use secure connections", desc = "Asks before opening a site that doesn't have one." },
+			{ sw = "safe_sites", title = "Warn about dangerous sites", desc = "Checked on this computer against public lists from malware-filter. The sites you visit are never sent." },
 			{ btn = "Clear", title = "Clear browsing data", desc = "History and cookies.", run = clearData } } } }
 		table.insert(sections, { "Sites where nothing is blocked", siteList("block_off_sites", "Ads and trackers show there.") })
 		local permits = permissionSection()

@@ -258,8 +258,12 @@ pub struct PageState {
     /// Its connection is encrypted, with a certificate Chromium took (`connection`); `failed`: it didn't load.
     pub secure: bool,
     failed: bool,
-    /// Why there is no page to show: Chromium's network error (net_error_list.h), or `CRASHED`. 0 while there is one.
+    /// Why there is no page to show: Chromium's network error (net_error_list.h), `CRASHED`, `INSECURE` or `DANGEROUS`.
+    /// 0 while there is one.
     pub broke: i32,
+    /// Where it was going when `INSECURE` or `DANGEROUS` stopped it, and the http address that went as https (guard.rs).
+    pub stopped: String,
+    upgraded: Option<String>,
     /// What the looks at it found (page_scripts): its language's code, and whether it's an article to read. And how its
     /// translation goes: "", "working" or "done".
     pub lang: String,
@@ -331,6 +335,9 @@ impl PageState {
 
 /// `PageState::broke` for a page whose process ended.
 const CRASHED: i32 = 1;
+/// For a site with no https, and for one on the lists of dangerous ones (guard.rs).
+pub const INSECURE: i32 = 2;
+pub const DANGEROUS: i32 = 3;
 
 pub type Shared = Arc<Mutex<PageState>>;
 
@@ -782,6 +789,9 @@ wrap_app! {
             // Google's one-tap sign-in (FedCM) crashed the browser on a click: Chrome's dialog for it hangs off a
             // Chrome window these tabs don't have (the gpui build found the same). Sites fall back to their own sign-in.
             off = with_feature(&off, "FedCm");
+            // Chromium's own move to https: where a site has none it cancels the load (-20) to show a warning these tabs
+            // can't. guard.rs does it, with a warning of ours.
+            for feature in ["HttpsUpgrades", "HttpsFirstBalancedMode", "HttpsFirstBalancedModeAutoEnable"] { off = with_feature(&off, feature); }
             // Settings › Performance › Instant back and forward, off.
             if saved_setting("instant_back") == "0" {
                 off = with_feature(&off, "BackForwardCache");
@@ -1120,6 +1130,19 @@ wrap_request_handler! {
             let Some(frame) = frame else { return 0 };
             let main = frame.is_main() != 0;
             let url = request.map(|r| userfree(&r.url())).unwrap_or_default();
+            // shortcut: in split view the page just stays, with no warning drawn; needs broken.luau in each half.
+            if crate::guard::dangerous(&url) {
+                if main {
+                    let mut s = self.state.lock().unwrap();
+                    // A tab opened on it has no page to go back to: it is this address.
+                    if matches!(userfree(&frame.url()).as_str(), "" | "about:blank") { s.url = url.clone() }
+                    (s.broke, s.stopped, s.loading) = (DANGEROUS, url, false);
+                    drop(s);
+                    wake();
+                }
+                return 1;
+            }
+            if main && is_redirect == 0 { self.state.lock().unwrap().upgraded = None }
             if main || user_gesture != 0 {
                 let shown = userfree(&frame.url());
                 let by = if main && (is_redirect != 0 || origin_of(&shown).is_none()) { self.state.lock().unwrap().going.clone() } else { shown };
@@ -1165,7 +1188,28 @@ wrap_request_handler! {
         }
 
         fn resource_request_handler(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, _request: Option<&mut Request>, is_navigation: ::std::os::raw::c_int, is_download: ::std::os::raw::c_int, _request_initiator: Option<&CefString>, _disable_default_handling: Option<&mut ::std::os::raw::c_int>) -> Option<ResourceRequestHandler> {
-            (is_navigation == 0 && is_download == 0).then(|| self.block.clone())
+            if is_navigation != 0 || is_download != 0 { return Some(SecureNavigation::new(self.state.clone())) }
+            Some(self.block.clone())
+        }
+    }
+}
+
+wrap_resource_request_handler! {
+    struct SecureNavigation {
+        state: Shared,
+    }
+
+    impl ResourceRequestHandler {
+        /// A page's address goes as https (on CEF's IO thread): changing it here is a redirect to Chromium, a server's
+        /// redirect back to http included. A form being sent keeps its address, as a redirect would lose what's in it.
+        fn on_before_resource_load(&self, _browser: Option<&mut Browser>, _frame: Option<&mut Frame>, request: Option<&mut Request>, _callback: Option<&mut Callback>) -> ReturnValue {
+            let Some(request) = request.filter(|r| r.resource_type() == ResourceType::MAIN_FRAME && userfree(&r.method()) != "POST") else { return ReturnValue::CONTINUE };
+            let url = userfree(&request.url());
+            if let Some(https) = crate::guard::upgrade(&url) {
+                self.state.lock().unwrap().upgraded = Some(url);
+                request.set_url(Some(&https.as_str().into()));
+            }
+            ReturnValue::CONTINUE
         }
     }
 }
@@ -1376,6 +1420,17 @@ impl Web {
         if self.on_edge(id) { self.edge(id, "forward", "") } else { self.with(id, |b| b.go_forward()) }
     }
     pub fn reload(&self, id: u32) { if self.on_edge(id) { self.edge(id, "reload", "") } else { self.with(id, |b| b.reload()) } }
+    /// "Open anyway" on a warning (guard.rs): the site is let through and opened.
+    pub fn proceed(&mut self, id: u32) {
+        let Some((why, url)) = self.read(id, |s| (s.broke, s.stopped.clone())).filter(|(why, _)| [INSECURE, DANGEROUS].contains(why)) else { return };
+        crate::guard::allow(why, &url);
+        self.open(id, &url);
+    }
+    /// "Go back" on a warning that stopped the page from leaving: it's still there, and shows again.
+    pub fn leave(&self, id: u32) {
+        if let Some(p) = self.pages.get(&id) { p.state.lock().unwrap().broke = 0 }
+        wake();
+    }
     pub fn stop(&self, id: u32) { if self.on_edge(id) { self.edge(id, "stop", "") } else { self.with(id, |b| b.stop_load()) } }
 
     /// Whether tab `id` is shown by WebView2.
@@ -1867,7 +1922,13 @@ wrap_load_handler! {
                 (s.failed, s.secure) = (true, false);
                 // Not a bad certificate (-200 to -299): Chromium's own page has the way past it.
                 let code = error_code.get_raw() as i32;
-                if !(-299..=-200).contains(&code) { s.broke = code }
+                // No https where http was asked for, a bad certificate included: the way past it is http. Not when the
+                // site isn't found or this computer is offline.
+                match s.upgraded.clone().filter(|_| ![-105, -137, -106].contains(&code)) {
+                    Some(http) => (s.broke, s.stopped) = (INSECURE, http),
+                    None if !(-299..=-200).contains(&code) => s.broke = code,
+                    None => {}
+                }
                 drop(s);
                 wake();
             }
@@ -2312,7 +2373,7 @@ fn encrypted(browser: Option<&Browser>) -> bool {
 }
 
 /// A web page's origin ("https://example.com:8080") and its host alone.
-fn origin_of(url: &str) -> Option<(String, String)> {
+pub fn origin_of(url: &str) -> Option<(String, String)> {
     let (scheme, rest) = url.split_once("://").filter(|(s, _)| matches!(*s, "http" | "https"))?;
     let at = rest.split(['/', '?', '#']).next()?.rsplit('@').next()?;
     let host = at.rsplit_once(':').filter(|(_, port)| port.bytes().all(|b| b.is_ascii_digit())).map_or(at, |(h, _)| h);

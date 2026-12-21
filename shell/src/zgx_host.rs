@@ -81,16 +81,6 @@ fn ext_change(op: &str, id: &str) {
     web::wake_ui();
 }
 
-/// Settings › Privacy › Always use secure connections: a typed http address goes as https (not localhost's).
-/// shortcut: only what's typed or opened from the shell; a page's own http links aren't upgraded.
-fn secure(url: String) -> String {
-    match url.strip_prefix("http://") {
-        Some(rest) if setting("https_only") != "0" && !rest.starts_with("localhost") && !rest.starts_with("127.") => format!("https://{rest}"),
-        _ => url,
-    }
-}
-
-
 /// The host's actions, each run as its window (wins.rs `me`); `counted` ones are counted by their name as the interface
 /// asks for them (telemetry.rs, while usage is shared), never with what they carry.
 trait Actions {
@@ -274,7 +264,7 @@ fn build(cx: &mut WindowContext, start: Start) {
     host.counted("quit", |_| wins::quit());
     // Ctrl+N, or the page menu's Open link in new window, which stays private from a private one.
     host.counted("window_new", |v| {
-        let url = if let Value::Str(u) = &v { Some(secure(u.to_string())) } else { None };
+        let url = if let Value::Str(u) = &v { Some(u.to_string()) } else { None };
         let (private, space) = (me().private && (url.is_some() || store::all_private()), me().model.borrow().space);
         open_window(Start { private, space, url, ..Default::default() }, None)
     });
@@ -506,7 +496,7 @@ fn build(cx: &mut WindowContext, start: Start) {
     let (w, m) = (web.clone(), model.clone());
     host.counted("page_open", move |v| {
         let Value::Str(typed) = &v else { return };
-        let url = secure(crate::search::to_url(typed, &setting("search_engine")));
+        let url = crate::search::to_url(typed, &setting("search_engine"));
         let mut m = m.borrow_mut();
         let id = if m.active == 0 { m.open(&url, true) } else { m.active };
         if let Some(t) = m.tab_mut(id) {
@@ -520,7 +510,7 @@ fn build(cx: &mut WindowContext, start: Start) {
     host.counted("tab_new", move |_| { m.borrow_mut().open("", true); });
     let m = model.clone();
     // What's typed or an address: a search becomes its engine's address.
-    host.counted("tab_open", move |v| if let Value::Str(url) = &v { m.borrow_mut().open(&secure(crate::search::to_url(url, &setting("search_engine"))), true); });
+    host.counted("tab_open", move |v| if let Value::Str(url) = &v { m.borrow_mut().open(&crate::search::to_url(url, &setting("search_engine")), true); });
     // The extensions (the toolbar menu, egui's `extensions_menu`; Settings › Extensions): every one added, pinned
     // first, published again whenever one is added, turned on or off, pinned or removed (EXT_CHANGES).
     let ext_shared = host.shared("extensions", Value::from_json("[]").unwrap_or_default());
@@ -712,7 +702,20 @@ fn build(cx: &mut WindowContext, start: Start) {
     // private window's pages, and its being left out of screenshots.
     crate::blocker::set_on(setting("block_trackers") == "1");
     crate::blocker::set_off_sites(&setting("block_off_sites"));
-    if id == 0 { crate::blocker::start() }
+    if id == 0 {
+        crate::blocker::start();
+        crate::guard::start();
+    }
+    // A warning's buttons (guard.rs, ui/broken.luau): open the site anyway, or back to the page before it.
+    {
+        let (w, m) = (web.clone(), model.clone());
+        host.counted("page_proceed", move |_| {
+            let id = m.borrow().active;
+            if let Some(w) = w.borrow_mut().as_mut() { w.proceed(id) }
+        });
+        let (w, m) = (web.clone(), model.clone());
+        host.counted("page_leave", move |_| if let Some(w) = w.borrow().as_ref() { w.leave(m.borrow().active) });
+    }
     // What the bundled uBO Lite has to hear: a site, and whether it blocks there. Every start says the list again:
     // a private window's copy starts empty.
     let ubol_jobs: Rc<RefCell<Vec<(String, bool)>>> = Rc::new(RefCell::new(if id == 0 { setting("block_off_sites").split_whitespace().map(|s| (s.to_string(), false)).collect() } else { vec![] }));
@@ -808,7 +811,7 @@ fn build(cx: &mut WindowContext, start: Start) {
         let Value::Str(url) = &v else { return };
         let mut m = m.borrow_mut();
         let front = m.active;
-        let id = m.open(&secure(url.to_string()), false);
+        let id = m.open(url, false);
         me().split.set(Some((front, id, 0.5)));
     });
     host.counted("modal_cover", |v| me().modal.set(matches!(v, Value::Bool(true))));
@@ -2398,7 +2401,7 @@ fn build(cx: &mut WindowContext, start: Start) {
                 }
             }
             if id == 0 { LOADING.store(w.read(tab, |s| s.loading || s.url.is_empty()).unwrap_or(false), Ordering::Relaxed) }
-            let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "secure": s.secure, "broke": s.broke, "lang": s.lang, "article": s.article, "translated": s.translated, "back": s.back, "forward": s.forward, "found": [s.found.0, s.found.1]}).to_string());
+            let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "secure": s.secure, "broke": s.broke, "stopped": s.stopped, "lang": s.lang, "article": s.article, "translated": s.translated, "back": s.back, "forward": s.forward, "found": [s.found.0, s.found.1]}).to_string());
             if let Some(json) = json.or_else(|| Some(r#"{"url":"","title":"","loading":false,"back":false,"forward":false}"#.into())) {
                 if json != last {
                     page.set(Value::from_json(&json).unwrap_or_default());

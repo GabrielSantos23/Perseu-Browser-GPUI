@@ -55,6 +55,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("translate_langs", ""),
     ("reader_button", "0"),
     ("https_only", "1"),
+    // Warn about dangerous sites (guard.rs).
+    ("safe_sites", "1"),
     ("save_passwords", "1"),
     ("email_codes", "1"),
     ("code_mail_action", "leave"),

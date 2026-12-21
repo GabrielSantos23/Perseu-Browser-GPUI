@@ -11,6 +11,7 @@ mod devices;
 mod drm;
 mod links;
 mod feedback;
+mod guard;
 mod ext;
 mod pipe;
 mod swoop;

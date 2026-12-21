@@ -1196,5 +1196,14 @@
 	"The code couldn't be emailed. Try again in a few minutes": "Não foi possível mandar o código. Tente de novo em alguns minutos",
 	"Perseus now has accounts": "O Perseus agora tem contas",
 	"Sign in to sync your history, bookmarks and extensions across computers. If the code doesn't arrive, check your spam folder.": "Entre para sincronizar seu histórico, favoritos e extensões entre computadores. Se o código não chegar, veja a pasta de spam.",
+	"{} isn't secure": "{} não é seguro",
+	"There's no private connection to this site. Others on your network could see or change what you send.": "Não há conexão privada com este site. Outras pessoas na sua rede podem ver ou alterar o que você envia.",
+	"{} may be dangerous": "{} pode ser perigoso",
+	"It's on a public list of sites that steal passwords or spread harmful software.": "Ele está em uma lista pública de sites que roubam senhas ou espalham programas nocivos.",
+	"Go back": "Voltar",
+	"Open anyway": "Abrir mesmo assim",
+	"Asks before opening a site that doesn't have one.": "Pergunta antes de abrir um site que não tem uma.",
+	"Warn about dangerous sites": "Avisar sobre sites perigosos",
+	"Checked on this computer against public lists from malware-filter. The sites you visit are never sent.": "Conferidos neste computador com listas públicas do malware-filter. Os sites que você visita nunca são enviados.",
 	"We sent a code to {}. Not there? Check your spam folder.": "Enviamos um código para {}. Não chegou? Veja a pasta de spam."
 }
