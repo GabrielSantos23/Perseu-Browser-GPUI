@@ -10,7 +10,9 @@ fn main() {
     println!("cargo:rustc-env=PERSEUS_COMMIT={}", commit.unwrap_or_else(|| "unknown".into()));
     // libcef loads at its first call, not with the program: the launch that only starts the browser again with its
     // DevTools pipe (pipe.rs) never maps it.
-    println!("cargo:rustc-link-arg-bins=/DELAYLOAD:libcef.dll");
-    println!("cargo:rustc-link-arg-bins=delayimp.lib");
+    for kind in ["bins", "cdylib"] {
+        println!("cargo:rustc-link-arg-{kind}=/DELAYLOAD:libcef.dll");
+        println!("cargo:rustc-link-arg-{kind}=delayimp.lib");
+    }
     embed_resource::compile("perseus.rc", embed_resource::NONE).manifest_optional().unwrap();
 }

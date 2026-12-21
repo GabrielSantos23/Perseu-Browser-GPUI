@@ -2,9 +2,8 @@ name: Release
 
 # Builds the browser and publishes it as a GitHub release, which the app's
 # updaters (app/src/updates.rs, shell/src/updates.rs) install from. The zgx
-# shell (perseus-shell.exe) ships in the same folder, beside perseus.exe: it
-# runs on the bundle's CEF. It ships as perseus.exe in place of the gpui
-# build's: the gpui updater installs the zip and starts perseus.exe, so who
+# shell (perseus.dll, which perseus.exe, CEF's bootstrap, loads in Chromium's
+# sandbox) runs on the bundle's CEF, in place of the gpui build's perseus.exe: the gpui updater installs the zip and starts perseus.exe, so who
 # runs the gpui build moves to the shell with the next update. Runs for a pushed `v*` tag, or
 # by hand / from cef-watch.yml with a tag that already exists.
 on:
@@ -102,14 +101,18 @@ jobs:
         run: |
           # The PostHog project the gpui build sends to (xtask/telemetry.json): a key that can only send events.
           export ORBIT_POSTHOG_KEY=$(jq -r .posthog_key xtask/telemetry.json) ORBIT_POSTHOG_HOST=$(jq -r .posthog_host xtask/telemetry.json)
-          (cd shell && cargo build --release --locked)
-          cp shell/target/release/perseus-shell.exe target/release-bundle/Perseus/perseus.exe
+          # The DLL alone: built with the rlib beside it, it would miss link-time optimisation.
+          (cd shell && cargo rustc --release --locked --lib --crate-type cdylib)
+          # perseus.exe is CEF's bootstrap, which starts Chromium's sandbox and loads the browser, perseus.dll.
+          cp shell/target/release/perseus.dll target/release-bundle/Perseus/perseus.dll
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/make-exe.ps1 -Bootstrap shell/target/release/bootstrap.exe -Icon shell/assets/perseus.ico -Out target/release-bundle/Perseus/perseus.exe
           # The zgx interface is Luau read at run time from ui/ beside the exe (zgx_host.rs ui_dir).
           cp -r shell/ui target/release-bundle/Perseus/ui
           # The ad blocker, uBO Lite, loaded as one of the browser's extensions (shell/src/ext.rs bundled_dir).
           bash scripts/fetch-ubol.sh target/release-bundle/Perseus/extensions/ubol
 
-      # Before the zip, so the updaters install the signed exe too.
+      # Before the zip, so the updaters install the signed exe too. The DLLs as well: a signed bootstrap loads only
+      # libraries signed with its own certificate.
       - name: Sign the browser
         if: env.SIGNING_ENDPOINT != ''
         uses: azure/trusted-signing-action@v0
@@ -121,7 +124,7 @@ jobs:
           trusted-signing-account-name: ${{ secrets.AZURE_SIGNING_ACCOUNT }}
           certificate-profile-name: ${{ secrets.AZURE_SIGNING_PROFILE }}
           files-folder: ${{ github.workspace }}/target/release-bundle/Perseus
-          files-folder-filter: exe
+          files-folder-filter: exe,dll
           files-folder-recurse: true
           file-digest: SHA256
           timestamp-rfc3161: http://timestamp.acs.microsoft.com

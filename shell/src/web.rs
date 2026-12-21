@@ -576,7 +576,7 @@ fn userfree(value: &CefStringUserfree) -> String { CefStringUtf16::from(value).t
 /// Top of `main`: CEF's child processes are this executable again, and leave here. Then CEF starts.
 /// `None` in the browser process when CEF could not start (no libcef beside the executable, or another copy
 /// already running on the same profile).
-pub fn boot() -> Option<()> {
+pub fn boot(sandbox: *mut std::ffi::c_void) -> Option<()> {
     // The first launch only hands Chromium its DevTools pipe and waits, so it goes first: with libcef delay-loaded
     // (build.rs), that process never loads it. Not in CEF's helpers (this executable with a --type), nor in a private
     // window, which has no extensions to load.
@@ -585,10 +585,17 @@ pub fn boot() -> Option<()> {
     }
     let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
     let args = cef::args::Args::new();
-    let code = execute_process(Some(args.as_main_args()), Some(&mut HelperApp::new()), std::ptr::null_mut());
+    // A page's process reads these as frames start, and in the sandbox it can't open a file any more.
+    if std::env::args().any(|a| a == "--type=renderer") {
+        crate::store::hold(&["adblock/off", "adblock/off_sites", "adblock/engine_cosmetic.dat", "adblock/resources.json", STORE_IDS]);
+    }
+    let code = execute_process(Some(args.as_main_args()), Some(&mut HelperApp::new()), sandbox.cast());
     if code >= 0 {
         std::process::exit(code);
     }
+    // There from the start, for a page's process to hold before the store is ever opened.
+    let _ = std::fs::create_dir_all(crate::store::profile());
+    let _ = std::fs::File::options().create(true).append(true).open(crate::store::profile().join(STORE_IDS));
     // A restart waits for the copy it replaces to be gone: while it runs, Chromium hands this launch to it.
     if let Some(pid) = std::env::args().find_map(|a| a.strip_prefix("--wait-pid=").and_then(|p| p.parse::<u32>().ok())) {
         use windows::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE};
@@ -609,7 +616,7 @@ pub fn boot() -> Option<()> {
     let root = if private { private_dir() } else { crate::store::profile() };
     let root = root.to_string_lossy();
     let settings = Settings {
-        no_sandbox: 1,
+        no_sandbox: sandbox.is_null() as i32,
         multi_threaded_message_loop: 1,
         root_cache_path: root.as_ref().into(),
         cache_path: if private { "".into() } else { root.as_ref().into() },
@@ -628,7 +635,7 @@ pub fn boot() -> Option<()> {
     };
     let extensions: Vec<String> = dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect();
     let mut app = ShellApp::new(extensions);
-    (initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), std::ptr::null_mut()) == 1).then_some(())
+    (initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), sandbox.cast()) == 1).then_some(())
 }
 
 static BUNDLED_ONLY: AtomicBool = AtomicBool::new(false);
@@ -653,6 +660,9 @@ fn remove_when_gone(dir: &std::path::Path) {
         .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
         .spawn();
 }
+
+/// The installed extensions' ids, as JSON: written as a tab goes to the Web Store, for the store's page process.
+const STORE_IDS: &str = "store_ids.json";
 
 /// The renderer's popup browsers (`Web::open_fitted`).
 static POPUPS: Mutex<std::collections::BTreeSet<i32>> = Mutex::new(std::collections::BTreeSet::new());
@@ -728,8 +738,8 @@ wrap_render_process_handler! {
             if !url.starts_with("https://chromewebstore.google.com/") {
                 return;
             }
-            let ids: Vec<String> = crate::ext::installed().into_iter().map(|i| i.id).collect();
-            let script = STORE_SCRIPT.replace("__INSTALLED__", &serde_json::to_string(&ids).unwrap_or_else(|_| "[]".into()));
+            let ids = crate::store::held(STORE_IDS).and_then(|b| String::from_utf8(b).ok()).filter(|s| !s.is_empty());
+            let script = STORE_SCRIPT.replace("__INSTALLED__", &ids.unwrap_or_else(|| "[]".into()));
             let (mut value, mut exception) = (None, None);
             context.eval(Some(&script.as_str().into()), Some(&"perseus:store".into()), 1, Some(&mut value), Some(&mut exception));
         }
@@ -1143,6 +1153,10 @@ wrap_request_handler! {
                 return 1;
             }
             if main && is_redirect == 0 { self.state.lock().unwrap().upgraded = None }
+            if main && url.starts_with("https://chromewebstore.google.com/") {
+                let ids: Vec<String> = crate::ext::installed().into_iter().map(|i| i.id).collect();
+                let _ = std::fs::write(crate::store::profile().join(STORE_IDS), serde_json::json!(ids).to_string());
+            }
             if main || user_gesture != 0 {
                 let shown = userfree(&frame.url());
                 let by = if main && (is_redirect != 0 || origin_of(&shown).is_none()) { self.state.lock().unwrap().going.clone() } else { shown };

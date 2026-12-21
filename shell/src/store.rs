@@ -104,6 +104,21 @@ fn write(name: &str, body: &str) {
 pub fn read_pref(name: &str) -> String { read(name) }
 pub fn write_pref(name: &str, body: &str) { write_any(name, body) }
 
+/// Files of the profile a page's process opened before its sandbox closed, by name.
+static HELD: std::sync::OnceLock<Vec<(&str, std::fs::File)>> = std::sync::OnceLock::new();
+pub fn hold(names: &[&'static str]) {
+    let _ = HELD.set(names.iter().filter_map(|n| Some((*n, std::fs::File::open(profile().join(n)).ok()?))).collect());
+}
+/// What a held file has now (it's written over, not replaced), or any file of the profile outside the sandbox.
+pub fn held(name: &str) -> Option<Vec<u8>> {
+    use std::io::{Read as _, Seek as _};
+    let Some(held) = HELD.get() else { return std::fs::read(profile().join(name)).ok() };
+    let mut file = &held.iter().find(|(n, _)| *n == name)?.1;
+    let mut data = vec![];
+    file.rewind().and_then(|()| file.read_to_end(&mut data)).ok()?;
+    Some(data)
+}
+
 /// Writes even from a private window: for preferences, never what was browsed.
 fn write_any(name: &str, body: &str) {
     let dir = profile();

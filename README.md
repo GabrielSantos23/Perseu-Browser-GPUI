@@ -235,6 +235,8 @@ It is not signed, and there is no installer or updater yet.
   floating sidebar (the hole shows gpui only), signing and updates.
 - **No sandbox.** CEF's Windows sandbox wants the browser built as a DLL behind
   its `bootstrap.exe`; this is a plain executable, so it runs with `no_sandbox`.
+  Releases ship the shell in `shell/`, which is that DLL and has the sandbox
+  (`shell/src/lib.rs`, `scripts/make-exe.ps1`).
 
 ## Implementation notes (the mines that were stepped on)
 

@@ -79,7 +79,7 @@ fn lifetime(text: &str) -> Duration {
 fn saved() -> Option<Engine> {
     let at = |p: PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let made = at(dir().join("engine.dat"))?.min(at(dir().join("engine_cosmetic.dat"))?);
-    let from = LISTS.iter().map(|(n, _)| dir().join(n)).chain([dir().join("resources.json")]).chain(std::env::current_exe().ok());
+    let from = LISTS.iter().map(|(n, _)| dir().join(n)).chain([dir().join("resources.json")]).chain(std::env::current_exe().ok().into_iter().flat_map(|e| [e.with_extension("dll"), e]));
     if from.filter_map(at).any(|t| t > made) {
         return None;
     }
@@ -154,20 +154,15 @@ fn build_lists(trust: bool, cosmetic: bool) -> Engine {
     engine
 }
 
-fn resources() -> Vec<Resource> { std::fs::read_to_string(dir().join("resources.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default() }
+fn resources() -> Vec<Resource> { crate::store::held("adblock/resources.json").and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default() }
 
 /// Settings › Block trackers and ads. Renderers learn it from a file beside the lists, read as each frame starts.
 /// With uBO Lite beside the exe (ext.rs `bundled_dir`) it does the blocking, and this stays off.
 pub fn set_on(on: bool) {
     let on = on && crate::ext::bundled_dir().is_none();
     ON.store(on, Ordering::Relaxed);
-    let off = dir().join("off");
-    if on {
-        let _ = std::fs::remove_file(off);
-    } else {
-        let _ = std::fs::create_dir_all(dir());
-        let _ = std::fs::write(off, "");
-    }
+    let _ = std::fs::create_dir_all(dir());
+    let _ = std::fs::write(dir().join("off"), if on { "0" } else { "1" });
 }
 
 fn web(url: &str) -> bool { url.starts_with("http://") || url.starts_with("https://") }
@@ -210,7 +205,7 @@ fn renderer_engine() -> Option<&'static Engine> {
     static LOADED: OnceLock<Option<Engine>> = OnceLock::new();
     LOADED
         .get_or_init(|| {
-            let data = std::fs::read(dir().join("engine_cosmetic.dat")).ok()?;
+            let data = crate::store::held("adblock/engine_cosmetic.dat")?;
             let mut engine = Engine::default();
             engine.deserialize(&data).ok()?;
             engine.use_resources(resources());
@@ -223,7 +218,8 @@ fn renderer_engine() -> Option<&'static Engine> {
 /// as JSON; with the exceptions the generic rules' answers leave out. None when the blocker is off, or off for the page
 /// at `top` the frame is in.
 pub fn frame_rules(url: &str, top: &str) -> Option<(String, String, HashSet<String>)> {
-    if !web(url) || dir().join("off").exists() || listed(top, std::fs::read_to_string(dir().join("off_sites")).unwrap_or_default().split_whitespace()) {
+    let text = |name| crate::store::held(name).and_then(|b| String::from_utf8(b).ok()).unwrap_or_default();
+    if !web(url) || text("adblock/off") == "1" || listed(top, text("adblock/off_sites").split_whitespace()) {
         return None;
     }
     let r = renderer_engine()?.url_cosmetic_resources(url);

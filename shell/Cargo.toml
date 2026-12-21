@@ -8,6 +8,11 @@ license = "GPL-3.0-only"
 # Not in the gpui workspace: it builds without vendor/zed.
 [workspace]
 
+# perseus.dll, the browser: perseus.exe is CEF's bootstrap, which loads it in Chromium's sandbox (scripts/make-exe.ps1).
+[lib]
+name = "perseus"
+crate-type = ["cdylib", "rlib"]
+
 [[bin]]
 name = "perseus-shell"
 path = "src/main.rs"
