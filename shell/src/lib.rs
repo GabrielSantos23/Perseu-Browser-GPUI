@@ -5,6 +5,7 @@ mod anim;
 mod apps;
 mod blocker;
 mod boost;
+mod cookies;
 mod default_browser;
 mod devices;
 mod drm;

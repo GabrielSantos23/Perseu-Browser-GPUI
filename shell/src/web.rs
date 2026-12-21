@@ -17,6 +17,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 mod asks;
 mod downloads;
 mod fill;
+pub mod jars;
 mod scripts;
 pub use {asks::*, downloads::*, scripts::*};
 
@@ -144,6 +145,8 @@ pub struct PageState {
     parent: isize,
     /// A private window's: nothing of it is kept.
     private: bool,
+    /// Whose sign-ins it has (jars.rs): its space's, or "" for the shared ones.
+    jar: String,
     browser: Option<AnyThread<Browser>>,
     /// Keeps the page's DevTools observer (its snapshots' replies) for as long as the page lives.
     devtools: Option<AnyThread<Registration>>,
@@ -464,6 +467,7 @@ pub fn boot(sandbox: *mut std::ffi::c_void) -> Option<()> {
     if private {
         remove_when_gone(&private_dir());
     }
+    if !private { jars::sweep() }
     STARTED.get_or_init(std::time::Instant::now);
     SANDBOXED.store(!sandbox.is_null(), Ordering::Relaxed);
     let root = if private { private_dir() } else { crate::store::profile() };
@@ -992,6 +996,9 @@ pub struct Web {
     /// Tabs muted: their page starts muted each time it opens (a sleeping or restored tab's too).
     muted: std::collections::HashSet<u32>,
     private: bool,
+    /// Each tab's jar (jars.rs), and the space in front's, for a tab just made and extensions' popups.
+    jars: HashMap<u32, String>,
+    jar: String,
     /// What its WebView2 pages are to do, until the host takes it.
     told: std::cell::RefCell<Vec<EdgeCommand>>,
 }
@@ -1002,7 +1009,7 @@ impl Web {
     pub fn with_wake(wake: Box<dyn Fn() + Send + Sync>, parent: Option<isize>, private: bool) -> Web {
         let _ = WAKE.set(wake);
         if private { start_private() }
-        Web { parent: HWND(parent.unwrap_or(0) as _), pages: HashMap::new(), shell_typing: false, muted: Default::default(), private, told: Default::default() }
+        Web { parent: HWND(parent.unwrap_or(0) as _), pages: HashMap::new(), shell_typing: false, muted: Default::default(), private, jars: Default::default(), jar: String::new(), told: Default::default() }
     }
 
     fn edge(&self, id: u32, command: &'static str, arg: impl Into<String>) {
@@ -1074,15 +1081,27 @@ impl Web {
             }
             return;
         }
-        let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), parent: self.parent.0 as isize, private: self.private, loading: true, fit, muted: self.muted.contains(&id), came_from, back, forward_to, forward, ..Default::default() }));
+        // Perseus' own pages (its extension, the ad blocker's settings) work on the shared ones.
+        let jar = if id == crate::EXT_CORE || id == crate::EXT_UBOL { String::new() } else { self.jars.get(&id).unwrap_or(&self.jar).clone() };
+        let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), parent: self.parent.0 as isize, private: self.private, jar: jar.clone(), loading: true, fit, muted: self.muted.contains(&id), came_from, back, forward_to, forward, ..Default::default() }));
         let settings = BrowserSettings { background_color: 0xFF_FF_FF_FF, ..Default::default() };
         // A popup is told so in its renderer (`POPUPS`), where it is shown as Chrome shows one.
         let mut extra = fit.then(dictionary_value_create).flatten();
         if let Some(d) = &extra {
             d.set_bool(Some(&"popup".into()), 1);
         }
-        browser_host_create_browser(Some(&child_of(self.parent.0 as isize)), Some(&mut client(&state)), Some(&url.into()), Some(&settings), extra.as_mut(), context(self.private).as_mut());
+        let Some(mut context) = jars::context_in(self.private, &jar).map(Some) else { return eprintln!("no profile for this space") };
+        browser_host_create_browser(Some(&child_of(self.parent.0 as isize)), Some(&mut client(&state)), Some(&url.into()), Some(&settings), extra.as_mut(), context.as_mut());
         self.pages.insert(id, Page { state, placed: None, edge: false });
+    }
+
+    /// The tabs' jars, and the space in front's. A page that has another's (its tab changed space) closes: it opens again
+    /// with its new space's sign-ins.
+    pub fn set_jars(&mut self, front: &str, tabs: impl Iterator<Item = (u32, String)>) {
+        self.jar = front.into();
+        self.jars = tabs.collect();
+        let moved: Vec<u32> = self.pages.iter().filter(|(id, p)| !p.edge && self.jars.get(id).is_some_and(|j| *j != p.state.lock().unwrap().jar)).map(|(id, _)| *id).collect();
+        for id in moved { self.close(id) }
     }
 
     /// Gives tab `id` the browser CEF made for a page's popup.
@@ -1327,8 +1346,9 @@ impl Web {
 
     /// Clears cookies and the cache's site data (Clear browsing data).
     pub fn clear_cookies(&self) {
-        if let Some(m) = context(self.private).and_then(|c| c.cookie_manager(None)) {
-            m.delete_cookies(None, None, None);
+        let spaces = if self.private { vec![] } else { crate::store::load_spaces() };
+        for jar in std::iter::once(String::new()).chain(spaces.into_iter().map(|s| s.3).filter(|j| !j.is_empty())) {
+            if let Some(m) = jars::context_in(self.private, &jar).and_then(|c| c.cookie_manager(None)) { m.delete_cookies(None, None, None); }
         }
     }
 
@@ -1338,7 +1358,8 @@ impl Web {
         let url = self.read(id, |s| s.url.clone()).unwrap_or_default();
         let Some((origin, host)) = origin_of(&url) else { return };
         let Some(b) = self.pages.get(&id).and_then(|p| self.browser(p)) else { return };
-        if let Some(m) = context(self.private).and_then(|c| c.cookie_manager(None)) {
+        let jar = self.read(id, |s| s.jar.clone()).unwrap_or_default();
+        if let Some(m) = jars::context_in(self.private, &jar).and_then(|c| c.cookie_manager(None)) {
             m.visit_all_cookies(Some(&mut ForgetSite::new(host)));
         }
         let json = serde_json::json!({"id": CLEAR_SITE, "method": "Storage.clearDataForOrigin",
@@ -1604,7 +1625,12 @@ wrap_load_handler! {
 
     impl LoadHandler {
         /// A new document: whatever played went with the old one.
-        fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+        fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+            if let (Some(f), Some(top)) = (frame.as_ref(), browser.and_then(|b| b.main_frame())) {
+                if let Some(script) = crate::cookies::script(&userfree(&top.url())) {
+                    f.execute_java_script(Some(&script.into()), None, 0);
+                }
+            }
             if frame.is_some_and(|f| f.is_main() != 0) {
                 let mut s = self.state.lock().unwrap();
                 // A page came in. Not as the loading starts: Chromium starts and drops loads of its own on its error page.
@@ -1765,12 +1791,12 @@ wrap_life_span_handler! {
                 if user_gesture != 0 { app_link(&self.state, &url, &frame.map(|f| userfree(&f.url())).unwrap_or_default(), true); }
                 return 1;
             }
-            let (parent, private) = { let s = self.state.lock().unwrap(); (s.parent, s.private) };
+            let (parent, private, jar) = { let s = self.state.lock().unwrap(); (s.parent, s.private, s.jar.clone()) };
             let (Some(info), Some(client_out)) = (window_info, client_out) else {
                 push_from(&self.state, Event::OpenTab(url));
                 return 1;
             };
-            let state: Shared = Arc::new(Mutex::new(PageState { url, parent, private, loading: true, ..Default::default() }));
+            let state: Shared = Arc::new(Mutex::new(PageState { url, parent, private, jar, loading: true, ..Default::default() }));
             *info = child_of(parent);
             *client_out = Some(client(&state));
             push_from(&self.state, Event::Popup(state));

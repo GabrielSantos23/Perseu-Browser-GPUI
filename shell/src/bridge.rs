@@ -25,8 +25,7 @@ pub struct Tab {
 #[derive(Debug, PartialEq)]
 pub struct Model {
     pub tabs: Vec<Tab>,
-    /// Name, icon, colour (an index into `theme::SPACE_COLORS`), as store.rs keeps them.
-    pub spaces: Vec<(String, String, usize)>,
+    pub spaces: Vec<store::Space>,
     pub space: usize,
     /// The tab in front; 0 for none (the space is empty).
     pub active: u32,
@@ -43,11 +42,11 @@ pub struct Model {
 
 impl Model {
     /// The egui shell's first spaces (main.rs `App::new`).
-    fn default_spaces() -> Vec<(String, String, usize)> {
-        vec![("Work".into(), "briefcase".into(), 4), ("Personal".into(), "house".into(), 5), ("Research".into(), "flask-conical".into(), 6)]
+    fn default_spaces() -> Vec<store::Space> {
+        [("Work", "briefcase", 4), ("Personal", "house", 5), ("Research", "flask-conical", 6)].map(|(n, i, c)| (n.into(), i.into(), c, String::new())).into()
     }
 
-    pub fn new(spaces: Vec<(String, String, usize)>, saved: Vec<store::SavedTab>) -> Model {
+    pub fn new(spaces: Vec<store::Space>, saved: Vec<store::SavedTab>) -> Model {
         let spaces = if spaces.is_empty() { Model::default_spaces() } else { spaces };
         let mut m = Model { tabs: vec![], space: 0, active: 0, next: 1, spaces, closed: vec![], close_to: "right".into(), recent: vec![], beside: None };
         m.restore(saved);
@@ -310,7 +309,7 @@ impl Model {
     pub fn add_space(&mut self, name: &str) {
         let color = self.spaces.len() % crate::theme::SPACE_COLORS.len();
         let name = if name.trim().is_empty() { "New space" } else { name.trim() };
-        self.spaces.push((name.into(), "sparkle".into(), color));
+        self.spaces.push((name.into(), "sparkle".into(), color, String::new()));
     }
 
     /// Settings › Spaces: a space's name or icon.
@@ -348,8 +347,8 @@ impl Model {
                 if i > 0 { "," } else { "" }, t.id, q(&t.url), q(title), t.pinned, t.muted, t.loading, t.space, t.asleep, t.icon, t.snap, t.audio, store::is_chat(&t.url));
         }
         out.push_str(r#"],"spaces":["#);
-        for (i, (n, ic, c)) in self.spaces.iter().enumerate() {
-            let _ = write!(out, r#"{}{{"name":{},"icon":{},"color":{}}}"#, if i > 0 { "," } else { "" }, q(n), q(ic), serde_json::to_string(c).unwrap_or_default());
+        for (i, (n, ic, c, jar)) in self.spaces.iter().enumerate() {
+            let _ = write!(out, r#"{}{{"name":{},"icon":{},"color":{},"own":{}}}"#, if i > 0 { "," } else { "" }, q(n), q(ic), serde_json::to_string(c).unwrap_or_default(), !jar.is_empty());
         }
         let _ = write!(out, r#"],"space":{},"active":{},"closed":["#, self.space, self.active);
         for (i, (t, _)) in self.closed.iter().rev().take(15).enumerate() {
@@ -377,7 +376,7 @@ mod tests {
             m.close(id);
         }
         let t = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep, "icon": t.icon, "snap": t.snap, "audio": t.audio, "chat": store::is_chat(&t.url)});
-        let spaces: Vec<_> = m.spaces.iter().map(|(n, i, c)| serde_json::json!({"name": n, "icon": i, "color": c})).collect();
+        let spaces: Vec<_> = m.spaces.iter().map(|(n, i, c, jar)| serde_json::json!({"name": n, "icon": i, "color": c, "own": !jar.is_empty()})).collect();
         let want = serde_json::json!({"tabs": m.tabs.iter().map(t).collect::<Vec<_>>(), "spaces": spaces, "space": m.space, "active": m.active, "closed": m.closed.iter().rev().map(|(t, _)| serde_json::json!({"id": t.id, "title": if t.title.is_empty() { &t.url } else { &t.title }})).collect::<Vec<_>>()});
         assert_eq!(serde_json::from_str::<serde_json::Value>(&m.json()).unwrap(), want);
     }

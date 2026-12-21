@@ -492,6 +492,15 @@ fn build(cx: &mut WindowContext, start: Start) {
         };
         *me().gemini.borrow_mut() = Some((id, q.to_string(), std::time::Instant::now()));
     });
+    // Ask about the page in front: "the assistant's address\n<question>". Its text comes back as a note, and goes no
+    // further than the assistant's message box: sending it is the person's.
+    let (w, m) = (web.clone(), model.clone());
+    host.counted("page_ask", move |v| if let (Value::Str(s), Some(w)) = (&v, w.borrow().as_ref()) {
+        let Some((url, q)) = s.split_once('\n') else { return };
+        let id = m.borrow().active;
+        *me().ask_page.borrow_mut() = Some((id, url.to_string(), q.to_string()));
+        w.run_js(id, include_str!("page_scripts/ask_text.js"));
+    });
     let (w, m) = (web.clone(), model.clone());
     host.counted("page_open", move |v| {
         let Value::Str(typed) = &v else { return };
@@ -592,7 +601,19 @@ fn build(cx: &mut WindowContext, start: Start) {
             }
         }
     });
+    // Settings › Spaces › Separate sign-ins: on, the space starts signed in to nothing; off, what it kept goes.
+    host.counted("space_own", |v| if let Some(i) = v.as_f64() {
+        let Some(old) = me().model.borrow().spaces.get(i as usize).map(|s| s.3.clone()) else { return };
+        let jar = if old.is_empty() { web::jars::new() } else { String::new() };
+        for w in wins::others(false).into_iter().chain([me()]) {
+            if let Some(s) = w.model.borrow_mut().spaces.get_mut(i as usize) { s.3 = jar.clone() }
+        }
+        web::jars::forget(&old);
+    });
     host.counted("space_delete", |v| if let Some(i) = v.as_f64() {
+        let m = me();
+        let jar = { let m = m.model.borrow(); if m.spaces.len() > 1 { m.spaces.get(i as usize).map(|s| s.3.clone()) } else { None } };
+        if let Some(jar) = jar { web::jars::forget(&jar) }
         for w in wins::others(false).into_iter().chain([me()]) { w.model.borrow_mut().delete_space(i as usize) }
     });
     // The downloads panel (main.rs's `Act::DlOp`): "op:id", op one of pause, resume, cancel, open, show, remove,
@@ -1537,6 +1558,16 @@ fn build(cx: &mut WindowContext, start: Start) {
                     web::Event::FillForm(id, form, entry) => w.fill_form(id, &form, &entry),
                     web::Event::Said(text) => notes.borrow_mut().push(text),
                     web::Event::SyncPasswords(yes) => sync::passwords(yes),
+                    // Only from the page asked about, once.
+                    web::Event::Note(state, what) if what.strip_prefix("ask-text=").is_some_and(|t| !t.is_empty()) => {
+                        let text = &what["ask-text=".len()..];
+                        let asked = me().ask_page.borrow_mut().take_if(|(id, ..)| w.id_of(&state) == Some(*id));
+                        if let Some((id, url, q)) = asked {
+                            let title = m.tab(id).map(|t| t.title.clone()).unwrap_or_default();
+                            let new = m.open(&url, true);
+                            *me().ask_type.borrow_mut() = Some((new, format!("{q}\n\n{title}\n\n{text}"), std::time::Instant::now()));
+                        }
+                    }
                     web::Event::Note(state, what) => if w.id_of(&state) == Some(m.active) {
                         keys_n += 1.0;
                         let (page_note, v) = (page_note.clone(), Value::from_json(&serde_json::json!({"n": keys_n, "what": what}).to_string()).unwrap_or_default());
@@ -1682,6 +1713,9 @@ fn build(cx: &mut WindowContext, start: Start) {
                 later.push(Box::new(move || { sh.set(v); }));
                 last_split = sj;
             }
+            // Which sign-ins each tab's page has: its space's.
+            let jar = |i: usize| m.spaces.get(i).map(|s| s.3.clone()).unwrap_or_default();
+            w.set_jars(&jar(m.space), m.tabs.iter().map(|t| (t.id, jar(t.space))));
             for id in split.map_or(vec![tab], |s| s.ids().collect()) {
                 if let Some(url) = m.tab(id).map(|t| t.url.clone()).filter(|u| !u.is_empty() && !u.starts_with("perseus:")) {
                     if !w.has(id) {
@@ -2046,6 +2080,16 @@ fn build(cx: &mut WindowContext, start: Start) {
                     typed || at.elapsed() > Duration::from_secs(30)
                 });
                 if done { *g = None }
+            }
+            {
+                let mut a = win.ask_type.borrow_mut();
+                let done = a.as_ref().is_some_and(|(id, text, at)| {
+                    let ready = w.read(*id, |s| !s.loading && s.url.starts_with("https://")) == Some(true) && at.elapsed() > Duration::from_millis(1500);
+                    let late = at.elapsed() > Duration::from_secs(30);
+                    if ready || late { w.run_js(*id, &include_str!("page_scripts/ask_type.js").replace("__TEXT__", &serde_json::to_string(text).unwrap_or_default())) }
+                    ready || late
+                });
+                if done { *a = None }
             }
             // A new tab in front: its mark and, arriving, the swoop, as pictures for ui/newtab.luau (page.rs
             // `new_tab`): every frame while it arrives, then the light's turn 10 times a second.

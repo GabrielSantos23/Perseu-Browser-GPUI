@@ -1,4 +1,19 @@
 {
+	"There's no text on this page to ask about": "Esta página não tem texto para perguntar",
+	"Read it over, then press Enter to send": "Confira o texto e aperte Enter para enviar",
+	"Couldn't find the message box. Sign in to the assistant, then ask about the page again": "Não encontrei a caixa de mensagem. Entre na sua conta do assistente e pergunte sobre a página de novo",
+	"Ask About This Page…": "Perguntar sobre esta página…",
+	"Ask {} about this page": "Perguntar ao {} sobre esta página",
+	"The text of this page goes into a new chat on {}. You send it from there.": "O texto desta página vai para uma conversa nova em {}. Quem envia é você, por lá.",
+	"Summarize this page": "Resuma esta página",
+	"Open chat": "Abrir conversa",
+	"Cookie notices": "Avisos de cookies",
+	"Left for you to answer": "Você responde neste site",
+	"Declined on this site": "Recusados neste site",
+	"Decline cookie notices": "Recusar avisos de cookies",
+	"Presses the button that refuses, when a notice has one. The address bar's site menu turns it off for one site.": "Aperta o botão de recusar, quando o aviso tem um. O menu do site, na barra de endereço, desliga isso para um site.",
+	"Sites where you answer cookie notices": "Sites em que você responde aos avisos de cookies",
+	"Perseus leaves the notice for you.": "O Perseus deixa o aviso para você.",
 	"Translation": "Tradução",
 	"Translate pages": "Traduzir páginas",
 	"On pages in another language, a button beside the address at the top.": "Em páginas em outro idioma, um botão ao lado do endereço no topo.",
@@ -1293,5 +1308,11 @@
 	"Asks before opening a site that doesn't have one.": "Pergunta antes de abrir um site que não tem uma.",
 	"Warn about dangerous sites": "Avisar sobre sites perigosos",
 	"Checked on this computer against public lists from malware-filter. The sites you visit are never sent.": "Conferidos neste computador com listas públicas do malware-filter. Os sites que você visita nunca são enviados.",
-	"We sent a code to {}. Not there? Check your spam folder.": "Enviamos um código para {}. Não chegou? Veja a pasta de spam."
+	"We sent a code to {}. Not there? Check your spam folder.": "Enviamos um código para {}. Não chegou? Veja a pasta de spam.",
+	"Separate sign-ins": "Contas separadas",
+	"Separate sign-ins in {}?": "Separar as contas em {}?",
+	"Share sign-ins in {}?": "Compartilhar as contas em {}?",
+	"Separate": "Separar",
+	"This space gets its own accounts, such as a second Gmail. Its open pages load again, signed out. Sites with protected video keep the shared sign-ins.": "Este espaço passa a ter suas próprias contas, como um segundo Gmail. As páginas abertas nele recarregam sem login. Sites com vídeo protegido continuam com as contas compartilhadas.",
+	"You're signed out of the sites in this space, and it uses the other spaces' sign-ins.": "Você sai dos sites neste espaço, e ele passa a usar as contas dos outros espaços."
 }

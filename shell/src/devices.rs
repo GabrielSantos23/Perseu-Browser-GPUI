@@ -207,7 +207,7 @@ pub fn apply() {
         set(&all, "managed.web_hid_allow_devices_for_urls", "hid");
         set(&all, "managed.serial_allow_usb_devices_for_urls", "serial");
     }
-    for p in [crate::web::context(false), crate::web::context(true)].into_iter().flatten() {
+    for p in crate::web::jars::contexts() {
         let own = |k: &cef::CefString, v: &mut cef::Value, e: &mut cef::CefString| p.set_preference(Some(k), Some(v), Some(e));
         set(&own, "profile.managed_web_usb_allow_devices_for_urls", "usb");
     }

@@ -57,6 +57,9 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("block_trackers", "1"),
     // Sites the blocker leaves alone, and those with a permission decided (permits.rs): space-separated.
     ("block_off_sites", ""),
+    // Cookie notices refused (cookies.rs), and the sites whose notices are left alone.
+    ("cookie_decline", "1"),
+    ("cookie_off_sites", ""),
     ("permission_sites", ""),
     // Settings › Translation: offered or not, into which language ("": the interface's), and for each language with a
     // choice of its own ("fr>es", "en>never", space-separated) and the rest.

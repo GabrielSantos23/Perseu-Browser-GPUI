@@ -55,6 +55,17 @@ function A.send(q: string, here: boolean?)
 	if current then M.navigate(url) else ui.invoke("tab_open", url) end
 end
 
+-- A question about the page in front: its text goes into the assistant's message box in a new tab, with the question,
+-- and waits there to be sent.
+function A.page()
+	if not M.inPage() then return end
+	local p = A.provider()
+	require("./dialog").ask { icon = "sparkles", title = L.f("Ask {} about this page", p.name),
+		text = L.f("The text of this page goes into a new chat on {}. You send it from there.", p.site),
+		value = L.now("Summarize this page"), confirm = "Open chat",
+		run = function(q: string) ui.invoke("page_ask", `https://{p.site}/\n{q}`) end }
+end
+
 -- A field opens: in Search unless the last mode is kept.
 -- Settings › Tabs › New tabs open in: Search, Ask, or the last one used (as Ask's Remember says too).
 function A.fieldOpened()

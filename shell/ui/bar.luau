@@ -118,17 +118,24 @@ local function sayConnection()
 end
 -- The blocker, on this site: Settings has the switch for every site, `block_off_sites` those it leaves alone (a site
 -- takes its subdomains). WebView2's pages (ui/edge.luau) don't go through it.
-local function offSite(): string?
+local function offSite(key: string): string?
 	local at = host():gsub(":%d+$", "")
-	for _, site in string.split(M.pref("block_off_sites"), " ") do
+	for _, site in string.split(M.pref(key), " ") do
 		if site ~= "" and (at == site or at:sub(-#site - 1) == "." .. site) then return site end
 	end
 	return nil
 end
+-- Puts the site in the list, or takes it out.
+local function flipSite(key: string)
+	local gone, list = offSite(key), {}
+	for _, site in string.split(M.pref(key), " ") do if site ~= "" and site ~= gone then table.insert(list, site) end end
+	if not gone then table.insert(list, (host():gsub(":%d+$", ""):gsub("^www%.", ""))) end
+	M.setPref(key, table.concat(list, " "))
+end
 local function blocking(): string
 	if require("./edge").active() or not web() then return "Not available on this site" end
 	if not M.get("block_trackers") then return "Off for every site" end
-	return if offSite() then "Off for this site" else "On for this site"
+	return if offSite("block_off_sites") then "Off for this site" else "On for this site"
 end
 local function blocksHere(): boolean return blocking() == "On for this site" end
 -- The host loads the page again, as what's blocked is settled while it loads.
@@ -138,10 +145,21 @@ local function flipBlocking()
 	if how == "Off for every site" then B.pop:set("") M.openSettings("privacy") return end
 	-- It would leave the site's name in the blocker's own settings.
 	if M.private then M.toast("A private window can't change this for one site") return end
-	local gone, list = offSite(), {}
-	for _, site in string.split(M.pref("block_off_sites"), " ") do if site ~= "" and site ~= gone then table.insert(list, site) end end
-	if not gone then table.insert(list, (host():gsub(":%d+$", ""):gsub("^www%.", ""))) end
-	M.setPref("block_off_sites", table.concat(list, " "))
+	flipSite("block_off_sites")
+end
+-- Cookie notices (src/cookies.rs), refused here or left to the person.
+local function declining(): string
+	if require("./edge").active() or not web() then return "Not available on this site" end
+	if not M.get("cookie_decline") then return "Off for every site" end
+	return if offSite("cookie_off_sites") then "Left for you to answer" else "Declined on this site"
+end
+local function flipDeclining()
+	local how = declining()
+	if how == "Not available on this site" then M.toast(how) return end
+	if how == "Off for every site" then B.pop:set("") M.openSettings("privacy") return end
+	if M.private then M.toast("A private window can't change this for one site") return end
+	flipSite("cookie_off_sites")
+	M.reload()
 end
 
 ---------- What this site may use (src/permits.rs) ----------
@@ -275,6 +293,8 @@ local function siteMenu(key: string): any
 		head(function() return if web() then host() else "This page" end, "Show all", function() B.pop:set("") M.openSettings("privacy") end),
 		row("shield-check", "Ad blocking", blocking,
 			flipBlocking, blocksHere),
+		row("cookie", "Cookie notices", declining, flipDeclining, function() return declining() == "Declined on this site" end),
+		row("sparkles", "Ask about this page", function() return require("./ask").provider().name end, function() B.pop:set("") require("./ask").page() end),
 		row("book-open", "Reader mode", "Just the article, in plain type", function() B.pop:set("") M.reader() end),
 		if M.pref("translate") == "1" then row("languages", "Translate page", "On this PC, nothing is sent", function() B.pop:set("") M.translate() end) else nil,
 		row("zap", "Boost", "Your own CSS and JavaScript", function()

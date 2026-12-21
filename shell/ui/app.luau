@@ -429,6 +429,7 @@ local RUN = {
 	source = function() ui.invoke("page_source") end,
 	reader = M.reader,
 	translate = M.translate,
+	ask_page = function() require("./ask").page() end,
 	devtools = function() ui.invoke("page_devtools") end,
 	-- The tab's video in its own window, or back (ui.invoke "page_pip" with no point).
 	pip = function() ui.invoke("page_pip", "") end,

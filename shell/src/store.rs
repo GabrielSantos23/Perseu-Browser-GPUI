@@ -322,16 +322,17 @@ fn save_tabs(name: &str, tabs: &[SavedTab]) {
     write(name, &body.join("\n"));
 }
 
-/// The spaces: name, icon, colour (an index into `theme::SPACE_COLORS`).
-pub fn load_spaces() -> Vec<(String, String, usize)> {
+/// A space: name, icon, colour (an index into `theme::SPACE_COLORS`), and its own sign-ins' jar (web/jars.rs), or "".
+pub type Space = (String, String, usize, String);
+pub fn load_spaces() -> Vec<Space> {
     read("spaces.txt").lines().filter_map(|l| {
         let mut f = l.split('\t');
-        Some((f.next()?.to_string(), f.next()?.to_string(), f.next()?.parse().ok()?))
+        Some((f.next()?.to_string(), f.next()?.to_string(), f.next()?.parse().ok()?, f.next().filter(|j| crate::web::jars::valid(j)).unwrap_or("").to_string()))
     }).collect()
 }
 
-pub fn save_spaces(spaces: &[(String, String, usize)]) {
-    let body: Vec<String> = spaces.iter().map(|(n, i, c)| format!("{}\t{}\t{c}", clean(n), clean(i))).collect();
+pub fn save_spaces(spaces: &[Space]) {
+    let body: Vec<String> = spaces.iter().map(|(n, i, c, jar)| format!("{}\t{}\t{c}\t{jar}", clean(n), clean(i))).collect();
     write("spaces.txt", &body.join("\n"));
 }
 

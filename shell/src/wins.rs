@@ -39,6 +39,10 @@ pub struct Win {
     /// A question for Gemini (ui/ask.luau), whose site takes none in its address: the tab, the question, when asked.
     /// Once its page has loaded, the question is typed into its field and sent (`GEMINI_TYPE`).
     pub gemini: RefCell<Option<(u32, String, std::time::Instant)>>,
+    /// A page asked about (ui/ask.luau `page`): its tab, the assistant's address and the question, until its text comes.
+    pub ask_page: RefCell<Option<(u32, String, String)>>,
+    /// What to type into an assistant's message box once its page is in: the tab, the text, when asked.
+    pub ask_type: RefCell<Option<(u32, String, std::time::Instant)>>,
     /// The tab switcher is up: Ctrl let go switches (ui/switcher.luau).
     pub switcher_watch: Cell<bool>,
     /// A screenshot's frozen picture is in the card: the page's window keeps out of the way.
@@ -58,7 +62,7 @@ impl Win {
             id, private, host: RefCell::new(Some(host)), window: cx.window.clone(), windows: cx.windows.clone(),
             model: Rc::new(RefCell::new(model)), card: Cell::new((crate::zgx_host::SIDEBAR + crate::zgx_host::GUTTER, crate::zgx_host::GUTTER, crate::zgx_host::GUTTER)),
             card_top: Cell::new(true), actions: Default::default(), hwnd: Default::default(), web: Default::default(), onboarding: Default::default(), cover: Default::default(),
-            top_cover: Default::default(), split: Default::default(), split_preview: Default::default(), gemini: Default::default(),
+            top_cover: Default::default(), split: Default::default(), split_preview: Default::default(), gemini: Default::default(), ask_page: Default::default(), ask_type: Default::default(),
             switcher_watch: Default::default(), grab_shown: Default::default(), modal: Default::default(), edge: Default::default(), waking: Default::default(),
         })
     }

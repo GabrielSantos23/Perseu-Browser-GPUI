@@ -10,7 +10,7 @@ M.DEFAULTS = {
 	show_full_url = false, bookmarks_bar = "never", downloads_button = true,
 	extensions_button = true, zoom = "100", reduce_motion = false, search_engine = "google", suggestions = true,
 	links_open = "tab", confirm_quit = true, warn_quit = false, language = "en", tab_size = "normal", scroll_tabs = true,
-	sticky_tab = true, sleep_after = "60", memory_saver = true, block_trackers = true, https_only = true, safe_sites = true,
+	sticky_tab = true, sleep_after = "60", memory_saver = true, block_trackers = true, cookie_decline = true, https_only = true, safe_sites = true,
 	save_passwords = true, dev_frames = false, show_chats = true, show_bookmarks = false, chats_open = false, reading_open = true,
 	bookmarks_open = true, new_tab_button = "top", auto_hide_top = false, top_on_newtab = false, loading_bar = true,
 }
@@ -255,7 +255,7 @@ M.tabs = ui.computed(function()
 end)
 M.spaces = ui.computed(function()
 	local out = {}
-	for _, sp in host_model:get().spaces do table.insert(out, { name = sp.name, icon = sp.icon, color = sp.color or 0 }) end
+	for _, sp in host_model:get().spaces do table.insert(out, { name = sp.name, icon = sp.icon, color = sp.color or 0, own = sp.own == true }) end
 	return out
 end)
 M.space = ui.computed(function() return host_model:get().space + 1 end)
@@ -537,14 +537,14 @@ function M.reload()
 	ui.invoke("page_reload")
 end
 -- Reader mode (src/page_scripts/reader.js): the article alone, in the shell's colours; again, the page comes back.
-local function inPage(): boolean
+function M.inPage(): boolean
 	local tb = M.activeTab()
 	if tb == nil or tb.kind ~= "web" then M.toast("This page is part of the browser") return false end
 	if require("./edge").active() then M.toast("Not available on this site") return false end
 	return true
 end
 function M.reader()
-	if not inPage() then return end
+	if not M.inPage() then return end
 	local function c(name: string): string return ui.theme.get("ask." .. name) end
 	ui.invoke("page_reader", ui.json.encode({ page = c("page"), text = c("text"), muted = c("text_tertiary"), line = c("line_strong"),
 		raised = c("raised"), hover = c("selected"), close = require("./l10n").now("Close reader") }))
@@ -588,7 +588,7 @@ end
 -- From a menu or its key: translates the page, or puts its own words back.
 function M.translate()
 	if M.pref("translate") ~= "1" then M.toast("Translation is off in Settings", "languages") return end
-	if not inPage() then return end
+	if not M.inPage() then return end
 	local from, to = M.translation()
 	ui.invoke("page_translate", if (M.page:peek().translated or "") ~= "" then "" else `{from}>{to}`)
 end
@@ -598,6 +598,8 @@ local NOTES = {
 	["translate-undone"] = "Showing the original", ["translate-same"] = "This page is already in your language",
 	["translate-unsupported"] = "Perseus can't translate this page", ["translate-unknown"] = "Couldn't tell which language this page is in",
 	["translate-failed"] = "Couldn't translate this page",
+	["ask-text="] = "There's no text on this page to ask about", ["ask-ready"] = "Read it over, then press Enter to send",
+	["ask-failed"] = "Couldn't find the message box. Sign in to the assistant, then ask about the page again",
 }
 function M.noted(what: string)
 	-- The translation's panel says how it goes itself.
@@ -665,6 +667,7 @@ M.SHORTCUTS = {
 	{ "print", "Print", "Page", { "ctrl+p" } }, { "source", "View page source", "Page", { "ctrl+u" } },
 	{ "devtools", "Developer tools", "Page", { "f12", "ctrl+shift+i", "ctrl+i" } },
 	{ "reader", "Reader mode", "Page", { "f9" } }, { "translate", "Translate page", "Page", {} },
+	{ "ask_page", "Ask about this page", "Page", {} },
 	{ "pip", "Picture in picture", "Page", { "ctrl+shift+p" } },
 	{ "sidebar", "Toggle sidebar", "Window", { "ctrl+s" } }, { "address", "Open the address", "Window", { "ctrl+l" } },
 	{ "command", "Command menu", "Window", { "ctrl+k" } }, { "settings", "Settings", "Window", { "ctrl+," } },

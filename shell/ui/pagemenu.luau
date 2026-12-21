@@ -71,6 +71,7 @@ local function items(): { any }
 		for _, it in require("./split").menuItems() do table.insert(out, it) end
 		table.insert(out, "sep")
 		table.insert(out, { label = "Reader Mode", icon = "book-open", keys = "F9", run = M.reader })
+		table.insert(out, { label = "Ask About This Page…", icon = "sparkles", run = function() require("./ask").page() end })
 		if M.pref("translate") == "1" then table.insert(out, { label = "Translate Page", icon = "languages", run = M.translate }) end
 		table.insert(out, "sep")
 		table.insert(out, { label = "Print…", icon = "printer", keys = "Ctrl+P", run = function() ui.invoke("page_print") end })

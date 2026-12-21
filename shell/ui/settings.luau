@@ -364,6 +364,13 @@ local function spacesSections(): { any }
 		local items = {
 			{ label = "Edit…", icon = "pencil", run = function() require("./dialog").editSpace(i) end },
 			{ label = "Icon", icon = sp.icon, sub = icons },
+			{ label = "Separate sign-ins", icon = "users", checked = sp.own, run = function()
+				local own = function() ui.invoke("space_own", i - 1) end
+				require("./dialog").ask(if sp.own then { icon = "users", title = L.f("Share sign-ins in {}?", sp.name),
+						text = "You're signed out of the sites in this space, and it uses the other spaces' sign-ins.", confirm = "Share", run = own }
+					else { icon = "users", title = L.f("Separate sign-ins in {}?", sp.name),
+						text = "This space gets its own accounts, such as a second Gmail. Its open pages load again, signed out. Sites with protected video keep the shared sign-ins.", confirm = "Separate", run = own })
+			end },
 		}
 		if #spaces > 1 then
 			table.insert(items, "sep")
@@ -374,7 +381,8 @@ local function spacesSections(): { any }
 		end
 		table.insert(rows, { lead = function() return K.div { w = 28, h = 28, rounded = 8, items = "center", justify = "center",
 				bg = Tk.mix(ui.theme.get("ask.elevated"), require("./dialog").SPACE_COLORS[(sp.color or 0) + 1], 0.22),
-				K.icon(sp.icon, 15, require("./dialog").SPACE_COLORS[(sp.color or 0) + 1]) } end, title = sp.name, desc = if n == 1 then "1 tab" else L.f("{} tabs", n),
+				K.icon(sp.icon, 15, require("./dialog").SPACE_COLORS[(sp.color or 0) + 1]) } end, title = sp.name,
+			desc = (if n == 1 then L.f("1 tab") else L.f("{} tabs", n)) .. (if sp.own then " · " .. L.f("Separate sign-ins") else ""),
 			node = K.row { gap = 6, items = "center",
 				current and K.div { h = 22, px = 8, rounded = 11, items = "center", bg = c("set_control"), K.text("Current", "small", c("text_secondary")) }
 					or smallButton("Switch", function() M.switchSpace(i) end),
@@ -780,10 +788,12 @@ local function sections(id: string): { any }
 	elseif id == "privacy" then
 		local sections = { { nil, {
 			{ sw = "block_trackers", title = "Block trackers and ads", desc = "The address bar's site menu turns it off for one site." },
+			{ sw = "cookie_decline", title = "Decline cookie notices", desc = "Presses the button that refuses, when a notice has one. The address bar's site menu turns it off for one site." },
 			{ sw = "https_only", title = "Always use secure connections", desc = "Asks before opening a site that doesn't have one." },
 			{ sw = "safe_sites", title = "Warn about dangerous sites", desc = "Checked on this computer against public lists from malware-filter. The sites you visit are never sent." },
 			{ btn = "Clear", title = "Clear browsing data", desc = "History and cookies.", run = clearData } } } }
 		table.insert(sections, { "Sites where nothing is blocked", siteList("block_off_sites", "Ads and trackers show there.") })
+		if M.pref("cookie_decline") == "1" then table.insert(sections, { "Sites where you answer cookie notices", siteList("cookie_off_sites", "Perseus leaves the notice for you.") }) end
 		local permits = permissionSection()
 		if permits then table.insert(sections, permits) end
 		local devices = deviceSection()
@@ -1064,7 +1074,7 @@ local function page(): any
 				elseif route == "general" then tostring(ui.shared("is_default", true):get()) .. ui.shared("download_dir", ""):get() .. M.pref("link_rules")
 					.. M.pref("custom_engine") .. #M.spaces:get() .. get("confirm_quit")
 				elseif route == "autofill" then ui.json.encode(require("./autofill").kept:get())
-				elseif route == "privacy" then M.pref("device_sites") .. "|" .. M.pref("block_off_sites") .. "|" .. ui.json.encode(permitted:get() or {})
+				elseif route == "privacy" then M.pref("device_sites") .. "|" .. M.pref("block_off_sites") .. "|" .. M.pref("cookie_off_sites") .. M.pref("cookie_decline") .. "|" .. ui.json.encode(permitted:get() or {})
 				elseif route == "shortcuts" then M.pref("keymap")
 				elseif route == "translate" then M.pref("translate") .. M.pref("translate_others") .. M.pref("translate_langs") .. M.translateTo() .. require("./l10n").lang:get()
 				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get()) .. M.pref("show_ext_ids")

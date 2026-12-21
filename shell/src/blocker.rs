@@ -178,7 +178,7 @@ pub fn set_off_sites(list: &str) {
 }
 
 /// Whether `page` (an address) is one of `sites` or under it.
-fn listed<'a>(page: &str, mut sites: impl Iterator<Item = &'a str>) -> bool {
+pub fn listed<'a>(page: &str, mut sites: impl Iterator<Item = &'a str>) -> bool {
     let host = crate::web::host(page);
     let host = host.split(':').next().unwrap_or("");
     sites.any(|s| host.strip_suffix(s).is_some_and(|rest| rest.is_empty() || rest.ends_with('.')))

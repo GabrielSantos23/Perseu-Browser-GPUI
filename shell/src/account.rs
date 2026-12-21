@@ -249,7 +249,7 @@ pub fn logins_of(doc: &Value) -> Vec<crate::passwords::Login> {
     })).collect()
 }
 
-type Space = (String, String, usize);
+use crate::store::Space;
 /// What the others did to the spaces (name, icon, color), told apart by name: those here to rename (one gone and one
 /// come with the same icon and color), to delete, and to add.
 pub fn space_changes(base: &HashSet<String>, local: &[Space], remote: &[Space]) -> (Vec<(usize, String)>, Vec<usize>, Vec<Space>) {
@@ -263,10 +263,10 @@ pub fn space_changes(base: &HashSet<String>, local: &[Space], remote: &[Space]) 
     });
     (renamed, gone, new)
 }
-pub fn spaces_doc(v: &[Space]) -> Value { Value::Array(v.iter().map(|(n, i, c)| json!({"n": n, "i": i, "c": c})).collect()) }
+pub fn spaces_doc(v: &[Space]) -> Value { Value::Array(v.iter().map(|(n, i, c, _)| json!({"n": n, "i": i, "c": c})).collect()) }
 pub fn spaces_of(doc: &Value) -> Vec<Space> {
     doc.as_array().into_iter().flatten().take(50).filter_map(|s| Some((
-        s.get("n")?.as_str().map(str::trim).filter(|n| !n.is_empty())?.to_string(), s.get("i").and_then(Value::as_str).unwrap_or("sparkle").into(), s.get("c").and_then(Value::as_u64).unwrap_or(0) as usize,
+        s.get("n")?.as_str().map(str::trim).filter(|n| !n.is_empty())?.to_string(), s.get("i").and_then(Value::as_str).unwrap_or("sparkle").into(), s.get("c").and_then(Value::as_u64).unwrap_or(0) as usize, String::new(),
     ))).collect()
 }
 
@@ -338,7 +338,7 @@ mod tests {
 
     #[test]
     fn spaces_are_added_renamed_and_deleted_from_afar() {
-        let s = |n: &str, c: usize| (n.to_string(), "sparkle".to_string(), c);
+        let s = |n: &str, c: usize| (n.to_string(), "sparkle".to_string(), c, String::new());
         let base = HashSet::from(["Home", "Work", "Old"].map(String::from));
         let local = [s("Home", 0), s("Work", 1), s("Old", 2), s("Mine", 3)];
         let remote = spaces_of(&spaces_doc(&[s("Home", 0), s("Job", 1), s("New", 4)]));

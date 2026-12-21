@@ -174,10 +174,12 @@ fn account_take(done: AccountDone) {
             let windows: Vec<_> = wins::all().into_iter().filter(|w| !w.private).collect();
             let here = windows.first().map_or_else(store::load_spaces, |w| w.model.borrow().spaces.clone());
             let (renamed, gone, new) = acc::space_changes(&b("spaces"), &here, &acc::spaces_of(&doc("spaces")));
+            // One deleted on another computer takes its own sign-ins here with it, as deleting it here does.
+            for &i in &gone { web::jars::forget(&here[i].3) }
             for w in &windows {
                 let mut m = w.model.borrow_mut();
                 for (i, name) in &renamed { m.edit_space(*i, Some(name), None, None) }
-                for (name, icon, color) in &new {
+                for (name, icon, color, _) in &new {
                     m.add_space(name);
                     let last = m.spaces.len() - 1;
                     m.edit_space(last, None, Some(icon), Some(*color));

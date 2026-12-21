@@ -190,6 +190,8 @@ pub fn tab_of(target: &str, core: &str) -> Result<i64, String> {
 }
 
 /// Loads an unpacked extension into the running browser; its id. Only the bundled blocker reaches private windows.
+/// shortcut: a space with its own sign-ins (web/jars.rs) gets it at the next start, as DevTools loads only into the
+/// shared profile; upgrade when CEF can say which.
 pub fn load(dir: &Path) -> Result<String, String> {
     let private = crate::ext::bundled_dir().is_some_and(|d| d == dir);
     call("Extensions.loadUnpacked", json!({ "path": dir, "enableInIncognito": private }))?.get("id").and_then(Value::as_str).map(str::to_string).ok_or_else(|| "no id".into())

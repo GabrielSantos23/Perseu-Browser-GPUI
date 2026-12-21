@@ -111,7 +111,8 @@ wrap_permission_handler! {
             let kinds = crate::permits::media_kinds(requested);
             // The screen is asked for every time: what's on it changes.
             if requested & 12 == 0 {
-                if let Some(yes) = crate::permits::settled(self.state.lock().unwrap().private, &site, &kinds) {
+                let (private, jar) = { let s = self.state.lock().unwrap(); (s.private, s.jar.clone()) };
+                if let Some(yes) = crate::permits::settled(private, &jar, &site, &kinds) {
                     cb.cont(if yes { requested } else { 0 });
                     return 1;
                 }

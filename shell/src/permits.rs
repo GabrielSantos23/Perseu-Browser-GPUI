@@ -16,17 +16,29 @@ const KINDS: [(&str, ContentSettingTypes, u32, u32); 4] = [
 pub fn media_kinds(bits: u32) -> Vec<&'static str> { KINDS.iter().filter(|k| k.2 & bits != 0).map(|k| k.0).collect() }
 pub fn prompt_kinds(bits: u32) -> Vec<&'static str> { KINDS.iter().filter(|k| k.3 & bits != 0).map(|k| k.0).collect() }
 
-/// What was decided for `origin`, if anything, in the private windows or the others. On CEF's UI thread.
-fn decided(private: bool, origin: &str, kind: &str) -> Option<bool> {
+/// What was decided for `origin`, if anything, in `context`. On CEF's UI thread.
+fn decided(context: &RequestContext, origin: &str, kind: &str) -> Option<bool> {
     let (_, setting, ..) = KINDS.iter().find(|k| k.0 == kind)?;
     let at = CefString::from(origin);
-    let v = crate::web::context(private)?.content_setting(Some(&at), Some(&at), *setting);
+    let v = context.content_setting(Some(&at), Some(&at), *setting);
     if v == ContentSettingValues::ALLOW { Some(true) } else if v == ContentSettingValues::BLOCK { Some(false) } else { None }
 }
 
 /// A camera or microphone ask, from what was decided: yes when all of it is allowed, no when any is blocked, else
 /// the person says.
-pub fn settled(private: bool, origin: &str, kinds: &[&str]) -> Option<bool> { settle(kinds.iter().map(|k| decided(private, origin, k))) }
+pub fn settled(private: bool, jar: &str, origin: &str, kinds: &[&str]) -> Option<bool> {
+    let context = crate::web::jars::context_in(private, jar)?;
+    settle(kinds.iter().map(|k| decided(&context, origin, k)))
+}
+
+/// The sites' settings of the shared profile, in a space's own (jars.rs) as it opens: a site is allowed or blocked in all.
+pub fn copy(to: &RequestContext) {
+    let Some(from) = crate::web::context(false) else { return };
+    for origin in crate::zgx_host::setting("permission_sites").split_whitespace() {
+        let at = CefString::from(origin);
+        for (_, setting, ..) in KINDS { to.set_content_setting(Some(&at), Some(&at), setting, from.content_setting(Some(&at), Some(&at), setting)); }
+    }
+}
 
 fn settle(answers: impl Iterator<Item = Option<bool>>) -> Option<bool> {
     let all: Vec<_> = answers.collect();
@@ -52,11 +64,12 @@ wrap_task! {
                 let Some((_, setting, ..)) = KINDS.iter().find(|k| k.0 == kind.as_str()) else { continue };
                 let at = CefString::from(origin.as_str());
                 let to = match to { Some(true) => ContentSettingValues::ALLOW, Some(false) => ContentSettingValues::BLOCK, None => ContentSettingValues::DEFAULT };
-                context.set_content_setting(Some(&at), Some(&at), *setting, to);
+                let all = if self.private { vec![context.clone()] } else { crate::web::jars::contexts() };
+                for c in all { c.set_content_setting(Some(&at), Some(&at), *setting, to); }
             }
             if self.look.is_empty() { return }
             let sites: Map<String, Value> = self.look.iter().map(|o| {
-                let has: Map<String, Value> = KINDS.iter().filter_map(|k| Some((k.0.to_string(), json!(decided(self.private, o, k.0)?)))).collect();
+                let has: Map<String, Value> = KINDS.iter().filter_map(|k| Some((k.0.to_string(), json!(decided(&context, o, k.0)?)))).collect();
                 (o.clone(), Value::Object(has))
             }).collect();
             *LOOKED.lock().unwrap() = Some(Value::Object(sites).to_string());

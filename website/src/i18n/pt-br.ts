@@ -205,6 +205,8 @@ export const ptBR: Record<TranslationKey, string> = {
     "<strong>Sites que você visita</strong> recebem o que qualquer navegador envia, como seu endereço IP e as páginas que você pede. As políticas de privacidade deles se aplicam.",
   "privacy.else.search":
     "<strong>Seu mecanismo de busca.</strong> O que você pesquisa vai para o mecanismo escolhido em Configurações (Google, a menos que você mude). As sugestões de pesquisa vêm ligadas: enquanto você digita na barra de comandos, o que já digitou vai para esse mecanismo, conforme digita, para que ele sugira pesquisas. O Perseus não pede sugestões em janelas privadas nem para o que parece um endereço web. Você pode desligar as sugestões em Configurações.",
+  "privacy.else.ask":
+    "<strong>Assistentes de IA.</strong> Quando você usa “Perguntar sobre esta página”, o Perseus coloca o texto da página e a sua pergunta na caixa de mensagem do assistente escolhido em Configurações (ChatGPT, a menos que você mude), no site dele. Quem envia é você, por lá. Isso só acontece quando você pede, e vale a política de privacidade do assistente.",
   "privacy.else.ads":
     "<strong>Bloqueio de anúncios.</strong> Se você escolher Bloquear anúncios durante a configuração do Perseus, ele baixa a extensão uBlock Origin Lite dos servidores da Chrome Web Store do Google.",
   "privacy.else.lists":

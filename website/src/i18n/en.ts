@@ -208,6 +208,8 @@ export const en = {
     "<strong>Websites you visit</strong> receive what any browser sends them, such as your IP address and the pages you ask for. Their own privacy policies apply.",
   "privacy.else.search":
     "<strong>Your search engine.</strong> What you search for goes to the search engine you chose in Settings (Google unless you change it). Search suggestions are on to begin with: while you type in the command bar, what you have typed so far goes to that search engine, as you type, so it can suggest searches. Perseus doesn’t ask for suggestions in private windows, or for what looks like a web address. You can turn suggestions off in Settings.",
+  "privacy.else.ask":
+    "<strong>AI assistants.</strong> When you use “Ask about this page”, Perseus puts the text of that page and your question into the message box of the assistant you chose in Settings (ChatGPT unless you change it), on its own site. You press send there. It happens only when you ask, and the assistant’s own privacy policy applies.",
   "privacy.else.ads":
     "<strong>Blocking ads.</strong> If you choose Block Ads while setting Perseus up, it downloads the uBlock Origin Lite extension from Google’s Chrome Web Store servers.",
   "privacy.else.lists":
