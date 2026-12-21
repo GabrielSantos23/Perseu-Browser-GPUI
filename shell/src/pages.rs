@@ -26,11 +26,18 @@ fn civil(days: i64) -> (i64, u32, u32) {
     (yoe + era * 400 + i64::from(m <= 2), m, d)
 }
 
+/// The time `at` (seconds since the epoch) is on the clock here.
+pub fn clock(at: u64) -> String {
+    let t = (at as i64 + utc_offset()).rem_euclid(86_400);
+    format!("{:02}:{:02}", t / 3600, t / 60 % 60)
+}
+
 /// The heading over a day's pages: Today, Yesterday, or its date.
 pub fn day_label(day: i64, today: i64) -> String {
     match today - day {
         0 => crate::l10n::t("Today").to_string(),
         1 => crate::l10n::t("Yesterday").to_string(),
+        -1 => crate::l10n::t("Tomorrow").to_string(),
         _ => {
             let (y, m, d) = civil(day);
             format!("{d:02}/{m:02}/{y}")

@@ -57,6 +57,11 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("block_trackers", "1"),
     // Sites the blocker leaves alone, and those with a permission decided (permits.rs): space-separated.
     ("block_off_sites", ""),
+    // Focus mode (focus.rs): the sites that wait, and when it ends.
+    ("focus_sites", "youtube.com instagram.com facebook.com tiktok.com x.com twitter.com reddit.com"),
+    ("focus_until", "0"),
+    // What pages in the history said, kept to be searched (history_text.rs).
+    ("history_text", "0"),
     // Cookie notices refused (cookies.rs), and the sites whose notices are left alone.
     ("cookie_decline", "1"),
     ("cookie_off_sites", ""),

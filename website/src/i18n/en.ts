@@ -170,6 +170,8 @@ export const en = {
   "privacy.local.p1":
     "Your history, open tabs, Spaces, pinned tabs, cookies, saved passwords, addresses, cards, downloads, site permissions and settings are stored on your PC, in <code>%LOCALAPPDATA%\\Perseus Shell</code> (or <code>%LOCALAPPDATA%\\Perseus\\User Data</code> if you came from an early version). Saved passwords, addresses and cards are encrypted with a key tied to your Windows account. Nothing of this is sent to us unless you sign in and sync, described next.",
   "privacy.local.p2":
+    "Your highlights, their notes and your snoozed tabs stay there too, and are not synced. If you turn on “Search what pages say”, Perseus also keeps the text of the pages you open, so History can find them. It is off to begin with, is never sent or synced, and is deleted when you turn it off or clear your browsing data. Highlights stay until you remove them.",
+  "privacy.local.p2b":
     "You can delete it under Settings, Clear browsing data, or by deleting that folder. Private windows keep their cookies and history in memory only, and forget them when they close.",
   "privacy.local.p3":
     "When you import from another browser, Perseus reads that browser’s bookmarks, history and list of extensions from its folder on your PC. It does not read that browser’s passwords or cookies. What it brings over stays on your PC like the rest.",

@@ -429,6 +429,9 @@ local RUN = {
 	source = function() ui.invoke("page_source") end,
 	reader = M.reader,
 	translate = M.translate,
+	highlights = function() M.openOwn("highlights") end,
+	group_tabs = M.groupBySite,
+	close_duplicates = M.closeDuplicates,
 	ask_page = function() require("./ask").page() end,
 	devtools = function() ui.invoke("page_devtools") end,
 	-- The tab's video in its own window, or back (ui.invoke "page_pip" with no point).
@@ -634,6 +637,7 @@ local function card(head: any?): any
 				settings = function() return require("./settings").view() end,
 				history = function() return require("./history").view() end,
 				extensions = function() return require("./extpage").view() end,
+				highlights = function() return require("./highlights").view() end,
 				-- Split view's handle and ring (ui/split.luau).
 				web = function() return require("./split").view() end }),
 			-- A DRM site's page, shown by WebView2 rather than CEF (ui/edge.luau): after split view's drop zone, which

@@ -16,6 +16,7 @@ use zgx_script::{ScriptHost, Value};
 mod logins;
 mod pages;
 mod pictures;
+mod productivity;
 mod sync;
 mod tabs;
 use pictures::*;
@@ -499,7 +500,7 @@ fn build(cx: &mut WindowContext, start: Start) {
         let Some((url, q)) = s.split_once('\n') else { return };
         let id = m.borrow().active;
         *me().ask_page.borrow_mut() = Some((id, url.to_string(), q.to_string()));
-        w.run_js(id, include_str!("page_scripts/ask_text.js"));
+        w.run_js(id, &web::page_text("ask-text", 30_000, 0));
     });
     let (w, m) = (web.clone(), model.clone());
     host.counted("page_open", move |v| {
@@ -667,6 +668,8 @@ fn build(cx: &mut WindowContext, start: Start) {
     crate::blocker::set_on(setting("block_trackers") == "1");
     crate::blocker::set_off_sites(&setting("block_off_sites"));
     if id == 0 {
+        crate::focus::start();
+        crate::history_text::sweep(history.borrow().visits.iter().map(|v| v.url.clone()).collect());
         crate::blocker::start();
         crate::guard::start();
     }
@@ -713,6 +716,7 @@ fn build(cx: &mut WindowContext, start: Start) {
                             if let Some(w) = w_set.borrow().as_ref() { w.reload(m_set.borrow().active) }
                         }
                     }
+                    "history_text" if !on && !store::private() => crate::history_text::clear(),
                     "device_sites" => web::apply_devices(),
                     "hide_location" => for w in wins::all() { if let Some(w) = w.web.borrow().as_ref() { w.set_hide_location(on) } },
                     "allow_screenshots" => for w in wins::all().iter().filter(|w| w.private) { crate::win::exclude_from_capture(Some(w.hwnd.get()), !on) },
@@ -869,6 +873,7 @@ fn build(cx: &mut WindowContext, start: Start) {
     let toast = host.shared("toast", Value::from_json(r#"{"n":0,"text":""}"#).unwrap_or_default());
     // What Settings' buttons say back (main.rs's toasts), shown by the loop.
     let notes: Rc<RefCell<Vec<String>>> = Rc::default();
+    productivity::actions(&host, &win, &notes);
     let ext_pop: Rc<std::cell::Cell<Option<Rect>>> = Rc::default();
     let ext_anchor: Rc<std::cell::Cell<Option<Pos2>>> = Rc::default();
     // An extension's popup (main.rs Act::ExtOpen): its page fitted to what it shows, over the page's top right;
@@ -1080,8 +1085,10 @@ fn build(cx: &mut WindowContext, start: Start) {
         let iconed: Rc<RefCell<std::collections::HashSet<String>>> = Rc::default();
         let query = Rc::new(move |q: &str| {
             let words: Vec<String> = q.to_lowercase().split_whitespace().map(str::to_string).collect();
+            // Those whose text has the words too, when it's kept (history_text.rs), with the words around them.
+            let said: std::collections::HashMap<String, String> = if store::private() { Default::default() } else { crate::history_text::find(q).into_iter().collect() };
             let mut found: Vec<store::Visit> = h.borrow().visits.iter()
-                .filter(|v| { let hay = format!("{} {}", v.url.to_lowercase(), v.title.to_lowercase()); words.iter().all(|w| hay.contains(w.as_str())) })
+                .filter(|v| said.contains_key(&v.url) || { let hay = format!("{} {}", v.url.to_lowercase(), v.title.to_lowercase()); words.iter().all(|w| hay.contains(w.as_str())) })
                 .cloned().collect();
             found.sort_by(|a, b| b.last.cmp(&a.last));
             found.truncate(400);
@@ -1108,7 +1115,7 @@ fn build(cx: &mut WindowContext, start: Start) {
                 let t = (v.last as i64 + shift).rem_euclid(86_400);
                 if let Some(serde_json::Value::Array(rows)) = days.last_mut().and_then(|d| d.get_mut("rows")) {
                     rows.push(serde_json::json!({"url": v.url, "title": if v.title.is_empty() { &v.url } else { &v.title },
-                        "host": site, "icon": has, "time": format!("{:02}:{:02}", t / 3600, t / 60 % 60)}));
+                        "host": site, "icon": has, "said": said.get(&v.url), "time": format!("{:02}:{:02}", t / 3600, t / 60 % 60)}));
                 }
             }
             page.set(Value::from_json(&serde_json::json!({"q": q, "days": days}).to_string()).unwrap_or_default());
@@ -1127,6 +1134,7 @@ fn build(cx: &mut WindowContext, start: Start) {
             let Value::Str(url) = &v else { return };
             h.borrow_mut().forget(url);
             h.borrow_mut().save();
+            crate::history_text::forget(url);
             query(&asked.borrow());
         });
     }
@@ -1136,6 +1144,7 @@ fn build(cx: &mut WindowContext, start: Start) {
             let mut h = history.borrow_mut();
             h.clear();
             h.save();
+            if !store::private() { crate::history_text::clear() }
             if let Some(w) = w.borrow().as_ref() { w.clear_cookies() }
             m.borrow_mut().forget_closed();
             notes.borrow_mut().push("History and cookies cleared".into());
@@ -1568,6 +1577,23 @@ fn build(cx: &mut WindowContext, start: Start) {
                             *me().ask_type.borrow_mut() = Some((new, format!("{q}\n\n{title}\n\n{text}"), std::time::Instant::now()));
                         }
                     }
+                    web::Event::Note(state, what) if what.starts_with("index-text=") => {
+                        let url = state.lock().unwrap().url.clone();
+                        if !store::private() && url.starts_with("http") && what.len() > "index-text=".len() { crate::history_text::keep(url, what["index-text=".len()..].to_string()) }
+                    }
+                    web::Event::Note(state, what) if what.starts_with("mark") => {
+                        let asked = me().marking.borrow_mut().take_if(|(id, _)| w.id_of(&state) == Some(*id));
+                        if let Some((id, note)) = asked {
+                            let (url, title) = { let s = state.lock().unwrap(); (s.url.clone(), s.title.clone()) };
+                            let kept = what.strip_prefix("mark=").is_some_and(|found| crate::highlights::add(&url, &title, &note, found));
+                            if kept {
+                                if let Some(script) = crate::highlights::script(&url, true) { w.run_js(id, &script) }
+                                later.push(Box::new(productivity::tell_highlights));
+                            } else {
+                                notes.borrow_mut().push(crate::l10n::t(if what == "mark-long" { "That's too long to highlight. Pick a shorter part" } else { "This text can't be highlighted" }).to_string());
+                            }
+                        }
+                    }
                     web::Event::Note(state, what) => if w.id_of(&state) == Some(m.active) {
                         keys_n += 1.0;
                         let (page_note, v) = (page_note.clone(), Value::from_json(&serde_json::json!({"n": keys_n, "what": what}).to_string()).unwrap_or_default());
@@ -1898,6 +1924,7 @@ fn build(cx: &mut WindowContext, start: Start) {
             }
             if idle_seen.elapsed() > Duration::from_secs(30) {
                 idle_seen = std::time::Instant::now();
+                productivity::tick(&mut m, &notes, &mut later);
                 let gone = idle_tabs(&m, w, &mut used);
                 if !gone.is_empty() {
                     archive_tabs(&mut m, Some(w), &gone);

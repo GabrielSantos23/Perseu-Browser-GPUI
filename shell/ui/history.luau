@@ -4,6 +4,7 @@
 -- `history_page` (`history_query`). A row opens its page in a new tab; its X forgets it.
 local Tk = require("./tokens")
 local K = require("./kit")
+local M = require("./model")
 local c, t = Tk.c, Tk.t
 
 local H = {}
@@ -29,7 +30,8 @@ end
 
 local function row(r: any, first: boolean): any
 	local hot = ui.state(`hist_hot_{r.url}`, false)
-	return K.row {
+	return K.column { w_full = true,
+	K.row {
 		w_full = true, h = 44, pl = 16, pr = 8, gap = 12, items = "center", rounded = 10,
 		border = if first then 0 else 1, border_sides = { 1, 0, 0, 0 }, border_color = c("line"),
 		hover = { bg = c("group_hover") }, cursor = "pointer", role = "link", label = r.title,
@@ -42,7 +44,9 @@ local function row(r: any, first: boolean): any
 		K.div { w = 24, h = 24, shrink = 0, opacity = function() return if hot:get() then 1 else 0 end,
 			K.iconButton { icon = "x", size = 24, glyph = 13, tip = "Remove from history",
 				run = function() ui.invoke("history_forget", r.url) end } },
-	}
+	},
+	-- Found by what the page said: the words around it.
+	if r.said then K.row { w_full = true, cursor = "pointer", on_click = function() ui.invoke("tab_open", r.url) end, pl = 44, pr = 16, pb = 12, ui.text { (r.said:gsub("%s+", " ")), literal = true, wrap = true, text_size = t("small"), color = c("text_tertiary"), shrink = 1, min_w = 0 } } else nil }
 end
 
 -- Another computer's tabs, the first `n`, with Show more under them.
@@ -86,6 +90,15 @@ function H.view(): any
 					K.button { h = 32, px = 12, rounded = 8, bg = c("set_control"), hover = { bg = c("set_control_hover") },
 						color = c("text"), label = "Clear browsing data", on_click = clear,
 						ui.text { require("./l10n").wrap("Clear browsing data"), literal = true, text_size = t("body"), weight = 500, color = "currentColor" } } },
+				-- A search looks at names and addresses until it's let look at what pages say.
+				ui.show(function() return page:get().q ~= "" and M.pref("history_text") ~= "1" and not M.private end,
+					K.row { w_full = true, gap = 12, mb = 24, px = 16, py = 12, rounded = 12, items = "center", bg = c("group"),
+						K.column { grow = 1, shrink = 1, min_w = 0, gap = 2,
+							K.text("Search what pages say too", "field", c("text"), { weight = 500 }),
+							K.text("Perseus keeps the text of pages you open from now on, private emails and bank pages included. It stays on this computer.", "small", c("text_muted"), { wrap = true }) },
+						K.button { h = 32, px = 12, rounded = 8, shrink = 0, bg = c("set_control"), hover = { bg = c("set_control_hover") }, color = c("text"), label = "Turn on",
+							on_click = function() M.setPref("history_text", "1") M.toast("Pages you open from now on can be found by their text") end,
+							K.text("Turn on", "body", c("text"), { weight = 500 }) } }),
 				-- Each other computer's tabs over the visits, five at first; a search is of the history only.
 				ui.each(ui.computed(function() return if page:get().q == "" then others:get() or {} else {} end), function(d: any)
 					local all = ui.state(`hist_all_{d.name}`, false)
@@ -103,7 +116,7 @@ function H.view(): any
 					return K.column { w_full = true, gap = 10,
 						K.text(d.label, "body", c("text_secondary"), { weight = 500, ml = 2 }),
 						K.column(rows) }
-				end, { key = function(d) return d.label .. #d.rows .. (d.rows[1] and d.rows[1].url or "") end }) } } }
+				end, { key = function(d) return d.label .. #d.rows .. (d.rows[1] and d.rows[1].url .. (d.rows[1].said or "") or "") end }) } } }
 end
 
 return H

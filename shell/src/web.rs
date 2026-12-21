@@ -181,6 +181,8 @@ const CRASHED: i32 = 1;
 /// For a site with no https, and for one on the lists of dangerous ones (guard.rs).
 pub const INSECURE: i32 = 2;
 pub const DANGEROUS: i32 = 3;
+/// Focus mode is on and its site waits (focus.rs).
+pub const FOCUS: i32 = 4;
 
 pub type Shared = Arc<Mutex<PageState>>;
 
@@ -828,6 +830,11 @@ pub struct Page {
     placed: Option<Placed>,
 }
 
+/// Has the page say its own words, `most` letters of them, `wait` ms from now, as the note `note`.
+pub fn page_text(note: &str, most: u32, wait: u32) -> String {
+    include_str!("page_scripts/ask_text.js").replace("__NOTE__", note).replace("__MOST__", &most.to_string()).replace("__WAIT__", &wait.to_string())
+}
+
 fn client(state: &Shared) -> Client {
     PageClient::new(
         state.clone(),
@@ -858,12 +865,13 @@ wrap_request_handler! {
             let main = frame.is_main() != 0;
             let url = request.map(|r| userfree(&r.url())).unwrap_or_default();
             // shortcut: in split view the page just stays, with no warning drawn; needs broken.luau in each half.
-            if crate::guard::dangerous(&url) {
+            let why = if crate::guard::dangerous(&url) { DANGEROUS } else if main && crate::focus::blocks(&url) { FOCUS } else { 0 };
+            if why != 0 {
                 if main {
                     let mut s = self.state.lock().unwrap();
                     // A tab opened on it has no page to go back to: it is this address.
                     if matches!(userfree(&frame.url()).as_str(), "" | "about:blank") { s.url = url.clone() }
-                    (s.broke, s.stopped, s.loading) = (DANGEROUS, url, false);
+                    (s.broke, s.stopped, s.loading) = (why, url, false);
                     drop(s);
                     wake();
                 }
@@ -1051,7 +1059,8 @@ impl Web {
     pub fn open_fitted(&mut self, id: u32, url: &str) { self.open_with(id, url, true) }
 
     fn open_with(&mut self, id: u32, url: &str, fit: bool) {
-        let on_edge = !fit && crate::drm::wants_edge(url);
+        // One focus mode stops is stopped in CEF, before it goes anywhere.
+        let on_edge = !fit && crate::drm::wants_edge(url) && !crate::focus::blocks(url);
         // Going to the other engine's site: this one's page goes, the other's comes. Its history can't follow, so
         // the new page remembers the address it left: for Back (`came_from`), or for Forward when Back brought it.
         let (mut came_from, mut forward_to) = (None, None);
@@ -1168,7 +1177,7 @@ impl Web {
     pub fn reload(&self, id: u32) { if self.on_edge(id) { self.edge(id, "reload", "") } else { self.with(id, |b| b.reload()) } }
     /// "Open anyway" on a warning (guard.rs): the site is let through and opened.
     pub fn proceed(&mut self, id: u32) {
-        let Some((why, url)) = self.read(id, |s| (s.broke, s.stopped.clone())).filter(|(why, _)| [INSECURE, DANGEROUS].contains(why)) else { return };
+        let Some((why, url)) = self.read(id, |s| (s.broke, s.stopped.clone())).filter(|(why, _)| [INSECURE, DANGEROUS, FOCUS].contains(why)) else { return };
         crate::guard::allow(why, &url);
         self.open(id, &url);
     }
@@ -1656,6 +1665,12 @@ wrap_load_handler! {
                     if z != 0.0 && h.zoom_level() == 0.0 { h.set_zoom_level(z); }
                 }
                 f.execute_java_script(Some(&MEDIA_SCRIPT.into()), None, 0);
+                let url = userfree(&f.url());
+                if url.starts_with("http") && !self.state.lock().unwrap().private {
+                    if let Some(script) = crate::highlights::script(&url, false) { f.execute_java_script(Some(&script.as_str().into()), None, 0) }
+                    // shortcut: a site that changes page in place is read once, as it first loads.
+                    if crate::history_text::on() { f.execute_java_script(Some(&page_text("index-text", 100_000, 2500).as_str().into()), None, 0) }
+                }
                 // A tab that crossed from WebView2 (drm.rs): the mouse's back and forward go to the shell's, which can
                 // cross back (`Web::back`); Chromium's own stop at this engine's first page.
                 if { let s = self.state.lock().unwrap(); s.came_from.is_some() || s.forward_to.is_some() } {

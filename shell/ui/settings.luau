@@ -749,6 +749,7 @@ local function sections(id: string): { any }
 				{ sel = "archive_keep", title = "Keep archived tabs", opts = { { "7", "1 week" }, { "30", "1 month" }, { "90", "3 months" }, { "0", "Forever" } } },
 				{ btn = "Open archive", title = "Archive", desc = (function() local n = #M.archived:get() return if n == 1 then "1 tab" else require("./l10n").f("{} tabs", n) end)(),
 					menu = M.archivedItems, run = function() return true end } } },
+			{ "Sites focus mode holds back", siteList("focus_sites", "They don't open until focus mode ends. Start it from the spaces menu.") },
 			{ "Tab strip", {
 				{ sw = "scroll_tabs", title = "Scrolling tabs", desc = "With tabs along the top, they keep a readable width and the strip scrolls." },
 				{ sw = "sticky_tab", title = "Keep active tab in view" },
@@ -791,6 +792,7 @@ local function sections(id: string): { any }
 			{ sw = "cookie_decline", title = "Decline cookie notices", desc = "Presses the button that refuses, when a notice has one. The address bar's site menu turns it off for one site." },
 			{ sw = "https_only", title = "Always use secure connections", desc = "Asks before opening a site that doesn't have one." },
 			{ sw = "safe_sites", title = "Warn about dangerous sites", desc = "Checked on this computer against public lists from malware-filter. The sites you visit are never sent." },
+			{ sw = "history_text", title = "Search what pages say", desc = "Keeps the text of pages you open, private emails and bank pages included, so History can find it. It stays on this computer." },
 			{ btn = "Clear", title = "Clear browsing data", desc = "History and cookies.", run = clearData } } } }
 		table.insert(sections, { "Sites where nothing is blocked", siteList("block_off_sites", "Ads and trackers show there.") })
 		if M.pref("cookie_decline") == "1" then table.insert(sections, { "Sites where you answer cookie notices", siteList("cookie_off_sites", "Perseus leaves the notice for you.") }) end
@@ -1079,7 +1081,7 @@ local function page(): any
 				elseif route == "translate" then M.pref("translate") .. M.pref("translate_others") .. M.pref("translate_langs") .. M.translateTo() .. require("./l10n").lang:get()
 				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get()) .. M.pref("show_ext_ids")
 				elseif route == "performance" then get("memory_saver") .. M.pref("never_sleep") .. "|" .. M.pref("sleep_soon")
-				elseif route == "tidy_tabs" then get("archive_idle") .. #M.archived:get()
+				elseif route == "tidy_tabs" then get("archive_idle") .. #M.archived:get() .. M.pref("focus_sites")
 				elseif route == "spaces" then ui.json.encode(M.spaces:get()) .. M.space:get() .. #M.tabs:get() .. ui.json.encode(ui.shared("profiles", {}):get())
 				-- Not every tick of a download: the row follows those itself.
 				elseif route == "account" then ui.json.encode(acct:get())

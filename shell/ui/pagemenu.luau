@@ -61,6 +61,12 @@ local function items(): { any }
 		if sel ~= "" then
 			local short = if utf8.len(sel) and utf8.len(sel) > 32 then sel:sub(1, utf8.offset(sel, 33) - 1) .. "…" else sel
 			table.insert(out, { label = "Copy", icon = "copy", keys = "Ctrl+C", run = copy(m.selection) })
+			if not M.private and not require("./edge").active() then
+				table.insert(out, { label = "Highlight", icon = "highlighter", run = function() ui.invoke("mark_add", "") end })
+				table.insert(out, { label = "Highlight with a Note…", icon = "notebook-pen", run = function()
+					require("./highlights").askNote("", function(note) ui.invoke("mark_add", note) end)
+				end })
+			end
 			table.insert(out, { label = require("./l10n").f("Search {} for “{}”", (ENGINES[M.pref("search_engine")] or "Google"), (short)), icon = "search", run = opened(sel) })
 			table.insert(out, "sep")
 		end

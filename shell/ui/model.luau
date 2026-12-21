@@ -224,7 +224,7 @@ end
 -- The tabs, spaces and the tab in front are the host's (src/bridge.rs, saved in the profile as the egui shell's):
 -- `ui.shared("model")` mirrors them here in ask's shape, and every change goes to a host action. Folders (groups)
 -- stay here, unsaved, until the host keeps them.
-local groupOf = ui.state("tab_groups", {} :: { [number]: number })
+local groupOf = ui.state("tab_groups", {} :: { [string]: number }) -- a tab's id as text: a state's keys can't be numbers
 type Tab = { id: number, title: string, host: string, fav: string, pinned: boolean, group: number?, asleep: boolean,
 	audio: boolean, kind: string, space: number, url: string }
 local host_model = ui.shared("model", { tabs = {}, spaces = {}, space = 0, active = 0 })
@@ -239,7 +239,7 @@ local function host_of(url: string): string
 	return (url:gsub("^%a+://", ""):gsub("/.*$", ""):gsub("^www%.", ""))
 end
 -- The shell's own pages (`perseus://<name>`): their tab's title and icon.
-M.OWN = { settings = { "Settings", "settings" }, history = { "History", "history" }, extensions = { "Extensions", "puzzle" } }
+M.OWN = { settings = { "Settings", "settings" }, history = { "History", "history" }, extensions = { "Extensions", "puzzle" }, highlights = { "Highlights", "highlighter" } }
 M.tabs = ui.computed(function()
 	local out = {}
 	for _, t in host_model:get().tabs do
@@ -249,7 +249,7 @@ M.tabs = ui.computed(function()
 		table.insert(out, { id = t.id, title = if own then own[1] elseif t.title ~= "" and t.url ~= "" then t.title else "New tab", host = host,
 			fav = fav_of(host), pinned = t.pinned, asleep = t.asleep, audio = t.audio or false, muted = t.muted, loading = t.loading,
 			kind = if (t.url or "") == "" then "newtab" elseif own then name else "web", icon = t.icon or 0, snap = t.snap or 0, space = t.space + 1, url = t.url, chat = t.chat == true,
-			group = groupOf:get()[t.id] })
+			group = groupOf:get()[tostring(t.id)] })
 	end
 	return out
 end)
@@ -312,7 +312,7 @@ function M.update(id: number, fields: { [string]: any })
 	if fields.space then ui.invoke("tab_move", id .. "," .. (fields.space - 1)) end
 	if fields.group ~= nil or fields.pinned ~= nil then
 		local g = table.clone(groupOf:peek())
-		g[id] = fields.group
+		g[tostring(id)] = fields.group
 		groupOf:set(g)
 	end
 end
@@ -459,16 +459,85 @@ function M.closeWhere(id: number, which: string)
 	M.closeTabs(ids)
 	return #ids
 end
+-- This space's loose tabs of one site put in a folder named for it, where there's more than one.
+function M.groupBySite()
+	local sites, order = {}, {}
+	for _, tb in M.listed() do
+		if tb.kind == "web" and tb.group == nil and not require("./split").has(tb.id) then
+			if not sites[tb.host] then sites[tb.host] = {} table.insert(order, tb.host) end
+			table.insert(sites[tb.host], tb.id)
+		end
+	end
+	local made = 0
+	ui.batch(function()
+		for _, site in order do
+			local gid
+			for _, g in M.groups:peek() do if g.space == M.space:peek() and g.name == site then gid = g.id end end
+			if gid or #sites[site] > 1 then
+				gid = gid or M.addGroup(site)
+				for _, id in sites[site] do M.update(id, { group = gid }) end
+				made += 1
+			end
+		end
+	end)
+	if made == 0 then M.toast("No two tabs are from the same site", "folder") end
+end
+-- Tabs open on the same address in this space: one stays, the one in front if it's among them, else a pin, else the first.
+function M.closeDuplicates()
+	local stays, ids = {}, {}
+	local function rank(tb: Tab): number return if tb.id == M.active:peek() then 2 elseif tb.pinned then 1 else 0 end
+	for _, tb in M.tabs:peek() do
+		if tb.kind == "web" and tb.space == M.space:peek() then
+			local other = stays[tb.url]
+			if not other then stays[tb.url] = tb
+			elseif rank(tb) > rank(other) then stays[tb.url] = tb table.insert(ids, other.id)
+			else table.insert(ids, tb.id) end
+		end
+	end
+	if #ids == 0 then M.toast("No repeated tabs") else M.closeTabs(ids) end
+end
+-- Tabs away until later (src/snooze.rs), the soonest first, as a menu's rows: each opens now.
+M.snoozed = ui.shared("snoozed", {})
+function M.snoozedItems(): { any }
+	local out = {}
+	for _, s in M.snoozed:peek() do
+		table.insert(out, { label = if s.title ~= "" then s.title else s.url, icon = "clock", note = s.at, run = function() ui.invoke("snooze_open", s.url) end })
+	end
+	return if #out > 0 then out else { { header = "No snoozed tabs" } }
+end
+function M.snoozeItems(id: number): { any }
+	local out = {}
+	for _, w in { { "hour", "In 1 hour" }, { "evening", if tonumber(os.date("%H")) < 18 then "This evening" else "Tomorrow evening" }, { "tomorrow", "Tomorrow morning" }, { "monday", "Next Monday" } } do
+		table.insert(out, { label = w[2], icon = "clock", run = function() ui.invoke("tab_snooze", `{id},{w[1]}`) end })
+	end
+	return out
+end
+-- Focus mode (src/focus.rs): the time it ends ("15:40"), "" while it's off.
+M.focus = ui.shared("focus", { at = "" })
+function M.focusItems(): { any }
+	local at = M.focus:peek().at or ""
+	local out = {}
+	if at ~= "" then table.insert(out, { label = "End focus mode", icon = "target", keys = at, run = function() ui.invoke("focus", 0) M.toast("Focus mode is over", "target") end })
+	else
+		for _, w in { { 25, "For 25 minutes" }, { 60, "For 1 hour" }, { 120, "For 2 hours" } } do
+			table.insert(out, { label = w[2], icon = "target", run = function() ui.invoke("focus", w[1]) M.toast("Focus mode is on", "target") end })
+		end
+	end
+	table.insert(out, "sep")
+	table.insert(out, { label = "Choose sites…", icon = "settings", run = function() M.openSettings("tidy_tabs") end })
+	return out
+end
 function M.toggleGroup(gid: number)
 	local i = M.groups:index_of("id", gid)
 	if i then M.groups:set_key({ i, "open" }, not M.groups:peek()[i].open) end
 end
-function M.newGroup(id: number)
+function M.addGroup(name: string): number
 	M.nextId += 1
 	local gid = 1000 + M.nextId
-	M.groups:push({ id = gid, name = "New group", color = (#M.groups:peek() + 1) % 8 + 1, open = true, space = M.space:peek() })
-	M.update(id, { group = gid })
+	M.groups:push({ id = gid, name = name, color = (#M.groups:peek() + 1) % 8 + 1, open = true, space = M.space:peek() })
+	return gid
 end
+function M.newGroup(id: number) M.update(id, { group = M.addGroup("New group") }) end
 function M.newFolder()
 	M.newGroup(M.newTab())
 end
@@ -668,6 +737,8 @@ M.SHORTCUTS = {
 	{ "devtools", "Developer tools", "Page", { "f12", "ctrl+shift+i", "ctrl+i" } },
 	{ "reader", "Reader mode", "Page", { "f9" } }, { "translate", "Translate page", "Page", {} },
 	{ "ask_page", "Ask about this page", "Page", {} },
+	{ "highlights", "Highlights", "Page", {} },
+	{ "group_tabs", "Group tabs by site", "Tabs", {} }, { "close_duplicates", "Close repeated tabs", "Tabs", {} },
 	{ "pip", "Picture in picture", "Page", { "ctrl+shift+p" } },
 	{ "sidebar", "Toggle sidebar", "Window", { "ctrl+s" } }, { "address", "Open the address", "Window", { "ctrl+l" } },
 	{ "command", "Command menu", "Window", { "ctrl+k" } }, { "settings", "Settings", "Window", { "ctrl+," } },

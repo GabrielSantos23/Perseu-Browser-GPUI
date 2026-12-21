@@ -166,6 +166,8 @@ export const ptBR: Record<TranslationKey, string> = {
   "privacy.local.p1":
     "Seu histórico, abas abertas, Espaços, abas fixadas, cookies, senhas salvas, endereços, cartões, downloads, permissões de sites e configurações ficam armazenados no seu PC, em <code>%LOCALAPPDATA%\\Perseus Shell</code> (ou <code>%LOCALAPPDATA%\\Perseus\\User Data</code>, se você veio de uma das primeiras versões). Senhas salvas, endereços e cartões são criptografados com uma chave ligada à sua conta do Windows. Nada disso é enviado a nós, a menos que você entre em uma conta e sincronize, como explicado a seguir.",
   "privacy.local.p2":
+    "Seus destaques, as notas deles e as abas adiadas também ficam aí e não são sincronizados. Se você ligar “Buscar no que as páginas dizem”, o Perseus guarda também o texto das páginas que você abre, para o Histórico encontrá-las. Isso vem desligado, nunca é enviado nem sincronizado, e é apagado quando você desliga a opção ou limpa os dados de navegação. Os destaques ficam até você removê-los.",
+  "privacy.local.p2b":
     "Você pode apagar tudo em Configurações, Limpar dados de navegação, ou excluindo essa pasta. As janelas privadas mantêm cookies e histórico apenas na memória e os esquecem quando são fechadas.",
   "privacy.local.p3":
     "Ao importar de outro navegador, o Perseus lê os favoritos, o histórico e a lista de extensões desse navegador na pasta dele no seu PC. Ele não lê as senhas nem os cookies desse navegador. O que é trazido fica no seu PC como o resto.",
