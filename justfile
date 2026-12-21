@@ -1,4 +1,5 @@
-# Build tasks for Perseus on Windows. Run from Git Bash.
+# Build tasks for Perseus on Windows. Run from Git Bash. `just shell` is the browser; the recipes without "shell" are
+# for the gpui build and the bundle releases start from.
 #
 # CEF_PATH is where the CEF binaries live. cef-dll-sys downloads them (~300MB)
 # there if they are missing. Set it yourself to use another CEF, such as the
@@ -25,15 +26,15 @@ build:
 bundle:
     cargo run -p xtask
 
-# The shell (zgx): built, with its ui/, put beside CEF's files in the bundle (made once), and launched
-shell:
-    cargo build --manifest-path shell/Cargo.toml
-    test -f target/bundle/Perseus/libcef.dll || cargo run -p xtask
-    cp shell/target/debug/perseus-shell.exe target/bundle/Perseus/
-    rm -rf target/bundle/Perseus/ui && cp -r shell/ui target/bundle/Perseus/ui
-    "target/bundle/Perseus/perseus-shell.exe"
+# The browser (shell/): built and started, without Chromium's sandbox
+shell *args:
+    cd shell && cargo run -- "$@"
 
-# Bundle and launch
+# Its tests, the interface's too
+shell-test:
+    cd shell && cargo test --locked
+
+# Bundle and launch the gpui build (app/), no longer released
 run: bundle
     "target/bundle/Perseus/perseus.exe"
 
