@@ -109,3 +109,15 @@ fn relaunch_if_asked() {
         let _ = std::process::Command::new(exe).arg(format!("--wait-pid={}", std::process::id())).args(keep).spawn();
     }
 }
+
+#[cfg(test)]
+mod tests {
+    /// ui/tests/*.test.luau, the interface mounted without a window (`zgx test ui`).
+    #[test]
+    fn the_interface_s_own_tests_pass() {
+        let mut failed = vec![];
+        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+        zgx_script::test_runner::run(&ui, None, |t| if let Some(why) = &t.failure { failed.push(format!("{}: {why}", t.name)) }).unwrap();
+        assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+}

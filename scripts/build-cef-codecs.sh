@@ -20,9 +20,9 @@ set -euo pipefail
 
 # The exact CEF the cef crate binds. A bump changes all three, and
 # docs/release.md has the routine.
-CEF_VERSION=158.0.6
+CEF_VERSION=158.0.7
 CEF_BRANCH=8127
-CEF_COMMIT=23f1736e2d5e65155607a588e09ab3efd254dd38
+CEF_COMMIT=89004482e7003e635a6178275ac8c294c1512103
 
 GN_DEFINES_FOR_CODECS="is_official_build=true proprietary_codecs=true ffmpeg_branding=Chrome"
 REQUIRED_DISK_GB="${ORBIT_CEF_DISK_GB:-200}"
