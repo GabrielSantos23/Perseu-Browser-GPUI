@@ -82,7 +82,7 @@ local function accountsCard(): any
 				K.text(name:sub(1, 1):upper(), "body", c("text"), { weight = 600 }) },
 			K.column { grow = 1, min_w = 0, gap = 2,
 				K.text(name, "body", c("text"), { weight = 500, truncate = true }),
-				K.text("••••••••", "small", c("text_muted")) },
+				K.text(l.site or "••••••••", "small", c("text_muted"), { truncate = true }) },
 			K.iconButton { icon = "copy", size = 28, glyph = 14, tip = "Copy password", run = function() ui.invoke("pw_copy", l.i) end } }, "Fill in this page")))
 	end
 	table.insert(col, K.row { w_full = true, justify = "end", mt = 10,

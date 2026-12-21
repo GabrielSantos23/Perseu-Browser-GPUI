@@ -1559,15 +1559,13 @@ fn build(cx: &mut WindowContext, start: Start) {
         });
     }
     {
-        // A saved account filled into the page in front, only on its own site.
+        // A saved account filled into the page in front, only on its own site: the page's, or a frame's in it.
         let (vault, model, web) = (vault.clone(), model.clone(), web.clone());
         host.counted("login_fill", move |v| {
             let i = v.as_f64().unwrap_or(-1.0) as usize;
             let m = model.borrow();
-            let here = m.tab(m.active).and_then(|t| crate::passwords::origin(&t.url));
             let vt = vault.borrow();
-            let Some(l) = vt.logins.get(i).filter(|l| Some(&l.origin) == here.as_ref()) else { return };
-            if let Some(w) = web.borrow().as_ref() { w.fill_login(m.active, &l.user, &l.pass) }
+            if let (Some(l), Some(w)) = (vt.logins.get(i), web.borrow().as_ref()) { w.fill_login(m.active, l) }
         });
     }
     {
@@ -1867,6 +1865,9 @@ fn build(cx: &mut WindowContext, start: Start) {
                     web::Event::MouseNav(state, back) => {
                         if let Some(id) = w.id_of(&state) { if back { w.back(id) } else { w.forward(id) } }
                     }
+                    // Only the tab in front: another's dialog would come from nowhere.
+                    web::Event::Print(state) => if let Some(id) = w.id_of(&state).filter(|id| *id == m.active) { w.print(id) },
+                    web::Event::Said(text) => notes.borrow_mut().push(text),
                     web::Event::Note(state, what) => if w.id_of(&state) == Some(m.active) {
                         keys_n += 1.0;
                         let (page_note, v) = (page_note.clone(), Value::from_json(&serde_json::json!({"n": keys_n, "what": what}).to_string()).unwrap_or_default());
@@ -1944,9 +1945,8 @@ fn build(cx: &mut WindowContext, start: Start) {
                         let (sh, v) = (download_started.clone(), Value::from_json(&json.to_string()).unwrap_or_default());
                         later.push(Box::new(move || { sh.set(v); }));
                     }
-                    web::Event::Login(state, user, pass) => {
+                    web::Event::Login(state, url, user, pass) => {
                         let Some(id) = w.id_of(&state) else { continue };
-                        let url = state.lock().unwrap().url.clone();
                         let builtin = matches!(setting("password_manager").as_str(), "" | "builtin");
                         let origin = crate::passwords::origin(&url).filter(|_| !store::private() && setting("save_passwords") != "0" && builtin);
                         let Some(origin) = origin else { continue };
@@ -2442,7 +2442,10 @@ fn build(cx: &mut WindowContext, start: Start) {
             };
             let sl_json = {
                 let vt = vault.borrow();
-                let logins: Vec<_> = vt.for_origin(&here).into_iter().map(|(i, l)| serde_json::json!({"i": i, "user": l.user})).collect();
+                // Then those of the frames in it, each saying its site.
+                let frames = w.frames(model.borrow().active);
+                let logins: Vec<_> = vt.for_origin(&here).into_iter().map(|(i, l)| serde_json::json!({"i": i, "user": l.user}))
+                    .chain(frames.iter().filter(|f| **f != here).flat_map(|f| vt.for_origin(f)).map(|(i, l)| serde_json::json!({"i": i, "user": l.user, "site": crate::passwords::site(&l.origin)}))).collect();
                 serde_json::json!({"site": crate::passwords::site(&here), "logins": logins}).to_string()
             };
             {
@@ -2587,7 +2590,6 @@ fn build(cx: &mut WindowContext, start: Start) {
             let q = asked.borrow().clone();
             if !q.is_empty() {
                 let h = history.borrow();
-                // shortcut: what was visited in the last 30 s before quitting isn't saved; save on close when the window says so.
                 let pages: Vec<_> = h.memo("zgx", &q, |h| h.matches(&q, 4)).into_iter().map(|v| serde_json::json!({"url": v.url, "title": v.title})).collect();
                 let json = serde_json::json!({"q": q, "history": pages, "searches": suggester.for_query(&q)}).to_string();
                 if json != last_suggested {

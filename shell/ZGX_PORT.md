@@ -40,8 +40,8 @@ Done in order, one commit each. `[x]` done, `[ ]` to do.
 
 ## Page tools
 - [x] View page source (Ctrl+U) in a new tab, as egui's.
-- [ ] Print (Ctrl+P): CEF 158 opens nothing for these tabs, `print()` or `window.print()`, preview on or off, in
-      egui too (the same `Web::print`); nothing in chrome_debug.log, even with `--vmodule=*print*=3`.
+- [x] Print (Ctrl+P, a page's `window.print()`): CEF 158 opens nothing for these tabs, so print.rs shows Windows' dialog,
+      has the page made a PDF of the paper picked and draws its pages to the printer. A frame's own `print()` does nothing.
 - [x] Find in page (Ctrl+F): egui's find bar (web.rs `find`), next, previous, matches.
 - [x] The main menu's placeholders: Developer tools, Downloads (opens the folder) and Check for updates do what
       egui's do.

@@ -115,15 +115,13 @@ ms.setActionHandler = function (a, h) { actions[a] = h; return Reflect.apply(set
 const CODE_PREFIX: &str = "\u{1}perseus-code:";
 pub const MAIL_PREFIX: &str = "\u{1}perseus-mail:";
 
-/// How a page's sign-in reaches the shell (`LOGIN_SCRIPT`): this, then `{"u":…,"p":…}`.
-const LOGIN_PREFIX: &str = "\u{1}perseus-login:";
 
 /// Put in each web page's main frame before its scripts (they may silence `console.log` later): as a form goes off
 /// (submitted, its button pressed, Enter in a field) with a password typed in it, it reports the account and password.
 /// A sign-in that asks for the account on one page and the password on the next keeps the account in the tab's
 /// sessionStorage between them.
-const LOGIN_SCRIPT: &str = r#"(() => { try {
-const log = console.log.bind(console), KEY = '__perseusUser';
+const LOGIN_SCRIPT: &str = r#"((say) => { try {
+const KEY = '__perseusUser';
 let last = '';
 const shown = (i) => i.getClientRects().length > 0;
 const named = (i) => /^(text|email|tel)$/.test(i.type) && shown(i) && i.value;
@@ -143,7 +141,7 @@ const send = (root) => {
   const said = user + '\n' + pw.value;
   if (said === last) return;
   last = said;
-  log('PREFIX' + JSON.stringify({ u: user, p: pw.value }));
+  say(user, pw.value);
 };
 addEventListener('submit', (e) => send(e.target), true);
 addEventListener('click', (e) => {
@@ -151,7 +149,9 @@ addEventListener('click', (e) => {
   if (b) send(b.closest('form'));
 }, true);
 addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target instanceof HTMLInputElement) send(e.target.form); }, true);
-} catch (e) {} })()"#;
+} catch (e) {} })"#;
+/// CEF's own print opens nothing for these tabs (print.rs).
+const PRINT_SCRIPT: &str = "((say) => { window.print = () => say(); })";
 
 /// How the Web Store page tells us its "Add to Chrome" was pressed.
 const INSTALL_PREFIX: &str = "\u{1}perseus-install:";
@@ -264,6 +264,8 @@ pub struct PageState {
     /// Where it was going when `INSECURE` or `DANGEROUS` stopped it, and the http address that went as https (guard.rs).
     pub stopped: String,
     upgraded: Option<String>,
+    /// The origins of the frames loaded in it, for their saved sign-ins.
+    pub frames: Vec<String>,
     /// What the looks at it found (page_scripts): its language's code, and whether it's an article to read. And how its
     /// translation goes: "", "working" or "done".
     pub lang: String,
@@ -368,7 +370,12 @@ pub enum Event {
     /// A right click in a page, for the shell's page menu.
     ContextMenu(Shared, PageMenu),
     /// A sign-in went off in a page (`LOGIN_SCRIPT`): its page, the account and the password.
-    Login(Shared, String, String),
+    /// With the address of the frame it was in, as the browser process knows it.
+    Login(Shared, String, String, String),
+    /// The page called `window.print()`.
+    Print(Shared),
+    /// Something to say in a toast.
+    Said(String),
     /// A code field took the focus: its page, and where it is in the page (left, top, width, height).
     CodeField(Shared, [f32; 4]),
     /// A mailbox's page read its inbox (`mailcodes::SCRAPER`), as JSON.
@@ -552,6 +559,7 @@ fn wake() {
 }
 
 fn push(event: Event) { push_to(0, event) }
+pub fn say(parent: isize, event: Event) { push_to(parent, event) }
 /// For the window `state`'s page is in.
 fn push_from(state: &Shared, event: Event) { push_to(state.lock().unwrap().parent, event) }
 fn push_to(parent: isize, event: Event) {
@@ -613,6 +621,7 @@ pub fn boot(sandbox: *mut std::ffi::c_void) -> Option<()> {
         remove_when_gone(&private_dir());
     }
     STARTED.get_or_init(std::time::Instant::now);
+    SANDBOXED.store(!sandbox.is_null(), Ordering::Relaxed);
     let root = if private { private_dir() } else { crate::store::profile() };
     let root = root.to_string_lossy();
     let settings = Settings {
@@ -634,10 +643,14 @@ pub fn boot(sandbox: *mut std::ffi::c_void) -> Option<()> {
         crate::ext::enabled_dirs()
     };
     let extensions: Vec<String> = dirs.iter().map(|d| d.to_string_lossy().into_owned()).collect();
+    // The pages in WebView2 have them too (zgx-desktop's webview2.rs), by id and folder.
+    let edge = crate::ext::installed().into_iter().filter(|i| dirs.contains(&i.dir)).map(|i| format!("{}={}", i.id, i.dir.display()));
+    std::env::set_var("PERSEUS_EDGE_EXTENSIONS", edge.collect::<Vec<_>>().join("|"));
     let mut app = ShellApp::new(extensions);
     (initialize(Some(args.as_main_args()), Some(&settings), Some(&mut app), sandbox.cast()) == 1).then_some(())
 }
 
+static SANDBOXED: AtomicBool = AtomicBool::new(false);
 static BUNDLED_ONLY: AtomicBool = AtomicBool::new(false);
 /// A private window that Settings › Extensions keeps them out of: only the bundled uBO Lite loaded.
 pub fn bundled_only() -> bool { BUNDLED_ONLY.load(Ordering::Relaxed) }
@@ -711,12 +724,10 @@ wrap_render_process_handler! {
                 let script = DEVICE_SCRIPT.replace("FRAME", &userfree(&frame.identifier()));
                 let (mut value, mut exception) = (None, None);
                 context.eval(Some(&script.as_str().into()), Some(&"perseus:devices".into()), 1, Some(&mut value), Some(&mut exception));
-                // shortcut: the main frame only, so a sign-in is the page's own address's; a sign-in inside a frame
-                // from another site isn't offered. Upgrade by sending the frame's origin with a check that it's real.
+                tell(context, "login", LOGIN_SCRIPT);
                 if frame.is_main() != 0 {
-                    let script = LOGIN_SCRIPT.replace("PREFIX", &LOGIN_PREFIX.escape_unicode().to_string());
-                    let (mut value, mut exception) = (None, None);
-                    context.eval(Some(&script.as_str().into()), Some(&"perseus:login".into()), 1, Some(&mut value), Some(&mut exception));
+                    // shortcut: a frame's own print() still does nothing, as only whole pages are made a PDF.
+                    tell(context, "print", PRINT_SCRIPT);
                     let script = crate::mailcodes::FIELD_SCRIPT.replace("PREFIX", &CODE_PREFIX.escape_unicode().to_string());
                     let (mut value, mut exception) = (None, None);
                     context.eval(Some(&script.as_str().into()), Some(&"perseus:codes".into()), 1, Some(&mut value), Some(&mut exception));
@@ -742,6 +753,31 @@ wrap_render_process_handler! {
             let script = STORE_SCRIPT.replace("__INSTALLED__", &ids.unwrap_or_else(|| "[]".into()));
             let (mut value, mut exception) = (None, None);
             context.eval(Some(&script.as_str().into()), Some(&"perseus:store".into()), 1, Some(&mut value), Some(&mut exception));
+        }
+    }
+}
+
+/// Runs `script`, a function, with one that sends `name` and what it's called with to the browser process. A page can't
+/// reach it, and the browser process knows itself which frame a message is from.
+fn tell(context: &mut V8Context, name: &str, script: &str) {
+    let (mut run, mut exception) = (None, None);
+    context.eval(Some(&script.into()), Some(&"perseus:tell".into()), 1, Some(&mut run), Some(&mut exception));
+    let Some(run) = run.filter(|f| f.is_function() != 0) else { return };
+    run.execute_function_with_context(Some(context), None, Some(&[v8_value_create_function(Some(&name.into()), Some(&mut Tell::new()))]));
+}
+wrap_v8_handler! {
+    struct Tell;
+
+    impl V8Handler {
+        fn execute(&self, name: Option<&CefString>, _object: Option<&mut V8Value>, arguments: Option<&[Option<V8Value>]>, _retval: Option<&mut Option<V8Value>>, _exception: Option<&mut CefString>) -> ::std::os::raw::c_int {
+            let (Some(frame), Some(mut message)) = (v8_context_get_current_context().and_then(|c| c.frame()), process_message_create(name)) else { return 1 };
+            if let Some(list) = message.argument_list() {
+                for (i, v) in arguments.unwrap_or_default().iter().flatten().enumerate() {
+                    if v.is_string() != 0 { list.set_string(i, Some(&userfree(&v.string_value()).as_str().into())); }
+                }
+            }
+            frame.send_process_message(ProcessId::BROWSER, Some(&mut message));
+            1
         }
     }
 }
@@ -788,16 +824,17 @@ wrap_app! {
             if let Some(port) = std::env::var("PERSEUS_DEBUG_PORT").ok().filter(|p| p.parse::<u16>().is_ok()) {
                 line.append_switch_with_value(Some(&"remote-debugging-port".into()), Some(&port.as_str().into()));
             }
-            // shortcut: CEF 158's GPU process dies at start with DirectComposition on AMD, 6 times, and Chromium then
-            // renders everything on the CPU; so it's off there only (pages are still GPU-drawn, video and scrolling less
-            // smooth). Drop once the crash is found. PERSEUS_DCOMP=1 keeps it on anyway, to try an AMD card.
-            if amd_gpu() && std::env::var_os("PERSEUS_DCOMP").is_none_or(|v| v != "1") {
+            // Outside the sandbox (main.rs) CEF 158's GPU process dies at start with DirectComposition on AMD, 6 times, and
+            // Chromium then renders everything on the CPU; so it's off there only. In it, it doesn't.
+            // PERSEUS_DCOMP=1 keeps it on anyway.
+            if !SANDBOXED.load(Ordering::Relaxed) && amd_gpu() && std::env::var_os("PERSEUS_DCOMP").is_none_or(|v| v != "1") {
                 line.append_switch(Some(&"disable-direct-composition".into()));
             }
             let name: CefString = "disable-features".into();
             let mut off = CefString::from(&line.switch_value(Some(&name))).to_string();
             // Google's one-tap sign-in (FedCM) crashed the browser on a click: Chrome's dialog for it hangs off a
-            // Chrome window these tabs don't have (the gpui build found the same). Sites fall back to their own sign-in.
+            // Chrome window these tabs don't have (the gpui build found the same; so does CEF 158 in the sandbox, as the
+            // dialog opens). Sites fall back to their own sign-in.
             off = with_feature(&off, "FedCm");
             // Chromium's own move to https: where a site has none it cancels the load (-20) to show a warning these tabs
             // can't. guard.rs does it, with a warning of ours.
@@ -1114,6 +1151,7 @@ pub struct Page {
 
 fn client(state: &Shared) -> Client {
     PageClient::new(
+        state.clone(),
         PageDisplay::new(state.clone()),
         PageLoad::new(state.clone()),
         PageLife::new(state.clone()),
@@ -1466,7 +1504,10 @@ impl Web {
         if let Some(b) = flag("forward") { s.own_forward = b; s.forward = b || s.forward_to.is_some() }
         if let Some(url) = text("url").filter(|u| u.starts_with("http")) { (s.secure, s.url) = (url.starts_with("https://"), url) }
     }
-    pub fn print(&self, id: u32) { self.host(id, |h| h.print()) }
+    pub fn print(&self, id: u32) {
+        let Some((owner, title)) = self.pages.get(&id).map(|p| { let s = p.state.lock().unwrap(); (s.parent, s.title.clone()) }) else { return };
+        self.host(id, |h| crate::print::page(h.clone(), owner, title))
+    }
     pub fn download(&self, id: u32, url: &str) { self.host(id, |h| h.start_download(Some(&url.into()))) }
     /// DevTools, open on the element at `x, y` (page points).
     pub fn inspect(&self, id: u32, x: i32, y: i32) { self.host(id, |h| h.show_dev_tools(Some(&WindowInfo::default()), None, None, Some(&Point { x, y }))) }
@@ -1486,10 +1527,11 @@ impl Web {
 
     pub fn run_js(&self, id: u32, js: &str) { self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.into()), None, 0) }) }
 
-    /// Fills a saved sign-in into tab `id`'s page: the account into the field before its password field (or the one
+    /// Fills a saved sign-in into tab `id`'s page, in the frames of its own site: the account into the field before its password field (or the one
     /// named for an account, on a page that asks for it alone), as if typed.
-    pub fn fill_login(&self, id: u32, user: &str, pass: &str) {
+    pub fn fill_login(&self, id: u32, login: &crate::passwords::Login) {
         let js = format!(r#"(() => {{
+if (location.origin !== {}) return;
 const u = {}, p = {}, shown = (i) => i.getClientRects().length > 0;
 const set = (el, v) => {{ Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(el, v); el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); }};
 const pw = [...document.querySelectorAll('input[type=password]')].find(shown);
@@ -1498,9 +1540,18 @@ const acct = pw ? texts.filter((i) => i.compareDocumentPosition(pw) & Node.DOCUM
 if (acct && u) set(acct, u);
 if (pw) set(pw, p);
 (pw || acct) && (pw || acct).focus();
-}})()"#, serde_json::to_string(user).unwrap_or_default(), serde_json::to_string(pass).unwrap_or_default());
-        self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.as_str().into()), None, 0) });
+}})()"#, serde_json::json!(login.origin), serde_json::json!(login.user), serde_json::json!(login.pass));
+        self.with(id, |b| {
+            let mut ids = CefStringList::default();
+            b.frame_identifiers(Some(&mut ids));
+            for f in strings(&ids).iter().filter_map(|i| b.frame_by_identifier(Some(&i.as_str().into()))) {
+                if crate::passwords::origin(&userfree(&f.url())).as_ref() == Some(&login.origin) { f.execute_java_script(Some(&js.as_str().into()), None, 0) }
+            }
+        });
     }
+
+    /// The origins of the frames in tab `id`'s page.
+    pub fn frames(&self, id: u32) -> Vec<String> { self.pages.get(&id).map(|p| p.state.lock().unwrap().frames.clone()).unwrap_or_default() }
 
     pub fn devtools(&self, id: u32) { self.host(id, |h| h.show_dev_tools(Some(&WindowInfo::default()), None, None, None)) }
 
@@ -1782,13 +1833,6 @@ wrap_display_handler! {
                 push_from(&self.state, Event::CodeField(self.state.clone(), [n("x"), n("y"), n("w"), n("h")]));
                 return 1;
             }
-            if let Some(json) = line.strip_prefix(LOGIN_PREFIX) {
-                let v: serde_json::Value = serde_json::from_str(json).unwrap_or_default();
-                if let (Some(u), Some(p)) = (v["u"].as_str(), v["p"].as_str()) {
-                    push_from(&self.state, Event::Login(self.state.clone(), u.to_string(), p.to_string()));
-                }
-                return 1;
-            }
             let Some(media) = parse_media(&line) else { return 0 };
             self.state.lock().unwrap().media = media;
             wake();
@@ -1898,12 +1942,17 @@ wrap_load_handler! {
                 // A page came in. Not as the loading starts: Chromium starts and drops loads of its own on its error page.
                 (s.media, s.failed, s.broke) = (None, false, 0);
                 (s.lang, s.article, s.translated) = (String::new(), false, "");
+                s.frames.clear();
                 drop(s);
                 wake();
             }
         }
 
         fn on_load_end(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _http_status_code: ::std::os::raw::c_int) {
+            if let Some(origin) = frame.as_ref().filter(|f| f.is_main() == 0).and_then(|f| crate::passwords::origin(&userfree(&f.url()))) {
+                let mut s = self.state.lock().unwrap();
+                if !s.frames.contains(&origin) { s.frames.push(origin) }
+            }
             if let Some(f) = frame.filter(|f| f.is_main() != 0) {
                 // A site at 100% opens at Settings › Appearance › Zoom's size; one zoomed by hand keeps its own.
                 if let Some(h) = browser.and_then(|b| b.host()) {
@@ -2505,6 +2554,7 @@ wrap_focus_handler! {
 
 wrap_client! {
     struct PageClient {
+        state: Shared,
         display: DisplayHandler,
         load: LoadHandler,
         life_span: LifeSpanHandler,
@@ -2518,6 +2568,20 @@ wrap_client! {
     }
 
     impl Client {
+        /// A page's scripts told something (`tell`): `frame` is the one it came from, whatever the page says.
+        fn on_process_message_received(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _source: ProcessId, message: Option<&mut ProcessMessage>) -> ::std::os::raw::c_int {
+            let (Some(frame), Some(message)) = (frame, message) else { return 0 };
+            match userfree(&message.name()).as_str() {
+                "login" => {
+                    let Some(list) = message.argument_list() else { return 1 };
+                    push_from(&self.state, Event::Login(self.state.clone(), userfree(&frame.url()), userfree(&list.string(0)), userfree(&list.string(1))));
+                    wake();
+                }
+                "print" if frame.is_main() != 0 => push_from(&self.state, Event::Print(self.state.clone())),
+                _ => return 0,
+            }
+            1
+        }
         fn request_handler(&self) -> Option<RequestHandler> { Some(self.requests.clone()) }
         fn display_handler(&self) -> Option<DisplayHandler> { Some(self.display.clone()) }
         fn load_handler(&self) -> Option<LoadHandler> { Some(self.load.clone()) }

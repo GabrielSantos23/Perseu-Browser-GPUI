@@ -20,6 +20,7 @@ mod l10n;
 mod mailcodes;
 mod passwords;
 mod permits;
+mod print;
 mod page;
 mod pages;
 mod settings;

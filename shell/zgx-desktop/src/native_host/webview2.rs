@@ -68,6 +68,65 @@ const CHANNEL_SCRIPT: &str = "(() => { const view = window.chrome && window.chro
 /// WebView2 itself (`ICoreWebView2_8::SetIsMuted`): a comment, so a backend without it runs nothing.
 const MUTE: &str = "/*zgx:mute*/";
 
+/// perseus: gives the profile of the page `composition` the extensions in `PERSEUS_EDGE_EXTENSIONS` ("id=folder",
+/// between bars), and takes out those it has that aren't there. Once a run, as the browser
+/// takes its own at start. A runtime without extensions (before 117) has none.
+fn add_extensions(composition: &ICoreWebView2CompositionController) {
+    thread_local! {
+        static ADDED: Cell<bool> = const { Cell::new(false) };
+    }
+    if ADDED.replace(true) {
+        return;
+    }
+    let listed = std::env::var("PERSEUS_EDGE_EXTENSIONS").unwrap_or_default();
+    let wanted: Vec<(String, String)> = listed
+        .split('|')
+        .filter_map(|e| e.split_once('='))
+        .map(|(id, dir)| (id.to_string(), dir.to_string()))
+        .collect();
+    // SAFETY: WebView2 objects on the UI thread; it keeps the handlers.
+    let asked = unsafe {
+        (|| -> windows::core::Result<()> {
+            let view = composition.cast::<ICoreWebView2Controller>()?.CoreWebView2()?;
+            let profile = view.cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile7>()?;
+            let of = profile.clone();
+            profile.GetBrowserExtensions(&ProfileGetBrowserExtensionsCompletedHandler::create(Box::new(move |result, list| {
+                result?;
+                let mut has = Vec::new();
+                if let Some(list) = list {
+                    let mut count = 0;
+                    list.Count(&mut count)?;
+                    for i in 0..count {
+                        let extension = list.GetValueAtIndex(i)?;
+                        let mut id = PWSTR::null();
+                        extension.Id(&mut id)?;
+                        let id = take_pwstr(id);
+                        // Not Edge's own (its PDF viewer and the like), which can't be removed and answer so.
+                        if !wanted.iter().any(|w| w.0 == id) {
+                            let gone = BrowserExtensionRemoveCompletedHandler::create(Box::new(|_| Ok(())));
+                            let _ = extension.Remove(&gone);
+                        }
+                        has.push(id);
+                    }
+                }
+                for (_, dir) in wanted.iter().filter(|w| !has.contains(&w.0)) {
+                    let added = ProfileAddBrowserExtensionCompletedHandler::create(Box::new(|result, _| {
+                        if let Err(error) = result {
+                            eprintln!("an extension could not be added to WebView2: {}", error.message());
+                        }
+                        Ok(())
+                    }));
+                    of.AddBrowserExtension(&HSTRING::from(dir), &added)?;
+                }
+                Ok(())
+            })))
+        })()
+    };
+    if let Err(error) = asked {
+        eprintln!("WebView2 has no extensions: {}", error.message());
+    }
+}
+
 pub(crate) fn available() -> bool {
     thread_local! {
         static AVAILABLE: std::cell::OnceCell<bool> = const { std::cell::OnceCell::new() };
@@ -194,6 +253,8 @@ fn with_environment(
             .collect();
         options.set_scheme_registrations(registrations);
     }
+    // perseus: the browser's extensions run in its pages here too (`add_extensions`).
+    unsafe { options.set_are_browser_extensions_enabled(true) };
     let options: ICoreWebView2EnvironmentOptions = options.into();
     let key = schemes.clone();
     let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
@@ -888,6 +949,9 @@ impl Page {
             return;
         };
         let options = web.options().clone();
+        if let WebProfile::Named(_) = &options.profile {
+            add_extensions(&composition);
+        }
         // SAFETY: WebView2 objects on the UI thread throughout.
         let setup = unsafe {
             (|| -> windows::core::Result<Ready> {

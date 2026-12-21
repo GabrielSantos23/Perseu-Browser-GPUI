@@ -151,6 +151,7 @@ pub fn closed(win: &Rc<Win>) {
     let _in = enter(win);
     ALL.with_borrow_mut(|a| a.retain(|w| w.id != win.id));
     drop(win.web.borrow_mut().take());
+    history().borrow_mut().save();
     if !all().iter().any(|w| w.private) { web::end_private() }
     if !win.private && !QUITTING.get() {
         if let Some(heir) = others(false).first() { heir.model.borrow_mut().inherit(&mut win.model.borrow_mut()) }
