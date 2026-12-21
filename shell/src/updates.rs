@@ -3,6 +3,7 @@
 //! temp folder, and the sidebar says so: a pill above its foot, a dot on Spaces and menu. It installs when the
 //! browser quits; Restart quits now and starts the new version.
 
+use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
@@ -44,6 +45,7 @@ fn plain(e: &str) -> String {
     if l.contains("dns") || l.contains("resolve") || l.contains("connect") || l.contains("network") { "Perseus couldn't reach GitHub. Check your connection.".into() }
     else if l.contains("timed out") || l.contains("timeout") { "GitHub took too long to answer.".into() }
     else if l.contains("403") || l.contains("429") || l.contains("rate") { "GitHub is limiting checks right now. Try again in a while.".into() }
+    else if l.contains("sha-256") { "The download didn't match the release, so it wasn't installed. Try again in a while.".into() }
     else if l.contains("no windows zip") { "The newest release has no Windows download yet.".into() }
     else { format!("Something went wrong: {e}.") }
 }
@@ -67,23 +69,25 @@ pub enum Found {
     Staged(String),
 }
 
-/// The release's version and Windows zip, when it is newer than this build. The zip must come from this
-/// repository's own releases.
-fn newer_zip(release: &serde_json::Value) -> Result<Option<(String, String)>, String> {
+/// The release's version, Windows zip and that zip's SHA-256 (GitHub's own, taken as it was uploaded), when it is newer
+/// than this build. The zip must come from this repository's own releases.
+/// shortcut: the hash comes from GitHub too, so it catches a damaged or swapped download, not a release published by
+/// someone who took over the repository; sign the zip with a key kept off GitHub for that.
+fn newer_zip(release: &serde_json::Value) -> Result<Option<(String, String, String)>, String> {
     let tag = release["tag_name"].as_str().unwrap_or_default();
     if !newer(tag, VERSION) {
         return Ok(None);
     }
     let ours = format!("https://github.com/{REPO}/releases/download/");
-    let url = release["assets"]
+    let asset = release["assets"]
         .as_array()
         .into_iter()
         .flatten()
         .find(|a| a["name"].as_str().is_some_and(|n| n.ends_with(ASSET_SUFFIX)))
-        .and_then(|a| a["browser_download_url"].as_str())
-        .filter(|url| url.starts_with(&ours))
         .ok_or("the release has no Windows zip")?;
-    Ok(Some((tag.trim_start_matches('v').to_string(), url.to_string())))
+    let url = asset["browser_download_url"].as_str().filter(|url| url.starts_with(&ours)).ok_or("the release has no Windows zip")?;
+    let sha = asset["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).ok_or("the release's zip has no SHA-256")?;
+    Ok(Some((tag.trim_start_matches('v').to_string(), url.to_string(), sha.to_string())))
 }
 
 /// Looks up the latest release and, if it is newer, downloads and unpacks it. Blocking: off the UI thread.
@@ -120,7 +124,7 @@ fn check_inner() -> Result<Found, String> {
         .map_err(|e| e.to_string())?;
     let mut release: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     if let Some(first) = release.as_array().and_then(|a| a.first()).cloned() { release = first }
-    let Some((version, asset)) = newer_zip(&release)? else { return Ok(Found::UpToDate) };
+    let Some((version, asset, sha)) = newer_zip(&release)? else { return Ok(Found::UpToDate) };
     let dir = std::env::temp_dir().join("perseus-shell-update").join(&version);
     let unpacked = dir.join("files");
     // Downloaded by an earlier run that quit before it installed.
@@ -136,15 +140,22 @@ fn check_inner() -> Result<Found, String> {
     let mut file = std::fs::File::create(&zip).map_err(|e| e.to_string())?;
     let what = format!("Downloading Perseus {version}");
     let (mut buf, mut done) = (vec![0u8; 64 * 1024], 0u64);
+    let mut hash = Sha256::new();
     step(&what, 0, total);
     loop {
         let n = std::io::Read::read(&mut body, &mut buf).map_err(|e| e.to_string())?;
         if n == 0 { break }
         std::io::Write::write_all(&mut file, &buf[..n]).map_err(|e| e.to_string())?;
+        hash.update(&buf[..n]);
         done += n as u64;
         step(&what, done, total);
     }
     drop(file);
+    // Before anything is unpacked: tar never reads a zip that isn't the release's.
+    if !is_sha(hash, &sha) {
+        let _ = std::fs::remove_file(&zip);
+        return Err("the update's SHA-256 is not the release's".into());
+    }
     step(&format!("Unpacking Perseus {version}…"), 0, 0);
     unzip(&zip, &unpacked)?;
     if !root_of(&unpacked).join(EXE).is_file() {
@@ -154,6 +165,9 @@ fn check_inner() -> Result<Found, String> {
     std::fs::write(dir.join("ready"), "").map_err(|e| e.to_string())?;
     Ok(stage(version, &unpacked))
 }
+
+/// Whether what was hashed has this SHA-256, in hex.
+fn is_sha(hash: Sha256, hex: &str) -> bool { hash.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>().eq_ignore_ascii_case(hex) }
 
 /// The zip holds a `Perseus` folder; what is in it is the install.
 fn root_of(unpacked: &Path) -> PathBuf {
@@ -355,6 +369,14 @@ mod tests {
     }
 
     #[test]
+    fn a_download_is_the_release_s_only_with_its_sha256() {
+        let abc = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        assert!(is_sha(Sha256::new_with_prefix("abc"), abc));
+        assert!(!is_sha(Sha256::new_with_prefix("abd"), abc));
+        assert!(plain("the update's SHA-256 is not the release's").contains("didn't match"));
+    }
+
+    #[test]
     fn the_changelog_opens_only_after_an_update() {
         assert!(changelog_after(Some("0.0.1")).unwrap().ends_with(&format!("/changelog#{VERSION}")));
         assert_eq!(changelog_after(Some(VERSION)), None);
@@ -367,11 +389,14 @@ mod tests {
         let release = |tag: &str, name: &str, url: &str| {
             serde_json::json!({ "tag_name": tag, "assets": [
                 { "name": "Perseus-9.0.0-windows-x64-setup.exe", "browser_download_url": "x" },
-                { "name": name, "browser_download_url": url },
+                { "name": name, "browser_download_url": url, "digest": "sha256:ab12" },
             ] })
         };
         let zip = format!("https://github.com/{REPO}/releases/download/v9.0.0/Perseus-9.0.0-windows-x64.zip");
-        assert_eq!(newer_zip(&release("v9.0.0", "Perseus-9.0.0-windows-x64.zip", &zip)), Ok(Some(("9.0.0".into(), zip.clone()))));
+        assert_eq!(newer_zip(&release("v9.0.0", "Perseus-9.0.0-windows-x64.zip", &zip)), Ok(Some(("9.0.0".into(), zip.clone(), "ab12".into()))));
+        let mut unhashed = release("v9.0.0", "Perseus-9.0.0-windows-x64.zip", &zip);
+        unhashed["assets"][1]["digest"] = serde_json::Value::Null;
+        assert!(newer_zip(&unhashed).is_err());
         assert_eq!(newer_zip(&release(&format!("v{VERSION}"), "Perseus-windows-x64.zip", &zip)), Ok(None));
         assert!(newer_zip(&release("v9.0.0", "Perseus-9.0.0-linux.tar.gz", &zip)).is_err());
         assert!(newer_zip(&release("v9.0.0", "Perseus-9.0.0-windows-x64.zip", "https://example.com/Perseus-9.0.0-windows-x64.zip")).is_err());
