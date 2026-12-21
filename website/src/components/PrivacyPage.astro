@@ -31,6 +31,10 @@ const vars = { email: EMAIL, months: RETENTION_MONTHS, github: GITHUB ?? '' };
     <p set:html={t(lang, 'privacy.local.p2')} />
     <p set:html={t(lang, 'privacy.local.p3')} />
 
+    <h2>{t(lang, 'privacy.account.title')}</h2>
+    <p set:html={t(lang, 'privacy.account.p1')} />
+    <p set:html={t(lang, 'privacy.account.p2')} />
+
     <h2>{t(lang, 'privacy.usage.title')}</h2>
     <p>{t(lang, 'privacy.usage.p1')}</p>
     <ul>
@@ -61,6 +65,7 @@ const vars = { email: EMAIL, months: RETENTION_MONTHS, github: GITHUB ?? '' };
       <li set:html={t(lang, 'privacy.else.sites')} />
       <li set:html={t(lang, 'privacy.else.search')} />
       <li set:html={t(lang, 'privacy.else.ads')} />
+      <li set:html={t(lang, 'privacy.else.lists')} />
       <li set:html={t(lang, 'privacy.else.store')} />
       <li set:html={t(lang, 'privacy.else.updates')} />
       <li set:html={t(lang, 'privacy.else.chromium')} />

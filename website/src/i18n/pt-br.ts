@@ -66,7 +66,7 @@ export const ptBR: Record<TranslationKey, string> = {
   "peek.host": "browsewithorbit.com/privacy",
   "peek.page.title": "Privacidade",
   "peek.page.body": "O que o Perseus guarda no seu PC e as poucas coisas que ele envia.",
-  "peek.page.strong": "Sem contas e sem anúncios.",
+  "peek.page.strong": "Sem anúncios e sem precisar de conta.",
   "peek.page.after":
     "Sua navegação fica no seu PC. A única coisa que contamos é quantas pessoas usam o Perseus, anonimamente.",
 
@@ -157,18 +157,23 @@ export const ptBR: Record<TranslationKey, string> = {
   "privacy.title": "Privacidade",
   "privacy.description": "O que o Perseus guarda no seu PC e as poucas coisas que ele envia.",
   "privacy.lede":
-    "O Perseus não tem contas nem anúncios. Sua navegação fica no seu PC. Só se você disser sim, ele compartilha o uso anônimo e relatórios de falhas, e nunca os sites que você visita nem o que você digita.",
-  "privacy.updated": "Atualizado em 13 de dezembro de 2026",
+    "O Perseus não tem anúncios e funciona sem conta. Sua navegação fica no seu PC, a menos que você entre em uma conta para sincronizá-la, e aí ela sai criptografada. Só se você disser sim, ele compartilha o uso anônimo e relatórios de falhas, e nunca os sites que você visita nem o que você digita.",
+  "privacy.updated": "Atualizado em 21 de dezembro de 2026",
   "privacy.who.title": "Com quem falar",
   "privacy.who.body":
     'Perseus é grátis e de código aberto. O projeto Perseus é responsável pelos poucos dados descritos aqui. Dúvidas vão para <a href="mailto:{email}">{email}</a>.',
   "privacy.local.title": "O que fica no seu PC",
   "privacy.local.p1":
-    "Seu histórico, abas abertas, Espaços, abas fixadas, cookies, senhas salvas, downloads, permissões de sites e configurações ficam armazenados apenas no seu PC, em <code>%LOCALAPPDATA%\\Perseus\\User Data</code>. Senhas salvas e cookies são criptografados pelo Chromium com uma chave ligada à sua conta do Windows. (Uma versão de desenvolvimento, não assinada por nós, usa uma chave de teste fixa.) Nada disso é sincronizado conosco nem com mais ninguém.",
+    "Seu histórico, abas abertas, Espaços, abas fixadas, cookies, senhas salvas, endereços, cartões, downloads, permissões de sites e configurações ficam armazenados no seu PC, em <code>%LOCALAPPDATA%\\Perseus Shell</code> (ou <code>%LOCALAPPDATA%\\Perseus\\User Data</code>, se você veio de uma das primeiras versões). Senhas salvas, endereços e cartões são criptografados com uma chave ligada à sua conta do Windows. Nada disso é enviado a nós, a menos que você entre em uma conta e sincronize, como explicado a seguir.",
   "privacy.local.p2":
     "Você pode apagar tudo em Configurações, Limpar dados de navegação, ou excluindo essa pasta. As janelas privadas mantêm cookies e histórico apenas na memória e os esquecem quando são fechadas.",
   "privacy.local.p3":
     "Ao importar de outro navegador, o Perseus lê os favoritos, o histórico e a lista de extensões desse navegador na pasta dele no seu PC. Ele não lê as senhas nem os cookies desse navegador. O que é trazido fica no seu PC como o resto.",
+  "privacy.account.title": "Contas e sincronização",
+  "privacy.account.p1":
+    "A conta é opcional. Se você criar uma, guardamos seu email, o nome no seu cartão, seu número de membro e quando você entrou. Enviamos um código por email para você entrar. As contas ficam guardadas para nós no <a href=\"https://supabase.com\">Supabase</a>.",
+  "privacy.account.p2":
+    "Enquanto você está na conta com a sincronização ligada, seu histórico, favoritos, lista de extensões, configurações, espaços e abas abertas também ficam lá, e suas senhas só se você ligar essa opção. Tudo é criptografado no seu PC com um código de recuperação que só os seus computadores têm, então nem nós nem o Supabase conseguimos ler. As versões até a 0.1.45 sincronizavam histórico, favoritos e extensões sem essa criptografia; essa cópia é apagada na primeira vez que uma versão mais nova sincroniza. Você pode desligar a sincronização em Configurações, Sua conta. Para apagar sua conta e o que ela sincronizou, escreva para nós.",
   "privacy.usage.title": "Uso",
   "privacy.usage.p1":
     'O Perseus pergunta na configuração inicial se pode compartilhar o uso anônimo. Nada é enviado se você não ligar. Se você usava o Perseus antes da versão 0.1.34, a opção foi ligada para você, e o Perseus avisou uma vez, com um botão para desligar. Enquanto está ligada, o Perseus envia:',
@@ -202,6 +207,8 @@ export const ptBR: Record<TranslationKey, string> = {
     "<strong>Seu mecanismo de busca.</strong> O que você pesquisa vai para o mecanismo escolhido em Configurações (Google, a menos que você mude). As sugestões de pesquisa vêm ligadas: enquanto você digita na barra de comandos, o que já digitou vai para esse mecanismo, conforme digita, para que ele sugira pesquisas. O Perseus não pede sugestões em janelas privadas nem para o que parece um endereço web. Você pode desligar as sugestões em Configurações.",
   "privacy.else.ads":
     "<strong>Bloqueio de anúncios.</strong> Se você escolher Bloquear anúncios durante a configuração do Perseus, ele baixa a extensão uBlock Origin Lite dos servidores da Chrome Web Store do Google.",
+  "privacy.else.lists":
+    "<strong>Sites perigosos.</strong> O Perseus baixa do GitLab listas públicas de sites de phishing e malware e confere os endereços no seu PC. Os endereços que você visita não são enviados.",
   "privacy.else.store":
     "<strong>Chrome Web Store.</strong> Extensões instaladas da loja, ou trazidas de outro navegador, são baixadas do Google. Enquanto você tiver alguma, o Perseus pergunta ao serviço de atualização do Google (<code>clients2.google.com</code>) a cada cinco horas se há versões novas. Isso envia os IDs e números de versão delas e a versão do Chromium em que o Perseus é construído.",
   "privacy.else.updates":

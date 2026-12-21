@@ -67,7 +67,7 @@ export const en = {
   "peek.host": "browsewithorbit.com/privacy",
   "peek.page.title": "Privacy",
   "peek.page.body": "What Perseus keeps on your PC, and the few things it sends.",
-  "peek.page.strong": "No accounts and no ads.",
+  "peek.page.strong": "No ads, and no account needed.",
   "peek.page.after":
     "Your browsing stays on your PC. The one thing we count is how many people use Perseus, anonymously.",
 
@@ -161,18 +161,23 @@ export const en = {
   "privacy.title": "Privacy",
   "privacy.description": "What Perseus keeps on your PC, and the few things it sends.",
   "privacy.lede":
-    "Perseus has no accounts and no ads. Your browsing stays on your PC. Only if you say yes, it shares anonymous usage and crash reports, and never the sites you visit or what you type.",
-  "privacy.updated": "Last updated 13 December 2026",
+    "Perseus has no ads, and works without an account. Your browsing stays on your PC, unless you sign in to sync it, and then it leaves encrypted. Only if you say yes, it shares anonymous usage and crash reports, and never the sites you visit or what you type.",
+  "privacy.updated": "Last updated 21 December 2026",
   "privacy.who.title": "Who to ask",
   "privacy.who.body":
     'Perseus is free and open source. The Perseus project is responsible for the little data described here. Questions go to <a href="mailto:{email}">{email}</a>.',
   "privacy.local.title": "What stays on your PC",
   "privacy.local.p1":
-    "Your history, open tabs, Spaces, pinned tabs, cookies, saved passwords, downloads, site permissions and settings are stored only on your PC, in <code>%LOCALAPPDATA%\\Perseus\\User Data</code>. Saved passwords and cookies are encrypted by Chromium with a key tied to your Windows account. (A build made for development, not signed by us, uses a fixed test key instead.) Nothing of this is synced to us or to anyone else.",
+    "Your history, open tabs, Spaces, pinned tabs, cookies, saved passwords, addresses, cards, downloads, site permissions and settings are stored on your PC, in <code>%LOCALAPPDATA%\\Perseus Shell</code> (or <code>%LOCALAPPDATA%\\Perseus\\User Data</code> if you came from an early version). Saved passwords, addresses and cards are encrypted with a key tied to your Windows account. Nothing of this is sent to us unless you sign in and sync, described next.",
   "privacy.local.p2":
     "You can delete it under Settings, Clear browsing data, or by deleting that folder. Private windows keep their cookies and history in memory only, and forget them when they close.",
   "privacy.local.p3":
     "When you import from another browser, Perseus reads that browser’s bookmarks, history and list of extensions from its folder on your PC. It does not read that browser’s passwords or cookies. What it brings over stays on your PC like the rest.",
+  "privacy.account.title": "Accounts and sync",
+  "privacy.account.p1":
+    "An account is optional. If you make one, we keep your email address, the name on your card, your member number and when you joined. We email you a code to sign in. Accounts are kept for us by <a href=\"https://supabase.com\">Supabase</a>.",
+  "privacy.account.p2":
+    "While you are signed in and sync is on, your history, bookmarks, list of extensions, settings, spaces and open tabs are kept there too, and your passwords only if you turn that on. They are encrypted on your PC with a recovery code that only your computers have, so neither we nor Supabase can read them. Versions up to 0.1.45 synced history, bookmarks and extensions without this encryption; that copy is deleted the first time a newer version syncs. You can turn sync off in Settings, Your account. To have your account and what it synced deleted, write to us.",
   "privacy.usage.title": "Usage",
   "privacy.usage.p1":
     'Perseus asks during setup whether it may share anonymous usage. Nothing is sent unless you switch it on. If you used Perseus before version 0.1.34, it was switched on for you, and Perseus told you once, with a button to turn it off. While it is on, Perseus sends:',
@@ -205,6 +210,8 @@ export const en = {
     "<strong>Your search engine.</strong> What you search for goes to the search engine you chose in Settings (Google unless you change it). Search suggestions are on to begin with: while you type in the command bar, what you have typed so far goes to that search engine, as you type, so it can suggest searches. Perseus doesn’t ask for suggestions in private windows, or for what looks like a web address. You can turn suggestions off in Settings.",
   "privacy.else.ads":
     "<strong>Blocking ads.</strong> If you choose Block Ads while setting Perseus up, it downloads the uBlock Origin Lite extension from Google’s Chrome Web Store servers.",
+  "privacy.else.lists":
+    "<strong>Dangerous sites.</strong> Perseus downloads public lists of phishing and malware sites from GitLab and checks addresses against them on your PC. The addresses you visit are not sent.",
   "privacy.else.store":
     "<strong>Chrome Web Store.</strong> Extensions you install from the store, or bring over from another browser, are downloaded from Google. While you have any, Perseus asks Google’s update service (<code>clients2.google.com</code>) about every five hours whether there are newer versions. That sends their IDs and version numbers, and the version of Chromium Perseus is built on.",
   "privacy.else.updates":
