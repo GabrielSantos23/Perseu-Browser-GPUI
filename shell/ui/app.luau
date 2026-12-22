@@ -311,7 +311,7 @@ local function linkRoom(): number return math.floor(math.clamp((ui.window.size:g
 local function linkW(): number
 	local host, rest = linkParts()
 	local size = Tk.TYPE.label * Tk.textScaleNow()
-	return math.min(linkRoom(), math.ceil(ui.measure_text(host, { size = size, weight = 600, font = "Inter" }).w + ui.measure_text(rest, { size = size, font = "Inter" }).w) + 9 + 14 + 7 + 10 + 4)
+	return math.min(linkRoom(), math.ceil(ui.measure_text(host, { size = size, weight = 600, font = "Inter" }).w + ui.measure_text(rest, { size = size, font = "Inter" }).w) + 9 + 14 + 7 + 12 + 4)
 end
 local function linkRight(): boolean
 	local to, low, middle = cl:get() + 6 + linkW(), hoverLink:get().low or -1, ui.window.size:get().width / 2
@@ -324,9 +324,9 @@ local linkPill = ui.popover {
 	anchor = ui.div { absolute = true, bottom = S.gutter + 6, w = 1, h = 1, pointer_events = false,
 		left = function() return if linkRight() then ui.window.size:get().width - cr:get() - 6 - linkW() else cl:get() + 6 end },
 	placement = { side = "top", align = "start", offset = 0 }, w = linkW,
-	p = 0, bg = c("elevated"), border = 1, border_color = c("line"), rounded = R.sm, shadow = K.SHADOW_RAISED,
+	p = 0, bg = c("elevated"), border = 1, border_color = c("line"), rounded = 13, shadow = K.SHADOW_RAISED,
 	build = function()
-		return K.row { w_full = true, h = 26, pl = 9, pr = 9, gap = 7, items = "center",
+		return K.row { w_full = true, h = 26, pl = 9, pr = 11, gap = 7, items = "center",
 			ui.show(function() return hoverLink:get().icon == true end, ui.image { src = "host:favlink", w = 14, h = 14, shrink = 0 }, K.icon("globe", 14, c("text_tertiary"))),
 			K.row { grow = 1, min_w = 0, gap = 0, items = "center", overflow = "hidden",
 				ui.text { function() return (linkParts()) end, literal = true, text_size = t("label"), weight = 600, color = c("text"), wrap = false, shrink = 0 },

@@ -1583,7 +1583,7 @@ fn build(cx: &mut WindowContext, start: Start) {
         // from where the pointer is, so the page needn't be cut there (a cut showed as a grey bar on dark pages).
         let edge_hover = host.shared("edge_hover", Value::Bool(false));
         let link_shared = host.shared("hover_link", Value::from_json(r#"{"url":""}"#).unwrap_or_default());
-        let (mut last_link, mut link_icon) = (String::new(), (String::new(), false));
+        let (mut last_link, mut link_icon, mut link_since) = (String::new(), (String::new(), false), std::time::Instant::now());
         let mut edge_was = false;
         let top_hover = host.shared("top_hover", Value::Bool(false));
         let mut top_was = false;
@@ -2153,13 +2153,22 @@ fn build(cx: &mut WindowContext, start: Start) {
                 _ => false,
             };
             // The link under the pointer (ui/app.luau's pill), with the pointer's x while it's down where the pill sits.
-            let link = split.map_or(vec![tab], |s| s.ids().collect()).into_iter().find_map(|id| w.read(id, |s| s.link.clone()).filter(|l| !l.is_empty())).unwrap_or_default();
+            let (link_tab, link) = split.map_or(vec![tab], |s| s.ids().collect()).into_iter()
+                .find_map(|id| w.read(id, |s| s.link.clone()).filter(|l| !l.is_empty()).map(|l| (id, l))).unwrap_or_default();
             let low = local.filter(|(_, y)| *y > rc.bottom as f32 - 64.0 * ppp).map_or(-1, |(x, _)| (x / ppp / 16.0) as i32 * 16);
             let site = web::host(&link);
-            if !link.is_empty() && site != link_icon.0 {
-                let img = store::load_icon(&site).and_then(|(size, rgba)| zgx::image::ImageData::new(size[0] as u32, size[1] as u32, rgba).ok());
-                link_icon = (site, img.is_some());
-                icon_host.image("favlink", img.map(std::sync::Arc::new));
+            if !link.is_empty() && (site != link_icon.0 || !link_icon.1) {
+                if site != link_icon.0 { link_since = std::time::Instant::now() }
+                let fetched = web::link_icon(&site);
+                if site != link_icon.0 || fetched.is_some() {
+                    let other = site.strip_prefix("www.").map_or_else(|| format!("www.{site}"), str::to_string);
+                    let img = store::load_icon(&site).or_else(|| store::load_icon(&other)).or(fetched.map(|i| (i.size, i.rgba)))
+                        .and_then(|(size, rgba)| zgx::image::ImageData::new(size[0] as u32, size[1] as u32, rgba).ok());
+                    link_icon = (site, img.is_some());
+                    icon_host.image("favlink", img.map(std::sync::Arc::new));
+                }
+                // A site never opened is asked for its icon, once the pointer rests on the link; never from a private window.
+                if !link_icon.1 && !store::private() && link_since.elapsed().as_millis() > 250 { w.fetch_link_icon(link_tab, &link) }
             }
             let lj = serde_json::json!({"url": link, "low": if link.is_empty() { -1 } else { low }, "icon": link_icon.1}).to_string();
             if lj != last_link {

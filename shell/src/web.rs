@@ -1261,6 +1261,18 @@ impl Web {
     pub fn copy_image(&self, id: u32, src: &str) {
         self.host(id, |h| h.download_image(Some(&src.into()), 0, 0, 0, Some(&mut ImageCopy::new(None))));
     }
+    /// Asks the site of a link hovered in tab `id` for its icon, once, with no cookies sent or taken (`is_favicon`).
+    pub fn fetch_link_icon(&self, id: u32, link: &str) {
+        let (site, scheme) = (host(link), link.split("://").next().unwrap_or_default());
+        if !matches!(scheme, "http" | "https") || site.is_empty() || site.contains('@') { return }
+        {
+            let mut had = LINK_ICONS.lock().unwrap();
+            if had.contains_key(&site) { return }
+            if had.len() >= 300 { had.clear() }
+            had.insert(site.clone(), None);
+        }
+        self.host(id, |h| h.download_image(Some(&format!("{scheme}://{site}/favicon.ico").as_str().into()), 1, 32, 0, Some(&mut LinkIcon::new(site))));
+    }
     /// The same, for the text in it (ocr.rs).
     pub fn copy_image_text(&self, id: u32, src: &str) {
         let Some((parent, lang)) = self.pages.get(&id).map(|p| { let s = p.state.lock().unwrap(); (s.parent, s.lang.clone()) }) else { return };
@@ -1644,6 +1656,33 @@ fn strings(list: &CefStringList) -> Vec<String> {
     }
 }
 
+fn icon_of(image: Option<&mut Image>) -> Option<Icon> {
+    let (mut w, mut h) = (0, 0);
+    let bitmap = image?.as_bitmap(2., ColorType::RGBA_8888, AlphaType::POSTMULTIPLIED, Some(&mut w), Some(&mut h))?;
+    let mut rgba = vec![0u8; bitmap.size()];
+    bitmap.data(Some(&mut rgba), 0);
+    (w > 0 && h > 0 && rgba.len() == (w * h * 4) as usize).then_some(Icon { size: [w as usize, h as usize], rgba })
+}
+
+/// The icons of hovered links' sites that were never opened, by host, while Perseus runs: asked for once each (`None`:
+/// on its way, or it has none).
+static LINK_ICONS: std::sync::LazyLock<Mutex<HashMap<String, Option<Icon>>>> = std::sync::LazyLock::new(Default::default);
+pub fn link_icon(host: &str) -> Option<Icon> { LINK_ICONS.lock().unwrap().get(host)?.clone() }
+
+wrap_download_image_callback! {
+    struct LinkIcon {
+        host: String,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(&self, _image_url: Option<&CefString>, _status: ::std::os::raw::c_int, image: Option<&mut Image>) {
+            let Some(icon) = icon_of(image) else { return };
+            LINK_ICONS.lock().unwrap().insert(self.host.clone(), Some(icon));
+            wake();
+        }
+    }
+}
+
 wrap_download_image_callback! {
     struct IconDownload {
         state: Shared,
@@ -1651,19 +1690,9 @@ wrap_download_image_callback! {
 
     impl DownloadImageCallback {
         fn on_download_image_finished(&self, _image_url: Option<&CefString>, _status: ::std::os::raw::c_int, image: Option<&mut Image>) {
-            let Some(image) = image else { return };
-            let (mut w, mut h) = (0, 0);
-            let Some(bitmap) = image.as_bitmap(2., ColorType::RGBA_8888, AlphaType::POSTMULTIPLIED, Some(&mut w), Some(&mut h)) else { return };
-            if w <= 0 || h <= 0 {
-                return;
-            }
-            let mut rgba = vec![0u8; bitmap.size()];
-            bitmap.data(Some(&mut rgba), 0);
-            if rgba.len() != (w * h * 4) as usize {
-                return;
-            }
+            let Some(icon) = icon_of(image) else { return };
             let mut s = self.state.lock().unwrap();
-            s.icon = Some(Icon { size: [w as usize, h as usize], rgba });
+            s.icon = Some(icon);
             s.icon_gen += 1;
             drop(s);
             wake();

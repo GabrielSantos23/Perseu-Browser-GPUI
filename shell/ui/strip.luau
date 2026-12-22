@@ -114,7 +114,7 @@ function tab(r: any, docked: boolean, half: boolean?): any
 		on_click = function() M.activate(id) end,
 		on_aux_click = function(e) if e.button == "middle" then M.middle(id) end end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
-		K.div { w = 14, h = 14, shrink = 0, relative = true, B.favicon(r, 14), B.dot(id) },
+		B.favicon(r, 14),
 		ui.text { require("./l10n").wrap(r.title), literal = true, text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true,
 			weight = function() return if on() then 500 else 400 end,
 			color = function() return if on() then c("text") else c("text_tab") end },
