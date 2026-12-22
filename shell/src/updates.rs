@@ -5,7 +5,7 @@
 
 use sha2::{Digest as _, Sha256};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -125,7 +125,7 @@ fn check_inner() -> Result<Found, String> {
     let mut release: serde_json::Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
     if let Some(first) = release.as_array().and_then(|a| a.first()).cloned() { release = first }
     let Some((version, asset, sha)) = newer_zip(&release)? else { return Ok(Found::UpToDate) };
-    let dir = std::env::temp_dir().join("perseus-shell-update").join(&version);
+    let dir = root().join(&version);
     let unpacked = dir.join("files");
     // Downloaded by an earlier run that quit before it installed.
     if dir.join("ready").is_file() {
@@ -276,7 +276,25 @@ pub fn failed() -> bool { FAILED.load(Ordering::Relaxed) }
 pub fn take_said() -> Option<String> { SAID.lock().unwrap_or_else(|e| e.into_inner()).take() }
 
 /// Restart to update: the window closes, the update installs and the new version starts.
-pub fn relaunch() { RELAUNCH.store(true, Ordering::Relaxed); }
+pub fn relaunch() {
+    RELAUNCH.store(true, Ordering::Relaxed);
+    if STAGED.lock().unwrap_or_else(|e| e.into_inner()).is_some() { hold(); }
+}
+
+/// What `hold` holds.
+static HELD: AtomicUsize = AtomicUsize::new(0);
+
+/// From now until this process ends, a copy that's started finds an update under way (`busy`); the script holds it on.
+fn hold() {
+    let Some(target) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return };
+    let _ = std::fs::create_dir_all(root());
+    let _ = std::fs::remove_file(root().join("open"));
+    // Never closed: Windows does as the process ends. The script is given it too, so there's no moment without it.
+    let give = windows::Win32::Security::SECURITY_ATTRIBUTES { nLength: size_of::<windows::Win32::Security::SECURITY_ATTRIBUTES>() as u32, bInheritHandle: true.into(), ..Default::default() };
+    if let Ok(held) = unsafe { windows::Win32::System::Threading::CreateMutexW(Some(&give), false, &windows::core::HSTRING::from(lock_name(&target))) } {
+        HELD.store(held.0 as usize, Ordering::Relaxed);
+    }
+}
 
 /// Updates up to 0.1.32 copied the new `ui` folder into the old one (PowerShell's Copy-Item puts a folder inside one
 /// of the same name), so the interface stayed the old one and the new one sat in `ui\ui`: its files go up a level,
@@ -302,27 +320,51 @@ fn unnest(ui: &Path) -> bool {
     true
 }
 
-/// As the browser quits: hands the staged update to a script that waits for this process and CEF's helpers to exit,
-/// copies it over the install folder (robocopy, which merges folders) and, after Restart, starts the new version.
+/// Where updates are unpacked, and what the script that installs one writes.
+fn root() -> PathBuf { std::env::temp_dir().join("perseus-shell-update") }
+
+/// The name of what's held while an update is put in `target`.
+fn lock_name(target: &Path) -> String { format!("Local\\PerseusUpdate-{}", target.display().to_string().to_lowercase().replace(|c: char| !c.is_ascii_alphanumeric(), "-")) }
+
+/// Whether this copy is being updated: it must leave at once, or its files couldn't be replaced. The updater opens
+/// the browser when it's done.
+/// shortcut: a link that was to open is lost; hand it over in the `open` file if that comes up.
+pub fn busy() -> bool {
+    use windows::Win32::{Foundation::CloseHandle, System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE}};
+    let Some(target) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return false };
+    let Ok(held) = (unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &windows::core::HSTRING::from(lock_name(&target))) }) else { return false };
+    unsafe { let _ = CloseHandle(held); }
+    let _ = std::fs::write(root().join("open"), "");
+    true
+}
+
+/// For development: installs what's in `dir`, as if it had been downloaded.
+#[cfg(debug_assertions)]
+pub fn stage_from(dir: &str) { *STAGED.lock().unwrap() = Some(("9.9.9".into(), dir.into())) }
+
+/// As the browser quits: hands the staged update to a script (update.ps1) that waits for this process and CEF's
+/// helpers to exit, copies it over the install folder (robocopy, which merges folders) and, after Restart, starts the
+/// new version. A window says so meanwhile.
 pub fn apply_on_quit() {
     let Some((_, source)) = STAGED.lock().unwrap_or_else(|e| e.into_inner()).take() else { return };
     let Some(target) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) else { return };
-    let q = |p: &Path| p.display().to_string().replace('\'', "''");
-    let log = std::env::temp_dir().join("perseus-shell-update").join("update.log");
-    let start = if RELAUNCH.load(Ordering::Relaxed) { format!("; Start-Process '{}\\{EXE}'", q(&target)) } else { String::new() };
-    let script = format!(
-        "Start-Transcript -Path '{log}' -Force; Wait-Process -Id {pid} -ErrorAction SilentlyContinue; \
-         Get-Process perseus -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -like '{target}\\*' }} | Wait-Process -Timeout 30; \
-         Start-Sleep -Seconds 1; robocopy '{source}' '{target}' /E /R:3 /W:1 /NP /NFL /NDL{start}",
-        pid = std::process::id(),
-        source = q(&source),
-        target = q(&target),
-        log = q(&log),
-    );
+    let start = RELAUNCH.load(Ordering::Relaxed);
+    if !start { hold() }
+    use crate::l10n::t;
     use std::os::windows::process::CommandExt;
     let spawn = |flags: u32| {
         std::process::Command::new("powershell.exe")
-            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", &script])
+            .args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", include_str!("update.ps1")])
+            .env("PERSEUS_UPDATE_FROM", &source)
+            .env("PERSEUS_UPDATE_TO", &target)
+            .env("PERSEUS_UPDATE_ROOT", root())
+            .env("PERSEUS_UPDATE_PID", std::process::id().to_string())
+            .env("PERSEUS_UPDATE_LOCK", HELD.load(Ordering::Relaxed).to_string())
+            .env("PERSEUS_UPDATE_START", if start { "1" } else { "0" })
+            .env("PERSEUS_UPDATE_TITLE", t("Updating Perseus…"))
+            .env("PERSEUS_UPDATE_TEXT", t(if start { "It opens again when it's done." } else { "You can open it again when it's done." }))
+            .env("PERSEUS_UPDATE_OTHER", t("Close Perseus' other windows to finish."))
+            .env("PERSEUS_UPDATE_FAILED", t("The update didn't finish. Perseus will try again later."))
             .creation_flags(flags)
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())

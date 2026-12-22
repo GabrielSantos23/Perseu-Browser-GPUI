@@ -142,7 +142,7 @@ pub struct PageState {
     going: String,
     asked_app: bool,
     /// The window it's in.
-    parent: isize,
+    pub parent: isize,
     /// A private window's: nothing of it is kept.
     private: bool,
     /// Whose sign-ins it has (jars.rs): its space's, or "" for the shared ones.
@@ -235,6 +235,8 @@ pub enum Event {
     SwitchEngine(Shared, String),
     /// One of the shell's scripts in a page (page_scripts/) says how it went.
     Note(Shared, String),
+    /// A part of a page read aloud, and how it went (speech.rs).
+    Spoken(Shared, u64, i32),
     /// The mouse's back (`true`) or forward button in a page that crossed engines (`MOUSE_NAV_SCRIPT`).
     MouseNav(Shared, bool),
 }
@@ -394,8 +396,15 @@ const CLEAR_SITE: i32 = 9101;
 /// And `act`'s.
 const ACT: i32 = 9102;
 
+/// Where a screenshot of `site` is saved.
+pub fn screenshot_path(site: &str) -> std::path::PathBuf {
+    let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let site = site.trim_start_matches("www.").replace(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-', "");
+    download_dir().join(format!("Screenshot {site} {secs}.png"))
+}
+
 /// The picture a DevTools screenshot answer carries: `{"data": base64}`.
-fn snapshot_bytes(result: &[u8]) -> Option<Vec<u8>> {
+pub fn snapshot_bytes(result: &[u8]) -> Option<Vec<u8>> {
     use base64::Engine as _;
     let v: serde_json::Value = serde_json::from_slice(result).ok()?;
     base64::engine::general_purpose::STANDARD.decode(v.get("data")?.as_str()?).ok()
@@ -429,6 +438,31 @@ fn amd_gpu() -> bool {
 
 fn string(value: Option<&CefString>) -> String { value.map(|v| v.to_string()).unwrap_or_default() }
 fn userfree(value: &CefStringUserfree) -> String { CefStringUtf16::from(value).to_string() }
+
+/// Pages whose browser is still there.
+static LIVE: AtomicI32 = AtomicI32::new(0);
+
+/// Chromium's end, as the browser quits. Its pages close on CEF's thread, and Windows has each tell our window, which
+/// is this thread's: with this one already waiting for CEF the two waited for each other for good. So messages are
+/// answered until the pages are gone; should anything else hang, the process ends all the same, or the next start
+/// would find it holding the profile.
+pub fn shutdown() {
+    use windows::Win32::UI::WindowsAndMessaging::{DispatchMessageW, PeekMessageW, MSG, PM_REMOVE};
+    std::thread::spawn(|| {
+        std::thread::sleep(std::time::Duration::from_secs(12));
+        eprintln!("CEF didn't end in time");
+        crate::relaunch_if_asked();
+        // Not `exit`: it runs the libraries' own ends, which may wait for what hangs.
+        unsafe { let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0); }
+    });
+    let from = std::time::Instant::now();
+    while LIVE.load(Ordering::Relaxed) > 0 && from.elapsed().as_secs() < 5 {
+        let mut msg = MSG::default();
+        unsafe { while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&msg); } }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    cef::shutdown();
+}
 
 /// Top of `main`: CEF's child processes are this executable again, and leave here. Then CEF starts.
 /// `None` in the browser process when CEF could not start (no libcef beside the executable, or another copy
@@ -1217,7 +1251,20 @@ impl Web {
     /// Copies the picture at `src`: fetched by the page's browser (its cookies, its cache) and put on the clipboard
     /// here. Asked of the page itself, the clipboard refused: the page isn't focused while the shell's menu is.
     pub fn copy_image(&self, id: u32, src: &str) {
-        self.host(id, |h| h.download_image(Some(&src.into()), 0, 0, 0, Some(&mut ImageCopy::new())));
+        self.host(id, |h| h.download_image(Some(&src.into()), 0, 0, 0, Some(&mut ImageCopy::new(None))));
+    }
+    /// The same, for the text in it (ocr.rs).
+    pub fn copy_image_text(&self, id: u32, src: &str) {
+        let Some((parent, lang)) = self.pages.get(&id).map(|p| { let s = p.state.lock().unwrap(); (s.parent, s.lang.clone()) }) else { return };
+        let ours = if crate::l10n::is_pt() { "pt" } else { "en" };
+        self.host(id, |h| h.download_image(Some(&src.into()), 0, 0, 0, Some(&mut ImageCopy::new(Some((parent, vec![lang, ours.into()]))))));
+    }
+    /// A picture of tab `id`'s whole page, saved to Downloads (full_page.rs).
+    pub fn capture_whole(&self, id: u32, url: &str) {
+        let Some(p) = self.pages.get(&id) else { return };
+        let Some(b) = self.browser(p) else { return };
+        let json = crate::full_page::start(NEXT_SNAP.fetch_add(1, Ordering::Relaxed), p.state.lock().unwrap().parent, host(url));
+        post_task(ThreadId::UI, Some(&mut SendDevTools::new(AnyThread(b), json)));
     }
     /// Runs `js` in tab `id`'s page.
     /// Runs `js` as if the person had just pressed something in the page: what Chromium keeps for that (the translator's
@@ -1608,7 +1655,10 @@ wrap_download_image_callback! {
 }
 
 wrap_download_image_callback! {
-    struct ImageCopy {}
+    struct ImageCopy {
+        // The window to tell and the languages to try, when it's the picture's text that's wanted.
+        text: Option<(isize, Vec<String>)>,
+    }
 
     impl DownloadImageCallback {
         fn on_download_image_finished(&self, image_url: Option<&CefString>, status: ::std::os::raw::c_int, image: Option<&mut Image>) {
@@ -1619,7 +1669,19 @@ wrap_download_image_callback! {
                 b.data(Some(&mut rgba), 0);
                 rgba
             });
-            match rgba.filter(|p| p.len() == (w * h * 4) as usize) {
+            let rgba = rgba.filter(|p| p.len() == (w * h * 4) as usize);
+            if let Some((parent, langs)) = self.text.clone() {
+                std::thread::spawn(move || {
+                    let said = match rgba.map(|p| crate::ocr::read(w as u32, h as u32, p, &langs)) {
+                        Some(Ok(t)) if t.trim().is_empty() => "No text found in this image",
+                        Some(Ok(t)) if crate::win::copy_text(&t) => "Text copied",
+                        _ => "Couldn't read this image",
+                    };
+                    say(parent, Event::Said(said.into()));
+                });
+                return;
+            }
+            match rgba {
                 Some(p) if crate::win::copy_rgba(w as u32, h as u32, &p) => {}
                 _ => eprintln!("image not copied ({status}): {}", string(image_url)),
             }
@@ -1641,6 +1703,7 @@ wrap_load_handler! {
                 }
             }
             if frame.is_some_and(|f| f.is_main() != 0) {
+                crate::speech::stop(&self.state);
                 let mut s = self.state.lock().unwrap();
                 // A page came in. Not as the loading starts: Chromium starts and drops loads of its own on its error page.
                 (s.media, s.failed, s.broke) = (None, false, 0);
@@ -1734,6 +1797,7 @@ wrap_life_span_handler! {
 
     impl LifeSpanHandler {
         fn on_after_created(&self, browser: Option<&mut Browser>) {
+            LIVE.fetch_add(1, Ordering::Relaxed);
             if let Some(browser) = browser {
                 let mut s = self.state.lock().unwrap();
                 if let Some(h) = browser.host() {
@@ -1774,6 +1838,8 @@ wrap_life_span_handler! {
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            LIVE.fetch_sub(1, Ordering::Relaxed);
+            crate::speech::stop(&self.state);
             let mut s = self.state.lock().unwrap();
             s.browser = None;
             s.closed = true;
@@ -2099,10 +2165,15 @@ wrap_dev_tools_message_observer! {
 
     impl DevToolsMessageObserver {
         /// A snapshot's answer: the picture is written off this thread. Or the page's target id.
-        fn on_dev_tools_method_result(&self, _browser: Option<&mut Browser>, message_id: ::std::os::raw::c_int, success: ::std::os::raw::c_int, result: Option<&[u8]>) {
+        fn on_dev_tools_method_result(&self, browser: Option<&mut Browser>, message_id: ::std::os::raw::c_int, success: ::std::os::raw::c_int, result: Option<&[u8]>) {
             if message_id == TARGET_INFO {
                 let v: serde_json::Value = result.filter(|_| success != 0).and_then(|r| serde_json::from_slice(r).ok()).unwrap_or_default();
                 self.state.lock().unwrap().target = v["targetInfo"]["targetId"].as_str().map(str::to_string);
+                return;
+            }
+            let (whole, then) = crate::full_page::answer(message_id, NEXT_SNAP.fetch_add(1, Ordering::Relaxed), result.filter(|_| success != 0));
+            if whole {
+                if let (Some(json), Some(h)) = (then, browser.and_then(|b| b.host())) { h.send_dev_tools_message(Some(json.as_bytes())); }
                 return;
             }
             let path = {

@@ -40,6 +40,7 @@ pub(super) fn actions(host: &ScriptHost, win: &Rc<Win>) {
     // Reader mode (page_scripts/reader.js), in the shell's colours it's given as JSON; run again, it closes.
     let (w, m) = (web.clone(), model.clone());
     host.counted("page_reader", move |v| if let (Value::Str(look), Some(w)) = (&v, w.borrow().as_ref()) {
+        me().reading.set(Some(m.borrow().active));
         w.act(m.borrow().active, &include_str!("../page_scripts/reader.js").replace("__LOOK__", look));
     });
     // The page from one language to another (page_scripts/translate.js), "fr>pt" (">pt": from its own, whichever

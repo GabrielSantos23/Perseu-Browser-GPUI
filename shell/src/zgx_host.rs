@@ -455,7 +455,7 @@ fn build(cx: &mut WindowContext, start: Start) {
         host.does(name, move |v| if let Some(w) = web.borrow().as_ref() { go(w, v.as_f64().map_or(model.borrow().active, |id| id as u32)) });
     }
     // The page menu's (ui/pagemenu.luau): what was right-clicked, as the egui shell's shell.rs `page_menu` does.
-    for (name, go) in [("page_download", Web::download as fn(&Web, u32, &str)), ("page_copy_image", Web::copy_image)] {
+    for (name, go) in [("page_download", Web::download as fn(&Web, u32, &str)), ("page_copy_image", Web::copy_image), ("page_copy_text", Web::copy_image_text)] {
         let (web, model) = (web.clone(), model.clone());
         host.does(name, move |v| if let (Value::Str(url), Some(w)) = (&v, web.borrow().as_ref()) { go(w, model.borrow().active, url) });
     }
@@ -665,6 +665,7 @@ fn build(cx: &mut WindowContext, start: Start) {
     host.shared("prefs", prefs_value());
     // Settings › Privacy & security as main.rs's `Act::Set` applies them: the blocker, Hide My Location in a
     // private window's pages, and its being left out of screenshots.
+    crate::l10n::set(&setting("language"));
     crate::blocker::set_on(setting("block_trackers") == "1");
     crate::blocker::set_off_sites(&setting("block_off_sites"));
     if id == 0 {
@@ -698,6 +699,7 @@ fn build(cx: &mut WindowContext, start: Start) {
                 crate::telemetry::setting_changed(k, val);
                 let on = val == "1" || val == "true";
                 match k {
+                    "language" => crate::l10n::set(val),
                     "block_trackers" => {
                         crate::blocker::set_on(on);
                         // uBO Lite, when it came with Perseus, loaded or unloaded with the switch.
@@ -946,6 +948,8 @@ fn build(cx: &mut WindowContext, start: Start) {
         let update = host.shared("update", Value::from_json(&serde_json::json!({"version": crate::updates::VERSION, "ready": "", "checking": false}).to_string()).unwrap_or_default());
         if std::env::args().any(|a| a == "--update-demo") { crate::updates::demo() }
         // `--update-ready`: an update that looks staged, for looking at its toast (egui's `--demo update`).
+        #[cfg(debug_assertions)]
+        if let Some(dir) = std::env::args().find_map(|a| a.strip_prefix("--update-from=").map(str::to_string)) { crate::updates::stage_from(&dir) }
         if std::env::args().any(|a| a == "--update-ready") { crate::updates::pretend("0.1.16") }
         else if id == 0 && !store::private() { crate::updates::start(web::wake_ui) }
         host.counted("update_check", |_| crate::updates::check_now(web::wake_ui));
@@ -1407,6 +1411,11 @@ fn build(cx: &mut WindowContext, start: Start) {
             *grab.borrow_mut() = Some((std::time::Instant::now(), web::host(&t.url), None));
         });
     }
+    let (w, m) = (web.clone(), model.clone());
+    host.counted("page_capture", move |_| {
+        let m = m.borrow();
+        if let (Some(w), Some(t)) = (w.borrow().as_ref(), m.tab(m.active)) { w.capture_whole(t.id, &t.url) }
+    });
     {
         let (grab, notes) = (grab.clone(), notes.clone());
         // "x,y,w,h" as fractions of the picture, or nothing to put it away.
@@ -1422,9 +1431,7 @@ fn build(cx: &mut WindowContext, start: Start) {
             if w == 0 || h == 0 { return }
             let part = image::imageops::crop_imm(&img, x0, y0, w, h).to_image();
             let copied = crate::win::copy_rgba(w, h, part.as_raw());
-            let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-            let site = site.trim_start_matches("www.").replace(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-', "");
-            let path = web::download_dir().join(format!("Screenshot {site} {secs}.png"));
+            let path = web::screenshot_path(&site);
             std::thread::spawn(move || { let _ = part.save(&path); });
             notes.borrow_mut().push(if copied { "Screenshot copied · saved to Downloads" } else { "Screenshot saved to Downloads" }.into());
         });
@@ -1594,6 +1601,16 @@ fn build(cx: &mut WindowContext, start: Start) {
                             }
                         }
                     }
+                    web::Event::Note(state, what) if what.starts_with("speak") => {
+                        let Some(id) = w.id_of(&state).filter(|id| me().reading.get() == Some(*id)) else { continue };
+                        match what.as_str() {
+                            "speak-stop" => crate::speech::stop(&state),
+                            "speak-pause" => crate::speech::pause(&state, true),
+                            "speak-resume" => crate::speech::pause(&state, false),
+                            _ => if let Some(json) = what.strip_prefix("speak=") { crate::speech::speak(id, state, json) }
+                        }
+                    }
+                    web::Event::Spoken(state, part, how) => if let Some(id) = w.id_of(&state) { w.run_js(id, &format!("globalThis.__perseusReader?.spoken({part},{how})")) }
                     web::Event::Note(state, what) => if w.id_of(&state) == Some(m.active) {
                         keys_n += 1.0;
                         let (page_note, v) = (page_note.clone(), Value::from_json(&serde_json::json!({"n": keys_n, "what": what}).to_string()).unwrap_or_default());
@@ -2490,7 +2507,7 @@ fn idle_tabs(m: &crate::bridge::Model, w: &mut web::Web, used: &mut std::collect
         let never: Vec<String> = setting("never_sleep").split_whitespace().map(str::to_lowercase).collect();
         let soon: Vec<String> = setting("sleep_soon").split_whitespace().map(str::to_lowercase).collect();
         let sleepy: Vec<(u32, bool)> = m.tabs.iter()
-            .filter(|t| t.id != m.active && !split.contains(&t.id) && w.has(t.id) && !t.audio && !(keep_pins && t.pinned))
+            .filter(|t| t.id != m.active && !split.contains(&t.id) && w.has(t.id) && !t.audio && crate::speech::tab() != Some(t.id) && !(keep_pins && t.pinned))
             .filter(|t| !never.iter().any(|s| crate::links::matches(&t.url, s)))
             .map(|t| (t.id, soon.iter().any(|s| crate::links::matches(&t.url, s)))).collect();
         for (id, sooner) in sleepy {
@@ -2502,7 +2519,7 @@ fn idle_tabs(m: &crate::bridge::Model, w: &mut web::Web, used: &mut std::collect
     if let (true, Some(after)) = (setting("archive_idle") == "1", mins("archive_after")) {
         let (audio, pinned, here) = (setting("archive_audio") == "1", setting("archive_pinned") == "1", setting("archive_scope") == "space");
         let list: Vec<u32> = m.tabs.iter()
-            .filter(|t| t.id != m.active && !split.contains(&t.id) && (audio || !t.audio) && (pinned || !t.pinned) && (!here || t.space == m.space))
+            .filter(|t| t.id != m.active && !split.contains(&t.id) && (audio || !t.audio) && crate::speech::tab() != Some(t.id) && (pinned || !t.pinned) && (!here || t.space == m.space))
             .map(|t| t.id).collect();
         for id in list {
             if idle(id, used) >= after { gone.push(id) }

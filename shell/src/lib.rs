@@ -14,6 +14,9 @@ mod feedback;
 mod focus;
 mod guard;
 mod highlights;
+mod full_page;
+mod ocr;
+mod speech;
 mod history_text;
 mod ext;
 mod pipe;
@@ -98,9 +101,11 @@ pub fn start(sandbox: *mut c_void) {
     // A link from another app while Perseus is open: that copy takes it (links.rs), this one leaves before CEF,
     // which would refuse a second copy on the profile. CEF's own processes (`--type=…`) skip this.
     let args: Vec<String> = std::env::args().collect();
+    let ours = args.iter().any(|a| a.starts_with("--type="));
+    if !ours && updates::busy() { return }
     drm::prepare();
     // A private window keeps its links to itself.
-    if !args.iter().any(|a| a.starts_with("--type=")) && !store::private() && links::forward(&default_browser::links(args.iter().skip(1).cloned())) {
+    if !ours && !store::private() && links::forward(&default_browser::links(args.iter().skip(1).cloned())) {
         return;
     }
     // Before anything else: CEF's child processes are this executable again, and leave here.
@@ -115,7 +120,7 @@ pub fn start(sandbox: *mut c_void) {
     zgx_host::run(url, shot);
     telemetry::quit();
     updates::apply_on_quit();
-    cef::shutdown();
+    web::shutdown();
     relaunch_if_asked();
 }
 

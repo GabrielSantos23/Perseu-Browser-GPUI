@@ -544,7 +544,7 @@ end
 -- an article (Settings › Appearance › Toolbar).
 function B.pageButtons(size: number, glyph: number, key: string, rounded: number): (any, any)
 	return K.div { shrink = 0, hidden = function() return not (M.pref("reader_button") == "1" and M.page:get().article == true and web()) end,
-			K.iconButton { icon = "book-open", size = size, glyph = glyph, rounded = rounded, tip = "Reader mode", keys = "F9", run = M.reader } },
+			K.iconButton { icon = "book-open", size = size, glyph = glyph, rounded = rounded, tip = "Reader mode", keys = "F9", run = function() M.reader() end } },
 		K.div { shrink = 0, hidden = function() local _, _, offered = M.translation() return not (offered and web()) end,
 			B.panelButton { kind = "translate", key = key, icon = "languages", size = size, glyph = glyph, rounded = rounded, tip = "Translate this page", align = "end" } }
 end

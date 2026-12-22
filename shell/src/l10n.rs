@@ -19,6 +19,9 @@ fn catalog() -> &'static HashMap<String, String> {
     C.get_or_init(|| serde_json::from_str(include_str!("l10n_pt.json")).expect("l10n_pt.json is a map of strings"))
 }
 
+/// "en" or "pt": as the profile has it when it starts, and as Settings changes it (zgx_host.rs).
+pub fn set(lang: &str) { PT.store(lang == "pt", Ordering::Relaxed) }
+
 pub fn is_pt() -> bool { PT.load(Ordering::Relaxed) }
 
 /// The language Windows shows its own interface in, as the setting's first value: Portuguese for any Portuguese.

@@ -40,6 +40,7 @@ local function rows(): { any }
 		if pageUrl:get() ~= "" then
 			table.insert(out, { icon = "link", label = "Copy link", keys = "Ctrl+Shift+S", act = "copy" })
 			table.insert(out, { icon = "camera", label = "Take a screenshot", act = "grab" })
+			table.insert(out, { icon = "camera", label = "Capture the whole page", act = "whole" })
 		end
 		local first = true
 		for _, tb in M.tabs:get() do
@@ -90,6 +91,7 @@ local function take(i: number)
 		if query:peek() ~= "" then if inNewTab then ui.invoke("tab_open", query:peek()) else M.navigate(query:peek()) end end
 	elseif r.tab then M.activate(r.tab)
 	elseif r.act == "grab" then ui.after(60, function() require("./grab").start() end)
+	elseif r.act == "whole" then M.captureWhole()
 	elseif r.act == "copy" then ui.clipboard.write(pageUrl:peek()) M.toast("Link copied")
 	elseif r.go then if inNewTab then ui.invoke("tab_open", r.go) else M.navigate(r.go) end end
 	query:set("")

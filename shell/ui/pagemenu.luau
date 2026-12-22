@@ -53,6 +53,7 @@ local function items(): { any }
 		table.insert(out, { label = "Open Image in New Tab", icon = "image", run = opened(m.src) })
 		table.insert(out, { label = "Download Image", icon = "arrow-down-to-line", run = function() ui.invoke("page_download", m.src) end })
 		table.insert(out, { label = "Copy Image", icon = "copy", run = function() ui.invoke("page_copy_image", m.src) M.toast("Image copied") end })
+		table.insert(out, { label = "Copy Text in Image", icon = "type", run = function() ui.invoke("page_copy_text", m.src) end })
 		table.insert(out, { label = "Copy Image Address", icon = "link", run = copy(m.src) })
 		table.insert(out, "sep")
 	end
@@ -76,7 +77,9 @@ local function items(): { any }
 		table.insert(out, "sep")
 		for _, it in require("./split").menuItems() do table.insert(out, it) end
 		table.insert(out, "sep")
-		table.insert(out, { label = "Reader Mode", icon = "book-open", keys = "F9", run = M.reader })
+		table.insert(out, { label = "Reader Mode", icon = "book-open", keys = "F9", run = function() M.reader() end })
+		table.insert(out, { label = "Listen to This Page", icon = "volume-2", run = function() M.reader(true) end })
+		table.insert(out, { label = "Capture the Whole Page", icon = "camera", run = M.captureWhole })
 		table.insert(out, { label = "Ask About This Page…", icon = "sparkles", run = function() require("./ask").page() end })
 		if M.pref("translate") == "1" then table.insert(out, { label = "Translate Page", icon = "languages", run = M.translate }) end
 		table.insert(out, "sep")

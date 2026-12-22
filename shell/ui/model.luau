@@ -612,11 +612,20 @@ function M.inPage(): boolean
 	if require("./edge").active() then M.toast("Not available on this site") return false end
 	return true
 end
-function M.reader()
+-- `listen`: read aloud too, or paused if it is.
+function M.reader(listen: boolean?)
 	if not M.inPage() then return end
 	local function c(name: string): string return ui.theme.get("ask." .. name) end
+	local now, pg = require("./l10n").now, M.page:peek()
 	ui.invoke("page_reader", ui.json.encode({ page = c("page"), text = c("text"), muted = c("text_tertiary"), line = c("line_strong"),
-		raised = c("raised"), hover = c("selected"), close = require("./l10n").now("Close reader") }))
+		raised = c("raised"), hover = c("selected"), close = now("Close reader"), play = now("Listen"), pause = now("Pause"), resume = now("Resume"), pace = now("Reading speed"),
+		listen = listen == true, lang = if pg.translated == "done" then M.translateTo() else pg.lang }))
+end
+-- The whole page's picture, saved to Downloads (src/full_page.rs).
+function M.captureWhole()
+	if not M.inPage() then return end
+	M.toast("Capturing the whole page…", "camera")
+	ui.invoke("page_capture")
 end
 -- Translation (src/page_scripts/translate.js). Settings › Translation: the usual language to turn pages into, and each
 -- language's own choice: { [code] = another code, or "never" }.
@@ -663,7 +672,7 @@ function M.translate()
 end
 -- What those two say back.
 local NOTES = {
-	["no-article"] = "No article found on this page", translating = "Translating…", ["translate-download"] = "Getting this language ready…",
+	["no-article"] = "No article found on this page", ["listen-failed"] = "Couldn't read this page aloud", ["no-voice"] = "Windows has no voice for this language", translating = "Translating…", ["translate-download"] = "Getting this language ready…",
 	["translate-undone"] = "Showing the original", ["translate-same"] = "This page is already in your language",
 	["translate-unsupported"] = "Perseus can't translate this page", ["translate-unknown"] = "Couldn't tell which language this page is in",
 	["translate-failed"] = "Couldn't translate this page",
@@ -735,7 +744,8 @@ M.SHORTCUTS = {
 	{ "zoom_out", "Zoom out", "Page", { "ctrl+-" } }, { "zoom_reset", "Actual size", "Page", { "ctrl+0" } },
 	{ "print", "Print", "Page", { "ctrl+p" } }, { "source", "View page source", "Page", { "ctrl+u" } },
 	{ "devtools", "Developer tools", "Page", { "f12", "ctrl+shift+i", "ctrl+i" } },
-	{ "reader", "Reader mode", "Page", { "f9" } }, { "translate", "Translate page", "Page", {} },
+	{ "reader", "Reader mode", "Page", { "f9" } }, { "listen", "Listen to this page", "Page", {} },
+	{ "capture", "Capture the whole page", "Page", {} }, { "translate", "Translate page", "Page", {} },
 	{ "ask_page", "Ask about this page", "Page", {} },
 	{ "highlights", "Highlights", "Page", {} },
 	{ "group_tabs", "Group tabs by site", "Tabs", {} }, { "close_duplicates", "Close repeated tabs", "Tabs", {} },

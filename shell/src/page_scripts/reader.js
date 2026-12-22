@@ -3,7 +3,7 @@
 // null to only say whether there's an article.
 (() => {
   const LOOK = __LOOK__;
-  if (globalThis.__perseusReader) return LOOK && globalThis.__perseusReader();
+  if (globalThis.__perseusReader) return LOOK && (LOOK.listen ? globalThis.__perseusReader.listen() : globalThis.__perseusReader());
   const note = (what) => console.log('\u0001perseus-note:' + what);
   const NOISE = /comment|sidebar|footer|masthead|menu|share|social|promo|advert|sponsor|cookie|banner|related|subscribe|newsletter|popup|modal|breadcrumb/i;
   const LIKELY = /article|body|content|main|post|entry|story|text|prose/i;
@@ -212,7 +212,9 @@
     a { color: inherit; text-decoration-color: ${LOOK.muted}; text-underline-offset: 3px; } a:hover { text-decoration-color: currentColor; }
     blockquote { padding-left: 18px; border-left: 2px solid ${LOOK.line}; color: ${LOOK.muted}; }
     code, pre { font: 15px/1.5 Consolas, monospace; } pre { padding: 14px 16px; overflow: auto; background: ${LOOK.raised}; border-radius: 8px; }
-    button { position: fixed; top: 16px; right: 24px; height: 32px; padding: 0 14px; border: 0; border-radius: 16px; cursor: pointer;
+    nav { position: fixed; top: 16px; right: 24px; display: flex; gap: 8px; }
+    .now { background: ${LOOK.raised}; box-shadow: 0 0 0 8px ${LOOK.raised}; border-radius: 2px; }
+    button { height: 32px; padding: 0 14px; border: 0; border-radius: 16px; cursor: pointer;
       background: ${LOOK.raised}; color: ${LOOK.text}; font: 500 13px Inter, 'Segoe UI', sans-serif; }
     button:hover { background: ${LOOK.hover}; } :focus-visible { outline: 2px solid ${LOOK.text}; outline-offset: 2px; } main:focus-visible { outline: none; }
   `);
@@ -224,13 +226,66 @@
   head.append(node('h1', article.title), node('p', [article.byline, article.site || location.host].filter(Boolean).join(' · ')));
   read.append(head, ...article.blocks.map(show));
   const leave = node('button', LOOK.close);
-  main.append(leave, read);
+  const play = node('button', LOOK.play);
+  const pace = node('button', '1×');
+  pace.hidden = true;
+  const bar = node('nav');
+  bar.append(play, pace, leave);
+  main.append(bar, read);
   root.append(main);
+
+  // Listening: a part of the article at a time, which the shell says in a voice of Windows' own (speech.rs) and
+  // answers through `spoken`.
+  const PACES = [1, 1.25, 1.5, 2, 0.75];
+  // What the text looks like, then what the page says: the first with a voice reads it.
+  const langs = [LOOK.lang, document.documentElement.lang].filter(Boolean);
+  if (!langs.length) langs.push(navigator.language);
+  const parts = [head.firstChild, ...read.children].filter((it) => it !== head && !['PRE', 'IMG'].includes(it.tagName) && it.textContent.trim());
+  // `turn` tells one asking from the next: an answer to an old one is dropped.
+  let part = -1, turn = 0, paused = false, rate = 1;
+  const inView = (it) => {
+    const box = it.getBoundingClientRect();
+    return box.bottom > 64 && box.top < innerHeight - 40;
+  };
+  const say = (next) => {
+    // Someone who scrolled away to look at something is left there.
+    const follow = !parts[part] || inView(parts[part]);
+    parts[part]?.classList.remove('now');
+    part = next < parts.length ? next : -1;
+    turn++;
+    paused = false;
+    pace.hidden = part < 0;
+    play.textContent = part < 0 ? LOOK.play : LOOK.pause;
+    if (part < 0) return note('speak-stop');
+    const now = parts[part];
+    now.classList.add('now');
+    if (follow && !inView(now)) now.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+    note('speak=' + JSON.stringify({ part: turn, langs, rate, text: now.innerText }));
+  };
+  const spoken = (which, how) => {
+    if (which !== turn || part < 0) return;
+    say(how === 1 ? part + 1 : -1);
+    if (how === 2 || how === 3) note(how === 2 ? 'no-voice' : 'listen-failed');
+  };
+  const listen = () => {
+    if (part < 0) return say(0);
+    paused = !paused;
+    play.textContent = paused ? LOOK.resume : LOOK.pause;
+    note(paused ? 'speak-pause' : 'speak-resume');
+  };
+  play.onclick = listen;
+  pace.setAttribute('aria-label', LOOK.pace);
+  pace.onclick = () => {
+    rate = PACES[(PACES.indexOf(rate) + 1) % PACES.length];
+    pace.textContent = `${rate}×`;
+    if (part >= 0) say(part);
+  };
 
   // The page itself is put away, so find in page and Tab stay in the article.
   const at = [scrollX, scrollY];
   const before = document.body.style.cssText;
   const close = () => {
+    if (part >= 0) say(-1);
     host.remove();
     document.body.style.cssText = before;
     scrollTo(...at);
@@ -246,8 +301,9 @@
   addEventListener('keydown', escape, true);
   // A link followed inside the same page (a site that swaps its content) leaves the article too.
   globalThis.navigation?.addEventListener('navigatesuccess', () => globalThis.__perseusReader?.(), { once: true });
-  globalThis.__perseusReader = close;
+  globalThis.__perseusReader = Object.assign(close, { listen, spoken });
   document.body.style.setProperty('display', 'none', 'important');
   document.documentElement.append(host);
   main.focus();
+  if (LOOK.listen) listen();
 })();
