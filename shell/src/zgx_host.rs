@@ -1443,7 +1443,20 @@ fn build(cx: &mut WindowContext, start: Start) {
     cx.tasks.spawn(host.watch(Duration::from_millis(250)));
     // The scripts' commands are the window's keys (ui/app.luau `KEYS`), as ask-browser's.
     std::mem::forget(zgx_run::serve_commands(&host, cx));
-    cx.render(host.view());
+    let view = cx.render(host.view());
+    // For development: ZGX_INSPECT_SOCKET=1 lets agents read and drive this window (`zgx inspect mcp`), over a loopback
+    // port answering only the token zgx writes for this user. Never in a release: it can drive the whole browser.
+    #[cfg(debug_assertions)]
+    if zgx_script::inspect::asked() {
+        let session = zgx_script::inspect::Session::new(&cx.ui, view, &host, Some(cx.inspector.clone()));
+        let tasks = cx.tasks.clone();
+        match zgx_script::inspect::serve(session, &format!("Perseus window {id}"), move |t| tasks.spawn(t)) {
+            Ok(server) => std::mem::forget(server),
+            Err(e) => eprintln!("devtools: {e}"),
+        }
+    }
+    #[cfg(not(debug_assertions))]
+    let _ = view;
 
     let (window_for_shot, cx_tasks, window_full) = (cx.window.clone(), cx.tasks.clone(), cx.window.clone());
     cx.tasks.spawn(async move {

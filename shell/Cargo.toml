@@ -22,7 +22,8 @@ path = "src/main.rs"
 # zgx-gpu/ (zgx-gpu.patch): on Windows it draws on the GPU a display hangs on, not the integrated one beside a card.
 zgx = "0.2.1"
 zgx-desktop = { path = "zgx-desktop" }
-zgx-script = "0.2.1"
+# `inspect`: devtools for agents, served only by debug builds (zgx_host.rs).
+zgx-script = { version = "0.2.1", features = ["inspect"] }
 zgx-gpu = { path = "zgx-gpu" }
 zgx-run = { version = "0.2.1", default-features = false }
 # Only its geometry and colour types: the interface is zgx's.
