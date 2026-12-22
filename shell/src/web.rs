@@ -133,6 +133,10 @@ pub struct PageState {
     pub fitted: Option<(f32, f32)>,
     /// What it plays, if anything.
     pub media: Option<Media>,
+    /// The address of the link under the pointer ("": none).
+    pub link: String,
+    /// It showed a notification since its tab was last in front.
+    pub notified: bool,
     /// The page asked for the whole screen (a video's fullscreen button).
     pub fullscreen: bool,
     /// Muted from the start, as its tab was.
@@ -164,6 +168,10 @@ impl PageState {
         }
         if let Some(article) = what.strip_prefix("article=") {
             self.article = article == "1";
+            return true;
+        }
+        if what == "notified" {
+            self.notified = true;
             return true;
         }
         match what {
@@ -1394,6 +1402,9 @@ impl Web {
     /// Reads what tab `id`'s page has reported.
     pub fn read<T>(&self, id: u32, f: impl FnOnce(&PageState) -> T) -> Option<T> { self.pages.get(&id).map(|p| f(&p.state.lock().unwrap())) }
 
+    /// Tab `id` is in front: what it notified of is seen.
+    pub fn seen(&self, id: u32) { if let Some(p) = self.pages.get(&id) { p.state.lock().unwrap().notified = false } }
+
     /// What this window's pages asked, and with `front` what no window's did (or one's that has closed).
     pub fn events(&self, front: bool) -> Vec<Event> {
         let here = |p: isize| p == self.parent.0 as isize || front && (p == 0 || !unsafe { IsWindow(Some(HWND(p as _))) }.as_bool());
@@ -1528,6 +1539,12 @@ wrap_display_handler! {
                     wake();
                 }
             }
+        }
+
+        /// The link under the pointer, as Chromium's own status line would say it.
+        fn on_status_message(&self, _browser: Option<&mut Browser>, value: Option<&CefString>) {
+            self.state.lock().unwrap().link = string(value);
+            wake();
         }
 
         /// The media script's reports come as console lines, kept off the console.
@@ -1697,6 +1714,10 @@ wrap_load_handler! {
     impl LoadHandler {
         /// A new document: whatever played went with the old one.
         fn on_load_start(&self, browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
+            // Chromium forgets it when it's said as the page is made: said again with each document.
+            if frame.as_ref().is_some_and(|f| f.is_main() != 0) && self.state.lock().unwrap().muted {
+                if let Some(h) = browser.as_ref().and_then(|b| b.host()) { h.set_audio_muted(1) }
+            }
             if let (Some(f), Some(top)) = (frame.as_ref(), browser.and_then(|b| b.main_frame())) {
                 if let Some(script) = crate::cookies::script(&userfree(&top.url())) {
                     f.execute_java_script(Some(&script.into()), None, 0);
@@ -1707,6 +1728,7 @@ wrap_load_handler! {
                 let mut s = self.state.lock().unwrap();
                 // A page came in. Not as the loading starts: Chromium starts and drops loads of its own on its error page.
                 (s.media, s.failed, s.broke) = (None, false, 0);
+                s.link.clear();
                 (s.lang, s.article, s.translated) = (String::new(), false, "");
                 s.frames.clear();
                 s.signup = 0;

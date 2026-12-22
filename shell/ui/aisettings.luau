@@ -205,10 +205,11 @@ local function editServer(s: any?)
 		end }
 end
 local DAYS = { { "all", "Every day" }, { "week", "Weekdays" }, { "1", "Mondays" }, { "2", "Tuesdays" }, { "3", "Wednesdays" }, { "4", "Thursdays" }, { "5", "Fridays" }, { "6", "Saturdays" }, { "0", "Sundays" } }
-local function editAutomation(a: any?)
+-- `prompt`: what a new one starts with.
+local function editAutomation(a: any?, prompt: string?)
 	ask { icon = "clock", title = if a then "Edit automation" else "New automation", confirm = if a then "Save" else "Create", text = "It starts a chat with these words at that time, while Perseus is open.",
 		fields = { { key = "name", label = "Name", value = a and a.name }, { key = "time", label = "Time", value = if a then a.time else "09:00", hint = "09:00" },
-			{ key = "prompt", label = "What to ask", value = a and a.prompt, area = true, wide = true } },
+			{ key = "prompt", label = "What to ask", value = if a then a.prompt else prompt, area = true, wide = true } },
 		run = function(v)
 			local h, m = (v.time or ""):match("^%s*(%d%d?):(%d%d)%s*$")
 			if not h or tonumber(h) > 23 or tonumber(m) > 59 then return "Write the time as 09:00" end
@@ -219,6 +220,7 @@ local function editAutomation(a: any?)
 				days = if a then a.days else "all", on = if a then a.on ~= false else true, last = if time <= os.date("%H:%M") then os.date("%Y-%m-%d") else (a and a.last) or "" })
 		end }
 end
+A.automation = editAutomation
 local function editFact(m: any?)
 	ask { icon = "bookmark", title = if m then "Edit what it remembers" else "Something to remember", value = if m then m.text else "", confirm = "Save", run = function(v) CH.edit("memory", if m then m.id else CH.newId(), { text = v, at = os.time() }) end }
 end

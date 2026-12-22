@@ -5,8 +5,8 @@
   g.style.cssText = 'all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none';
   g.setAttribute('aria-hidden', 'true');
   const light = document.createElement('div');
-  light.style.cssText = 'position:absolute;inset:0;box-shadow:inset 0 0 0 2px #a99fe0,inset 0 0 48px 6px #a99fe08c';
+  light.style.cssText = 'position:absolute;inset:0;box-shadow:inset 0 0 0 3px #b9aefc,inset 0 0 26px 6px #a99fe0d9,inset 0 0 110px 26px #8f80f099';
   g.attachShadow({ mode: 'closed' }).append(light);
   document.documentElement.append(g);
-  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) light.animate([{ opacity: 0.6 }, { opacity: 1 }, { opacity: 0.6 }], { duration: 2400, iterations: Infinity, easing: 'ease-in-out' });
+  if (!matchMedia('(prefers-reduced-motion: reduce)').matches) light.animate([{ opacity: 0.7 }, { opacity: 1 }, { opacity: 0.7 }], { duration: 1900, iterations: Infinity, easing: 'ease-in-out' });
 })()

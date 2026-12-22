@@ -247,21 +247,22 @@ local noticeOpen = ui.computed(function() return M.notice:get().text ~= "" and M
 local cornerOpen = ui.computed(function() return M.notice:get().text ~= "" and M.notice:get().corner == "top" and not noticeReopen:get() end)
 -- A popover that takes no focus and lets presses through (`at_caret`): a popup, so it shows over the page (an
 -- in-window layer stayed under the page's window), from a point at the window's bottom centre.
+-- The pill's width is its text's, measured: left to zgx, a long toast's window came out a third short and cut it.
+local function noticeW(): number
+	local n = M.notice:get()
+	local size = Tk.TYPE.label * Tk.textScaleNow()
+	local function wide(s: string): number return ui.measure_text(require("./l10n").now(s), { size = size, weight = 500, font = "Inter" }).w end
+	local icon = if n.icon == "" then 0 else 14 + 8
+	-- With a button: the gaps around the spacer, its sides, and the pill's end closer to it.
+	return math.ceil(wide(n.widest or n.text) + (if n.action then 16 + wide(n.action) + 20 - 10 else 0)) + 12 + 14 + icon + 2
+end
 local function noticeAt(open: any, anchor: any, placement: any): any
 	return ui.popover {
 	open = open, at_caret = true, autofocus = false, label = "Notice",
 	anchor = anchor,
 	placement = placement,
 	-- The pill is the popup itself: a popup's window can come out wider than its text (Windows draws its outline).
-	-- Its width is the text's, measured: left to zgx, a long toast's window came out a third short and cut it.
-	w = function()
-		local n = M.notice:get()
-		local size = Tk.TYPE.label * Tk.textScaleNow()
-		local function wide(s: string): number return ui.measure_text(require("./l10n").now(s), { size = size, weight = 500, font = "Inter" }).w end
-		local icon = if n.icon == "" then 0 else 14 + 8
-		-- With a button: the gaps around the spacer, its sides, and the pill's end closer to it.
-		return math.ceil(wide(n.widest or n.text) + (if n.action then 16 + wide(n.action) + 20 - 10 else 0)) + 12 + 14 + icon + 2
-	end,
+	w = noticeW,
 	-- Its own shadow: without one Windows rounds the popup itself, at 8, and its corners showed past the pill's 16.
 	p = 0, bg = c("elevated"), border = 1, border_color = c("line"), shadow = K.SHADOW_RAISED, rounded = 16,
 	build = function()
@@ -288,6 +289,50 @@ local notice = noticeAt(noticeOpen, ui.div { absolute = true, left = "50%", bott
 -- The top right one, under the window's buttons.
 local cornerNotice = noticeAt(cornerOpen, ui.div { absolute = true, right = 14, top = 50, w = 1, h = 1, pointer_events = false },
 	{ side = "bottom", align = "end", offset = 0 })
+
+-- The address of the link under the pointer, at the page's bottom left, as Chrome's; at the right while a notice, the
+-- assistant's pill or the pointer itself is where it would sit.
+local hoverLink = ui.shared("hover_link", { url = "", low = -1 })
+local linkShown = ui.state("hover_link_shown", "")
+local linkTimer: any = nil
+ui.effect(function()
+	local url = hoverLink:get().url or ""
+	if linkTimer then linkTimer() end
+	-- A pause before it goes: from one link to the next it stays.
+	linkTimer = ui.after(if url == "" then 160 else 60, function() linkTimer = nil linkShown:set(url) end)
+end)
+local function linkParts(): (string, string)
+	local url = linkShown:get()
+	local host, rest = url:match("^https?://([^/?#]+)(.*)$")
+	if not host then return "", url end
+	return (host:gsub("^.*@", ""):gsub("^www%.", "")), if rest == "/" then "" else rest
+end
+local function linkRoom(): number return math.floor(math.clamp((ui.window.size:get().width - cl:get() - cr:get()) * 0.6, 160, 640)) end
+local function linkW(): number
+	local host, rest = linkParts()
+	local size = Tk.TYPE.label * Tk.textScaleNow()
+	return math.min(linkRoom(), math.ceil(ui.measure_text(host, { size = size, weight = 600, font = "Inter" }).w + ui.measure_text(rest, { size = size, font = "Inter" }).w) + 9 + 14 + 7 + 10 + 4)
+end
+local function linkRight(): boolean
+	local to, low, middle = cl:get() + 6 + linkW(), hoverLink:get().low or -1, ui.window.size:get().width / 2
+	if low >= 0 and low < to + 24 then return true end
+	if noticeOpen:get() and middle - noticeW() / 2 < to + 8 then return true end
+	return CH.using:get() ~= nil and (cl:get() + ui.window.size:get().width - cr:get()) / 2 - 186 < to + 8
+end
+local linkPill = ui.popover {
+	open = ui.computed(function() return linkShown:get() ~= "" end), at_caret = true, autofocus = false, label = "Link address",
+	anchor = ui.div { absolute = true, bottom = S.gutter + 6, w = 1, h = 1, pointer_events = false,
+		left = function() return if linkRight() then ui.window.size:get().width - cr:get() - 6 - linkW() else cl:get() + 6 end },
+	placement = { side = "top", align = "start", offset = 0 }, w = linkW,
+	p = 0, bg = c("elevated"), border = 1, border_color = c("line"), rounded = R.sm, shadow = K.SHADOW_RAISED,
+	build = function()
+		return K.row { w_full = true, h = 26, pl = 9, pr = 9, gap = 7, items = "center",
+			ui.show(function() return hoverLink:get().icon == true end, ui.image { src = "host:favlink", w = 14, h = 14, shrink = 0 }, K.icon("globe", 14, c("text_tertiary"))),
+			K.row { grow = 1, min_w = 0, gap = 0, items = "center", overflow = "hidden",
+				ui.text { function() return (linkParts()) end, literal = true, text_size = t("label"), weight = 600, color = c("text"), wrap = false, shrink = 0 },
+				ui.text { function() local _, rest = linkParts() return rest end, literal = true, text_size = t("label"), color = c("text_tertiary"), truncate = true, shrink = 1, min_w = 0 } } }
+	end,
+}
 
 -- An update found and staged: a toast at the window's bottom right says it installs on quit, with Restart to take it
 -- now (the person's reference: one row, the icon, two lines, the button).
@@ -354,7 +399,7 @@ local function askButton(label: string, primary: boolean, run: () -> ()): any
 	return ui.button { h = 26, px = 12, rounded = 13, label = label, 
 		bg = if primary then c("ink") else c("raised"), color = if primary then c("on_ink") else c("text"),
 		hover = { bg = if primary then c("ink_hover") else c("selected") }, on_click = run,
-		ui.text { label, text_size = Tk.t("label"), weight = 600, color = "currentColor" } }
+		ui.text { require("./l10n").wrap(label), text_size = Tk.t("label"), weight = 600, color = "currentColor" } }
 end
 -- What sites may reach (src/devices.rs), as a pick changes it: Settings' list follows.
 local deviceSites = ui.shared("device_sites", "")
@@ -668,6 +713,7 @@ local function card(head: any?): any
 				history = function() return require("./history").view() end,
 				extensions = function() return require("./extpage").view() end,
 				highlights = function() return require("./highlights").view() end,
+				agent = function() return require("./agent").view() end,
 				-- Split view's handle and ring (ui/split.luau).
 				web = function() return require("./split").view() end }),
 			-- A DRM site's page, shown by WebView2 rather than CEF (ui/edge.luau): after split view's drop zone, which
@@ -765,6 +811,7 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 	bubble,
 	notice,
 	cornerNotice,
+	linkPill,
 	updateToast,
 	restartToast,
 	-- What the assistant is using, with Stop, over the page's bottom.

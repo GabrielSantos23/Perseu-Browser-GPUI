@@ -119,9 +119,9 @@ SB.TabRow = ui.component(function(p: any)
 		on_aux_click = function(e) if e.button == "middle" then M.middle(id) end end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
 		layout = "height", layout_enter = true, layout_duration = Tk.motion.medium, layout_clip = true,
-		K.div { w = 18, h = 18, items = "center", justify = "center", shrink = 0,
+		K.div { w = 18, h = 18, items = "center", justify = "center", shrink = 0, relative = true,
 			ui.presence(function() local x = tb() return `{x.kind}{x.fav}{x.asleep}{x.title:sub(1, 1)}{x.icon}` end,
-				function() return B.favicon(tb(), 14) end, { w = 14, h = 14 }) },
+				function() return B.favicon(tb(), 14) end, { w = 14, h = 14 }), B.dot(id) },
 		ui.text { require("./l10n").wrap(function() return tb().title end), text_size = t("body"), grow = 1, shrink = 1, min_w = 0, truncate = true,
 			weight = function() return if on() then 500 else 400 end,
 			color = function() return if on() then c("text") elseif tb().asleep then c("text_asleep") else c("text_tab") end },
@@ -205,8 +205,8 @@ local chatRows = ui.computed(function()
 	local out, seen = {}, {}
 	-- The assistant's own (ui/chat.luau), then those with an AI's site.
 	if require("./chat").enabled() then
-		for i, ch in ui.shared("assistant", {}):get().chats or {} do
-			if i <= chatLimit:get() then table.insert(out, { url = "assistant:" .. ch.id, title = ch.title, own = ch.id }) end
+		for _, ch in ui.shared("assistant", {}):get().chats or {} do
+			if #out < chatLimit:get() and not ch.archived then table.insert(out, { url = "assistant:" .. ch.id, title = ch.title, own = ch.id }) end
 		end
 	end
 	local list = savedChats:get()
@@ -228,11 +228,12 @@ end)
 -- One of the assistant's chats: a press shows it in its panel.
 local function ownChat(r: any): any
 	local CH = require("./chat")
-	local on = function() return CH.shown() and ui.shared("chat", {}):get().id == r.own end
+	local on = function() return CH.showing(r.own) end
 	return K.row { w_full = true, h = S.row, pl = 9, pr = 6, gap = 9, rounded = R.sm, items = "center", shrink = 0,
 		bg = function() return if on() then c("active") else "#00000000" end, hover = { bg = c("raised") }, on_click = function() CH.show(r.own) end,
 		context_menu = K.context(function() local ch = { id = r.own, title = r.title } return {
-			{ label = "Rename…", icon = "pencil", run = function() CH.rename(ch) end }, "sep",
+			{ label = "Rename…", icon = "pencil", run = function() CH.rename(ch) end },
+			{ label = "Archive", icon = "archive", run = function() CH.archive(ch.id, true) end }, "sep",
 			{ label = "Delete…", icon = "trash-2", danger = true, run = function() CH.delete(ch) end } } end), context_menu_style = K.contextStyle,
 		K.icon("sparkles", 13, c("text_tertiary")),
 		K.text(r.title, "body", function() return if on() then c("text") else c("text_tab") end, { literal = true, grow = 1, min_w = 0, truncate = true }) }
@@ -381,7 +382,7 @@ local function pinTile(id: number, n: number): any
 		-- A middle click unloads it (it stays pinned and wakes when opened).
 		on_aux_click = function(e) if e.button == "middle" then M.middle(id) end end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
-		ui.presence(function() return `{tb().fav}{tb().icon}` end, function() return B.favicon(tb(), 17) end, { w = 17, h = 17 }),
+		K.div { w = 17, h = 17, shrink = 0, relative = true, ui.presence(function() return `{tb().fav}{tb().icon}` end, function() return B.favicon(tb(), 17) end, { w = 17, h = 17 }), B.dot(id) },
 		-- Its sound, at the tile's corner when it plays or is muted: a click mutes it or gives it back.
 		K.div { absolute = true, top = 3, right = 3, w = 16, h = 16, rounded = 8, items = "center", justify = "center",
 			bg = c("elevated"), hover = { bg = c("raised") }, role = "button", label = function() return if tb().muted then "Unmute tab" else "Mute tab" end,

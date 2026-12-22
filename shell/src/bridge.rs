@@ -20,6 +20,8 @@ pub struct Tab {
     pub snap: u64,
     /// Its page plays sound (web.rs's media report): its row and tile offer to mute it.
     pub audio: bool,
+    /// It showed a notification since it was last in front.
+    pub news: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -146,7 +148,7 @@ impl Model {
         let id = self.next;
         self.next += 1;
         let space = space.min(self.spaces.len() - 1);
-        self.tabs.push(Tab { id, url: url.into(), title: title.into(), pinned: false, muted: false, space, loading: false, asleep: true, icon: 0, snap: 0, audio: false });
+        self.tabs.push(Tab { id, url: url.into(), title: title.into(), pinned: false, muted: false, space, loading: false, asleep: true, icon: 0, snap: 0, audio: false, news: false });
         id
     }
 
@@ -343,8 +345,8 @@ impl Model {
         out.push_str(r#"{"tabs":["#);
         for (i, t) in self.tabs.iter().enumerate() {
             let title = if t.title.is_empty() { &t.url } else { &t.title };
-            let _ = write!(out, r#"{}{{"id":{},"url":{},"title":{},"pinned":{},"muted":{},"loading":{},"space":{},"asleep":{},"icon":{},"snap":{},"audio":{},"chat":{}}}"#,
-                if i > 0 { "," } else { "" }, t.id, q(&t.url), q(title), t.pinned, t.muted, t.loading, t.space, t.asleep, t.icon, t.snap, t.audio, store::is_chat(&t.url));
+            let _ = write!(out, r#"{}{{"id":{},"url":{},"title":{},"pinned":{},"muted":{},"loading":{},"space":{},"asleep":{},"icon":{},"snap":{},"audio":{},"news":{},"chat":{}}}"#,
+                if i > 0 { "," } else { "" }, t.id, q(&t.url), q(title), t.pinned, t.muted, t.loading, t.space, t.asleep, t.icon, t.snap, t.audio, t.news, store::is_chat(&t.url));
         }
         out.push_str(r#"],"spaces":["#);
         for (i, (n, ic, c, jar)) in self.spaces.iter().enumerate() {
@@ -375,7 +377,7 @@ mod tests {
             let id = m.open(url, false);
             m.close(id);
         }
-        let t = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep, "icon": t.icon, "snap": t.snap, "audio": t.audio, "chat": store::is_chat(&t.url)});
+        let t = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep, "icon": t.icon, "snap": t.snap, "audio": t.audio, "news": t.news, "chat": store::is_chat(&t.url)});
         let spaces: Vec<_> = m.spaces.iter().map(|(n, i, c, jar)| serde_json::json!({"name": n, "icon": i, "color": c, "own": !jar.is_empty()})).collect();
         let want = serde_json::json!({"tabs": m.tabs.iter().map(t).collect::<Vec<_>>(), "spaces": spaces, "space": m.space, "active": m.active, "closed": m.closed.iter().rev().map(|(t, _)| serde_json::json!({"id": t.id, "title": if t.title.is_empty() { &t.url } else { &t.title }})).collect::<Vec<_>>()});
         assert_eq!(serde_json::from_str::<serde_json::Value>(&m.json()).unwrap(), want);

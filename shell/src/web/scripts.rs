@@ -9,17 +9,17 @@ pub(super) const MEDIA_PREFIX: &str = "\u{1}perseus-media:";
 pub const MEDIA_SCRIPT: &str = r#"(() => {
 if (window.__perseusMedia) return; window.__perseusMedia = 1;
 // The page's own previous and next track, as it set them for the media keys (`ACTIONS_HOOK`).
-pub(super) const actions = window.__perseusActions || {};
-pub(super) const audible = m => !m.muted && m.volume > 0;
+const actions = window.__perseusActions || {};
+const audible = m => !m.muted && m.volume > 0;
 // Players outside the page (Spotify's): a media element played that isn't in the document, kept as it plays.
-pub(super) const loose = new Set();
-pub(super) const play = HTMLMediaElement.prototype.play;
+const loose = new Set();
+const play = HTMLMediaElement.prototype.play;
 HTMLMediaElement.prototype.play = function () { if (!this.isConnected && !loose.has(this)) { loose.add(this); watch(this); }
   return play.apply(this, arguments); };
-pub(super) const pick = () => { const all = [...document.querySelectorAll('video,audio'), ...loose].filter(audible);
+const pick = () => { const all = [...document.querySelectorAll('video,audio'), ...loose].filter(audible);
   return all.find(m => !m.paused && !m.ended) || all.find(m => m.currentTime > 0 && !m.ended); };
 let last = '';
-pub(super) const state = () => { const m = pick(); const md = navigator.mediaSession && navigator.mediaSession.metadata;
+const state = () => { const m = pick(); const md = navigator.mediaSession && navigator.mediaSession.metadata;
   // No element found (one played before this script came): the Media Session the site keeps up says what plays.
   if (!m) { const ps = navigator.mediaSession && navigator.mediaSession.playbackState;
     return md && (ps === 'playing' || ps === 'paused') ? { playing: ps === 'playing', title: md.title || document.title,
@@ -27,14 +27,14 @@ pub(super) const state = () => { const m = pick(); const md = navigator.mediaSes
   return { playing: !m.paused && !m.ended, title: (md && md.title) || document.title, artist: (md && md.artist) || '',
     duration: isFinite(m.duration) ? m.duration : 0, position: m.currentTime || 0,
     prev: !!actions.previoustrack, next: !!actions.nexttrack }; };
-pub(super) const send = force => { const s = state();
+const send = force => { const s = state();
   const k = s ? JSON.stringify([s.playing, s.title, s.artist, Math.round(s.duration), s.prev, s.next]) : 'none';
   if (force || k !== last) { last = k; console.log('\u0001perseus-media:' + JSON.stringify(s)); } };
-pub(super) const EVENTS = ['play', 'pause', 'seeked', 'ended', 'loadedmetadata', 'emptied', 'volumechange'];
+const EVENTS = ['play', 'pause', 'seeked', 'ended', 'loadedmetadata', 'emptied', 'volumechange'];
 function watch(m) { EVENTS.forEach(e => m.addEventListener(e, () => send(true))); }
 EVENTS.forEach(e => document.addEventListener(e, () => send(true), true));
 setInterval(() => send(false), 1000);
-pub(super) const button = q => document.querySelector(q);
+const button = q => document.querySelector(q);
 window.__perseusMediaDo = (c, x) => { const own = actions[{ prev: 'previoustrack', next: 'nexttrack' }[c]];
   if (own) { try { own({ action: c === 'prev' ? 'previoustrack' : 'nexttrack' }); } catch (e) {} return; }
   const m = pick() || document.querySelector('video,audio');
@@ -51,10 +51,17 @@ send(true);
 /// Put in each web page's frames as their context is made, before the page's own scripts: keeps the handlers it
 /// sets for the media keys, so the player can offer its previous and next track (`MEDIA_SCRIPT`).
 pub(super) const ACTIONS_HOOK: &str = r#"(() => { try {
-pub(super) const actions = {}, ms = navigator.mediaSession, set = ms.setActionHandler;
+const actions = {}, ms = navigator.mediaSession, set = ms.setActionHandler;
 Object.defineProperty(window, '__perseusActions', { value: actions });
 ms.setActionHandler = function (a, h) { actions[a] = h; return Reflect.apply(set, this, arguments); };
-} catch (e) {} })()"#;
+} catch (e) {} setTimeout(() => { try {
+// A notification the site shows: its tab gets a dot until it's looked at (ui/bar.luau `B.dot`). A moment later:
+// a secure page has no `Notification` yet when this runs.
+const said = () => console.log('\u0001perseus-note:notified');
+if (window.Notification) window.Notification = new Proxy(window.Notification, { construct(t, a, n) { if (t.permission === 'granted') said(); return Reflect.construct(t, a, n); } });
+const sw = window.ServiceWorkerRegistration && ServiceWorkerRegistration.prototype, show = sw && sw.showNotification;
+if (show) sw.showNotification = function () { said(); return Reflect.apply(show, this, arguments); };
+} catch (e) {} }, 0) })()"#;
 
 /// How a code field (`mailcodes::FIELD_SCRIPT`) and a mailbox's rows (`mailcodes::SCRAPER`) reach the shell.
 pub(super) const CODE_PREFIX: &str = "\u{1}perseus-code:";
@@ -66,12 +73,12 @@ pub const MAIL_PREFIX: &str = "\u{1}perseus-mail:";
 /// A sign-in that asks for the account on one page and the password on the next keeps the account in the tab's
 /// sessionStorage between them. The first time a new password's field is gone into, it says so (`signup`).
 pub(super) const LOGIN_SCRIPT: &str = r#"((say, signup) => { try {
-pub(super) const KEY = '__perseusUser';
+const KEY = '__perseusUser';
 let last = '';
-pub(super) const shown = (i) => i.getClientRects().length > 0;
-pub(super) const named = (i) => /^(text|email|tel)$/.test(i.type) && shown(i) && i.value;
-pub(super) const userish = (i) => named(i) && (i.type === 'email' || /user|mail|login|account|ident/i.test(i.name + ' ' + i.id + ' ' + i.autocomplete));
-pub(super) const send = (root) => {
+const shown = (i) => i.getClientRects().length > 0;
+const named = (i) => /^(text|email|tel)$/.test(i.type) && shown(i) && i.value;
+const userish = (i) => named(i) && (i.type === 'email' || /user|mail|login|account|ident/i.test(i.name + ' ' + i.id + ' ' + i.autocomplete));
+const send = (root) => {
   root = root || document;
   const pw = [...root.querySelectorAll('input[type=password]')].find((i) => i.value && shown(i));
   const fields = [...root.querySelectorAll('input')];
@@ -146,15 +153,15 @@ for (const [type, api, ask, list] of [['HID', 'hid', 'requestDevice', 'getDevice
 
 pub(super) const STORE_SCRIPT: &str = r#"(() => {
 if (window.__perseusStore) return; window.__perseusStore = 1;
-pub(super) const INSTALLED = __INSTALLED__;
-pub(super) const reply = v => (...a) => { const cb = a.find(x => typeof x === 'function'); if (cb) setTimeout(() => cb(v)); return Promise.resolve(v); };
-pub(super) const say = (what, id) => { if (id) console.log('\u0001perseus-' + what + ':' + id); };
-pub(super) const install = (d, ...a) => { say('install', (d && (d.id || d.extensionId)) || (location.pathname.match(/[a-p]{32}/) || [])[0]); return reply('success')(...a); };
-pub(super) const status = (id, ...a) => reply(INSTALLED.includes(id) ? 'enabled' : 'installable')(...a);
-pub(super) const enumOf = (...v) => Object.fromEntries(v.map(x => [x.toUpperCase(), x]));
+const INSTALLED = __INSTALLED__;
+const reply = v => (...a) => { const cb = a.find(x => typeof x === 'function'); if (cb) setTimeout(() => cb(v)); return Promise.resolve(v); };
+const say = (what, id) => { if (id) console.log('\u0001perseus-' + what + ':' + id); };
+const install = (d, ...a) => { say('install', (d && (d.id || d.extensionId)) || (location.pathname.match(/[a-p]{32}/) || [])[0]); return reply('success')(...a); };
+const status = (id, ...a) => reply(INSTALLED.includes(id) ? 'enabled' : 'installable')(...a);
+const enumOf = (...v) => Object.fromEntries(v.map(x => [x.toUpperCase(), x]));
 window.chrome = window.chrome || {};
 // Chromium's own API, as it reads, with the shell's install: Chromium's installer shows a dialog that crashes CEF.
-pub(super) const wp = {
+const wp = {
   getExtensionStatus: status, getBrowserLogin: reply({ login: '' }), getStoreLogin: reply(''), setStoreLogin: reply(''),
   isInIncognitoMode: reply(false), getReferrerChain: reply(''), getMV2DeprecationStatus: reply('inactive'), getIsLauncherEnabled: reply(false),
   isPendingCustodianApproval: reply(false), getEphemeralAppsEnabled: reply(false), enableAppLauncher: reply(undefined),
@@ -168,9 +175,9 @@ pub(super) const wp = {
   Result: Object.assign({ '': '' }, enumOf('already_installed', 'blacklisted', 'blocked_by_policy', 'blocked_for_child_account', 'feature_disabled', 'icon_error', 'install_error', 'install_in_progress', 'invalid_icon_url', 'invalid_id', 'launch_in_progress', 'manifest_error', 'missing_dependencies', 'success', 'unknown_error', 'unsupported_extension_type', 'user_cancelled', 'user_gesture_required')),
   WebGlStatus: enumOf('webgl_allowed', 'webgl_blocked'),
 };
-pub(super) const ev = { addListener() {}, removeListener() {}, hasListener() { return false; } };
-pub(super) const info = id => ({ id, enabled: true, name: '', type: 'extension', installType: 'normal', mayDisable: true });
-pub(super) const mgmt = {
+const ev = { addListener() {}, removeListener() {}, hasListener() { return false; } };
+const info = id => ({ id, enabled: true, name: '', type: 'extension', installType: 'normal', mayDisable: true });
+const mgmt = {
   getAll: reply(INSTALLED.map(info)), get: (id, ...a) => reply(INSTALLED.includes(id) ? info(id) : undefined)(...a),
   uninstall: (id, ...a) => { say('uninstall', id); return reply(undefined)(...a); }, setEnabled: reply(undefined),
   getPermissionWarningsById: reply([]), onInstalled: ev, onUninstalled: ev, onEnabled: ev, onDisabled: ev,
@@ -182,3 +189,11 @@ for (const [k, v] of [['webstorePrivate', wp], ['management', mgmt]]) {
 }
 })()"#;
 
+#[cfg(test)]
+mod tests {
+    /// Splitting web.rs into files once wrote Rust into the scripts, and none of them ran.
+    #[test]
+    fn the_scripts_are_javascript() {
+        for s in [super::MEDIA_SCRIPT, super::ACTIONS_HOOK, super::LOGIN_SCRIPT, super::PRINT_SCRIPT, super::STORE_SCRIPT] { assert!(!s.contains("pub("), "{}", &s[..80]) }
+    }
+}

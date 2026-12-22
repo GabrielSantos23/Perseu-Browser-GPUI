@@ -1,7 +1,8 @@
 --!nocheck
--- The assistant's panel: a chat beside the page, which goes along with what's said (src/assistant). Only beside a web
--- page: a new tab, Settings and Perseus's other pages have none, and neither do private windows. The host keeps the
--- chats and does the work; this shows `chat` (the one in front) and says what was typed.
+-- The assistant's panel: a chat beside the page, which goes along with what's said (src/assistant). Each tab has its own,
+-- open or not. Only beside a web page: a new tab, Settings and Perseus's other pages have none, and neither do private
+-- windows. The same chat has a page of its own too (ui/agent.luau). The host keeps the chats and does the work; this
+-- shows `chat` (the one in front) and says what was typed.
 local Tk = require("./tokens")
 local K = require("./kit")
 local M = require("./model")
@@ -16,7 +17,24 @@ local done = ui.shared("assistant_done", { n = 0 })
 local picked_file = ui.shared("assistant_file", { n = 0 })
 
 local function list(name: string): { any } return known:get()[name] or {} end
-local function items(): { any } return chat:get().items or {} end
+-- The chat the tab in front has open, by its id ("": a new one; false: none): beside its page, or on a page of its own.
+local beside = ui.state("assistant_tabs", {} :: { [string]: any }) -- by the tab's id as text
+local wanted = ui.computed(function(): any
+	local tb = M.activeTab()
+	if tb == nil or M.private or known:get().off or M.pref("ai_on") ~= "1" then return false end
+	if tb.kind == "agent" then return tb.url:match("^perseus://agent/(%x+)") or "" end
+	return beside:get()[tostring(tb.id)] or false
+end)
+CH.wanted = wanted
+-- What the host last sent is still another tab's chat for a moment after going to this one: nothing of it shows.
+local function here(): boolean return wanted:get() == chat:get()["for"] end
+CH.here = here
+ui.effect(function()
+	local id = wanted:get()
+	if id and chat:peek()["for"] ~= id then ui.invoke("chat_show", id) end
+end)
+local function items(): { any } return if here() then chat:get().items or {} else {} end
+CH.items = items
 local function item(i: number): any return items()[i] or {} end
 -- A list of Settings › Assistant changed: `it` put in under `id`, or taken out.
 function CH.edit(which: string, id: string, it: any?) ui.invoke("assistant_edit", ui.json.encode { list = which, id = id, item = it }) end
@@ -29,26 +47,32 @@ function CH.available(): boolean
 	local tb = M.activeTab()
 	return CH.enabled() and tb ~= nil and tb.kind == "web"
 end
-CH.open = ui.state("assistant_open", M.pref("ai_panel_start") == "1")
-local wide = ui.state("assistant_wide", false)
+-- Settings › Assistant › Open when Perseus starts: beside the tab in front then.
+if M.pref("ai_panel_start") == "1" and M.active:peek() then beside:set_key({ tostring(M.active:peek()) }, "") end
 CH.room = ui.state("assistant_room", 0)
-local function shown(): boolean return CH.open:get() and CH.available() end
+local function shown(): boolean return wanted:get() ~= false and CH.available() end
 CH.shown = shown
+function CH.full(): boolean
+	local tb = M.activeTab()
+	return tb ~= nil and tb.kind == "agent" and CH.enabled()
+end
+-- The chat `id` is on screen.
+function CH.showing(id: string): boolean return wanted:get() == id and (shown() or CH.full()) end
 local function width(): number
 	local w = ui.window.size:get().width
-	return math.floor(if wide:get() then math.min(640, w * 0.5) else math.min(380, w * 0.42))
+	return math.floor(math.min(380, w * 0.42))
 end
--- It slides as it's opened, closed or widened; going to a tab without it, or resizing the window, it's there or gone at once.
-local last = { open = nil, wide = false, going = nil :: any }
+-- It slides as it's opened or closed; going to another tab, or resizing the window, it's there or gone at once.
+local last = { open = nil, tab = nil, going = nil :: any }
 ui.effect(function()
 	local to = if shown() then width() + S.gutter else 0
-	local open, w = CH.open:get(), wide:get()
+	local open, tab = shown(), M.active:get()
 	-- One still sliding would write over what's set now.
 	if last.going then last.going:cancel() last.going = nil end
-	if last.open ~= nil and (open ~= last.open or w ~= last.wide) then
+	if tab == last.tab and open ~= last.open then
 		last.going = anime.animate(CH.room, { value = to, duration = 240, ease = Tk.ease.move })
 	else CH.room:set(to) end
-	last.open, last.wide = open, w
+	last.open, last.tab = open, tab
 end)
 
 ---------- The model ----------
@@ -102,15 +126,67 @@ local function focus()
 	ui.invoke("window_focus")
 	ui.after(30, function() if field.current then field.current:focus() end end)
 end
+-- What was being written waits in its tab.
+local kept: { [number]: any } = {}
+local writingIn: number? = nil
+local carried = "" -- what was being written, on its way to the tab coming in front
+ui.effect(function()
+	local id = M.active:get()
+	ui.after(0, function()
+		if id == writingIn then return end
+		if writingIn then kept[writingIn] = { draft:peek(), extra:peek(), files:peek(), shot:peek(), current:peek(), project:peek() } end
+		writingIn = id
+		local k = kept[id] or { "", {}, {}, false, true, "" }
+		draft:set(k[1]) extra:set(k[2]) files:set(k[3]) shot:set(k[4]) current:set(k[5]) project:set(k[6])
+		if carried ~= "" then draft:set(carried) carried = "" end
+	end)
+end)
+-- The tab in front has the chat `id` from here on ("": a new one, false: none).
+local function bind(id: any)
+	local tb = M.activeTab()
+	if tb == nil then return end
+	if tb.kind == "agent" then ui.invoke("own_go", if id == "" then `{tb.id},agent` else `{tb.id},agent/{id}`)
+	else beside:set_key({ tostring(tb.id) }, id) end
+end
+-- Shows the chat `id` ("": a new one, nil: the tab's own) beside the page, or on a page of its own where there is none.
 function CH.show(id: string?)
 	if not CH.enabled() then return end
-	if id then ui.invoke("chat_show", id) end
-	CH.open:set(true)
-	if CH.available() then ui.after(120, focus) else M.toast("The chat shows beside a web page. Open one to see it.", "sparkles") end
+	if CH.available() or CH.full() then
+		if id or not wanted:peek() then bind(id or "") end
+		ui.after(120, focus)
+	elseif id then
+		ui.invoke("own_open", if id == "" then "agent" else "agent/" .. id)
+		ui.after(200, focus)
+	else M.toast("The chat shows beside a web page. Open one to see it.", "sparkles") end
 end
+function CH.close() bind(false) end
 function CH.toggle()
-	if CH.open:peek() and CH.available() then CH.open:set(false) return end
-	CH.show()
+	if CH.full() then CH.shrink() elseif shown() then CH.close() else CH.show() end
+end
+-- The chat on a page of its own, and back beside the page it was opened from (or another, if that one is gone).
+local cameFrom: number? = nil
+function CH.expand()
+	local id = wanted:peek() or ""
+	cameFrom, carried = M.active:peek(), draft:peek()
+	draft:set("")
+	ui.invoke("own_open", if id == "" then "agent" else "agent/" .. id)
+	ui.after(200, focus)
+end
+function CH.shrink()
+	local page, id = M.activeTab(), wanted:peek() or ""
+	local to = M.tab(cameFrom)
+	if to == nil or to.kind ~= "web" then
+		to = nil
+		for _, tb in M.tabs:peek() do
+			if tb.kind == "web" and (to == nil or beside:peek()[tostring(to.id)] ~= id) then to = tb end
+		end
+	end
+	if to == nil then M.toast("The chat shows beside a web page. Open one to see it.", "sparkles") return end
+	beside:set_key({ tostring(to.id) }, id)
+	carried = draft:peek()
+	M.activate(to.id)
+	ui.invoke("tab_close", page.id)
+	ui.after(200, focus)
 end
 function CH.fresh()
 	extra:set({}) files:set({}) shot:set(false) current:set(true)
@@ -118,9 +194,11 @@ function CH.fresh()
 end
 function CH.modelMenu()
 	CH.show()
-	ui.after(260, function() modelOpen:set(true) end)
+	if CH.available() or CH.full() then ui.after(260, function() modelOpen:set(true) end) end
 end
 
+-- The chat this window just began: all of it comes in moving.
+local born = ""
 local function send(words: string?)
 	local text = (words or draft:peek()):gsub("^%s+", ""):gsub("%s+$", "")
 	if text == "" and #files:peek() == 0 then return end
@@ -133,8 +211,13 @@ local function send(words: string?)
 		if x and not (tabs[1] and tabs[1].id == id) then table.insert(tabs, { id = id, title = x.title, url = x.url }) end
 	end
 	local now = chat:peek()
-	ui.invoke("chat_send", ui.json.encode { chat = now.id or "", text = text, tabs = tabs, files = files:peek(), shot = shot:peek() and #tabs > 0,
-		project = if (now.id or "") ~= "" then now.project else project:peek() })
+	-- A new chat's id is made here, so the tab it's said in has it whatever tab comes in front next.
+	local old = (now.id or "") ~= "" and now.id == wanted:peek()
+	local id = if old then now.id else CH.newId()
+	if not old then born = id end
+	ui.invoke("chat_send", ui.json.encode { chat = id, text = text, tabs = tabs, files = files:peek(), shot = shot:peek() and #tabs > 0,
+		project = if old then now.project else project:peek() })
+	if not old then bind(id) end
 	if not words then draft:set("") end
 	extra:set({}) files:set({}) shot:set(false)
 end
@@ -309,6 +392,26 @@ end
 local function doing(s: any): string return L.f(s.verb or "", s.arg or "") end
 local function seconds(ms: number): string return if ms < 950 then "<1 s" else `{math.floor(ms / 1000 + 0.5)} s` end
 
+-- What comes while its chat is on screen rises into place, once; what was there when it was opened is just there.
+local came: { [string]: boolean } = {}
+local before = { id = nil :: any, n = 0 }
+local Rise = ui.component(function(p: any)
+	local k = ui.use_state(if p.still then 1 else 0)
+	return K.div { w_full = true, opacity = k, y = function() return (1 - k:get()) * p.by end, scale = function() return 1 - (1 - k:get()) * p.shrink end, origin = { p.at, 1 },
+		on_mount = function() if not p.still then anime.animate(k, { value = 1, duration = p.ms, ease = Tk.ease.enter }) end end, p.child }
+end)
+local function still(key: string, i: number): boolean
+	local id = chat:peek().id
+	if before.id ~= id then before.id, before.n = id, if id == born then 0 else #(chat:peek().items or {}) end
+	local old = came[key] or i <= before.n or M.pref("reduce_motion") == "1"
+	came[key] = true
+	return old
+end
+local function risen(r: any, child: any): any
+	local mine = r.k == "user"
+	return Rise { still = still(r.key, r.i), by = if mine then 22 else 10, shrink = if mine then 0.06 else 0, at = if mine then 1 else 0, ms = if mine then 420 else 340, child = child }
+end
+
 local Row = {}
 function Row.day(r: any): any
 	return K.row { w_full = true, justify = "center", pt = 4, K.text(function() return day(item(r.i).at or 0) end, "small", c("text_tertiary"), { literal = true }) }
@@ -320,21 +423,80 @@ function Row.user(r: any): any
 	for _, f in it.files or {} do table.insert(with, chip(K.icon("file", 13, c("text_secondary")), f.name or "", nil)) end
 	return K.column { w_full = true, items = "end", gap = 4,
 		#with > 0 and K.column(with) or nil,
-		(it.text or "") ~= "" and K.div { max_w = "88%", px = 12, py = 8, rounded = 14, bg = c("selected"), selectable = true,
-			K.text(it.text, "field", c("text"), { literal = true, wrap = true }) } or nil,
+		(it.text or "") ~= "" and K.div { max_w = "88%", px = 12, py = 8, rounded = 14, bg = c("active"), selectable = true,
+			K.text(function() return item(r.i).text or "" end, "field", c("text"), { literal = true, wrap = true }) } or nil,
 		ui.show(function() return item(r.i).wait == true end, K.text("Added to the answer under way", "small", c("text_tertiary"))) }
 end
 function Row.who(): any
 	return K.row { gap = 6, items = "center", h = 20, K.icon("sparkles", 13, c("text_secondary")),
 		K.text("AI answer", "small", c("text_secondary"), { weight = 600 }) }
 end
+-- An answer as plain words: its Markdown signs gone.
+local function plain(md: string): string
+	return (md:gsub("\n```[^\n]*", ""):gsub("^```[^\n]*\n", ""):gsub("%[([^%]]+)%]%(([^%)]+)%)", "%1 (%2)"):gsub("%*%*(.-)%*%*", "%1"):gsub("`([^`\n]+)`", "%1"):gsub("\n#+ ", "\n"):gsub("^#+ ", ""))
+end
+local function saidBefore(i: number): any
+	local all = items()
+	while i > 0 do if all[i] and all[i].k == "user" then return all[i] end i -= 1 end
+	return nil
+end
+local function answerItems(i: number): { any }
+	local it, all = item(i), items()
+	local by, asked = it.by or {}, saidBefore(i)
+	local out: { any } = {}
+	if by.model then table.insert(out, { header = `{by.model} · {L.now(EFFORT[effortAt(by.effort or "")][2])}` }) end
+	if by.cache ~= nil then table.insert(out, { header = L.f("Read from cache: {}%", by.cache) }) end
+	if by.plan then table.insert(out, { header = "Included in your plan" }) end
+	if #out > 0 then table.insert(out, "sep") end
+	table.insert(out, { label = "Copy as Markdown", icon = "copy", run = function() ui.clipboard.write(it.text or "") M.toast("Copied") end })
+	table.insert(out, { label = "Save as a note", icon = "notebook-pen", sub_w = 200, sub = {
+		{ label = "In Documents", icon = "file", run = function() ui.invoke("chat_note", ui.json.encode { chat = chat:peek().id, i = i - 1 }) end },
+		{ label = "In what it remembers", icon = "bookmark", disabled = M.pref("ai_memory") ~= "1", run = function()
+			CH.edit("memory", CH.newId(), { text = plain(it.text or ""):sub(1, 400), at = os.time() }) M.toast("The assistant will remember it") end } } })
+	table.insert(out, { label = "Copy link to this chat", icon = "link", run = function() ui.clipboard.write("perseus://agent/" .. chat:peek().id) M.toast("Copied. It opens on this computer only.") end })
+	table.insert(out, "sep")
+	-- Only the last answer: what came after another would go with it.
+	local last = true
+	for j = i + 1, #all do if all[j].k == "user" then last = false end end
+	local busy = chat:peek().running
+	if last then
+		table.insert(out, { label = "Run again", icon = "rotate-cw", disabled = busy, run = function() CH.again() end })
+		table.insert(out, { label = "Change what you asked…", icon = "pencil", disabled = busy or asked == nil, run = function() CH.reword(asked) end })
+	end
+	table.insert(out, { label = "Schedule…", icon = "clock", disabled = asked == nil, run = function() require("./aisettings").automation(nil, asked.text) end })
+	table.insert(out, "sep")
+	table.insert(out, { label = "Report a problem", icon = "bug", run = function() M.feedback() end })
+	return out
+end
+function CH.again(words: string?) ui.invoke("chat_again", ui.json.encode { chat = chat:peek().id, text = words }) end
+function CH.reword(asked: any)
+	require("./dialog").ask { icon = "pencil", title = "Change what you asked", text = "The last answer is replaced by a new one.", confirm = "Ask again",
+		fields = { { key = "text", label = "Message", value = asked.text, area = true, wide = true } },
+		run = function(v: any) if not (v.text or ""):match("%S") then return "Write a message" end CH.again(v.text) end }
+end
+local menus = 0
 function Row.text(r: any): any
-	-- Copy, once it's whole.
+	-- Its buttons, once it's whole: shown under the pointer, or when the keyboard is on one.
 	local whole = function() local n = items()[r.i + 1] return if n then n.k ~= "step" and n.k ~= "text" else not chat:get().running end
-	return K.column { w_full = true, gap = 4, selectable = true,
+	menus += 1
+	local open = ui.state("assistant_answer_menu_" .. menus, false)
+	local hot, keyed = ui.state("assistant_answer_hot_" .. menus, false), ui.state("assistant_answer_key_" .. menus, false)
+	local a = ui.tween(ui.computed(function() return if hot:get() or keyed:get() or open:get() then 1 else 0 end), { duration = Tk.motion.base })
+	local on_key = { on_focus = function() keyed:set(true) end, on_blur = function() keyed:set(false) end }
+	local function vote(to: string, icon: string, tip: string): any
+		local on = function() return item(r.i).vote == to end
+		return K.iconButton { icon = icon, size = 26, glyph = 14, tip = tip, color = function() return if on() then c("text") else c("text_tertiary") end,
+			extra = K.merge(on_key, { pressed = on, bg = function() return if on() then c("selected") else "#00000000" end }),
+			run = function() ui.invoke("chat_vote", ui.json.encode { chat = chat:peek().id, i = r.i - 1, vote = if on() then "" else to }) end }
+	end
+	return K.column { w_full = true, gap = 4, selectable = true, on_hover = function(inside: boolean) hot:set(inside) end,
 		ui.markdown_view { function() return item(r.i).text or "" end, w_full = true, text_size = t("field"), color = c("text_body") },
-		ui.show(whole, K.row { K.iconButton { icon = "copy", size = 24, glyph = 13, tip = "Copy the answer",
-			run = function() ui.clipboard.write(item(r.i).text or "") M.toast("Copied") end } }) }
+		ui.show(whole, K.row { h = 26, gap = 2, ml = -6, items = "center", opacity = a,
+			K.iconButton { icon = "copy", size = 26, glyph = 14, tip = "Copy the answer", color = c("text_tertiary"), extra = on_key, run = function() ui.clipboard.write(plain(item(r.i).text or "")) M.toast("Copied") end },
+			ui.show(function() local all = items() for j = r.i + 1, #all do if all[j].k == "user" then return false end end return true end,
+				K.iconButton { icon = "history", size = 26, glyph = 14, tip = "Run again", color = c("text_tertiary"), extra = on_key, run = function() CH.again() end }),
+			vote("up", "thumbs-up", "Good answer"), vote("down", "thumbs-down", "Not a good answer"),
+			K.menu(open, K.iconButton { icon = "ellipsis", size = 26, glyph = 14, tip = "More", color = c("text_tertiary"), extra = on_key, run = ui.toggle(open) }, function() return answerItems(r.i) end, { w = 236, placement = { side = "top", align = "start", offset = 6 } }) }) }
 end
 
 local function askCard(s: any): any
@@ -442,39 +604,66 @@ end
 ---------- The model's menu ----------
 local query = ui.state("assistant_model_query", "")
 local models = ui.state("assistant_model_list", false)
+-- The mark of the two that run on this computer; the others have none.
+local MARKS = { claude_code = "claude", codex = "chatgpt" }
+function CH.mark(provider: any, size: number): any
+	for _, p in require("./ask").PROVIDERS do if provider and p.id == MARKS[provider.id] then return require("./ask").logo(p, size) end end
+	return nil
+end
+local function providerOf(id: string): any
+	for _, p in list("providers") do if p.id == id then return p end end
+	return nil
+end
 local function modelRow(o: any): any
-	return K.row { w_full = true, min_h = 30, px = 8, gap = 8, rounded = R.sm, items = "center", hover = { bg = c("selected") }, role = "menuitem", label = o.label,
+	return K.row { w_full = true, min_h = 32, px = 8, gap = 9, rounded = R.sm, items = "center", hover = { bg = c("selected") }, role = "menuitem", label = o.label,
 		focusable = true, on_click = o.run, on_key = function(e) if e.key == "Enter" or e.key == " " then o.run() return true end return false end,
-		o.icon and K.icon(o.icon, 14, c("text_secondary")) or nil,
-		K.text(o.label, "body", c("text"), { literal = o.literal, truncate = true, grow = 1, min_w = 0, weight = if o.on then 600 else 400 }),
-		o.note and K.text(o.note, "small", c("text_tertiary"), { literal = true, shrink = 0 }) or nil,
+		(o.lead or o.icon) and K.div { w = 18, h = 18, shrink = 0, items = "center", justify = "center", o.lead or K.icon(o.icon, 15, c("text_secondary")) } or nil,
+		K.row { grow = 1, min_w = 0, gap = 8, items = "center",
+			K.text(o.label, "body", c("text"), { literal = o.literal, truncate = true, shrink = 1, min_w = 0, weight = if o.on then 600 else 500 }),
+			o.note and K.text(o.note, "small", c("text_tertiary"), { shrink = 0 }) or nil },
+		o.keys and K.text(o.keys, "keys", c("text_muted"), { literal = true, shrink = 0 }) or nil,
 		o.on and K.icon("check", 13, c("text")) or nil,
 		o.tail }
 end
 local function head(label: string, keys: string?): any
-	return K.row { w_full = true, h = 26, px = 8, items = "center", K.text(label, "small", c("text_tertiary"), { grow = 1, weight = 600 }), keys and K.text(keys, "keys", c("text_muted"), { literal = true }) or nil }
+	return K.row { w_full = true, h = 28, px = 8, items = "center", K.text(label, "small", c("text_tertiary"), { grow = 1, weight = 600 }),
+		keys and K.div { h = 18, px = 5, rounded = 5, items = "center", border = 1, border_color = c("line_strong"), K.text(keys, "keys", c("text_muted"), { literal = true }) } or nil }
 end
 local function rule(): any return K.div { w_full = true, h = 1, my = 6, bg = c("line") } end
 local function keysOf(id: string): string?
 	local k = M.keysOf(id)[1]
 	return if k then (k:gsub("%f[%w]%l", string.upper)) else nil
 end
--- How hard it thinks, five stops.
+-- How hard it thinks, five stops: a thumb on a dark track, slid or pressed.
 local function effortSlider(): any
+	local PAD, THUMB = 14, 20
 	local function at(): number local p = CH.pick() return if p then effortAt(p.effort) else 2 end
 	local function set(n: number) local p = CH.pick() if p then CH.setPick(p.provider.id, p.model, EFFORT[math.clamp(math.floor(n + 0.5), 1, 5)][1]) end end
-	local stops: any = {}
-	for i, e in EFFORT do
-		table.insert(stops, K.div { absolute = true, left = `{(i - 1) * 20}%`, top = 0, w = "20%", h = 24, items = "center", justify = "center", on_click = function() set(i) end, focusable = false,
-			tooltip = K.tip(e[2]), K.div { w = 4, h = 4, rounded = 2, bg = function() return if i <= at() then c("on_accent") else c("text_muted") end } })
+	local place = ui.state("assistant_effort_at", at())
+	place:set(at())
+	ui.effect(function()
+		local to = at()
+		if M.pref("reduce_motion") == "1" then place:set(to) else anime.animate(place, { value = to, duration = 260, ease = Tk.ease.enter }) end
+	end)
+	local track: any, held = nil, false
+	local function slide(e: any) if track then set(1 + (e.x - track.x - PAD) / math.max(1, track.width - 2 * PAD) * 4) end end
+	-- The room between the first stop and the last; what stands on a stop is placed in it by percent.
+	local stops: any = { absolute = true, left = PAD, right = PAD, top = 0, bottom = 0, pointer_events = false }
+	for i = 1, 5 do
+		table.insert(stops, K.div { absolute = true, left = `{(i - 1) * 25}%`, top = 9, w = 2, h = 8, x = -1, rounded = 1, bg = c("text_muted"),
+			opacity = function() return if math.abs(place:get() - i) < 0.45 then 0 else 0.7 end })
 	end
-	return K.column { w_full = true, px = 8, pb = 4, gap = 6,
-		K.row { w_full = true, h = 22, items = "center", K.text("Reasoning", "small", c("text_tertiary"), { grow = 1, weight = 600 }),
-			K.text(function() return EFFORT[at()][2] end, "small", c("text")) },
-		K.div { w_full = true, h = 24, relative = true, rounded = 12, bg = c("set_control"), overflow = "hidden", role = "slider", label = "Reasoning",
-			value = at, min = 1, max = 5, step = 1, keyboard = true, on_change = set, focus = { outline = 2, outline_color = c("text_secondary"), outline_offset = -2 },
-			K.div { absolute = true, left = 0, top = 0, bottom = 0, rounded = 12, bg = c("accent"), w = function() return `{at() * 20}%` end },
-			table.unpack(stops) } }
+	table.insert(stops, K.div { absolute = true, left = function() return `{(place:get() - 1) * 25}%` end, top = 3, x = -THUMB / 2, w = THUMB, h = THUMB, rounded = 6, bg = c("ink"),
+		items = "center", justify = "center", shadow = { x = 0, y = 1, blur = 3, spread = 0, color = "#00000059" }, K.div { w = 2, h = 8, rounded = 1, bg = c("on_ink"), opacity = 0.75 } })
+	return K.column { w_full = true, px = 8, pt = 2, pb = 6, gap = 8,
+		K.row { w_full = true, h = 20, gap = 7, items = "center", K.text("REASONING", "small", c("text_tertiary"), { grow = 1, weight = 600, letter_spacing = 0.8 }),
+			K.div { w = 6, h = 6, rounded = 3, bg = c("done") },
+			K.text(function() return EFFORT[at()][2] end, "small", c("text"), { weight = 600 }) },
+		K.div { w_full = true, h = 28, relative = true, rounded = 9, bg = c("inset"), border = 1, border_color = c("line_strong"), role = "slider", label = "Reasoning", cursor = "pointer",
+			value = at, min = 1, max = 5, step = 1, keyboard = true, on_change = set, focus = { outline = 2, outline_color = c("text_secondary"), outline_offset = 1 },
+			on_mount = function(el) track = el end,
+			on_press = function(e) held = true slide(e) end, on_release = function() held = false end, on_pointer_move = function(e) if held then slide(e) end end,
+			K.div(stops) } }
 end
 local function modelMenu(): any
 	models:set(false)
@@ -485,9 +674,11 @@ local function modelMenu(): any
 		head("Loadouts", keysOf("model_menu")),
 		ui.each(ui.computed(function() local out = {} for i, l in list("loadouts") do table.insert(out, { i = i, l = l }) end return out end), function(r: any)
 			local l, p = r.l, CH.pick()
-			return modelRow { label = l.name, literal = true, note = if r.i <= 4 then keysOf("loadout_" .. r.i) else nil,
+			local hot = ui.state("assistant_loadout_hot_" .. r.i, false)
+			return K.div { w_full = true, on_hover = function(inside: boolean) hot:set(inside) end, modelRow { label = l.name, literal = true, lead = CH.mark(providerOf(l.provider), 18) or K.icon("layers", 15, c("text_secondary")),
+				note = EFFORT[effortAt(l.effort)][2], keys = if r.i <= 4 then keysOf("loadout_" .. r.i) else nil,
 				on = p and p.provider.id == l.provider and p.model == l.model and p.effort == l.effort, run = function() CH.loadout(r.i) close() end,
-				tail = K.iconButton { icon = "x", size = 22, glyph = 12, tip = "Remove", run = function() CH.edit("loadouts", l.id) end } }
+				tail = ui.show(hot, function() return K.iconButton { icon = "x", size = 20, glyph = 12, tip = "Remove", run = function() CH.edit("loadouts", l.id) end } end) } }
 		end, { key = function(r) local p = CH.pick() return `{r.i}{r.l.id}{r.l.name}{p and p.model}{p and p.effort}` end }),
 		ui.show(function() return #list("loadouts") == 0 end, K.text("Save a model and its reasoning to switch to it with a key.", "small", c("text_tertiary"), { wrap = true, w_full = true, px = 8, pb = 6 })),
 		modelRow { label = "New loadout…", icon = "plus", run = function()
@@ -498,7 +689,7 @@ local function modelMenu(): any
 				run = function(v: string) CH.edit("loadouts", CH.newId(), { name = v, provider = p.provider.id, model = p.model, effort = p.effort }) end }
 		end },
 		rule(),
-		modelRow { label = "Models", icon = "layers", run = function() models:set(true) end,
+		modelRow { label = "Models", icon = "search", run = function() models:set(true) end,
 			tail = K.row { gap = 6, items = "center", shrink = 1, min_w = 0, K.text(function() local p = CH.pick() return if p then p.name else "" end, "small", c("text_tertiary"), { literal = true, truncate = true, max_w = 130 }),
 				K.icon("chevron-right", 12, c("text_muted")) } },
 		rule(),
@@ -512,7 +703,7 @@ local function modelMenu(): any
 					table.insert(mine, { key = p.id .. "|" .. m.id, label = m.name or m.id, on = now ~= nil and now.provider.id == p.id and now.model == m.id, p = p.id, m = m.id })
 				end
 			end
-			if #mine > 0 or q == "" then table.insert(out, { key = "h" .. p.id, head = p.name, off = if #mine == 0 then (if p.state == "looking" then "Looking for its models…" else "No models yet. Check it in Settings.") else nil }) end
+			if #mine > 0 or q == "" then table.insert(out, { key = "h" .. p.id, head = p.name, pid = p.id, off = if #mine == 0 then (if p.state == "looking" then "Looking for its models…" else "No models yet. Check it in Settings.") else nil }) end
 			-- A provider can have hundreds: the first forty, and the search for the rest.
 			for i = 1, math.min(#mine, 40) do table.insert(out, mine[i]) end
 		end
@@ -524,11 +715,11 @@ local function modelMenu(): any
 			ui.input { value = query, grow = 1, min_w = 0, bg = "#00000000", border = 0, px = 0, color = c("text"), text_size = t("body"), focus = { border = 0 },
 				placeholder = L.now("Search models"), placeholder_color = c("text_muted"), label = "Search models", on_mount = function(el) ui.after(40, function() el:focus() end) end,
 				on_key = function(e) if e.key == "Escape" then close() return true end return false end } },
-		ui.scroll { w_full = true, h = function() return math.min(300, 30 * #found:get() + 8) end, scrollbar = true, K.column { w_full = true, gap = 0,
+		ui.scroll { w_full = true, h = function() return math.min(300, 32 * #found:get() + 8) end, scrollbar = true, K.column { w_full = true, gap = 0,
 			ui.each(found, function(o: any)
-				if not o.head then return modelRow { label = o.label, literal = true, on = o.on,
+				if not o.head then return modelRow { label = o.label, literal = true, on = o.on, lead = CH.mark(providerOf(o.p), 18),
 					run = function() local now = CH.pick() CH.setPick(o.p, o.m, if now then now.effort else "medium") close() end } end
-				return K.column { w_full = true, K.row { w_full = true, h = 26, px = 8, items = "end", pb = 4, K.text(o.head, "small", c("text_tertiary"), { literal = true, weight = 600 }) },
+				return K.column { w_full = true, K.row { w_full = true, h = 28, px = 8, gap = 7, items = "center", CH.mark(providerOf(o.pid), 16), K.text(o.head, "small", c("text_tertiary"), { literal = true, weight = 600 }) },
 					o.off and K.text(o.off, "small", c("text_muted"), { px = 8, pb = 4 }) or nil }
 			end, { key = function(o) return o.key .. (if o.on then "*" else "") .. (o.off or "") end }),
 			ui.show(function() return #found:get() == 0 end, K.text("No model by that name", "small", c("text_tertiary"), { px = 8, py = 8 })) } } }
@@ -593,8 +784,8 @@ local function projectItems(): { any }
 	table.insert(out, { label = "New project…", icon = "folder-plus", run = function() editProject(nil, true) end })
 	return out
 end
-local function small(label: any, open: any, tip: string): any
-	return K.row { h = 26, px = 7, gap = 4, rounded = R.sm, items = "center", min_w = 0, shrink = 1, hover = { bg = c("raised") }, role = "button", label = tip, on_click = ui.toggle(open),
+local function small(label: any, open: any, tip: string, lead: any?): any
+	return K.row { h = 26, px = 7, gap = 4, rounded = R.sm, items = "center", min_w = 0, shrink = 1, hover = { bg = c("raised") }, role = "button", label = tip, on_click = ui.toggle(open), lead,
 		K.text(label, "small", c("text_secondary"), { truncate = true, literal = true, min_w = 0, shrink = 1 }), K.icon("chevron-down", 11, c("text_tertiary")) }
 end
 local plusOpen = ui.state("assistant_plus_open", false)
@@ -626,15 +817,61 @@ local function keys(e: any): boolean
 	if e.key == "Tab" and not e.shift and draft:peek() == "" and type(guess) == "string" and not chat:peek().running then draft:set(guess) return true end
 	return false
 end
-local function composer(): any
+local PAGE = 760
+CH.sheet = ui.ref()
+function CH.pageWidth(): number return math.clamp((CH.sheet.width or 0) - 40, 200, PAGE) end
+-- `page`: on a page of its own, one rounded row in the middle; else as wide as the panel.
+local function composer(page: boolean?): any
 	local running = function() return chat:get().running == true end
 	local ready = function() return draft:get():match("%S") ~= nil or #files:get() > 0 end
 	-- One line to start with, then as tall as what's typed (`"auto"` starts several lines tall).
 	local function tall(): number
 		local size = Tk.TYPE.field * Tk.textScaleNow()
-		return math.clamp(math.ceil(ui.measure_text(if draft:get() == "" then "M" else draft:get(), { size = size, font = "Inter", max_w = width() - 50 }).h) + 16, 36, 180)
+		return math.clamp(math.ceil(ui.measure_text(if draft:get() == "" then "M" else draft:get(), { size = size, font = "Inter", max_w = math.max(60, if page then CH.pageWidth() - 116 else width() - 50) }).h) + 16, 36, 180)
 	end
-	return K.column { w_full = true, px = 10, pb = 8, gap = 4, shrink = 0,
+	local big = if page then 32 else 28
+	local along = K.row { w_full = true, gap = 4, flex_wrap = true, hidden = function() return not goesAlong() and #extra:get() == 0 and #files:get() == 0 end,
+			ui.each(ui.computed(function() local tb = M.activeTab() return if goesAlong() and tb and tb.kind == "web" then { tb } else {} end), function(tb: any)
+				return chip(tabIcon(tb.id), function() return (M.tab(tb.id) or tb).title or "" end, function() current:set(false) end, tb.host)
+			end, { key = function(tb) return `{tb.id}{tb.host}{tb.icon}` end }),
+			ui.show(function() return shot:get() and goesAlong() end, chip(K.icon("camera", 13, c("text_secondary")), L.wrap("Picture of the page"), function() shot:set(false) end)),
+			ui.each(extra, function(id: number)
+				return chip(tabIcon(id), function() return (M.tab(id) or {}).title or "" end, function()
+					local now = table.clone(extra:peek())
+					local at = table.find(now, id)
+					if at then table.remove(now, at) extra:set(now) end
+				end)
+			end, { key = function(id) return id end }),
+			ui.each(files, function(f: any)
+				return chip(K.icon("file", 13, c("text_secondary")), f.name, function()
+					local now = {}
+					for _, x in files:peek() do if x.path ~= f.path then table.insert(now, x) end end
+					files:set(now)
+				end)
+			end, { key = function(f) return f.path end }) }
+	local words = ui.textarea { ref = field, value = draft, wrap = true, w_full = true, grow = 1, min_w = 0, h = tall, max_h = 180, px = 6, py = 7, bg = "#00000000", border = 0, focus = { border = 0 },
+			color = c("text"), text_size = t("field"), label = "Message to the assistant", placeholder_color = c("text_muted"),
+			placeholder = function()
+				local now = chat:get()
+				if now.running then return L.f("Add to this answer, or change its course…") end
+				if type(now.predicted) == "string" then return L.f("{}  (Tab to use)", now.predicted) end
+				return L.f("Ask anything, @ for tabs, / for commands")
+			end, on_key = keys }
+	local plus = K.menu(plusOpen, K.iconButton { icon = "plus", size = big, glyph = 15, round = true, tip = "Add to the message", run = ui.toggle(plusOpen) }, plusItems, { w = 230, placement = { side = "top", align = "start", offset = 6 } })
+	local stopping = ui.show(running, K.button { h = 28, px = 11, gap = 6, shrink = 0, rounded = 14, items = "center", label = "Stop", bg = c("set_control"), hover = { bg = c("set_control_hover") }, color = c("text"), on_click = stop,
+				K.div { w = 9, h = 9, rounded = 2, bg = c("text") }, ui.text { L.wrap("Stop"), literal = true, text_size = t("label"), weight = 600, color = "currentColor" } })
+	local sending = K.button { w = big, h = big, shrink = 0, rounded = big / 2, px = 0, items = "center", justify = "center", label = function() return if running() then "Send to this answer" else "Send" end,
+				disabled = function() return not ready() end, opacity = function() return if ready() then 1 else 0.4 end, bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"),
+				on_click = function() send() end, K.icon("arrow-up", 15) }
+	local where = K.menu(projectOpen, small(function() local p = projectNow() return if p then p.name else L.f("No project") end, projectOpen, "Project"), projectItems, { w = 220, placement = { side = "top", align = "start", offset = 6 } })
+	local model = ui.popover(K.merge(K.panelStyle(290), { open = modelOpen, label = "Model", placement = { side = "top", align = "end", offset = 6 }, p = 6,
+			anchor = small(function()
+				local p = CH.pick()
+				return if p then `{p.name} · {L.f(EFFORT[effortAt(p.effort)][2])}` else L.f("Connect a provider")
+			end, modelOpen, "Model and reasoning", ui.each(ui.computed(function() local p = CH.pick() return if p and MARKS[p.provider.id] then { p.provider.id } else {} end),
+					function(id: string) return CH.mark({ id = id }, 16) end, { key = function(id) return id end })), build = modelMenu }))
+	local note = function(o: any) return K.text(goes, "note", c("text_tertiary"), K.merge({ literal = true, truncate = true, align = "center", px = 6 }, o)) end
+	return K.column { w_full = true, px = if page then 0 else 10, pb = if page then 10 else 8, gap = if page then 8 else 4, shrink = 0,
 		-- What `@` or `/` can be, over the field.
 		ui.show(function() return #offers:get() > 0 end, K.column { w_full = true, p = 4, gap = 0, mb = 4, rounded = R.lg, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED, role = "listbox", label = "Suggestions",
 			ui.each(ui.computed(function() local out = {} for i, o in offers:get() do table.insert(out, { i = i, o = o }) end return out end), function(r: any)
@@ -645,51 +882,12 @@ local function composer(): any
 					K.text(r.o.label, "body", c("text"), { literal = true, truncate = true, grow = 1, min_w = 0 }),
 					r.o.note and K.text(r.o.note, "small", c("text_tertiary"), { literal = true, truncate = true, max_w = 130 }) or nil }
 			end, { key = function(r) return r.i .. r.o.key .. r.o.label end }) }),
-		K.column { w_full = true, rounded = 16, bg = c("elevated"), border = 1, border_color = c("line_strong"), p = 6, gap = 2,
-			-- What goes along.
-			K.row { w_full = true, gap = 4, flex_wrap = true, hidden = function() return not goesAlong() and #extra:get() == 0 and #files:get() == 0 end,
-				ui.each(ui.computed(function() local tb = M.activeTab() return if goesAlong() and tb and tb.kind == "web" then { tb } else {} end), function(tb: any)
-					return chip(tabIcon(tb.id), function() return (M.tab(tb.id) or tb).title or "" end, function() current:set(false) end, tb.host)
-				end, { key = function(tb) return `{tb.id}{tb.host}{tb.icon}` end }),
-				ui.show(function() return shot:get() and goesAlong() end, chip(K.icon("camera", 13, c("text_secondary")), L.wrap("Picture of the page"), function() shot:set(false) end)),
-				ui.each(extra, function(id: number)
-					return chip(tabIcon(id), function() return (M.tab(id) or {}).title or "" end, function()
-						local now = table.clone(extra:peek())
-						local at = table.find(now, id)
-						if at then table.remove(now, at) extra:set(now) end
-					end)
-				end, { key = function(id) return id end }),
-				ui.each(files, function(f: any)
-					return chip(K.icon("file", 13, c("text_secondary")), f.name, function()
-						local now = {}
-						for _, x in files:peek() do if x.path ~= f.path then table.insert(now, x) end end
-						files:set(now)
-					end)
-				end, { key = function(f) return f.path end }) },
-			ui.textarea { ref = field, value = draft, wrap = true, w_full = true, h = tall, max_h = 180, px = 6, py = 7, bg = "#00000000", border = 0, focus = { border = 0 },
-				color = c("text"), text_size = t("field"), label = "Message to the assistant", placeholder_color = c("text_muted"),
-				placeholder = function()
-					local now = chat:get()
-					if now.running then return L.f("Add to this answer, or change its course…") end
-					if type(now.predicted) == "string" then return L.f("{}  (Tab to use)", now.predicted) end
-					return L.f("Ask anything, @ for tabs, / for commands")
-				end, on_key = keys },
-			K.row { w_full = true, gap = 6, items = "center",
-				K.menu(plusOpen, K.iconButton { icon = "plus", size = 28, glyph = 15, round = true, tip = "Add to the message", run = ui.toggle(plusOpen) }, plusItems, { w = 230, placement = { side = "top", align = "start", offset = 6 } }),
-				K.div { grow = 1 },
-				ui.show(running, K.button { h = 28, px = 11, gap = 6, rounded = 14, items = "center", label = "Stop", bg = c("set_control"), hover = { bg = c("set_control_hover") }, color = c("text"), on_click = stop,
-					K.div { w = 9, h = 9, rounded = 2, bg = c("text") }, ui.text { L.wrap("Stop"), literal = true, text_size = t("label"), weight = 600, color = "currentColor" } }),
-				K.button { w = 28, h = 28, rounded = 14, px = 0, items = "center", justify = "center", label = function() return if running() then "Send to this answer" else "Send" end,
-					disabled = function() return not ready() end, opacity = function() return if ready() then 1 else 0.4 end, bg = c("ink"), hover = { bg = c("ink_hover") }, color = c("on_ink"),
-					on_click = function() send() end, K.icon("arrow-up", 15) } } },
-		K.row { w_full = true, items = "center", gap = 4, justify = "between",
-			K.menu(projectOpen, small(function() local p = projectNow() return if p then p.name else L.f("No project") end, projectOpen, "Project"), projectItems, { w = 220, placement = { side = "top", align = "start", offset = 6 } }),
-			ui.popover(K.merge(K.panelStyle(290), { open = modelOpen, label = "Model", placement = { side = "top", align = "end", offset = 6 }, p = 6,
-				anchor = small(function()
-					local p = CH.pick()
-					return if p then `{p.name} · {L.f(EFFORT[effortAt(p.effort)][2])}` else L.f("Connect a provider")
-				end, modelOpen, "Model and reasoning"), build = modelMenu })) },
-		K.text(goes, "note", c("text_tertiary"), { literal = true, truncate = true, w_full = true, align = "center", px = 6 }) }
+		if page then K.column { w_full = true, rounded = 25, bg = c("elevated"), border = 1, border_color = c("line_strong"), px = 8, py = 7, gap = 6,
+			along, K.row { w_full = true, gap = 4, items = function() return if tall() < 48 then "center" else "end" end, plus, words, stopping, sending } }
+		else K.column { w_full = true, rounded = 16, bg = c("elevated"), border = 1, border_color = c("line_strong"), p = 6, gap = 2,
+			along, words, K.row { w_full = true, gap = 6, items = "center", plus, K.div { grow = 1 }, stopping, sending } },
+		K.row { w_full = true, items = "center", gap = 4, justify = "between", px = if page then 6 else 0, where, page and note { grow = 1, min_w = 0 } or nil, model },
+		not page and note { w_full = true } or nil }
 end
 
 ---------- The panel ----------
@@ -702,21 +900,27 @@ function CH.delete(ch: any)
 		run = function() ui.invoke("chat_delete", ch.id) end }
 end
 CH.rename = rename
+function CH.archive(id: string, on: boolean)
+	ui.invoke("chat_edit", ui.json.encode { id = id, archived = on })
+	if on and wanted:peek() == id then CH.show("") end
+	M.toast(if on then "Chat archived" else "Chat back in the list", "archive")
+end
 local function chatItems(): { any }
 	local now, out = chat:peek(), {}
-	for i, ch in list("chats") do
-		if i > 14 then break end
-		table.insert(out, { label = ch.title, checked = ch.id == now.id, note = if ch.running then L.now("Working") else nil, run = function() CH.show(ch.id) end })
+	for _, ch in list("chats") do
+		if #out >= 14 then break end
+		if not ch.archived then table.insert(out, { label = ch.title, checked = ch.id == now.id, note = if ch.running then L.now("Working") else nil, run = function() CH.show(ch.id) end }) end
 	end
 	if #out == 0 then table.insert(out, { label = "No chats yet", disabled = true }) end
 	if (now.id or "") ~= "" then
 		table.insert(out, "sep")
 		table.insert(out, { label = "Rename…", icon = "pencil", run = function() rename(now) end })
+		table.insert(out, { label = "Archive", icon = "archive", run = function() CH.archive(now.id, true) end })
 		table.insert(out, { label = "Delete…", icon = "trash-2", danger = true, run = function() CH.delete(now) end })
 	end
 	return out
 end
-local function empty(): any
+local function empty(page: boolean?): any
 	local none = function() return CH.pick() == nil end
 	return K.column { w_full = true, h_full = true, items = "center", justify = "center", px = 24, gap = 16,
 		ui.svg { w = 132, h = 132, shrink = 0, code = BALL, tint = c("text_secondary"), pointer_events = false },
@@ -725,35 +929,45 @@ local function empty(): any
 			K.text("Use your own key, a server on this computer, or Claude Code or Codex if you have them installed.", "body", c("text_secondary"), { wrap = true, align = "center", max_w = 280 }),
 			button("Connect a provider", true, CH.addProvider, "plug") }),
 		ui.show(function() return not none() end, K.column { items = "center", gap = 6, w_full = true,
-			K.text("Ask about this page", "heading", c("text"), { weight = 600 }),
-			K.text(function() return if reads() then "Type a question below. The assistant reads the page to answer." else "Type a question below. Reading pages is off in Settings." end, "body", c("text_secondary"), { wrap = true, align = "center", max_w = 280 }),
-			K.column { w_full = true, gap = 6, mt = 12, items = "center",
+			K.text(if page then "What can I help with?" else "Ask about this page", "heading", c("text"), { weight = 600 }),
+			K.text(function() return if page then "Type a question below. Use @ to add a tab you have open." elseif reads() then "Type a question below. The assistant reads the page to answer." else "Type a question below. Reading pages is off in Settings." end, "body", c("text_secondary"), { wrap = true, align = "center", max_w = 280 }),
+			not page and K.column { w_full = true, gap = 6, mt = 12, items = "center",
 				ui.each(starters, function(s: any)
 					return K.row { h = 32, pl = 11, pr = 4, gap = 8, rounded = 16, items = "center", border = 1, border_color = c("line_strong"), hover = { bg = c("raised") }, role = "button", label = s[1],
 						on_click = function() send(L.now(s[1])) end,
 						K.icon(s[2], 13, c("text_secondary")), K.text(s[1], "body", c("text")),
 						K.iconButton { icon = "x", size = 24, glyph = 11, round = true, tip = "Don't suggest this", run = function() CH.edit("dismissed", s[1], {}) end } }
-				end, { key = function(s) return s[1] end }) } }) }
+				end, { key = function(s) return s[1] end }) } or nil }) }
 end
+-- The chats, hung from the name of the one that shows.
+local function title(): any
+	return K.menu(chatsOpen, K.row { h = 30, px = 8, gap = 5, rounded = R.sm, items = "center", min_w = 0, shrink = 1, hover = { bg = c("raised") }, role = "button", label = "Chats", on_click = ui.toggle(chatsOpen),
+		K.text(function() local n = chat:get() return if (n.id or "") == "" or not here() then L.f("New chat") else n.title or "" end, "label", c("text"), { literal = true, weight = 600, truncate = true, min_w = 0, shrink = 1 }),
+		K.icon("chevron-down", 12, c("text_tertiary")) }, chatItems, { w = 260 })
+end
+-- What was said, or what to say first.
+local function log(page: boolean?): any
+	return K.div { w_full = true, grow = 1, min_h = 0, relative = true,
+		ui.show(function() return here() and #items() == 0 end, function() return empty(page) end),
+		ui.show(function() return #items() > 0 end, function() return ui.scroll { w_full = true, h_full = true, follow = true, scrollbar = true, overscroll = "contain", fade = { 0, 16 },
+			-- shortcut: every row of the chat is built, make it a measured ui.list once chats run to many hundreds.
+			K.row { w_full = true, justify = "center", K.column { w = if page then CH.pageWidth else "100%", px = if page then 0 else 14, pt = if page then 24 else 4, pb = 20, gap = 14,
+				ui.each(rows, function(r: any) return risen(r, Row[r.k](r)) end, { key = function(r) return r.key end }) } } } end) }
+end
+CH.parts = { title = title, log = log, composer = composer, day = day, spinner = spinner }
 function CH.panel(): any
 	return K.div { w = CH.room, h_full = true, shrink = 0, overflow = "hidden", hidden = function() return CH.room:get() < 1 end,
 		ui.show(function() return CH.room:get() >= 1 end, function() return K.div { h_full = true, w_full = true,
 			pl = function() return if M.right() then S.gutter else 0 end, pr = function() return if M.right() then 0 else S.gutter end,
-			K.column { w = width, h_full = true, rounded = R.lg, bg = c("panel"), border = 1, border_color = c("card_line"), overflow = "hidden", role = "group", label = "Assistant",
-				K.row { w_full = true, h = 44, shrink = 0, pl = 8, pr = 8, gap = 2, items = "center",
-					K.menu(chatsOpen, K.row { h = 28, px = 7, gap = 5, rounded = R.sm, items = "center", min_w = 0, shrink = 1, hover = { bg = c("raised") }, role = "button", label = "Chats", on_click = ui.toggle(chatsOpen),
-						K.text(function() local n = chat:get() return if (n.id or "") == "" then L.f("New chat") else n.title or "" end, "label", c("text"), { literal = true, weight = 600, truncate = true, min_w = 0, shrink = 1 }),
-						K.icon("chevron-down", 12, c("text_tertiary")) }, chatItems, { w = 260 }),
+			-- On the window's own colour, with no edge: the page is the only card.
+			K.column { w = width, h_full = true, overflow = "hidden", role = "group", label = "Assistant",
+				K.row { w_full = true, h = 44, shrink = 0, pl = 6, pr = 6, gap = 2, items = "center",
+					title(),
 					K.div { grow = 1 },
 					K.iconButton { icon = "square-pen", size = 28, glyph = 14, tip = "New chat", run = CH.fresh },
-					K.iconButton { icon = "maximize-2", size = 28, glyph = 14, tip = "Wider or narrower", run = function() wide:set(not wide:peek()) end },
-					K.iconButton { icon = "x", size = 28, glyph = 15, tip = "Close", keys = keysOf("assistant"), run = function() CH.open:set(false) end } },
-				K.div { w_full = true, grow = 1, min_h = 0, relative = true,
-					ui.show(function() return #items() == 0 end, empty),
-					ui.show(function() return #items() > 0 end, function() return ui.scroll { w_full = true, h_full = true, follow = true, scrollbar = true, overscroll = "contain", fade = { 0, 16 },
-						-- shortcut: every row of the chat is built, make it a measured ui.list once chats run to many hundreds.
-						K.column { w_full = true, px = 14, pt = 4, pb = 20, gap = 14,
-							ui.each(rows, function(r: any) return Row[r.k](r) end, { key = function(r) return r.key end }) } } end) },
+					K.iconButton { icon = "maximize-2", size = 28, glyph = 14, tip = "Full screen", run = CH.expand },
+					K.iconButton { icon = "x", size = 28, glyph = 15, tip = "Close", keys = keysOf("assistant"), run = CH.close } },
+				log(),
 				composer() } } end) }
 end
 
@@ -767,6 +981,7 @@ local using = ui.computed(function()
 	end
 	return nil
 end)
+CH.using = using
 function CH.pill(center: () -> number): any
 	return ui.popover { open = ui.computed(function() return using:get() ~= nil end), at_caret = true, autofocus = false, label = "The assistant is using this page",
 		anchor = ui.div { absolute = true, left = center, bottom = 28, w = 1, h = 1, pointer_events = false }, placement = { side = "top", align = "center", offset = 0 },
@@ -780,6 +995,12 @@ function CH.pill(center: () -> number): any
 				button("Stop", false, function() local u = using:peek() if u then ui.invoke("chat_stop", u.chat) end end) }
 		end }
 end
+-- Looked at: no longer new.
+ui.effect(function()
+	local id = chat:get().id or ""
+	if id == "" or not CH.showing(id) or not ui.window.active:get() then return end
+	for _, ch in list("chats") do if ch.id == id and ch.unread then ui.invoke("chat_seen", id) end end
+end)
 -- An answer that came while its chat wasn't in front.
 local told = ui.state("assistant_told", 0)
 ui.effect(function()
@@ -787,7 +1008,7 @@ ui.effect(function()
 	if (d.n or 0) <= told:peek() then return end
 	ui.after(0, function()
 		told:set(d.n)
-		if shown() and chat:peek().id == d.chat then return end
+		if CH.showing(d.chat) then return end
 		M.toast(L.f("Answer ready: {}", d.title), "sparkles", nil, { label = "Open", run = function() CH.show(d.chat) end })
 	end)
 end)

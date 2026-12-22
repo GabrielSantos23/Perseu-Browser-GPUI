@@ -52,6 +52,11 @@ function B.favicon(tab: any, size: number): any
 		ui.text { (tab.title:sub(1, 1)):upper(), literal = true, text_size = size * 0.62, weight = 600, color = "#1A1A18" },
 	}
 end
+-- A site with something new for the person: a dot at its icon's corner.
+function B.dot(id: number): any
+	return K.div { absolute = true, top = -3, right = -3, w = 9, h = 9, rounded = 5, bg = c("text_secondary"), border = 2, border_color = c("panel"), pointer_events = false,
+		role = "img", label = "Has notifications", hidden = function() local tb = M.tab(id) return tb == nil or not tb.news end }
+end
 -- The active tab's favicon, following it.
 function B.activeFavicon(size: number): any
 	return ui.presence(function()

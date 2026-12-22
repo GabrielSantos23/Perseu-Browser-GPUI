@@ -237,16 +237,27 @@ local function host_of(url: string): string
 	return (url:gsub("^%a+://", ""):gsub("/.*$", ""):gsub("^www%.", ""))
 end
 -- The shell's own pages (`perseus://<name>`): their tab's title and icon.
-M.OWN = { settings = { "Settings", "settings" }, history = { "History", "history" }, extensions = { "Extensions", "puzzle" }, highlights = { "Highlights", "highlighter" } }
+M.OWN = { settings = { "Settings", "settings" }, history = { "History", "history" }, extensions = { "Extensions", "puzzle" }, highlights = { "Highlights", "highlighter" }, agent = { "New chat", "sparkles" } }
+-- Sites count what's new in their title (YouTube, WhatsApp, X: "(3) …"; Gmail: "Inbox (3) - …"); Slack and Discord mark it with a sign.
+local function counts(title: string, host: string): boolean
+	return title:match("^%(%d+%+?%)") ~= nil or title:match("^•") ~= nil or (host == "mail.google.com" and title:match("%(%d[%d.,]*%)") ~= nil)
+end
+-- A chat on a page of its own (`perseus://agent/<its id>`, ui/agent.luau) is called as the chat is.
+local assistant = ui.shared("assistant", {})
+local function chatTitle(url: string): string?
+	local id = url:match("^perseus://agent/(%x+)")
+	for _, ch in if id then assistant:get().chats or {} else {} do if ch.id == id then return ch.title end end
+	return nil
+end
 M.tabs = ui.computed(function()
 	local out = {}
 	for _, t in host_model:get().tabs do
 		local host = host_of(t.url or "")
 		local name = (t.url or ""):match("^perseus://(%a+)")
 		local own = name and M.OWN[name]
-		table.insert(out, { id = t.id, title = if own then own[1] elseif t.title ~= "" and t.url ~= "" then t.title else "New tab", host = host,
+		table.insert(out, { id = t.id, title = if own then chatTitle(t.url) or own[1] elseif t.title ~= "" and t.url ~= "" then t.title else "New tab", host = host,
 			fav = fav_of(host), pinned = t.pinned, asleep = t.asleep, audio = t.audio or false, muted = t.muted, loading = t.loading,
-			kind = if (t.url or "") == "" then "newtab" elseif own then name else "web", icon = t.icon or 0, snap = t.snap or 0, space = t.space + 1, url = t.url, chat = t.chat == true,
+			kind = if (t.url or "") == "" then "newtab" elseif own then name else "web", icon = t.icon or 0, snap = t.snap or 0, space = t.space + 1, url = t.url, chat = t.chat == true, news = t.news == true or counts(t.title or "", host),
 			group = groupOf:get()[tostring(t.id)] })
 	end
 	return out

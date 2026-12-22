@@ -32,6 +32,9 @@ pub struct Chat {
     pub wire: Value,
     /// A command-line engine's own session, `{provider, id}`.
     pub session: Value,
+    pub archived: bool,
+    /// Answered since it was last looked at.
+    pub unread: bool,
 }
 
 struct Run {
@@ -97,7 +100,7 @@ fn state() -> MutexGuard<'static, State> {
         for f in std::fs::read_dir(dir().join("chats")).into_iter().flatten().flatten() {
             let Some(v) = std::fs::read_to_string(f.path()).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { continue };
             let c = Chat { id: text(&v, "id"), title: text(&v, "title"), at: v["at"].as_u64().unwrap_or(0), project: text(&v, "project"),
-                items: v["items"].as_array().cloned().unwrap_or_default(), wire: v["wire"].clone(), session: v["session"].clone() };
+                items: v["items"].as_array().cloned().unwrap_or_default(), wire: v["wire"].clone(), session: v["session"].clone(), archived: v["archived"] == true, unread: v["unread"] == true };
             if !c.id.is_empty() { s.chats.insert(c.id.clone(), c); }
         }
     }
@@ -175,15 +178,15 @@ fn lists_json() -> String {
     let s = state();
     let mut chats: Vec<&Chat> = s.chats.values().collect();
     chats.sort_by_key(|c| std::cmp::Reverse(c.at));
-    c["chats"] = chats.iter().map(|c| json!({"id": c.id, "title": c.title, "at": c.at, "project": c.project, "running": s.runs.contains_key(&c.id)})).collect();
+    c["chats"] = chats.iter().map(|c| json!({"id": c.id, "title": c.title, "at": c.at, "project": c.project, "running": s.runs.contains_key(&c.id), "archived": c.archived, "unread": c.unread})).collect();
     c["aware"] = aware::recent(12).into();
     c.to_string()
 }
 fn chat_json(id: &str) -> String {
     let s = state();
-    let Some(c) = s.chats.get(id) else { return json!({"id": "", "items": [], "running": false}).to_string() };
+    let Some(c) = s.chats.get(id) else { return json!({"id": "", "for": id, "items": [], "running": false}).to_string() };
     let run = s.runs.get(id);
-    json!({"id": c.id, "title": c.title, "project": c.project, "items": c.items, "running": run.is_some(), "predicted": s.predicted.get(id),
+    json!({"id": c.id, "for": id, "title": c.title, "project": c.project, "items": c.items, "running": run.is_some(), "predicted": s.predicted.get(id),
         "waiting": run.is_some_and(|r| !r.asking.is_empty())}).to_string()
 }
 fn runs_json(win: u32) -> String {
@@ -197,7 +200,7 @@ fn runs_json(win: u32) -> String {
 fn save_chat(s: &State, id: &str) {
     if setting("ai_chats") != "1" { return }
     if let Some(c) = s.chats.get(id) {
-        write(dir().join("chats").join(format!("{id}.json")), &json!({"id": c.id, "title": c.title, "at": c.at, "project": c.project, "items": c.items, "wire": c.wire, "session": c.session}).to_string());
+        write(dir().join("chats").join(format!("{id}.json")), &json!({"id": c.id, "title": c.title, "at": c.at, "project": c.project, "items": c.items, "wire": c.wire, "session": c.session, "archived": c.archived, "unread": c.unread}).to_string());
     }
 }
 
@@ -213,6 +216,8 @@ pub struct Ctx {
     pub pages: Arc<Mutex<HashMap<u32, tools::Page>>>,
     /// The sites the person named in this chat: going there needs no other word.
     pub known: Arc<Vec<String>>,
+    /// What this answer took in: the tokens a provider had cached, of all it read.
+    pub used: Arc<Mutex<(u64, u64)>>,
 }
 
 const STOPPED: &str = "Stopped by the user";
@@ -244,6 +249,14 @@ impl Ctx {
     }
     pub fn step_set(&self, id: &str, f: impl FnOnce(&mut Value)) {
         self.with(|c, _| if let Some(i) = c.items.iter_mut().rev().find(|i| i["k"] == "step" && i["id"] == id) { f(i) });
+    }
+    /// More tokens read, `cached` of them from the provider's cache.
+    pub fn took(&self, (cached, all): (u64, u64)) { let mut u = self.used.lock().unwrap(); *u = (u.0 + cached, u.1 + all) }
+    /// Who answered, kept on the answer: `{model, effort, plan, cache}` (cache in percent, none when the provider doesn't say).
+    pub fn sign(&self, mut by: Value) {
+        let (cached, all) = *self.used.lock().unwrap();
+        by["cache"] = (all > 0).then(|| cached * 100 / all).into();
+        self.with(|c, _| if let Some(l) = c.items.iter_mut().rev().take_while(|i| i["k"] != "user").find(|i| i["k"] == "text") { l["by"] = by });
     }
     /// What it uses from here on: a tab, or a Windows app.
     pub fn using(&self, tab: Option<u32>, app: &str) {
@@ -304,12 +317,24 @@ pub fn picked() -> Option<(Value, String, String)> {
     Some((provider, model, if effort.is_empty() { "medium".into() } else { effort }))
 }
 
+/// Its id names files.
+fn is_id(s: &str) -> bool { !s.is_empty() && s.len() < 40 && s.bytes().all(|b| b.is_ascii_hexdigit()) }
+/// Documents, wherever Windows keeps it (OneDrive moves it).
+fn documents() -> Option<PathBuf> {
+    use windows::Win32::{System::Com::CoTaskMemFree, UI::Shell::{FOLDERID_Documents, SHGetKnownFolderPath, KF_FLAG_DEFAULT}};
+    unsafe {
+        let p = SHGetKnownFolderPath(&FOLDERID_Documents, KF_FLAG_DEFAULT, None).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as _));
+        s.map(PathBuf::from)
+    }
+}
 fn new_id() -> String {
     static N: AtomicU64 = AtomicU64::new(0);
     format!("{:x}{:04x}{:02x}", now(), std::process::id() & 0xffff, N.fetch_add(1, Relaxed) & 0xff)
 }
 
-/// `{chat, text, tabs, files, shot, project}`: said to a chat ("": a new one) from window `win`; the chat's id.
+/// `{chat, text, tabs, files, shot, project}`: said to a chat ("": a new one, an id not known yet: a new one of that id) from window `win`; the chat's id.
 /// While it answers, what's said goes to the answer under way.
 pub fn send(win: u32, v: &Value) -> Option<String> {
     let said = text(v, "text");
@@ -317,12 +342,12 @@ pub fn send(win: u32, v: &Value) -> Option<String> {
     if setting("ai_on") != "1" || (said.trim().is_empty() && files.is_empty()) { return None }
     let mut s = state();
     let s2 = &mut *s;
-    let id = Some(text(v, "chat")).filter(|c| s2.chats.contains_key(c)).unwrap_or_else(new_id);
+    let id = Some(text(v, "chat")).filter(|c| is_id(c)).unwrap_or_else(new_id);
     let chat = s2.chats.entry(id.clone()).or_insert_with(|| {
         let title = Some(text(v, "title")).filter(|t| !t.is_empty()).unwrap_or_else(|| short(said.trim().lines().next().unwrap_or_default(), 60));
         Chat { id: id.clone(), title, project: text(v, "project"), ..Default::default() }
     });
-    chat.at = now();
+    (chat.at, chat.archived) = (now(), false);
     let mut item = json!({"k": "user", "text": said, "at": chat.at, "tabs": tabs, "files": files, "shot": v["shot"] == true});
     s2.predicted.remove(&id);
     if let Some(run) = s2.runs.get_mut(&id) {
@@ -348,7 +373,7 @@ fn start(win: u32, chat: &str) {
         let Some(c) = s.chats.get(chat) else { return };
         let known = c.items.iter().filter(|i| i["k"] == "user").flat_map(|i| tools::hosts_in(i["text"].as_str().unwrap_or_default())).collect();
         s.runs.insert(chat.to_string(), Run { n, cancel: cancel.clone(), steer: vec![], tab: None, computer: String::new(), asking: HashMap::new() });
-        Ctx { chat: chat.to_string(), win, n, cancel, pages: Default::default(), known: Arc::new(known) }
+        Ctx { chat: chat.to_string(), win, n, cancel, pages: Default::default(), known: Arc::new(known), used: Default::default() }
     };
     bump(&[&LISTS, &CHATS]);
     std::thread::spawn(move || {
@@ -367,7 +392,7 @@ fn ended(ctx: &Ctx) {
     if let Some(c) = s.chats.get_mut(&ctx.chat) {
         for i in c.items.iter_mut() { if let Some(o) = i.as_object_mut() { o.remove("wait"); } }
         close_steps(c);
-        c.at = now();
+        (c.at, c.unread) = (now(), true);
         (title, failed) = (c.title.clone(), c.items.last().is_some_and(|i| i["k"] == "error"));
     }
     save_chat(&s, &ctx.chat);
@@ -410,9 +435,26 @@ fn stop_where(f: impl Fn(&Run) -> bool) {
     ids.iter().for_each(|c| stop(c));
 }
 
+/// Answers the last thing said once more, in other words with `said`: what came after it goes, and the models are told the chat anew.
+fn again(win: u32, chat: &str, said: Option<&str>) {
+    {
+        let mut s = state();
+        if s.runs.contains_key(chat) { return }
+        s.predicted.remove(chat);
+        if !s.chats.get_mut(chat).is_some_and(|c| rewind(c, said)) { return }
+    }
+    start(win, chat)
+}
+fn rewind(c: &mut Chat, said: Option<&str>) -> bool {
+    let Some(at) = c.items.iter().rposition(|i| i["k"] == "user") else { return false };
+    c.items.truncate(at + 1);
+    if let Some(t) = said.filter(|t| !t.trim().is_empty()) { c.items[at]["text"] = t.into() }
+    (c.wire, c.session) = (Value::Null, Value::Null);
+    true
+}
+
 fn forget(chat: &str) {
-    // Its id names files.
-    if chat.is_empty() || !chat.bytes().all(|b| b.is_ascii_hexdigit()) { return }
+    if !is_id(chat) { return }
     stop(chat);
     {
         let mut s = state();
@@ -451,6 +493,37 @@ pub fn actions(host: &zgx_script::ScriptHost, win: &Rc<Win>) {
         if let Some(c) = state().chats.get_mut(&**id) { if c.items.last().is_some_and(|i| i["k"] == "error") { c.items.pop(); } }
         start(w.id, id);
     });
+    // `{chat, text?}`: the last answer again, asked in other words with `text`.
+    let w = win.clone();
+    host.counted("chat_again", move |v| { let v = parse(&v); again(w.id, &text(&v, "chat"), v["text"].as_str()) });
+    // `{chat, i, vote: up|down|""}`: what the person thought of the item `i`; the model hears it with the next thing said.
+    host.counted("chat_vote", |v| {
+        let v = parse(&v);
+        let id = text(&v, "chat");
+        let mut s = state();
+        if let Some(i) = s.chats.get_mut(&id).and_then(|c| c.items.get_mut(v["i"].as_u64()? as usize)).filter(|i| i["k"] == "text") { i["vote"] = v["vote"].clone() }
+        save_chat(&s, &id);
+        bump(&[&CHATS]);
+    });
+    // `{chat, i}`: the answer `i` as a Markdown file in Documents, shown there.
+    host.counted("chat_note", |v| {
+        let v = parse(&v);
+        let Some((title, body)) = state().chats.get(&text(&v, "chat")).and_then(|c| Some((c.title.clone(), text(c.items.get(v["i"].as_u64()? as usize)?, "text")))) else { return };
+        let name: String = title.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { ' ' } else { c }).take(60).collect();
+        let name = Some(name.trim().trim_end_matches('.')).filter(|n| !n.is_empty()).unwrap_or("Perseus");
+        let Some(dir) = documents() else { return };
+        // Never over a file that's there.
+        let Some(path) = (1..1000).map(|n| dir.join(if n == 1 { format!("{name}.md") } else { format!("{name} {n}.md") })).find(|p| !p.exists()) else { return };
+        write(path.clone(), &body);
+        let _ = std::process::Command::new("explorer").arg("/select,").arg(path).spawn();
+    });
+    host.counted("chat_seen", |v| if let V::Str(id) = &v {
+        let mut s = state();
+        let Some(c) = s.chats.get_mut(&**id).filter(|c| c.unread) else { return };
+        c.unread = false;
+        save_chat(&s, id);
+        bump(&[&LISTS]);
+    });
     host.counted("chat_edit", |v| {
         let v = parse(&v);
         let id = text(&v, "id");
@@ -458,6 +531,7 @@ pub fn actions(host: &zgx_script::ScriptHost, win: &Rc<Win>) {
         if let Some(c) = s.chats.get_mut(&id) {
             if let Some(t) = v["title"].as_str() { c.title = t.to_string() }
             if let Some(p) = v["project"].as_str() { c.project = p.to_string() }
+            if let Some(a) = v["archived"].as_bool() { c.archived = a }
         }
         save_chat(&s, &id);
         bump(&[&LISTS, &CHATS]);
@@ -545,6 +619,17 @@ mod tests {
         assert!(!due(&a, "2026-12-26", 6, "09:30"));
         assert!(!due(&a, "2026-12-21", 1, "09:30"));
         assert!(!due(&json!({"time": "09:00", "on": false}), "2026-12-22", 2, "10:00"));
+    }
+    #[test]
+    fn an_answer_again_starts_from_what_was_said() {
+        let mut c = Chat { items: vec![json!({"k": "user", "text": "a"}), json!({"k": "text", "text": "b"}), json!({"k": "user", "text": "c", "tabs": [1]}), json!({"k": "step"}), json!({"k": "text", "text": "d"})],
+            wire: json!({"kind": "x"}), session: json!({"id": "s"}), ..Default::default() };
+        assert!(rewind(&mut c, Some("c2")));
+        assert_eq!(c.items.len(), 3);
+        assert_eq!(c.items[2], json!({"k": "user", "text": "c2", "tabs": [1]}));
+        assert!(c.wire.is_null() && c.session.is_null());
+        assert!(!rewind(&mut Chat::default(), None));
+        assert!(is_id("6a1f") && !is_id("../x") && !is_id(""));
     }
     #[test]
     fn a_list_changes_by_id_and_a_key_is_sealed() {

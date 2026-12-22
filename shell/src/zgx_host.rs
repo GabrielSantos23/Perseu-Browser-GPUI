@@ -556,6 +556,14 @@ fn build(cx: &mut WindowContext, start: Start) {
             None => { m.open(&url, true); }
         }
     });
+    // `<tab>,<name>`: a tab on one of those pages goes to another (a chat to the next, ui/chat.luau).
+    let m = model.clone();
+    host.counted("own_go", move |v| {
+        let Value::Str(v) = &v else { return };
+        let Some((id, name)) = v.split_once(',') else { return };
+        let (Ok(id), mut m) = (id.parse(), m.borrow_mut()) else { return };
+        if let Some(t) = m.tab_mut(id).filter(|t| t.url.starts_with("perseus://")) { t.url = format!("perseus://{name}") }
+    });
     let (w, m) = (web.clone(), model.clone());
     host.counted("tab_close", move |v| {
         let Some(id) = v.as_f64().map(|id| id as u32) else { return };
@@ -1051,6 +1059,10 @@ fn build(cx: &mut WindowContext, start: Start) {
     let onb_jobs: Rc<RefCell<Vec<crate::zgx_onboarding::Job>>> = Rc::new(RefCell::new(if onb_page == "importing" { crate::zgx_onboarding::demo_jobs(&onb_sources) } else { vec![] }));
     let mut last_onb = crate::zgx_onboarding::json(first_run, &onb_page, &onb_sources, &onb_marked, &[]);
     let onb_shared = host.shared("onboarding", Value::from_json(&last_onb).unwrap_or_default());
+    // Perseus' own icon, over the chats (ui/agent.luau).
+    if let Ok(i) = image::load_from_memory(include_bytes!("../assets/perseus.png")).map(|i| i.thumbnail(96, 96).into_rgba8()) {
+        host.image("app_icon", zgx::image::ImageData::new(i.width(), i.height(), i.into_raw()).ok().map(std::sync::Arc::new));
+    }
     // Setup's light from above and the mark, its two faces.
     if first_run {
         for (name, (w, h, px)) in crate::zgx_onboarding::pictures() {
@@ -1570,6 +1582,8 @@ fn build(cx: &mut WindowContext, start: Start) {
         // The mouse resting on the window's edge strip while the sidebar hides (ui/sidebar.luau peeks it): seen
         // from where the pointer is, so the page needn't be cut there (a cut showed as a grey bar on dark pages).
         let edge_hover = host.shared("edge_hover", Value::Bool(false));
+        let link_shared = host.shared("hover_link", Value::from_json(r#"{"url":""}"#).unwrap_or_default());
+        let (mut last_link, mut link_icon) = (String::new(), (String::new(), false));
         let mut edge_was = false;
         let top_hover = host.shared("top_hover", Value::Bool(false));
         let mut top_was = false;
@@ -1822,6 +1836,7 @@ fn build(cx: &mut WindowContext, start: Start) {
                 snaps_seen = now;
             }
             let active = m.active;
+            w.seen(active);
             for t in m.tabs.iter_mut() {
                 // Its snapshot: 1.2 s after a load ends and every 60 s while it shows (main.rs), and a new
                 // picture on disk goes to the scripts as `host:snap<id>` (ui/sidebar.luau's preview).
@@ -1884,6 +1899,7 @@ fn build(cx: &mut WindowContext, start: Start) {
                         if t.title != s.title { t.title = s.title.clone() }
                         t.loading = s.loading;
                         t.audio = s.media.as_ref().is_some_and(|m| m.playing);
+                        t.news = s.notified && t.id != active;
                         // A new icon goes to the scripts as `host:fav<id>` (ui/bar.luau `B.favicon`).
                         if s.icon_gen != t.icon && (s.icon.is_some() || t.icon != STORED_ICON) {
                             if let Some(i) = &s.icon {
@@ -2136,6 +2152,21 @@ fn build(cx: &mut WindowContext, start: Start) {
                     && if side == 1 { x >= 0.0 && x < reach } else { x < rc.right as f32 && x >= rc.right as f32 - reach },
                 _ => false,
             };
+            // The link under the pointer (ui/app.luau's pill), with the pointer's x while it's down where the pill sits.
+            let link = split.map_or(vec![tab], |s| s.ids().collect()).into_iter().find_map(|id| w.read(id, |s| s.link.clone()).filter(|l| !l.is_empty())).unwrap_or_default();
+            let low = local.filter(|(_, y)| *y > rc.bottom as f32 - 64.0 * ppp).map_or(-1, |(x, _)| (x / ppp / 16.0) as i32 * 16);
+            let site = web::host(&link);
+            if !link.is_empty() && site != link_icon.0 {
+                let img = store::load_icon(&site).and_then(|(size, rgba)| zgx::image::ImageData::new(size[0] as u32, size[1] as u32, rgba).ok());
+                link_icon = (site, img.is_some());
+                icon_host.image("favlink", img.map(std::sync::Arc::new));
+            }
+            let lj = serde_json::json!({"url": link, "low": if link.is_empty() { -1 } else { low }, "icon": link_icon.1}).to_string();
+            if lj != last_link {
+                let (sh, v) = (link_shared.clone(), Value::from_json(&lj).unwrap_or_default());
+                later.push(Box::new(move || { sh.set(v); }));
+                last_link = lj;
+            }
             if edge_now != edge_was {
                 edge_was = edge_now;
                 let sh = edge_hover.clone();

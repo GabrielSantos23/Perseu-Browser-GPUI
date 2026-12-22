@@ -54,6 +54,9 @@ pub fn run(ctx: &Ctx) {
         "claude_code" | "codex" => engine(ctx, &provider, &model, &effort, &system, &chat),
         _ => api(ctx, &provider, &model, &effort, &system, &chat),
     };
+    let named = provider["models"].as_array().into_iter().flatten().find(|m| m["id"] == model.as_str()).map(|m| text(m, "name")).filter(|n| !n.is_empty()).unwrap_or_else(|| if model.is_empty() { name.clone() } else { model.clone() });
+    let plan = matches!(provider["kind"].as_str(), Some("claude_code" | "codex"));
+    ctx.sign(json!({"model": named, "effort": effort, "plan": plan}));
     if let Err(Fail(what, arg, detail)) = done { ctx.fail(what, if arg.is_empty() { &name } else { &arg }, &detail) }
 }
 
@@ -62,12 +65,12 @@ pub fn once(system: &str, ask: &str) -> Result<String, String> {
     let (provider, model, _) = picked().ok_or("no provider")?;
     let said = |f: Fail| f.2;
     match provider["kind"].as_str().unwrap_or_default() {
-        "claude_code" => claude(&model, "low", system, None, None, &json!([{"type": "text", "text": ask}]), &AtomicBool::new(false), &mut |_| {}).map(|(t, _)| t).map_err(said),
+        "claude_code" => claude(&model, "low", system, None, None, &json!([{"type": "text", "text": ask}]), &AtomicBool::new(false), &mut |_| {}).map(|(t, ..)| t).map_err(said),
         "codex" => Err("not offered".into()),
         kind => {
             let anthropic = kind == "anthropic";
             let messages = vec![json!({"role": "user", "content": ask})];
-            let (m, _) = stream(&provider, &model, "low", system, &[], &messages, anthropic, &AtomicBool::new(false), &mut |_| {}).map_err(said)?;
+            let (m, ..) = stream(&provider, &model, "low", system, &[], &messages, anthropic, &AtomicBool::new(false), &mut |_| {}).map_err(said)?;
             Ok(if anthropic { m["content"].as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect() } else { text(&m, "content") })
         }
     }
@@ -135,6 +138,12 @@ fn message(ctx: &Ctx, past: &[Value], item: &Value) -> Vec<Value> {
         });
     }
     let mut out: Vec<Value> = pictures.into_iter().map(|p| json!({"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": p}})).collect();
+    // A thumb on the last answer, for this one to be better by.
+    match past.iter().rev().find(|i| i["k"] == "text").and_then(|i| i["vote"].as_str()) {
+        Some("up") => around.push("(The user marked your last answer as good.)".into()),
+        Some("down") => around.push("(The user marked your last answer as not good. Change your approach.)".into()),
+        _ => {}
+    }
     around.push(text(item, "text"));
     out.push(json!({"type": "text", "text": around.join("\n\n")}));
     out
@@ -191,7 +200,7 @@ fn api(ctx: &Ctx, provider: &Value, model: &str, effort: &str, system: &str, cha
         let mut said = String::new();
         let got = stream(provider, model, effort, system, &tools, &messages, anthropic, &ctx.cancel, &mut |t| { said += t; ctx.say(t) });
         let (reply, why) = match got {
-            Ok(r) => r,
+            Ok((m, why, used)) => { ctx.took(used); (m, why) }
             Err(f) => {
                 // Stopped or cut off: what was said stays said.
                 if !said.is_empty() { messages.push(json!({"role": "assistant", "content": said})); keep(&messages) }
@@ -289,7 +298,7 @@ fn refused(e: ureq::Error) -> Fail {
 
 /// One request, its answer as it comes: the words to `say`, the whole message and why it ended back.
 #[allow(clippy::too_many_arguments)]
-fn stream(provider: &Value, model: &str, effort: &str, system: &str, tools: &[Value], messages: &[Value], anthropic: bool, cancel: &AtomicBool, say: &mut dyn FnMut(&str)) -> Turn<(Value, String)> {
+fn stream(provider: &Value, model: &str, effort: &str, system: &str, tools: &[Value], messages: &[Value], anthropic: bool, cancel: &AtomicBool, say: &mut dyn FnMut(&str)) -> Turn<(Value, String, (u64, u64))> {
     let mut r = request(provider, if anthropic { "/v1/messages" } else { "/chat/completions" }, true)?;
     let body = if anthropic {
         // Older models take neither effort nor adaptive thinking.
@@ -313,13 +322,14 @@ fn stream(provider: &Value, model: &str, effort: &str, system: &str, tools: &[Va
         let base = text(provider, "base");
         // Others refuse a field they don't know.
         let thinks = base.contains("openrouter.ai") || (base.contains("api.openai.com") && !model.starts_with("gpt-4") && !model.starts_with("gpt-3"));
+        if base.contains("openrouter.ai") || base.contains("api.openai.com") { b["stream_options"] = json!({"include_usage": true}) }
         if thinks { b["reasoning_effort"] = if effort == "max" { "xhigh" } else { effort }.into() }
         if !tools.is_empty() { b["tools"] = tools.iter().map(|t| json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["input_schema"]}})).collect() }
         b
     };
     let a = r.send_string(&body.to_string()).map_err(refused)?;
     let mut got = if anthropic { Got::Anthropic(vec![], vec![]) } else { Got::OpenAi(json!({"role": "assistant", "content": ""})) };
-    let mut why = String::new();
+    let (mut why, mut used) = (String::new(), (0, 0));
     for line in BufReader::new(a.into_reader()).lines() {
         if cancel.load(Relaxed) { return Err(Fail("", String::new(), String::new())) }
         let line = line.map_err(|e| Fail(NOT_REACHED, String::new(), e.to_string()))?;
@@ -327,9 +337,20 @@ fn stream(provider: &Value, model: &str, effort: &str, system: &str, tools: &[Va
         let Ok(v) = serde_json::from_str::<Value>(data.trim()) else { continue };
         if let Some(e) = v["error"]["message"].as_str() { return Err(Fail("{} couldn't answer.", String::new(), e.to_string())) }
         got.take(&v, &mut why, say);
+        // Anthropic's comes as the message starts, the others' at the end.
+        for u in [&v["message"]["usage"], &v["usage"]] { let n = read_of(u); if n.1 > used.1 { used = n } }
     }
     if why.is_empty() { return Err(Fail(NOT_REACHED, String::new(), "The answer ended early".into())) }
-    Ok((got.whole(), why))
+    Ok((got.whole(), why, used))
+}
+/// What a usage says was read: from the cache, and in all. Anthropic counts what was cached apart, the others within.
+fn read_of(u: &Value) -> (u64, u64) {
+    let n = |v: &Value| v.as_u64().unwrap_or(0);
+    if u["cache_read_input_tokens"].is_u64() || u["cache_creation_input_tokens"].is_u64() {
+        let cached = n(&u["cache_read_input_tokens"]);
+        return (cached, cached + n(&u["cache_creation_input_tokens"]) + n(&u["input_tokens"]));
+    }
+    (n(&u["prompt_tokens_details"]["cached_tokens"]).max(n(&u["cached_input_tokens"])), n(&u["prompt_tokens"]).max(n(&u["input_tokens"])))
 }
 
 /// An answer put together from its events.
@@ -422,7 +443,7 @@ fn engine(ctx: &Ctx, provider: &Value, model: &str, effort: &str, system: &str, 
     let go = |session: Option<&str>| {
         let content = if session.is_some() { content.clone() } else { with_past(past, content.clone()) };
         if which == "codex" { codex(ctx, model, effort, system, session, &own, &content) } else {
-            claude(model, effort, system, session, Some((&own, &chat_dir(&ctx.chat))), &json!(content), &ctx.cancel, &mut |t| ctx.say(t)).map(|(_, id)| id)
+            claude(model, effort, system, session, Some((&own, &chat_dir(&ctx.chat))), &json!(content), &ctx.cancel, &mut |t| ctx.say(t)).map(|(_, id, used)| { ctx.took(used); id })
         }
     };
     let got = match go(session.as_deref()) {
@@ -470,7 +491,7 @@ fn lines(mut cmd: Command, input: &str, cancel: &AtomicBool, each: &mut dyn FnMu
 
 /// Claude Code for one answer: none of its own tools, none of the person's Claude Code settings. Its words and session.
 #[allow(clippy::too_many_arguments)]
-fn claude(model: &str, effort: &str, system: &str, session: Option<&str>, own: Option<(&mcp::Own, &std::path::Path)>, content: &Value, cancel: &AtomicBool, say: &mut dyn FnMut(&str)) -> Turn<(String, String)> {
+fn claude(model: &str, effort: &str, system: &str, session: Option<&str>, own: Option<(&mcp::Own, &std::path::Path)>, content: &Value, cancel: &AtomicBool, say: &mut dyn FnMut(&str)) -> Turn<(String, String, (u64, u64))> {
     let exe = CLAUDE.as_ref().ok_or(Fail("Couldn't start {}.", String::new(), String::new()))?;
     let mut cmd = Command::new(exe);
     cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages", "--strict-mcp-config", "--disable-slash-commands"])
@@ -486,7 +507,7 @@ fn claude(model: &str, effort: &str, system: &str, session: Option<&str>, own: O
         cmd.arg("--no-session-persistence").current_dir(chat_dir("0"));
     }
     if let Some(s) = session { cmd.args(["--resume", s]); }
-    let (mut all, mut id, mut wrong, mut over, mut began) = (String::new(), String::new(), String::new(), false, false);
+    let (mut all, mut id, mut wrong, mut over, mut began, mut used) = (String::new(), String::new(), String::new(), false, false, (0, 0));
     let input = format!("{}\n", json!({"type": "user", "message": {"role": "user", "content": content}}));
     let err = lines(cmd, &input, cancel, &mut |v| {
         if let Some(s) = v["session_id"].as_str() { id = s.into() }
@@ -494,14 +515,14 @@ fn claude(model: &str, effort: &str, system: &str, session: Option<&str>, own: O
         match (v["type"].as_str().unwrap_or_default(), e["type"].as_str().unwrap_or_default()) {
             ("stream_event", "content_block_start") if e["content_block"]["type"] == "text" => { if began { say("\n\n") } began = true }
             ("stream_event", "content_block_delta") => if let Some(t) = e["delta"]["text"].as_str() { all += t; say(t) },
-            ("result", _) => { over = true; if v["is_error"] == true { wrong = v["result"].as_str().map(str::to_string).unwrap_or_else(|| v["errors"].to_string()) } }
+            ("result", _) => { over = true; used = read_of(&v["usage"]); if v["is_error"] == true { wrong = v["result"].as_str().map(str::to_string).unwrap_or_else(|| v["errors"].to_string()) } }
             _ => {}
         }
     });
     if let Some(f) = config { let _ = std::fs::remove_file(f); }
     let err = err?;
     if !wrong.is_empty() || !over { return Err(engine_said(if wrong.is_empty() { &err } else { &wrong })) }
-    Ok((all, id))
+    Ok((all, id, used))
 }
 fn engine_said(what: &str) -> Fail {
     let low = what.to_lowercase();
@@ -540,7 +561,7 @@ fn codex(ctx: &Ctx, model: &str, effort: &str, system: &str, session: Option<&st
     let err = lines(cmd, &input.join("\n\n"), &ctx.cancel, &mut |v| match v["type"].as_str().unwrap_or_default() {
         "thread.started" => id = text(v, "thread_id"),
         "item.completed" if v["item"]["type"] == "agent_message" => { ctx.say("\n\n"); ctx.say(v["item"]["text"].as_str().unwrap_or_default()) }
-        "turn.completed" => over = true,
+        "turn.completed" => { over = true; ctx.took(read_of(&v["usage"])) }
         "turn.failed" => wrong = v["error"]["message"].as_str().unwrap_or("failed").to_string(),
         "error" if wrong.is_empty() => wrong = text(v, "message"),
         _ => {}
@@ -572,6 +593,13 @@ mod tests {
         assert_eq!((why.as_str(), said.trim()), ("tool_use", "Oi"));
         assert_eq!(m["content"][0]["signature"], "sig");
         assert_eq!(calls(&m, true), [("t".into(), "click".into(), Some(json!({"ref": "e1"})))]);
+    }
+    #[test]
+    fn the_cache_is_counted_as_each_provider_says_it() {
+        assert_eq!(read_of(&json!({"input_tokens": 10, "cache_read_input_tokens": 80, "cache_creation_input_tokens": 10})), (80, 100));
+        assert_eq!(read_of(&json!({"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 40}})), (40, 100));
+        assert_eq!(read_of(&json!({"input_tokens": 100, "cached_input_tokens": 25})), (25, 100));
+        assert_eq!(read_of(&Value::Null), (0, 0));
     }
     #[test]
     fn chat_completions_make_a_message() {
