@@ -814,6 +814,8 @@ function B.compactAddress(): any
 			require("./autofill").key(26, 15, R.sm),
 			K.iconButton { icon = "star", size = 26, rounded = R.sm, tip = "Bookmark this page", keys = "Ctrl+D", run = function() require("./bookmarks").toggle() end },
 			reader, translate,
+			ui.show(function() return M.pref("assistant_button") == "1" and require("./chat").available() end, function()
+				return K.iconButton { icon = "sparkles", size = 26, rounded = R.sm, tip = "Assistant", keys = "Ctrl+E", run = require("./chat").toggle } end),
 			B.panelButton { kind = "sitemenu", key = key, icon = "sliders-horizontal", size = 26, rounded = R.sm, tip = "Site controls", align = "end" } }),
 	}
 	return omniPopover(key, field, 560)
@@ -926,8 +928,10 @@ end
 
 -- The bar's tools: pinned extensions, Extensions and Downloads together on a pill a step off the bar's colour.
 function B.tools(where: string, nested: boolean?): any
+	-- The assistant's panel, on a page it can sit beside (ui/chat.luau).
+	local function assistant(): boolean return M.pref("assistant_button") == "1" and require("./chat").available() end
 	local function any(): boolean
-		return #pinnedExts:get() > 0 or M.get("extensions_button") or (M.get("downloads_button") and not nested)
+		return #pinnedExts:get() > 0 or M.get("extensions_button") or (M.get("downloads_button") and not nested) or assistant()
 	end
 	return K.row { gap = 4, items = "center", shrink = 0,
 		-- A private window says so (shell.rs `toolbar`'s bar_private).
@@ -940,7 +944,9 @@ function B.tools(where: string, nested: boolean?): any
 			ui.each(pinnedExts, function(e) return pinnedExt(e, where) end, { key = function(e) return `{e.id}|{e.name}|{e.image}` end }),
 			ui.show(function() return M.get("extensions_button") end, B.extensionsButton(where)),
 			ui.show(function() return M.get("downloads_button") and not nested end,
-				B.panelButton { kind = "downloads", key = where, icon = "arrow-down-to-line", round = true, tip = "Downloads", keys = "Ctrl+J", align = "end" }) })),
+				B.panelButton { kind = "downloads", key = where, icon = "arrow-down-to-line", round = true, tip = "Downloads", keys = "Ctrl+J", align = "end" }),
+			ui.show(assistant, function() return K.iconButton { icon = "sparkles", size = S.bar_button, round = true, tip = "Assistant", keys = "Ctrl+E", run = require("./chat").toggle,
+				extra = { bg = function() return if require("./chat").shown() then c("active") else "#00000000" end } } end) })),
 	}
 end
 -- Windows' caption buttons (46 wide), close turning red.

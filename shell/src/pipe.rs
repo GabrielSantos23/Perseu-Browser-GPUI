@@ -145,7 +145,7 @@ fn relaunch() -> Result<i32, String> {
 fn call(method: &str, params: Value) -> Result<Value, String> { call_in(None, method, params) }
 
 /// The same, to the target a session (`Target.attachToTarget`, flattened) is attached to.
-fn call_in(session: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
+pub fn call_in(session: Option<&str>, method: &str, params: Value) -> Result<Value, String> {
     let p = PIPE.get().ok_or("extensions install at the next start this run")?;
     let id = p.next.fetch_add(1, Ordering::Relaxed);
     let (tx, rx) = mpsc::channel();
@@ -166,6 +166,12 @@ fn call_in(session: Option<&str>, method: &str, params: Value) -> Result<Value, 
     }
     answer?
 }
+
+/// A session with the page at DevTools `target` (assistant/tools.rs), until `detach`.
+pub fn attach(target: &str) -> Result<String, String> {
+    call("Target.attachToTarget", json!({ "targetId": target, "flatten": true }))?["sessionId"].as_str().map(str::to_string).ok_or_else(|| "no session".into())
+}
+pub fn detach(session: &str) { let _ = call("Target.detachFromTarget", json!({ "sessionId": session })); }
 
 /// Gives extension `id` what a click on its toolbar button would, for the page at DevTools `target`: activeTab, and
 /// tabCapture of that tab. Chromium does it for Perseus' pages only with perseus-cef's

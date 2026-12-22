@@ -5,6 +5,10 @@ gets to use the browser, and how it should be built. It was planned on Linux
 on 2026-11-26 from the code at `17dae58`. The first part is built (see
 [Where it stands](#where-it-stands)). Nothing in it has run on a Mac yet.
 
+> Changed in December 2026: the browser now has an assistant of its own, the side panel
+> (`shell/src/assistant`, `shell/ui/chat.luau`). It ships no model and no key: it uses the ones the person
+> connects, and Settings › Assistant turns it off. The rule below still holds for what this page describes.
+
 The rule it follows: **Orbit has no AI in it.** No model, no chat, no API key,
 nothing that calls an AI service. It offers a way in, and shows plainly when
 something has come in. It is an experimental feature: its switch is under

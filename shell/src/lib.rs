@@ -2,6 +2,7 @@
 //! (`web`). Values come from MECHANICS.md.
 mod account;
 mod anim;
+mod assistant;
 mod apps;
 mod blocker;
 mod boost;

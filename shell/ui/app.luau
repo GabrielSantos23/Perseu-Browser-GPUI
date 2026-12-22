@@ -7,6 +7,8 @@ local M = require("./model")
 local K = require("./kit")
 -- Loaded here, outside any computation: the sidebar and the strip read it from theirs, which would own its timers.
 require("./split")
+-- First: loaded from inside a computed of the bar or the sidebar, its own would go with that one's next turn.
+local CH = require("./chat")
 local B = require("./bar")
 local SB = require("./sidebar")
 local St = require("./strip")
@@ -119,6 +121,8 @@ local corner = ui.popover {
 local function closeCorner(): boolean
 	if cornerCaps() then return capsOpen:get() end
 	if not M.nested() or (M.right() and SB.room:get() > S.gutter + 0.5) then return false end
+	-- The assistant's panel has that corner.
+	if not M.right() and CH.room:get() > 1 and not topHidden() then return false end
 	return not topHidden() or topPeek:get()
 end
 local function closeStrip(w: number, h: number): any
@@ -150,6 +154,8 @@ local insets = ui.computed(function()
 	-- top corners stay square under it, only the card's own are round.
 	local headed = p == "docked" or (p ~= "compact" and M.nested())
 	if topHidden() then top, headed = g, false end
+	-- The assistant's panel (ui/chat.luau), on the side the sidebar isn't.
+	if M.right() then l += CH.room:get() else r += CH.room:get() end
 	return { l, top, r, headed }
 end)
 local cl, ct, cr = ui.state("card_l", 0), ui.state("card_t", 0), ui.state("card_r", 0)
@@ -448,6 +454,13 @@ local RUN = {
 	group_tabs = M.groupBySite,
 	close_duplicates = M.closeDuplicates,
 	ask_page = function() require("./ask").page() end,
+	assistant = CH.toggle,
+	assistant_new = CH.fresh,
+	model_menu = CH.modelMenu,
+	loadout_1 = function() CH.loadout(1) end,
+	loadout_2 = function() CH.loadout(2) end,
+	loadout_3 = function() CH.loadout(3) end,
+	loadout_4 = function() CH.loadout(4) end,
 	devtools = function() ui.invoke("page_devtools") end,
 	-- The tab's video in its own window, or back (ui.invoke "page_pip" with no point).
 	pip = function() ui.invoke("page_pip", "") end,
@@ -676,6 +689,7 @@ local beside = ui.row { w_full = true, h_full = true,
 			nested = function() return card(ui.column { w_full = true, gap = 0,
 				ui.show(function() return not onNewTab() end, B.attached(true)), BM.bar(true) }) end,
 			plain = function() return ui.column { w_full = true, grow = 1, gap = 0, BM.bar(false), card() } end }) },
+	CH.panel(),
 }
 -- Tabs on top and Compact: the strip, then the card (headed by the docked bar in Tabs on top).
 local on_top = ui.column { w_full = true, h_full = true,
@@ -683,8 +697,8 @@ local on_top = ui.column { w_full = true, h_full = true,
 		hidden = function() return ui.div { h = S.gutter, shrink = 0 } end,
 		docked = function() return St.strip(false) end,
 		compact = function() return St.strip(true) end }),
-	ui.column { grow = 1, w_full = true, px = S.gutter, pb = S.gutter,
-		ui.switch(function() return if topHidden() then "hidden" else M.get("placement") end, {
+	ui.row { grow = 1, min_h = 0, w_full = true, pb = S.gutter, items = "stretch",
+		ui.column { grow = 1, min_w = 0, h_full = true, px = S.gutter, ui.switch(function() return if topHidden() then "hidden" else M.get("placement") end, {
 			hidden = function() return card() end,
 			-- Tabs on top: the docked bar heads a page; a new tab has its own search, as egui's.
 			docked = function()
@@ -693,6 +707,7 @@ local on_top = ui.column { w_full = true, h_full = true,
 					BM.bar(true) })
 			end,
 			compact = function() return ui.column { w_full = true, grow = 1, gap = 0, BM.bar(false), card() } end }) },
+		CH.panel() },
 }
 
 -- A layout change brings the chrome back as relayout.rs does, once the card has moved (420 ms): the parts by where
@@ -752,6 +767,8 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 	cornerNotice,
 	updateToast,
 	restartToast,
+	-- What the assistant is using, with Stop, over the page's bottom.
+	CH.pill(function() return (cl:get() + ui.window.size:get().width - cr:get()) / 2 end),
 	CM.view,
 	require("./dialog").view,
 	require("./switcher").view,

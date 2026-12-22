@@ -203,6 +203,12 @@ local function chatTab(url: string): any
 end
 local chatRows = ui.computed(function()
 	local out, seen = {}, {}
+	-- The assistant's own (ui/chat.luau), then those with an AI's site.
+	if require("./chat").enabled() then
+		for i, ch in ui.shared("assistant", {}):get().chats or {} do
+			if i <= chatLimit:get() then table.insert(out, { url = "assistant:" .. ch.id, title = ch.title, own = ch.id }) end
+		end
+	end
 	local list = savedChats:get()
 	for i = #list, math.max(#list - chatLimit:get() + 1, 1), -1 do
 		local b = list[i]
@@ -214,12 +220,25 @@ local chatRows = ui.computed(function()
 	if not M.get("chats_open") then
 		local now = M.activeTab()
 		local kept = {}
-		for _, r in out do if now and now.url == r.url then table.insert(kept, r) end end
+		for _, r in out do if now and not r.own and now.url == r.url then table.insert(kept, r) end end
 		return kept
 	end
 	return out
 end)
+-- One of the assistant's chats: a press shows it in its panel.
+local function ownChat(r: any): any
+	local CH = require("./chat")
+	local on = function() return CH.shown() and ui.shared("chat", {}):get().id == r.own end
+	return K.row { w_full = true, h = S.row, pl = 9, pr = 6, gap = 9, rounded = R.sm, items = "center", shrink = 0,
+		bg = function() return if on() then c("active") else "#00000000" end, hover = { bg = c("raised") }, on_click = function() CH.show(r.own) end,
+		context_menu = K.context(function() local ch = { id = r.own, title = r.title } return {
+			{ label = "Rename…", icon = "pencil", run = function() CH.rename(ch) end }, "sep",
+			{ label = "Delete…", icon = "trash-2", danger = true, run = function() CH.delete(ch) end } } end), context_menu_style = K.contextStyle,
+		K.icon("sparkles", 13, c("text_tertiary")),
+		K.text(r.title, "body", function() return if on() then c("text") else c("text_tab") end, { literal = true, grow = 1, min_w = 0, truncate = true }) }
+end
 local function chatRow(r: any): any
+	if r.own then return ownChat(r) end
 	local tab = function() return chatTab(r.url) end
 	local on = function() local tb, now = tab(), M.activeTab() return tb ~= nil and now ~= nil and tb.id == now.id end
 	local label = if (r.title or "") == "" then (r.url:match("^https?://([^/]+)") or r.url) else r.title
@@ -379,6 +398,9 @@ local function foot(): any
 	local pill = ui.computed(function() return (M.space:get() - 1) * (tile + 2) end)
 	return K.row { w_full = true, h = 32, items = "center", shrink = 0,
 		B.panelButton { kind = "downloads", key = "foot", icon = "arrow-down-to-line", size = 28, tip = "Downloads", keys = "Ctrl+J", up = true, align = "start" },
+		-- The assistant's panel, where no bar over the page has its button (B.tools).
+		ui.show(function() return M.pref("assistant_button") == "1" and not M.nested() and require("./chat").available() end, function()
+			return K.iconButton { icon = "sparkles", tip = "Assistant", keys = "Ctrl+E", run = require("./chat").toggle } end),
 		K.div { grow = 1, h = 32, window_drag = true },
 		-- Settings › Spaces › Show spaces as › Menu: the space you're in, its name; a click lists them all.
 		ui.show(function() return M.pref("spaces_style") == "menu" end, (function()
@@ -441,8 +463,8 @@ function SB.panel(): any
 			ui.show(function() return M.get("chats_open") and #chatRows:get() == 0 end, K.row { h = 24, pl = 7, items = "center",
 				K.text("Chats you open with an AI show here", "small", c("text_muted"), { truncate = true }) }),
 			K.column { w_full = true, gap = ROW_GAP, layout = "height", layout_duration = 200, layout_clip = true,
-				ui.each(chatRows, function(r: any) return chatRow(r) end, { key = function(r) return r.url end }) },
-			ui.show(function() return M.get("chats_open") and #savedChats:get() > chatLimit:get() end,
+				ui.each(chatRows, function(r: any) return chatRow(r) end, { key = function(r) return r.url .. (if r.own then r.title else "") end }) },
+			ui.show(function() return M.get("chats_open") and math.max(#savedChats:get(), #(ui.shared("assistant", {}):get().chats or {})) > chatLimit:get() end,
 				K.row { w_full = true, h = S.row, pl = 9, gap = 9, rounded = R.sm, items = "center", shrink = 0, hover = { bg = c("raised") },
 					role = "button", label = "Show more chats", on_click = function() chatLimit:set(chatLimit:peek() + 12) end,
 					K.icon("chevron-down", 13, c("text_tertiary")),

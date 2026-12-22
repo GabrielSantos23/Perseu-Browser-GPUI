@@ -124,6 +124,7 @@ local ROUTES = {
 	{ "tidy_tabs", "Tabs", "panels-top-left", 2 }, { "spaces", "Spaces", "layout-grid", 2 },
 	{ "shortcuts", "Keyboard shortcuts", "keyboard", 2 }, { "performance", "Performance", "gauge", 2 },
 	{ "translate", "Translation", "languages", 2 }, { "ask", "Ask AI", "sparkles", 2 }, { "extensions", "Extensions", "puzzle", 2 },
+	{ "ai", "Assistant", "message-circle", 3, require("./aisettings").PAGES },
 	{ "privacy", "Privacy & security", "shield", 4, { { "privacy", "Privacy" }, { "private_browsing", "Private browsing" }, { "passwords", "Passwords" }, { "autofill", "Addresses & cards" } } },
 	{ "developer", "Developer", "square-terminal", 4 }, { "about", "About", "info", 4 },
 }
@@ -132,6 +133,7 @@ local TITLES = { privacy = "Privacy", private_browsing = "Private browsing", pas
 local function title(id: string): string
 	if TITLES[id] then return TITLES[id] end
 	for _, r in ROUTES do if r[1] == id then return if id == "account" then "Account" else r[2] end end
+	for _, p in require("./aisettings").PAGES do if p[1] == id then return p[2] end end
 	return "Settings"
 end
 
@@ -723,6 +725,7 @@ local function sections(id: string): { any }
 				{ sw = "show_full_url", title = "Show full address" },
 				{ seg = "bookmarks_bar", title = "Bookmarks bar", opts = { { "always", "Always" }, { "newtab", "New tab" }, { "never", "Never" } } } } },
 			{ "Toolbar", {
+				{ sw = "assistant_button", title = "Assistant button", desc = "On web pages. It opens the chat beside the page." },
 				{ sw = "downloads_button", title = "Downloads button" },
 				{ sw = "extensions_button", title = "Extensions button" },
 				{ sw = "reader_button", title = "Reader mode button", desc = "Beside the address at the top, on pages with an article to read." } } },
@@ -765,6 +768,8 @@ local function sections(id: string): { any }
 		return translateSections()
 	elseif id == "ask" then
 		return require("./ask").sections()
+	elseif id == "ai" or id:sub(1, 3) == "ai_" then
+		return require("./aisettings").sections(id, recorder)
 	elseif id == "performance" then
 		local saving = get("memory_saver") == "1"
 		local out = {
@@ -1078,13 +1083,14 @@ local function page(): any
 				elseif route == "autofill" then ui.json.encode(require("./autofill").kept:get())
 				elseif route == "privacy" then M.pref("device_sites") .. "|" .. M.pref("block_off_sites") .. "|" .. M.pref("cookie_off_sites") .. M.pref("cookie_decline") .. "|" .. ui.json.encode(permitted:get() or {})
 				elseif route == "shortcuts" then M.pref("keymap")
+				elseif route == "ai" or route:sub(1, 3) == "ai_" then require("./aisettings").key(route)
 				elseif route == "translate" then M.pref("translate") .. M.pref("translate_others") .. M.pref("translate_langs") .. M.translateTo() .. require("./l10n").lang:get()
 				elseif route == "extensions" then ui.json.encode(ui.shared("extensions", {}):get()) .. M.pref("show_ext_ids")
 				elseif route == "performance" then get("memory_saver") .. M.pref("never_sleep") .. "|" .. M.pref("sleep_soon")
 				elseif route == "tidy_tabs" then get("archive_idle") .. #M.archived:get() .. M.pref("focus_sites")
 				elseif route == "spaces" then ui.json.encode(M.spaces:get()) .. M.space:get() .. #M.tabs:get() .. ui.json.encode(ui.shared("profiles", {}):get())
 				-- Not every tick of a download: the row follows those itself.
-				elseif route == "account" then ui.json.encode(acct:get())
+				elseif route == "account" then ui.json.encode(acct:get()) .. M.pref("card_style")
 				elseif route == "about" then (function() local u = update:get() return `{u.ready}|{u.store}|{u.version}` end)() else ""
 			return { (if q ~= "" then "search:" .. q else route) .. "|" .. get("placement") .. get("sidebar_bar") .. "|" .. vault }
 		end), function(full: string)
@@ -1154,75 +1160,63 @@ local function since(iso: string?): string
 	return if isPt() then `MEMBRO DESDE {MONTHS.pt[m]:upper()} DE {y}` else `MEMBER SINCE {MONTHS.en[m]:upper()} {y}`
 end
 
--- The card's planet, in pixels: each row's runs of one colour (x, y, length, colour) on a 22-cell grid.
-local PLANET = (function()
-	local G, out = 22, {}
-	local cr, sr = math.cos(math.rad(-22)), math.sin(math.rad(-22))
-	local stars = { ["2,3"] = true, ["19,2"] = true, ["17,19"] = true, ["3,17"] = true, ["20,11"] = true, ["9,1"] = true }
-	for y = 0, G - 1 do
-		local run, from = nil, 0
-		for x = 0, G do
-			local col = nil
-			if x < G then
-				local dx, dy = x - 10.5, y - 10.5
-				local r = math.sqrt(dx * dx + dy * dy)
-				local u, v = dx * cr + dy * sr, -dx * sr + dy * cr
-				local e = math.sqrt(u * u + (v * 3.4) ^ 2)
-				local ring = e >= 9.2 and e <= 11.4
-				-- The ring's near half crosses in front of the planet, its far half behind.
-				if r <= 7.2 and not (ring and v > 0) then
-					local l = (dx + dy) / 10 + (if (x + y) % 2 == 0 then 0.12 else -0.12)
-					col = if l < -0.45 then "#F0D3A0" elseif l < 0.25 then "#D1A266" elseif l < 0.75 then "#9A6C3E" else "#6B4728"
-				elseif ring then
-					col = if v > 0 then "#DCD5C4" else "#8D877A"
-				elseif stars[`{x},{y}`] then
-					col = "#55534D"
-				end
-			end
-			if col ~= run then
-				if run then table.insert(out, { from, y, x - from, run }) end
-				run, from = col, x
-			end
-		end
-	end
-	return out
-end)()
-local function planet(cell: number): any
-	local kids: any = { w = 22 * cell, h = 22 * cell, relative = true, shrink = 0, pointer_events = false }
-	for _, p in PLANET do
-		table.insert(kids, ui.div { absolute = true, left = p[1] * cell, top = p[2] * cell, w = p[3] * cell, h = cell, bg = p[4] })
-	end
-	return ui.div(kids)
-end
-
--- The account's card: a dark ticket whatever the theme, as a printed card would be.
-local INK, INK2, INK3, EDGE = "#F3F1EA", "#B4B0A5", "#8A867C", "#2E2D2A"
+-- The account's card: a printed ticket whatever the theme, in the style picked (ui/cards.luau).
+local Cards = require("./cards")
 local cardEl: any = nil
-local function stamp(text: string, color: string, rot: number, right: number, top: number): any
+local function cardStyle(a: any): any
+	local s = Cards.style(M.pref("card_style"))
+	return if Cards.left(s, (a.card or {}).joined_at) > 0 then Cards.LIST[1] else s
+end
+local function stamp(text: string, paper: string, color: string, rot: number, right: number, top: number): any
 	return K.div { absolute = true, right = right, top = top, rotate = rot, px = 8, py = 4, rounded = 6, border = 1.5, border_color = color,
-		bg = "#161614", pointer_events = false, K.text(text, "section", color, { weight = 700, literal = true }) }
+		bg = paper, pointer_events = false, K.text(text, "section", color, { weight = 700, literal = true }) }
 end
 local function memberCard(a: any, preview: boolean): any
 	local cd = if preview then {} else (a.card or {})
+	local s = if preview then Cards.LIST[1] else cardStyle(a)
 	local num = if cd.number then string.format("Nº %04d", cd.number) else "Nº ····"
 	local name = if preview then tr("You") else whoLabel()
 	local cohort = string.format(if isPt() then "TURMA %02d BETA" else "COHORT %02d BETA", cd.cohort or 3)
-	return K.column { w = 280, h = 400, shrink = 0, rounded = 20, p = 20, gap = 0, bg = "#161614", border = 1, border_color = EDGE,
+	return K.column { w = 280, h = 400, shrink = 0, rounded = 20, p = 20, gap = 0, bg = s.bg, border = 1, border_color = s.edge,
 		relative = true, overflow = "hidden", opacity = if preview then 0.55 else 1, label = "Your Perseus card",
 		on_mount = function(el) if not preview then cardEl = el end end,
 		K.row { w_full = true, items = "center",
-			K.text("perseus.", "lead", INK, { weight = 700, grow = 1, literal = true }),
-			K.text(num, "label", INK2, { font = "mono", literal = true }) },
-		K.div { w_full = true, grow = 1, items = "center", justify = "center", planet(6) },
-		K.text(name, "display", INK, { weight = 600, literal = true, truncate = true, w_full = true }),
-		K.text(tr(cd.title or "Beta tester"):upper(), "section", INK3, { weight = 600, mt = 4, literal = true }),
-		K.div { w_full = true, h = 1, bg = EDGE, mt = 16, mb = 12 },
+			K.text("perseus.", "lead", s.ink, { weight = 700, grow = 1, literal = true }),
+			K.text(num, "label", s.ink2, { font = "mono", literal = true }) },
+		K.div { w_full = true, grow = 1, items = "center", justify = "center", Cards.picture(s, 6) },
+		K.text(name, "display", s.ink, { weight = 600, literal = true, truncate = true, w_full = true }),
+		K.text(tr(cd.title or "Beta tester"):upper(), "section", s.ink3, { weight = 600, mt = 4, literal = true }),
+		K.div { w_full = true, h = 1, bg = s.edge, mt = 16, mb = 12 },
 		K.row { w_full = true, items = "center", gap = 8,
-			K.text("PERSEUS", "section", INK2, { weight = 700, literal = true }),
-			K.div { w = 1, h = 10, bg = EDGE },
-			K.text(longDate(cd.joined_at), "section", INK2, { literal = true }) },
-		stamp(cohort, "#D9B77E", -9, 14, 188),
-		stamp(since(cd.joined_at), "#8FB3E0", 6, 40, 228) }
+			K.text("PERSEUS", "section", s.ink2, { weight = 700, literal = true }),
+			K.div { w = 1, h = 10, bg = s.edge },
+			K.text(longDate(cd.joined_at), "section", s.ink2, { literal = true }) },
+		stamp(cohort, s.bg, s.stamps[1], -9, 14, 188),
+		stamp(since(cd.joined_at), s.bg, s.stamps[2], 6, 40, 228) }
+end
+-- The card's styles, three to a row: a press puts one on; one that's still closed says in how many days it opens.
+local function stylePicker(a: any): any
+	local iso = (a.card or {}).joined_at
+	local grid: any = { w = 280, gap = 8 }
+	local line: any = nil
+	for i, s in Cards.LIST do
+		if i % 3 == 1 then line = { w_full = true, gap = 8 } end
+		local left, on = Cards.left(s, iso), cardStyle(a).id == s.id
+		local note = if left == 0 then tr(s.name) elseif left == 1 then L.f("{}: opens tomorrow", tr(s.name)) else L.f("{}: opens in {} days", tr(s.name), left)
+		table.insert(line, K.column { w = 88, gap = 4, items = "center", role = "radio", checked = on, label = note, disabled = left > 0, focusable = left == 0,
+			on_click = function() if left == 0 then M.setPref("card_style", s.id) end end,
+			on_key = function(e) if left == 0 and (e.key == "Enter" or e.key == " ") then M.setPref("card_style", s.id) return true end return false end,
+			K.div { w = 88, h = 64, rounded = 10, bg = s.bg, border = if on then 2 else 1, border_color = if on then c("text") else c("line"),
+				items = "center", justify = "center", overflow = "hidden", relative = true,
+				K.div { opacity = if left > 0 then 0.25 else 1, Cards.picture(s, 2) },
+				left > 0 and K.div { absolute = true, left = 0, top = 0, right = 0, bottom = 0, items = "center", justify = "center",
+					K.icon("lock", 14, s.ink) } or nil },
+			K.text(tr(s.name), "small", if on then c("text") else c("text_secondary"), { literal = true, weight = if on then 600 else 400 }),
+			left > 0 and K.text(if left == 1 then tr("tomorrow") else L.f("in {} days", left), "note", c("text_tertiary"), { literal = true }) or nil })
+		if i % 3 == 0 or i == #Cards.LIST then table.insert(grid, K.row(line)) end
+	end
+	return K.column { gap = 8, mt = 8, role = "radiogroup", label = "Card style",
+		K.text("Card style", "label", c("text_secondary"), { weight = 500 }), K.column(grid) }
 end
 -- The card as a picture: copied, or saved to Downloads.
 local function cardShot(save: boolean)
@@ -1335,7 +1329,8 @@ function ST.account(): any
 	return K.row { w_full = true, gap = 32, items = "start",
 		K.column { shrink = 0, gap = 12, items = "center",
 			memberCard(a, false),
-			K.row { gap = 8, pill("Save picture", "share", function() cardShot(true) end), pill("Copy", "copy", function() cardShot(false) end) } },
+			K.row { gap = 8, pill("Save picture", "share", function() cardShot(true) end), pill("Copy", "copy", function() cardShot(false) end) },
+			stylePicker(a) },
 		K.column { grow = 1, min_w = 0, gap = 0,
 			block("Profile", { {
 				lead = function() return K.div { w = 36, h = 36, rounded = 18, items = "center", justify = "center", bg = c("set_control"),
@@ -1370,7 +1365,11 @@ local function navRow(o: any): any
 		w_full = true, h = 32, pl = if o.sub then 36 elseif narrow then 0 else 10, pr = if narrow then 0 else 8, gap = 10, rounded = 8,
 		items = "center", justify = if narrow then "center" else "start", role = "button", label = o.label, focusable = true,
 		bg = function() return if on() then c("selected") else "#00000000" end,
-		on_mount = function(e) el = e end, on_hover = function(inside: boolean) navSlide(el, inside) end,
+		on_mount = function(e)
+			el = e
+			-- The page open is one the list has to scroll to.
+			if o.sub and M.settingsRoute:peek() == o.id then ui.after(60, function() if e.mounted then e:scroll_into_view() end end) end
+		end, on_hover = function(inside: boolean) navSlide(el, inside) end,
 		on_click = go, on_key = function(e) if e.key == "Enter" or e.key == " " then go() return true end return false end,
 		o.lead or (o.icon and K.icon(o.icon, 15, function() return if on() then c("text") else c("text_secondary") end)) or nil,
 		(not narrow) and K.text(o.label, "body", function() return if on() then c("text") else c("text_secondary") end,
@@ -1393,7 +1392,7 @@ end
 
 local function modalNav(narrow: boolean): any
 	local items: any = { w = if narrow then 56 else 248, h_full = true, shrink = 0, gap = 2, relative = true, px = if narrow then 8 else 10,
-		pt = 14, pb = 10, bg = c("panel"), border_sides = { 0, 1, 0, 0 }, border_color = c("line"), label = "Settings pages", navHl }
+		pt = 14, pb = 10, bg = c("panel"), border_sides = { 0, 1, 0, 0 }, border_color = c("line"), label = "Settings pages" }
 	if narrow then
 		table.insert(items, K.row { w_full = true, justify = "center", mb = 8,
 			K.iconButton { icon = "search", size = 32, glyph = 15, tip = "Search settings", keys = "/",
@@ -1411,6 +1410,9 @@ local function modalNav(narrow: boolean): any
 			K.div { h = 18, min_w = 18, px = 4, rounded = 4, items = "center", justify = "center", border = 1, border_color = c("line_strong"),
 				K.text("/", "small", c("text_muted"), { literal = true }) } })
 	end
+	-- The pages scroll when they don't fit (Assistant and Privacy open many).
+	local outer = items
+	items = { w_full = true, gap = 2, relative = true, navHl }
 	-- Who's signed in, at the top: the account's page.
 	table.insert(items, navRow { id = "account", label = whoLabel(), literal = true,
 		lead = ui.switch(function() return if acct:get().signed_in then "in" else "out" end, {
@@ -1445,7 +1447,8 @@ local function modalNav(narrow: boolean): any
 			end
 		end
 	end
-	table.insert(items, K.div { grow = 1 })
+	table.insert(outer, ui.scroll { w_full = true, grow = 1, min_h = 0, fade = { 0, 24 }, K.column(items) })
+	items = outer
 	table.insert(items, K.row { w_full = true, justify = if narrow then "center" else "start",
 		K.iconButton { icon = "panel-left", size = 32, glyph = 15, tip = if narrow then "Show labels" else "Hide labels", run = toggleSmall } })
 	return K.column(items)

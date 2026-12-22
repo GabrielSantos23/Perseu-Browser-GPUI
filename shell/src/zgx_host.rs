@@ -20,6 +20,7 @@ mod productivity;
 mod sync;
 mod tabs;
 use pictures::*;
+pub(crate) use pictures::window_rgba;
 
 /// The sidebar (ui/tokens.luau `size.sidebar` + 12) and the gap around the page's card, in points.
 pub(crate) const SIDEBAR: f32 = 252.0;
@@ -83,7 +84,7 @@ fn ext_change(op: &str, id: &str) {
 
 /// The host's actions, each run as its window (wins.rs `me`); `counted` ones are counted by their name as the interface
 /// asks for them (telemetry.rs, while usage is shared), never with what they carry.
-trait Actions {
+pub(crate) trait Actions {
     fn does(&self, name: &str, action: impl Fn(Value) + 'static);
     fn counted(&self, name: &str, action: impl Fn(Value) + 'static);
 }
@@ -877,6 +878,19 @@ fn build(cx: &mut WindowContext, start: Start) {
     // What Settings' buttons say back (main.rs's toasts), shown by the loop.
     let notes: Rc<RefCell<Vec<String>>> = Rc::default();
     productivity::actions(&host, &win, &notes);
+    crate::assistant::actions(&host, &win);
+    {
+        let win = win.clone();
+        cx.tasks.spawn(async move {
+            let mut seen = Default::default();
+            loop {
+                zgx::timer::sleep(Duration::from_millis(50)).await;
+                if win.host.borrow().is_none() { return }
+                let _in = wins::enter(&win);
+                crate::assistant::poll(&win, &mut seen);
+            }
+        });
+    }
     let ext_pop: Rc<std::cell::Cell<Option<Rect>>> = Rc::default();
     let ext_anchor: Rc<std::cell::Cell<Option<Pos2>>> = Rc::default();
     // An extension's popup (main.rs Act::ExtOpen): its page fitted to what it shows, over the page's top right;
@@ -1444,7 +1458,13 @@ fn build(cx: &mut WindowContext, start: Start) {
     cx.tasks.spawn(host.watch(Duration::from_millis(250)));
     // The scripts' commands are the window's keys (ui/app.luau `KEYS`), as ask-browser's.
     std::mem::forget(zgx_run::serve_commands(&host, cx));
-    let view = cx.render(host.view());
+    // A link in the assistant's answers opens in a tab here, not in the system's browser; only the web's.
+    let m = win.model.clone();
+    let links = zgx::platform::LinkGuard(Rc::new(move |url: &str| {
+        if url.starts_with("https://") || url.starts_with("http://") { m.borrow_mut().open(url, true); }
+        false
+    }));
+    let view = cx.render(zgx::compose::provide(links, host.view()));
     // For development: ZGX_INSPECT_SOCKET=1 lets agents read and drive this window (`zgx inspect mcp`), over a loopback
     // port answering only the token zgx writes for this user. Never in a release: it can drive the whole browser.
     #[cfg(debug_assertions)]

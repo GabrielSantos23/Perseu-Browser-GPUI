@@ -7,7 +7,7 @@ pub const SYNCED: &[&str] = &[
     "search_engine", "custom_engine", "ctrl_t", "new_tab_button", "suggestions", "links_open", "links_beside", "language", "tab_size", "scroll_tabs", "sticky_tab",
     "sleep_after", "memory_saver", "never_sleep", "sleep_soon", "keep_pinned_awake", "translate", "translate_to", "translate_others", "translate_langs",
     "reader_button", "ask_provider", "ask_open", "ask_tab", "ask_remember", "newtab_mode", "archive_idle", "archive_after", "archive_keep", "archive_audio",
-    "archive_pinned", "archive_scope", "pins_everywhere", "spaces_style", "keymap", "ctrl_tab", "ctrl_digits", "show_chats", "show_bookmarks", "text_size",
+    "archive_pinned", "archive_scope", "pins_everywhere", "spaces_style", "keymap", "ctrl_tab", "ctrl_digits", "show_chats", "show_bookmarks", "text_size", "card_style",
 ];
 
 pub const DEFAULTS: &[(&str, &str)] = &[
@@ -92,6 +92,34 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("ask_open", "tab"),
     ("ask_tab", "1"),
     ("ask_remember", "0"),
+    // The assistant beside the page (assistant/, ui/chat.luau; Settings › Assistant). Its lists are in a file of its own.
+    ("ai_on", "1"),
+    ("ai_chats", "1"),
+    ("ai_browser", "1"),
+    ("ai_read", "1"),
+    ("ai_panel_start", "0"),
+    ("ai_attach", "1"),
+    ("ai_steps", "folded"),
+    ("ai_style", "default"),
+    ("ai_reply", "same"),
+    ("ai_voice", "0"),
+    ("ai_voice_text", ""),
+    ("ai_actions", "1"),
+    ("ai_starters", "1"),
+    ("ai_predict", "0"),
+    ("ai_search", "exa"),
+    // chat: this chat's own files; folders: those opened to it; full: any.
+    ("ai_files", "folders"),
+    ("ai_aware", "0"),
+    ("ai_computer", "0"),
+    ("ai_apps_other", "ask"),
+    ("ai_memory", "1"),
+    // Using a page: each action asks, once a site in each chat, or never.
+    ("ai_perm_pages", "site"),
+    // {provider, model, effort}, as JSON.
+    ("ai_model", ""),
+    // The member card's design (ui/cards.luau).
+    ("card_style", "planet"),
     // The new tab's "Make Perseus your default browser" under its field, until it's put away.
     ("default_hint", "1"),
     // Settings › General › Downloads: the folder picked ("" for Downloads) and whether each file asks where it goes.

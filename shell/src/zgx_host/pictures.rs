@@ -8,7 +8,7 @@ pub(super) fn save_shot(hwnd: HWND, path: &str) -> Result<(), String> {
 }
 
 /// The window's client area as opaque RGBA (PrintWindow, full content): `save_shot`'s, and a theme change's picture.
-pub(super) fn window_rgba(hwnd: HWND) -> Result<(u32, u32, Vec<u8>), String> {
+pub(crate) fn window_rgba(hwnd: HWND) -> Result<(u32, u32, Vec<u8>), String> {
     use windows::Win32::{Graphics::Gdi::*, Storage::Xps::{PrintWindow, PRINT_WINDOW_FLAGS}};
     let mut rc = RECT::default();
     unsafe { GetClientRect(hwnd, &mut rc) }.map_err(|e| e.to_string())?;
