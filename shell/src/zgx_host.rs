@@ -1448,6 +1448,19 @@ fn build(cx: &mut WindowContext, start: Start) {
     // port answering only the token zgx writes for this user. Never in a release: it can drive the whole browser.
     #[cfg(debug_assertions)]
     if zgx_script::inspect::asked() {
+        // Their pictures (`zgx_snapshot`): zgx-desktop takes them on macOS only, so here PrintWindow's, cut to the box.
+        let win = me();
+        cx.ui.on_snapshot(move |rect, max_width| {
+            let hwnd = HWND(win.hwnd.get() as _);
+            let (w, h, rgba) = window_rgba(hwnd).ok()?;
+            let k = unsafe { GetDpiForWindow(hwnd) }.max(96) as f32 / 96.0;
+            let (x, y) = ((rect.x * k).max(0.) as u32, (rect.y * k).max(0.) as u32);
+            let (cw, ch) = (((rect.width * k) as u32).min(w.saturating_sub(x)), ((rect.height * k) as u32).min(h.saturating_sub(y)));
+            if cw == 0 || ch == 0 { return None }
+            let mut img = image::imageops::crop_imm(&image::RgbaImage::from_raw(w, h, rgba)?, x, y, cw, ch).to_image();
+            if cw > max_width { img = image::imageops::resize(&img, max_width, (ch * max_width / cw).max(1), image::imageops::FilterType::Triangle) }
+            zgx::image::ImageData::new(img.width(), img.height(), img.into_raw()).ok().map(std::sync::Arc::new)
+        });
         let session = zgx_script::inspect::Session::new(&cx.ui, view, &host, Some(cx.inspector.clone()));
         let tasks = cx.tasks.clone();
         match zgx_script::inspect::serve(session, &format!("Perseus window {id}"), move |t| tasks.spawn(t)) {
