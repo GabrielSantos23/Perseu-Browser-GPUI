@@ -48,6 +48,7 @@ local function editor(label: string, value: any, h: number, hint: string): any
 			placeholder = hint, placeholder_color = c("text_muted") } }
 end
 
+B.isOpen = open
 B.view = ui.popover {
 	open = open, autofocus = false, label = "Boost",
 	anchor = ui.div { absolute = true, left = "50%", top = "18%", w = 1, h = 1 },

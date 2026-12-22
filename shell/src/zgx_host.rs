@@ -791,6 +791,7 @@ fn build(cx: &mut WindowContext, start: Start) {
         let id = m.open(url, false);
         me().split.set(Some(me().split.get().filter(|s| s.has(front)).unwrap_or(Split::new(front, id)).with(id)));
     });
+    host.does("panel_open", |v| me().panel.set(matches!(v, Value::Bool(true))));
     host.counted("modal_cover", |v| me().modal.set(matches!(v, Value::Bool(true))));
     // ui/wake.luau has faded the picture: the page shows.
     host.counted("wake_done", |_| me().waking.set(0));
@@ -1471,6 +1472,9 @@ fn build(cx: &mut WindowContext, start: Start) {
     #[cfg(not(debug_assertions))]
     let _ = view;
 
+    let (ui, popups, mut hand_back) = (cx.ui.downgrade(), cx.ui.observe_popups(), wins::HandBack::default());
+    // Counts the panels that closed on their own, for the script that thinks them open; how many turns one has been gone.
+    let (panel_gone, mut gone_turns, mut gone_n) = (host.shared("panel_gone", 0.0), 0u8, 0.0);
     let (window_for_shot, cx_tasks, window_full) = (cx.window.clone(), cx.tasks.clone(), cx.window.clone());
     cx.tasks.spawn(async move {
         let parent = loop {
@@ -2140,6 +2144,36 @@ fn build(cx: &mut WindowContext, start: Start) {
             // Minimised, the client area is 0 × 0: the pages stay where they were, so they come back drawn.
             if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(parent) }.as_bool() {
                 w.place(ppp, false, &shown, &over);
+            }
+            // The shell done with it (an address entered, a tab picked, a menu closed), the page has the keyboard again.
+            if let Some(ui) = ui.upgrade() {
+                use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+                let down = |vk: i32| unsafe { GetAsyncKeyState(vk) } as u16 & 0x8000 != 0;
+                let idle = wins::keyboard_idle(parent);
+                let in_shell = idle == Some(true);
+                // A toast is a popover too, but wants no keyboard: only with a panel open (`panel`) is one in use.
+                use zgx::scene::PopupRole::{Menu, Tooltip};
+                let (menu, popover) = popups.with(|p| (p.iter().any(|p| p.role == Some(Menu)), p.iter().any(|p| !matches!(p.role, Some(Menu | Tooltip)))));
+                // zgx closes a panel on Escape without telling its script, whose button then did nothing at the next click.
+                gone_turns = if win.panel.get() && !popover { gone_turns + 1 } else { 0 };
+                if gone_turns == 15 {
+                    gone_turns = 0;
+                    gone_n += 1.0;
+                    let (panel_gone, n) = (panel_gone.clone(), gone_n);
+                    later.push(Box::new(move || { panel_gone.set(Value::Num(n)); }));
+                }
+                let turn = wins::Turn {
+                    busy: in_shell && ui.focused_editor().is_some() || [1, 2, 4].into_iter().any(down) || win.switcher_watch.get()
+                        || menu || (popover && win.panel.get()),
+                    elsewhere: idle.is_none() || ext_pop.get().is_some() || extwin.borrow().win.is_some() || !shown.iter().any(|s| s.0 == tab),
+                    tab_key: in_shell && down(0x09),
+                    on_button: in_shell && ui.input.focused().is_some() && ui.input.focus_visible_now(),
+                };
+                if hand_back.step(turn) {
+                    // From nowhere (the page that had it closed), CEF only takes it by way of the window.
+                    if !in_shell { unsafe { let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(parent)); } }
+                    w.focus(tab)
+                }
             }
             {
                 let mut g = win.gemini.borrow_mut();

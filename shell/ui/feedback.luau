@@ -58,6 +58,7 @@ function F.open(k: string?)
 	anime.animate(shown, { value = 1, duration = Tk.motion.medium, ease = Tk.ease.enter })
 end
 
+F.isOpen = open
 F.view = ui.popover {
 	open = open, autofocus = false, label = "Send feedback",
 	anchor = ui.div { absolute = true, left = "50%", top = "28%", w = 1, h = 1 },

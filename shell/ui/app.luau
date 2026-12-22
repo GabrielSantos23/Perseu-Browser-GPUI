@@ -179,6 +179,15 @@ ui.effect(function()
 	local x = if M.right() then ui.window.size:get().width - SB.x:get() - w else SB.x:get()
 	ui.invoke("sidebar_cover", `{x},{SB.y:get()},{w}`)
 end)
+-- While one of these is open the page isn't given the keyboard back (zgx_host.rs `hand_back`), so Escape closes it.
+ui.effect(function()
+	pcall(ui.invoke, "panel_open", B.pop:get() ~= "" or CM.isOpen:get() or require("./boost").isOpen:get() or require("./feedback").isOpen:get())
+end)
+-- One closed by Escape, which zgx doesn't say: its button opens it again at the first click.
+local panelGone = ui.shared("panel_gone", 0)
+ui.effect(function()
+	if panelGone:get() > 0 then B.pop:set("") end
+end)
 -- A press in the page closes the shell's popups: zgx never hears it.
 ui.effect(function()
 	if presses:get() > 0 then B.pop:set("") K.closeMenus() CM.isOpen:set(false) end

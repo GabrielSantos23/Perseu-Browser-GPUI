@@ -53,6 +53,8 @@ pub struct Win {
     pub grab_shown: Cell<bool>,
     /// A dialog is open (ui/dialog.luau): the pages step aside for the window's blurred picture behind it.
     pub modal: Cell<bool>,
+    /// A panel that wants the keyboard is open (ui/app.luau); one that only tells something (a toast) isn't.
+    pub panel: Cell<bool>,
     /// The hidden sidebar's edge strip (ui/sidebar.luau `SB.edge`): 0 none, 1 at the left, 2 at the right. Cut out of the
     /// page, so the pointer reaches it in a window that isn't full screen too.
     pub edge: Cell<u8>,
@@ -67,7 +69,7 @@ impl Win {
             model: Rc::new(RefCell::new(model)), card: Cell::new((crate::zgx_host::SIDEBAR + crate::zgx_host::GUTTER, crate::zgx_host::GUTTER, crate::zgx_host::GUTTER)),
             card_top: Cell::new(true), actions: Default::default(), hwnd: Default::default(), web: Default::default(), onboarding: Default::default(), cover: Default::default(),
             top_cover: Default::default(), split: Default::default(), split_preview: Default::default(), gemini: Default::default(), ask_page: Default::default(), marking: Default::default(), reading: Default::default(), ask_type: Default::default(),
-            switcher_watch: Default::default(), grab_shown: Default::default(), modal: Default::default(), edge: Default::default(), waking: Default::default(),
+            switcher_watch: Default::default(), grab_shown: Default::default(), modal: Default::default(), panel: Default::default(), edge: Default::default(), waking: Default::default(),
         })
     }
 
@@ -215,6 +217,67 @@ pub fn note_keyboard(hwnd: HWND) {
 
 /// How long after coming back the window's keyboard goes on to the page it was left with.
 const GIVE_BACK: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// When the page in front gets the keyboard back without a click in it: once the shell has let go of it (`Turn`).
+#[derive(Default)]
+pub struct HandBack {
+    /// The shell has used the keyboard or the mouse since the page last had it.
+    owed: bool,
+    calm: u8,
+}
+
+/// What `HandBack` looks at each turn.
+#[derive(Clone, Copy, Default)]
+pub struct Turn {
+    /// A field, a menu, a dialog or a mouse button is in use.
+    pub busy: bool,
+    /// The page (or anything else that shows in the window) has the keyboard already.
+    pub elsewhere: bool,
+    /// Tab is down, or the keyboard is on one of the shell's buttons: someone is getting about by keyboard.
+    pub tab_key: bool,
+    pub on_button: bool,
+}
+
+impl HandBack {
+    /// Whether the page is given the keyboard now: after five calm turns, so a menu that opens a dialog keeps it.
+    pub fn step(&mut self, t: Turn) -> bool {
+        if t.busy || t.elsewhere || t.tab_key {
+            *self = HandBack { owed: t.busy, calm: 0 };
+            return false;
+        }
+        if t.on_button && !self.owed { return false }
+        self.calm += 1;
+        if self.calm < 5 { return false }
+        *self = HandBack::default();
+        true
+    }
+}
+
+/// Whether window `hwnd` is in front with its keyboard on nothing that shows but itself: on the shell, on a page hidden
+/// as another tab came to the front, or nowhere (a page closed). The bool: on the shell itself.
+pub fn keyboard_idle(hwnd: HWND) -> Option<bool> {
+    let focus = unsafe { GetFocus() };
+    let page = focus != hwnd && unsafe { IsChild(hwnd, focus).as_bool() && IsWindowVisible(focus).as_bool() };
+    (unsafe { GetForegroundWindow() } == hwnd && !page).then_some(focus == hwnd)
+}
+
+#[test]
+fn the_page_gets_the_keyboard_once_the_shell_is_done() {
+    let given = |h: &mut HandBack, t: Turn, turns: usize| (0..turns).filter(|_| h.step(t)).count();
+    let (calm, busy) = (Turn::default(), Turn { busy: true, ..Default::default() });
+    let button = Turn { on_button: true, ..calm };
+    let mut h = HandBack::default();
+    assert_eq!(given(&mut h, busy, 50), 0);
+    // A menu closing as a dialog opens: not in between.
+    assert_eq!(given(&mut h, calm, 4) + given(&mut h, busy, 1), 0);
+    // Enter in the address leaves the focus on its button: given all the same.
+    assert_eq!(given(&mut h, button, 5), 1);
+    // Tab moved there: it stays.
+    h.step(busy);
+    h.step(Turn { tab_key: true, ..button });
+    assert_eq!(given(&mut h, button, 50), 0);
+    assert_eq!(given(&mut h, Turn { elsewhere: true, ..calm }, 50), 0);
+}
 
 /// The shell takes the keyboard on purpose (a field opens): no page gets it back.
 pub fn forget_keyboard(hwnd: HWND) {
