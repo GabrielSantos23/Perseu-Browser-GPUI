@@ -588,6 +588,7 @@ local function favButton(key: string, size: number): any
 	return B.panelButton { kind = "siteinfo", key = key, tip = "View site information",
 		anchor = K.div(K.tipProps({ w = 22, h = 22, rounded = R.sm, shrink = 0, items = "center", justify = "center",
 			hover = { bg = c("selected") }, on_click = function() if web() then B.toggle("siteinfo:" .. key) end end,
+			role = "button", label = "View site information",
 			B.activeFavicon(size) }, "View site information")) }
 end
 local function omniPopover(key: string, anchor: any, w: number?): any

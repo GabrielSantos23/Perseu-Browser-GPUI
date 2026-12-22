@@ -80,10 +80,8 @@ end
 local function spaceEditor(): any
 	local function pick(): string return D.SPACE_COLORS[editing:get().color + 1] or D.SPACE_COLORS[1] end
 	local function set(field: string, v: any)
-		local e = table.clone(editing:peek())
-		e[field] = v
-		editing:set(e)
-		ui.invoke("space_edit", `{e.i - 1}|{field}:{v}`)
+		editing:set_key({ field }, v)
+		ui.invoke("space_edit", `{editing:peek().i - 1}|{field}:{v}`)
 	end
 	local swatches = {}
 	for n, hex in D.SPACE_COLORS do

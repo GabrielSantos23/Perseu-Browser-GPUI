@@ -237,7 +237,7 @@ do
 				if table.find(ui.args, "--nt-go") then ui.after(500, function() take(hl:peek()) end) end
 				return
 			end
-			query:set(query:peek() .. steps[i])
+			query:append(steps[i])
 			ui.after(400, function() step(i + 1) end)
 		end
 		ui.after(3000, function() step(1) end)

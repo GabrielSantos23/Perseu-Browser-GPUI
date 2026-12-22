@@ -420,6 +420,10 @@ local RUN = {
 		local t = M.activeTab()
 		if t and t.url ~= "" then ui.clipboard.write(t.url) M.toast("Link copied", nil, "top") end
 	end,
+	mute_tab = function() local t = M.activeTab() if t then M.mute(t.id) end end,
+	duplicate_tab = function() local t = M.activeTab() if t then M.duplicate(t.id) end end,
+	pin_tab = function() local t = M.activeTab() if t then M.pin(t.id, not t.pinned) end end,
+	close_others = function() local t = M.activeTab() if t then M.closeWhere(t.id, "others") end end,
 	bookmarks_bar = function() BM.setMode(if BM.mode:peek() == "always" or (BM.mode:peek() == "" and BM.shown()) then "never" else "always") end,
 	find = function() require("./find").toggle() end,
 	zoom_in = function() ui.invoke("page_zoom", 1) end,
@@ -472,6 +476,8 @@ local function KEYS(keys: string): (() -> ())?
 	local n = tonumber(keys:match("^ctrl%+([1-9])$"))
 	return if n then digit(n) else nil
 end
+-- The command menu runs them by name (command.luau).
+function M.runCommand(id: string) local run = RUN[id] if run then run() end end
 -- Each command run is counted by its name (telemetry.rs).
 for id, run in RUN do RUN[id] = function(...) pcall(ui.invoke, "track", "command:" .. id) return run(...) end end
 for _, sc in M.SHORTCUTS do

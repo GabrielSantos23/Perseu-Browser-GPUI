@@ -52,7 +52,21 @@ local function rows(): { any }
 		end
 		return out
 	end
-	return SG.rows(q)
+	-- The browser's own commands (model.luau `SHORTCUTS`) whose name, in English or the interface's language, has
+	-- what's typed: up to three, before the searches.
+	if #q >= 2 then
+		local L, low = require("./l10n"), q:lower()
+		for _, sc in M.SHORTCUTS do
+			if #out >= 3 then break end
+			if sc[1] ~= "command" and (sc[2]:lower():find(low, 1, true) or L.now(sc[2]):lower():find(low, 1, true)) then
+				local k = M.keysOf(sc[1])[1]
+				table.insert(out, { icon = "command", label = sc[2], cmd = sc[1], meta = if k then nil else "Command",
+					keys = k and (k:gsub("%f[%w]%w", string.upper)) })
+			end
+		end
+	end
+	for _, r in SG.rows(q) do table.insert(out, r) end
+	return out
 end
 
 -- `newTab`: Ctrl+T's (Settings › General): what's picked opens in a new tab, and it opens empty.
@@ -92,6 +106,7 @@ local function take(i: number)
 	elseif r.tab then M.activate(r.tab)
 	elseif r.act == "grab" then ui.after(60, function() require("./grab").start() end)
 	elseif r.act == "whole" then M.captureWhole()
+	elseif r.cmd then local id = r.cmd ui.after(0, function() M.runCommand(id) end)
 	elseif r.act == "copy" then ui.clipboard.write(pageUrl:peek()) M.toast("Link copied")
 	elseif r.go then if inNewTab then ui.invoke("tab_open", r.go) else M.navigate(r.go) end end
 	query:set("")

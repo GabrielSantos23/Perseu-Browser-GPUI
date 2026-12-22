@@ -1487,11 +1487,11 @@ end
 function ST.modal(): any
 	return ui.show(function() return M.settingsOpen:get() end, ui.div {
 		absolute = true, left = 0, top = 0, w_full = true, h_full = true, z = 98, items = "center", justify = "center",
-		ui.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, opacity = veil, bg = c("window"), on_click = M.closeSettings,
+		ui.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, opacity = veil, bg = c("window"), on_click = M.closeSettings, label = "Close Settings",
 			ui.image { src = "host:settings_shot", absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "fill", pointer_events = false, blur = 18 },
 			ui.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, bg = "#00000059", pointer_events = false } },
 		K.row { w = 1000, max_w = "94%", h = 680, max_h = "92%", rounded = 16, bg = c("page"), border = 1, border_color = c("line_strong"),
-			shadow = K.SHADOW_OVERLAY, overflow = "hidden", focusable = true, label = "Settings", on_key = cardKeys,
+			shadow = K.SHADOW_OVERLAY, overflow = "hidden", focusable = true, role = "dialog", label = "Settings", on_key = cardKeys,
 			scale = function() return 0.97 + 0.03 * veil:get() end,
 			on_mount = function(el) ui.after(0, function() el:focus() end) end,
 			-- The nav built again when it's collapsed or who's signed in changes.

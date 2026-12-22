@@ -1380,5 +1380,10 @@
 	"Share sign-ins in {}?": "Compartilhar as contas em {}?",
 	"Separate": "Separar",
 	"This space gets its own accounts, such as a second Gmail. Its open pages load again, signed out. Sites with protected video keep the shared sign-ins.": "Este espaço passa a ter suas próprias contas, como um segundo Gmail. As páginas abertas nele recarregam sem login. Sites com vídeo protegido continuam com as contas compartilhadas.",
-	"You're signed out of the sites in this space, and it uses the other spaces' sign-ins.": "Você sai dos sites neste espaço, e ele passa a usar as contas dos outros espaços."
+	"You're signed out of the sites in this space, and it uses the other spaces' sign-ins.": "Você sai dos sites neste espaço, e ele passa a usar as contas dos outros espaços.",
+	"Mute or unmute tab": "Silenciar ou reativar som da aba",
+	"Duplicate tab": "Duplicar aba",
+	"Pin or unpin tab": "Fixar ou desafixar aba",
+	"Close Settings": "Fechar Configurações",
+	"Command": "Comando"
 }

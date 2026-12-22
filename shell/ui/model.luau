@@ -59,9 +59,7 @@ function M.pref(key: string): string
 end
 function M.setPref(key: string, value: string)
 	if key == "language" then require("./l10n").lang:set(value) end
-	local t = table.clone(prefSet:peek())
-	t[key] = value
-	prefSet:set(t)
+	prefSet:set_key({ key }, value)
 	ui.invoke("setting_set", key .. "=" .. value)
 end
 function M.flip(key: string)
@@ -740,6 +738,8 @@ M.SHORTCUTS = {
 	{ "prev_tab", "Previous tab", "Tabs", { "ctrl+shift+tab" } }, { "reload", "Reload", "Tabs", { "ctrl+r", "f5" } },
 	{ "bookmark", "Bookmark this tab", "Tabs", { "ctrl+d" } }, { "copy_link", "Copy page link", "Tabs", { "ctrl+shift+c", "ctrl+shift+s" } },
 	{ "bookmarks_bar", "Show bookmarks bar", "Tabs", { "ctrl+shift+b" } },
+	{ "mute_tab", "Mute or unmute tab", "Tabs", { "ctrl+m" } }, { "duplicate_tab", "Duplicate tab", "Tabs", {} },
+	{ "pin_tab", "Pin or unpin tab", "Tabs", {} }, { "close_others", "Close other tabs", "Tabs", {} },
 	{ "find", "Find in page", "Page", { "ctrl+f" } }, { "zoom_in", "Zoom in", "Page", { "ctrl+=" } },
 	{ "zoom_out", "Zoom out", "Page", { "ctrl+-" } }, { "zoom_reset", "Actual size", "Page", { "ctrl+0" } },
 	{ "print", "Print", "Page", { "ctrl+p" } }, { "source", "View page source", "Page", { "ctrl+u" } },

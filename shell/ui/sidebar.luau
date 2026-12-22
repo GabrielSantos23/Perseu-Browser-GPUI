@@ -129,7 +129,7 @@ SB.TabRow = ui.component(function(p: any)
 		-- Its sound, when it plays or is muted: a click mutes it or gives it back.
 		K.button(K.tipProps({ w = 18, h = 18, px = 0, py = 0, rounded = 5, bg = "#00000000", shrink = 0,
 			color = function() return if tb().muted then c("text_muted") else c("audio") end,
-			hover = { bg = c("selected") }, justify = "center", label = "Mute tab",
+			hover = { bg = c("selected") }, justify = "center", label = function() return if tb().muted then "Unmute tab" else "Mute tab" end,
 			hidden = function() return not (tb().audio or tb().muted) end, on_click = function() M.mute(id) end,
 			on_hover = function(inside: boolean) onButton:set(inside) end,
 			K.icon(function() return if tb().muted then "volume-x" else "volume-2" end, 12) }, "Mute tab")),
@@ -365,7 +365,7 @@ local function pinTile(id: number, n: number): any
 		ui.presence(function() return `{tb().fav}{tb().icon}` end, function() return B.favicon(tb(), 17) end, { w = 17, h = 17 }),
 		-- Its sound, at the tile's corner when it plays or is muted: a click mutes it or gives it back.
 		K.div { absolute = true, top = 3, right = 3, w = 16, h = 16, rounded = 8, items = "center", justify = "center",
-			bg = c("elevated"), hover = { bg = c("raised") }, role = "button", label = "Mute tab",
+			bg = c("elevated"), hover = { bg = c("raised") }, role = "button", label = function() return if tb().muted then "Unmute tab" else "Mute tab" end,
 			hidden = function() return not (tb().audio or tb().muted) end,
 			on_click = function() M.mute(id) end,
 			K.icon(function() return if tb().muted then "volume-x" else "volume-2" end, 10,
@@ -396,7 +396,7 @@ local function foot(): any
 				x = ui.tween(pill, { duration = Tk.motion.slide, ease = Tk.ease.out }) },
 			ui.each(M.spaces, function(sp: any, i: number)
 				return K.div(K.tipProps({ w = tile, h = tile, rounded = R.control, items = "center", justify = "center", z = 1,
-					hover = { bg = c("hover_wash") }, on_click = function() M.switchSpace(i) end,
+					hover = { bg = c("hover_wash") }, on_click = function() M.switchSpace(i) end, role = "button", label = sp.name,
 					color = function() return if M.space:get() == i then c("text") else c("text_tertiary") end,
 					context_menu = K.context(function() return Menus.spaces() end), context_menu_style = K.contextStyle,
 					K.icon(sp.icon, 14) }, sp.name))
