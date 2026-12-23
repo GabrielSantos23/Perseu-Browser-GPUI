@@ -106,7 +106,7 @@ function FL.view(): any
 		build = function()
 			return ui.overlay { w = 48, h = 48, items = "center", justify = "center",
 				K.div { w = 32, h = 32, rounded = 9, bg = c("raised"), border = 1, border_color = c("line_strong"), items = "center", justify = "center",
-					shadow = K.SHADOW_RAISED,
+					corner_curve = "continuous", shadow = K.SHADOW_RAISED,
 					scale = function() local _, _, k = now() return k end,
 					rotate = function() local _, _, _, r = now() return r end,
 					opacity = function() local _, _, _, _, a = now() return a end,

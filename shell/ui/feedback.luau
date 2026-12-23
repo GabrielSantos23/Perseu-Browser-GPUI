@@ -63,7 +63,7 @@ F.view = ui.popover {
 	open = open, autofocus = false, label = "Send feedback",
 	anchor = ui.div { absolute = true, left = "50%", top = "28%", w = 1, h = 1 },
 	placement = { side = "bottom", align = "center", offset = 0 },
-	w = W, p = 20, rounded = 18, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_OVERLAY,
+	w = W, p = 20, rounded = 18, bg = c("elevated"), border = 1, border_color = c("line_strong"), corner_curve = "continuous", shadow = K.SHADOW_OVERLAY,
 	build = function()
 		return K.column { w_full = true, gap = 0,
 			opacity = function() return shown:get() end,

@@ -1,6 +1,19 @@
+--- a/src/d3d11_frame.rs
++++ b/src/d3d11_frame.rs
+@@ -1018,6 +1018,10 @@
+         if software {
+             return factory.EnumWarpAdapter().ok();
+         }
++        // The GPU a display hangs on, as the Direct3D 12 path (`display_adapter_ids`).
++        if let Some((adapter, _)) = crate::display_adapter_ids() {
++            return adapter.cast().ok();
++        }
+         factory
+             .EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER)
+             .ok()
 --- a/src/lib.rs
 +++ b/src/lib.rs
-@@ -4283,6 +4283,53 @@
+@@ -5342,6 +5342,53 @@
  fn preferred_dx12_adapter(_: &wgpu::Instance) -> Option<wgpu::Adapter> {
      None
  }
@@ -54,7 +67,7 @@
  #[cfg(all(windows, zgx_wgpu_hal_patched))]
  fn preferred_dx12_adapter(instance: &wgpu::Instance) -> Option<wgpu::Adapter> {
      // SAFETY: the hal instance is only read (DXGI's adapters listed, one
-@@ -4739,7 +4786,7 @@
+@@ -5812,7 +5859,7 @@
              // and the no-op backend has none).
              #[cfg(windows)]
              let preferred = (!fallback)
@@ -63,16 +76,3 @@
                  .flatten()
                  .filter(|adapter| {
                      surface
---- a/src/d3d11_frame.rs
-+++ b/src/d3d11_frame.rs
-@@ -974,6 +974,10 @@
-         if software {
-             return factory.EnumWarpAdapter().ok();
-         }
-+        // The GPU a display hangs on, as the Direct3D 12 path (`display_adapter_ids`).
-+        if let Some((adapter, _)) = crate::display_adapter_ids() {
-+            return adapter.cast().ok();
-+        }
-         factory
-             .EnumAdapterByGpuPreference(0, DXGI_GPU_PREFERENCE_MINIMUM_POWER)
-             .ok()

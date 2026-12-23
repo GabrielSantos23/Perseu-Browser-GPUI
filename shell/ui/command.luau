@@ -165,7 +165,7 @@ CM.view = ui.popover {
 	open = open, autofocus = true, label = "Command menu",
 	anchor = ui.div { absolute = true, left = "50%", top = "16%", w = 1, h = 1 },
 	placement = { side = "bottom", align = "center", offset = 0 },
-	w = 640, p = 0, gap = 0, rounded = 18, scale = enterK, opacity = enterA, y = enterY, origin = { 0.5, 0 }, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED,
+	w = 640, p = 0, gap = 0, rounded = 18, scale = enterK, opacity = enterA, y = enterY, origin = { 0.5, 0 }, bg = c("elevated"), border = 1, border_color = c("line_strong"), corner_curve = "continuous", shadow = K.SHADOW_RAISED,
 	build = panel,
 }
 CM.isOpen = open

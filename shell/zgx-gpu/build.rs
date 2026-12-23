@@ -14,6 +14,14 @@
 //!
 //! `zgx_metallib` on macOS where Xcode's Metal toolchain is: the direct
 //! Metal path's first-frame shaders compiled here (`metallib`).
+//!
+//! And the quads' modules parsed as naga reads them (`parsed`).
+
+// `stripped`, the renderer's WGSL as naga reads it (`wgsl!`).
+#[allow(dead_code, unused_macros)]
+#[path = "src/wgsl.rs"]
+mod wgsl;
+
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(zgx_wgpu_hal_patched)");
     if std::env::var_os("DEP_ZGX_WGPU_HAL_PATCHED").is_some() {
@@ -30,10 +38,56 @@ fn main() {
         println!("cargo::rustc-cfg=d3d11");
     }
     metallib(&os);
+    parsed();
+}
+
+/// draw.wgsl, the image effects' module (draw.wgsl then
+/// image_effects.wgsl, `image_effect_source`) and the polyline strokes'
+/// two (`polyline_source`), parsed by naga as wgpu would at an app's start
+/// and written to `OUT_DIR` (`parsed_module` reads them): about 7 million
+/// instructions every app's renderer spent at its start, and the polylines'
+/// half a millisecond (M5) at its first canvas stroke, 25 µs read back.
+/// One naga can't parse is written empty, and parsed at start as before
+/// (where its error shows).
+fn parsed() {
+    let Some(out) = std::env::var_os("OUT_DIR").map(std::path::PathBuf::from) else {
+        return;
+    };
+    let text = |file: &str| {
+        println!("cargo::rerun-if-changed=src/{file}");
+        let source = std::fs::read(format!("src/{file}")).expect("a shader of zgx-gpu's");
+        let mut stripped = vec![0; wgsl::stripped(&source, &mut [])];
+        wgsl::stripped(&source, &mut stripped);
+        String::from_utf8(stripped).expect("WGSL is UTF-8")
+    };
+    let draw = text("draw.wgsl");
+    let shared = &draw[..wgsl::shared_len(&draw)];
+    let effects = format!("{shared}\n{}", text("image_effects.wgsl"));
+    let (strokes, area) = (text("polyline.wgsl"), text("area.wgsl"));
+    let branch = wgsl::AREA_BRANCH.as_bytes();
+    let mut typed = vec![0; wgsl::typed(branch, 0, branch.len(), &mut [], 0)];
+    wgsl::typed(branch, 0, branch.len(), &mut typed, 0);
+    let branch = String::from_utf8(typed).expect("WGSL is UTF-8");
+    let polyline = wgsl::polyline_of(shared, &strokes, None, &branch);
+    let polyline_areas = wgsl::polyline_of(shared, &strokes, Some(&area), &branch);
+    let modules = [
+        ("draw", draw),
+        ("image_effects", effects),
+        ("polyline", polyline),
+        ("polyline_areas", polyline_areas),
+    ];
+    for (name, source) in modules {
+        let bytes = naga::front::wgsl::parse_str(&source)
+            .ok()
+            .and_then(|module| bincode::serialize(&module).ok())
+            .unwrap_or_default();
+        std::fs::write(out.join(format!("{name}.naga")), bytes).expect("OUT_DIR is writable");
+    }
 }
 
 /// `zgx_metallib`: the direct Metal path's two shader libraries every
-/// window's first frame needs (draw.metal, copy_offset.metal) compiled
+/// window's first frame needs (draw.metal, copy_offset.metal), and its
+/// polyline strokes' (polyline.metal, a first canvas stroke's), compiled
 /// here, so a launch whose shader cache misses (the first after an install
 /// or a system update) loads them rather than compiling them, about 150 ms
 /// before its first frame on an M5. Built for macOS by a macOS host with
@@ -46,6 +100,7 @@ fn metallib(os: &str) {
     println!("cargo::rustc-check-cfg=cfg(zgx_metallib)");
     println!("cargo::rerun-if-changed=src/draw.metal");
     println!("cargo::rerun-if-changed=src/copy_offset.metal");
+    println!("cargo::rerun-if-changed=src/polyline.metal");
     println!("cargo::rerun-if-env-changed=ZGX_NO_METALLIB");
     println!("cargo::rerun-if-env-changed=MACOSX_DEPLOYMENT_TARGET");
     if os != "macos" || !cfg!(target_os = "macos") || std::env::var_os("ZGX_NO_METALLIB").is_some()
@@ -77,7 +132,7 @@ fn metallib(os: &str) {
             .is_ok_and(|status| status.success())
     };
     let mut hashes = String::new();
-    for name in ["draw", "copy_offset"] {
+    for name in ["draw", "copy_offset", "polyline"] {
         let source = format!("src/{name}.metal");
         let (air, lib) = (
             out.join(format!("{name}.air")),

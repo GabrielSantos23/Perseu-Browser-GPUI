@@ -180,7 +180,7 @@ static HWNDS: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 
 /// This process's zgx window titled `title`.
 pub fn find(title: &str) -> Option<HWND> {
-    // shortcut: zgx 0.2.1 has no HWND accessor; ask upstream for one with the zgx-desktop.patch changes.
+    // shortcut: zgx 0.4.1 has no HWND accessor; ask upstream for one with the zgx-desktop.patch changes.
     let title = windows::core::HSTRING::from(title);
     let mut h = HWND::default();
     loop {

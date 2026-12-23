@@ -107,7 +107,7 @@ local corner = ui.popover {
 	anchor = ui.div { absolute = true, right = 0, top = 0, w = 1, h = 1, pointer_events = false },
 	placement = { side = "bottom", align = "end", offset = 0 },
 	-- Its own width: a popup is wider than three buttons otherwise.
-	w = 3 * S.control_w + 6, p = 0, bg = c("raised"), border = 1, border_color = c("line"), rounded = 10, shadow = K.SHADOW_RAISED,
+	w = 3 * S.control_w + 6, p = 0, bg = c("raised"), border = 1, border_color = c("line"), rounded = 10, corner_curve = "continuous", shadow = K.SHADOW_RAISED,
 	opacity = capsA,
 	build = function()
 		return K.row { p = 2, gap = 0, on_hover = function(inside: boolean) peekCaps(inside, if inside then 0 else 500) end,
@@ -264,7 +264,7 @@ local function noticeAt(open: any, anchor: any, placement: any): any
 	-- The pill is the popup itself: a popup's window can come out wider than its text (Windows draws its outline).
 	w = noticeW,
 	-- Its own shadow: without one Windows rounds the popup itself, at 8, and its corners showed past the pill's 16.
-	p = 0, bg = c("elevated"), border = 1, border_color = c("line"), shadow = K.SHADOW_RAISED, rounded = 16,
+	p = 0, bg = c("elevated"), border = 1, border_color = c("line"), corner_curve = "continuous", shadow = K.SHADOW_RAISED, rounded = 16,
 	build = function()
 		local action = M.notice:peek().action
 		return K.row { h = 32, pl = 12, pr = if action then 4 else 14, gap = 8, items = "center", justify = if action then "start" else "center", shrink = 0,
@@ -324,7 +324,7 @@ local linkPill = ui.popover {
 	anchor = ui.div { absolute = true, bottom = S.gutter + 6, w = 1, h = 1, pointer_events = false,
 		left = function() return if linkRight() then ui.window.size:get().width - cr:get() - 6 - linkW() else cl:get() + 6 end },
 	placement = { side = "top", align = "start", offset = 0 }, w = linkW,
-	p = 0, bg = c("elevated"), border = 1, border_color = c("line"), rounded = 13, shadow = K.SHADOW_RAISED,
+	p = 0, bg = c("elevated"), border = 1, border_color = c("line"), rounded = 13, corner_curve = "continuous", shadow = K.SHADOW_RAISED,
 	build = function()
 		return K.row { w_full = true, h = 26, pl = 9, pr = 11, gap = 7, items = "center",
 			ui.show(function() return hoverLink:get().icon == true end, ui.image { src = "host:favlink", w = 14, h = 14, shrink = 0 }, K.icon("globe", 14, c("text_tertiary"))),
@@ -344,7 +344,7 @@ local updateToast = ui.popover {
 	open = updateOpen, at_caret = true, autofocus = false, label = "Update ready",
 	anchor = ui.div { absolute = true, right = 20, bottom = 20, w = 1, h = 1, pointer_events = false },
 	placement = { side = "top", align = "end", offset = 0 },
-	w = 360, pl = 14, pr = 10, py = 10, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line"), shadow = K.SHADOW_OVERLAY,
+	w = 360, pl = 14, pr = 10, py = 10, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line"), corner_curve = "continuous", shadow = K.SHADOW_OVERLAY,
 	build = function()
 		local L = require("./l10n")
 		return K.row { w_full = true, gap = 10, items = "center",
@@ -367,7 +367,7 @@ local restartToast = ui.popover {
 	open = restartOpen, at_caret = true, autofocus = false, label = "Restart to apply",
 	anchor = ui.div { absolute = true, right = 20, bottom = 20, w = 1, h = 1, pointer_events = false },
 	placement = { side = "top", align = "end", offset = 0 },
-	w = 360, pl = 14, pr = 10, py = 10, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line"), shadow = K.SHADOW_OVERLAY,
+	w = 360, pl = 14, pr = 10, py = 10, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line"), corner_curve = "continuous", shadow = K.SHADOW_OVERLAY,
 	build = function()
 		local L = require("./l10n")
 		return K.row { w_full = true, gap = 10, items = "center",
@@ -433,7 +433,7 @@ end
 local bubble = ui.menu {
 	open = asking, anchor = ui.div { absolute = true, left = 12, top = 76, w = 1, h = 1 },
 	placement = { side = "bottom", align = "start", offset = 4 },
-	w = 264, p = 10, gap = 10, rounded = 14, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED,
+	w = 264, p = 10, gap = 10, rounded = 14, bg = c("elevated"), border = 1, border_color = c("line_strong"), corner_curve = "continuous", shadow = K.SHADOW_RAISED,
 	ui.row { gap = 10, items = "center",
 		ui.div { w = 30, h = 30, rounded = 9, shrink = 0, items = "center", justify = "center", bg = c("raised"),
 			K.icon(function() return askIcon(permission:get().what) end, 15, c("text_secondary")) },

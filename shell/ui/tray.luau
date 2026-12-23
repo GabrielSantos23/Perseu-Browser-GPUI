@@ -204,7 +204,7 @@ function TR.button(): any
 		open = TR.open, label = "Appearance",
 		anchor = K.iconButton { icon = "palette", size = 26, tip = "Appearance", run = function() TR.open:set(not TR.open:peek()) end },
 		placement = { side = "top", align = "end", offset = 10 },
-		p = 0, w = W + 2, max_w = W + 2, rounded = 18, bg = c("elevated"), border = 1, border_color = c("line"), shadow = K.SHADOW_OVERLAY,
+		p = 0, w = W + 2, max_w = W + 2, rounded = 18, bg = c("elevated"), border = 1, border_color = c("line"), corner_curve = "continuous", shadow = K.SHADOW_OVERLAY,
 		build = body,
 	}
 end

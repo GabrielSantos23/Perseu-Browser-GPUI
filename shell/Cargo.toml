@@ -1,7 +1,7 @@
 [package]
 name = "perseus-shell"
 description = "Perseus: its interface drawn by zgx, pages drawn by CEF"
-version = "0.1.49"
+version = "0.1.50"
 edition = "2021"
 license = "GPL-3.0-only"
 
@@ -18,14 +18,14 @@ path = "src/main.rs"
 
 [dependencies]
 # The zgx shell (`--zgx`, docs/zgx-migration-plan.md): the interface in Luau (ui/), drawn by zgx. zgx-desktop is
-# the copy in zgx-desktop/ (zgx-desktop.patch): CEF's child windows need what 0.2.1 doesn't give them. zgx-gpu is the copy in
+# the copy in zgx-desktop/ (zgx-desktop.patch): CEF's child windows need what 0.4.1 doesn't give them. zgx-gpu is the copy in
 # zgx-gpu/ (zgx-gpu.patch): on Windows it draws on the GPU a display hangs on, not the integrated one beside a card.
-zgx = "0.2.1"
+zgx = "0.4.1"
 zgx-desktop = { path = "zgx-desktop" }
 # `inspect`: devtools for agents, served only by debug builds (zgx_host.rs).
-zgx-script = { version = "0.2.1", features = ["inspect"] }
+zgx-script = { version = "0.4.1", features = ["inspect"] }
 zgx-gpu = { path = "zgx-gpu" }
-zgx-run = { version = "0.2.1", default-features = false }
+zgx-run = { version = "0.4.1", default-features = false }
 # Only its geometry and colour types: the interface is zgx's.
 egui = { version = "0.33", default-features = false }
 raw-window-handle = "0.6"

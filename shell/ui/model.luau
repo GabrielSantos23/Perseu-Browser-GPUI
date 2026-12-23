@@ -268,6 +268,10 @@ M.spaces = ui.computed(function()
 	return out
 end)
 M.space = ui.computed(function() return host_model:get().space + 1 end)
+ui.effect(function()
+	M.space:get()
+	ui.window.release_frames()
+end)
 M.active = ui.computed(function() return host_model:get().active end)
 M.groups = ui.state("groups_v1", {})
 -- The tabs closed last, newest first: what Reopen closed tab and Recently closed can bring back.
@@ -562,6 +566,8 @@ M.swipe = ui.state("space_swipe", 0)
 function M.switchSpace(i: number)
 	if i == M.space:peek() or i > #M.spaces:peek() then return end
 	local dir = if i > M.space:peek() then 1 else -1
+	-- The old space's list would slip aside for a frame before the new one's comes: what shows waits for it.
+	ui.window.hold_frames(120)
 	ui.invoke("space_select", i - 1)
 	-- The list swipes in from the side it came from (sidebar/init.luau SWIPE 28).
 	M.swipe:set(28 * dir)

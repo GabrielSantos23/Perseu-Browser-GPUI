@@ -28,7 +28,7 @@ local function closer(key: string): () -> ()
 end
 local function popStyle(w: number, extra: any?): any
 	local p = { w = w, p = 0, gap = 0, bg = c("elevated"), rounded = R.xl, border = 1, border_color = c("line_strong"),
-		shadow = K.SHADOW_OVERLAY }
+		corner_curve = "continuous", shadow = K.SHADOW_OVERLAY }
 	if extra then for k, v in extra do p[k] = v end end
 	return p
 end

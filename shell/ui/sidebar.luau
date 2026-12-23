@@ -84,7 +84,7 @@ local function tabPreview(id: number): any
 		lines[i] = K.div { h = 10, w = `{math.floor(wf * 100)}%`, rounded = 3, bg = fav, opacity = 0.35 }
 	end
 	return K.column { w = 288, p = 4, gap = 0, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line"),
-		shadow = K.SHADOW_RAISED,
+		corner_curve = "continuous", shadow = K.SHADOW_RAISED,
 		-- The page's picture once the host has one (`host:snap<id>`, zgx_host.rs); blocks until then.
 		ui.show(function() local now = M.tab(id) return now ~= nil and (now.snap or 0) > 0 end,
 			K.div { w_full = true, h = 160, rounded = R.md, bg = c("page"), overflow = "hidden",

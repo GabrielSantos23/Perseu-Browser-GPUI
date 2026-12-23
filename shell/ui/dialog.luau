@@ -169,7 +169,7 @@ D.view = ui.popover {
 	anchor = ui.div { absolute = true, left = "50%", top = "38%", w = 1, h = 1 },
 	placement = { side = "bottom", align = "center", offset = 0 },
 	w = 360, p = 14, gap = 14, rounded = 20, bg = c("elevated"), border = 1, border_color = c("line_strong"),
-	shadow = K.SHADOW_OVERLAY,
+	corner_curve = "continuous", shadow = K.SHADOW_OVERLAY,
 	build = function()
 		local s = spec:peek()
 		if s.kind == "space" then return spaceEditor() end

@@ -107,7 +107,7 @@ function IN.anchor(): any
 		open = open, at_caret = true, autofocus = false, label = "Adding an extension",
 		anchor = ui.div { absolute = true, left = 12, top = 10, w = 1, h = 1, pointer_events = false },
 		placement = { side = "bottom", align = "start", offset = 0 },
-		p = 0, w = 402, rounded = 18, bg = c("elevated"), border = 1, border_color = c("line"), shadow = K.SHADOW_OVERLAY,
+		p = 0, w = 402, rounded = 18, bg = c("elevated"), border = 1, border_color = c("line"), corner_curve = "continuous", shadow = K.SHADOW_OVERLAY,
 		-- Rebuilt as the job moves (its stage, its bytes).
 		build = function()
 			return ui.each(ui.computed(function() local p = job:get() return { `{p.stage}|{p.received}|{p.total}|{p.error}` } end),

@@ -82,7 +82,7 @@ SW.view = ui.popover {
 	placement = { side = "bottom", align = "center", offset = 0 },
 	-- A popup is as wide as it's told (else its 240 minimum): the cards shown, the gaps and the padding.
 	w = function() local n = math.min(SHOWN, #order:get()) return n * (CARD_W + GAP) - GAP + 20 + 2 end,
-	p = 10, rounded = 22, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_OVERLAY,
+	p = 10, rounded = 22, bg = c("elevated"), border = 1, border_color = c("line_strong"), corner_curve = "continuous", shadow = K.SHADOW_OVERLAY,
 	build = function()
 		return K.row { gap = GAP,
 			-- Five at a time, the selection kept in view.

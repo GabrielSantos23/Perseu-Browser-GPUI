@@ -112,7 +112,7 @@ L.view = ui.popover {
 	end,
 	anchor = ui.div { absolute = true, right = 14, top = 50, w = 1, h = 1, pointer_events = false },
 	placement = { side = "bottom", align = "end", offset = 4 },
-	w = W, p = 16, rounded = 18, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED,
+	w = W, p = 16, rounded = 18, bg = c("elevated"), border = 1, border_color = c("line_strong"), corner_curve = "continuous", shadow = K.SHADOW_RAISED,
 	build = function()
 		return K.column { w_full = true,
 			on_key = function(e: any): boolean

@@ -875,7 +875,7 @@ local function composer(page: boolean?): any
 	local note = function(o: any) return K.text(goes, "note", c("text_tertiary"), K.merge({ literal = true, truncate = true, align = "center", px = 6 }, o)) end
 	return K.column { w_full = true, px = if page then 0 else 10, pb = if page then 10 else 8, gap = if page then 8 else 4, shrink = 0,
 		-- What `@` or `/` can be, over the field.
-		ui.show(function() return #offers:get() > 0 end, K.column { w_full = true, p = 4, gap = 0, mb = 4, rounded = R.lg, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED, role = "listbox", label = "Suggestions",
+		ui.show(function() return #offers:get() > 0 end, K.column { w_full = true, p = 4, gap = 0, mb = 4, rounded = R.lg, bg = c("elevated"), border = 1, border_color = c("line_strong"), corner_curve = "continuous", shadow = K.SHADOW_RAISED, role = "listbox", label = "Suggestions",
 			ui.each(ui.computed(function() local out = {} for i, o in offers:get() do table.insert(out, { i = i, o = o }) end return out end), function(r: any)
 				return K.row { w_full = true, h = 30, px = 8, gap = 8, rounded = R.sm, items = "center", role = "option", label = r.o.label, on_click = function() take(r.i) end,
 					on_hover = function(inside) if inside then offerAt:set(r.i) end end,
@@ -987,7 +987,7 @@ CH.using = using
 function CH.pill(center: () -> number): any
 	return ui.popover { open = ui.computed(function() return using:get() ~= nil end), at_caret = true, autofocus = false, label = "The assistant is using this page",
 		anchor = ui.div { absolute = true, left = center, bottom = 28, w = 1, h = 1, pointer_events = false }, placement = { side = "top", align = "center", offset = 0 },
-		w = 372, pl = 14, pr = 8, py = 8, rounded = 24, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_OVERLAY,
+		w = 372, pl = 14, pr = 8, py = 8, rounded = 24, bg = c("elevated"), border = 1, border_color = c("line_strong"), corner_curve = "continuous", shadow = K.SHADOW_OVERLAY,
 		build = function()
 			return K.row { w_full = true, gap = 12, items = "center",
 				K.icon("mouse-pointer", 15, c("text_secondary")),

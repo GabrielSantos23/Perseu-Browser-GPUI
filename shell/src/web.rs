@@ -1266,7 +1266,16 @@ impl Web {
         let text = |k: &str| report.get(k).and_then(|v| v.as_str()).map(str::to_string);
         let flag = |k: &str| report.get(k).and_then(|v| v.as_bool());
         if let Some(t) = text("title") { s.title = t }
-        if let Some(b) = flag("loading") { s.loading = b }
+        if let Some(b) = flag("loading") {
+            s.loading = b;
+            if b { s.broke = 0 }
+        }
+        if let Some(link) = text("link") { s.link = link }
+        if flag("crashed") == Some(true) { (s.broke, s.loading) = (CRASHED, false) }
+        if let Some(icon) = text("icon").as_deref().and_then(icon_from_hex) {
+            s.icon = Some(icon);
+            s.icon_gen += 1;
+        }
         if let Some(b) = flag("back") { s.own_back = b; s.back = b || s.came_from.is_some() }
         // What MEDIA_SCRIPT said there (its console line, which ui/edge.luau forwards): the player and the tab's sound.
         if let Some(media) = text("console").as_deref().and_then(parse_media) { s.media = media }
@@ -1706,6 +1715,20 @@ fn strings(list: &CefStringList) -> Vec<String> {
             Some(text)
         }).collect()
     }
+}
+
+/// A WebView2 page's icon as ui/edge.luau sends it, `<w>x<h>:<RGBA in hex>`, made no larger than CEF's (64 px).
+fn icon_from_hex(data: &str) -> Option<Icon> {
+    let (size, hex) = data.split_once(':')?;
+    let (w, h) = size.split_once('x').and_then(|(w, h)| Some((w.parse::<u32>().ok()?, h.parse::<u32>().ok()?)))?;
+    if !(1..=256).contains(&w) || !(1..=256).contains(&h) || hex.len() != (w * h * 8) as usize { return None }
+    let rgba = hex.as_bytes().chunks(2).map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok()).collect::<Option<Vec<u8>>>()?;
+    let mut img = image::RgbaImage::from_raw(w, h, rgba)?;
+    if w.max(h) > 64 {
+        let to = |v: u32| (v * 64 / w.max(h)).max(1);
+        img = image::imageops::resize(&img, to(w), to(h), image::imageops::FilterType::Triangle);
+    }
+    Some(Icon { size: [img.width() as usize, img.height() as usize], rgba: img.into_raw() })
 }
 
 fn icon_of(image: Option<&mut Image>) -> Option<Icon> {
@@ -2442,6 +2465,14 @@ pub fn host(url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_webview2_icon_is_read_and_made_small() {
+        let icon = icon_from_hex("2x1:ff0000ff00ff0080").unwrap();
+        assert_eq!((icon.size, icon.rgba), ([2, 1], vec![255, 0, 0, 255, 0, 255, 0, 128]));
+        assert_eq!(icon_from_hex(&format!("128x64:{}", "ab".repeat(128 * 64 * 4))).unwrap().size, [64, 32]);
+        for bad in ["", "2x1:ff", "0x0:", "1x1:zzzzzzzz", "9999x9999:00", "1x1:é0000000"] { assert!(icon_from_hex(bad).is_none(), "{bad}") }
+    }
 
     #[test]
     fn host_is_the_authority() {

@@ -33,7 +33,7 @@ C.view = ui.popover {
 		top = function() local o = offer:get() return M.pageAt[2]:get() + (o.y or 0) + (o.h or 0) end },
 	placement = { side = "bottom", align = "start", offset = 8 },
 	w = function() return if offer:get().state == "found" then 340 else 320 end,
-	p = 16, rounded = 16, bg = c("elevated"), border = 1, border_color = c("line"), shadow = K.SHADOW_RAISED,
+	p = 16, rounded = 16, bg = c("elevated"), border = 1, border_color = c("line"), corner_curve = "continuous", shadow = K.SHADOW_RAISED,
 	-- Looking turns into found (or nothing came) while it shows: one body per state.
 	build = function()
 		return K.column { w_full = true,

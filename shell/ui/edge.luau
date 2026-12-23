@@ -11,7 +11,7 @@ local pages, zooms = {}, {}
 local open = ui.state("edge_open", {})
 
 local function handle(id: number): any
-	if pages[id] == nil then pages[id] = ui.web("edge:" .. id, { profile = ui.shared("webview_profile", "ephemeral"):peek() }) end
+	if pages[id] == nil then pages[id] = ui.web("edge:" .. id, { profile = ui.shared("webview_profile", "ephemeral"):peek(), favicons = true }) end
 	return pages[id]
 end
 
@@ -75,6 +75,26 @@ local function report(id: number, fields: any)
 	ui.invoke("edge_report", `{id}\n{ui.json.encode(fields)}`)
 end
 
+-- A page's icon as web.rs keeps one: its size, then its RGBA in hex.
+local HEX = {}
+for i = 0, 255 do HEX[i] = string.format("%02x", i) end
+local function iconData(b: any): string?
+	if b.w < 1 or b.h < 1 or b.w > 256 or b.h > 256 then return nil end
+	local px, out = b:pixels(), table.create(b.w * b.h * 4)
+	for i = 0, buffer.len(px) - 1 do out[i + 1] = HEX[buffer.readu8(px, i)] end
+	return `{b.w}x{b.h}:{table.concat(out)}`
+end
+
+-- What WebView2 says of a page by itself: the link under the pointer and its icon.
+local function follow(id: number)
+	local h = handle(id)
+	ui.effect(function() report(id, { link = h.hovered_link or "" }) end)
+	ui.effect(function()
+		local data = h.favicon and iconData(h.favicon)
+		if data then report(id, { icon = data }) end
+	end)
+end
+
 -- Whether tab `id` is shown by WebView2.
 function E.has(id: number?): boolean
 	return id ~= nil and open:get()[tostring(id)] == true
@@ -96,10 +116,12 @@ function E.view(): any
 		return ids
 	end), function(id: number)
 		local S = require("./split")
+		follow(id)
 		-- In the split, its half; in front, the card; otherwise outside it.
 		local function left(): number
 			local l = S.rect(id)
-			return l or (if M.active:get() == id then 0 else -100000)
+			-- Nor over the card that says why there is no page (ui/broken.luau).
+			return l or (if M.active:get() == id and (M.page:get().broke or 0) == 0 then 0 else -100000)
 		end
 		return ui.div { absolute = true, z = 1, left = left,
 			top = function() local _, t = S.rect(id) return t or 0 end,
@@ -117,7 +139,9 @@ function E.view(): any
 				end,
 				-- A window the page opens (target=_blank, a sign-in) becomes a tab, as CEF's do.
 				on_new_window = function(url) ui.invoke("tab_open", url) end,
-				on_title = function(title) report(id, { title = title }) end } }
+				on_title = function(title) report(id, { title = title }) end,
+				-- Its process ended, with no address (a page that didn't load has its own, and WebView2's words): ui/broken.luau.
+				on_error = function(url) if url == "" then report(id, { crashed = true }) end end } }
 	end, { key = function(id) return tostring(id) end })
 end
 

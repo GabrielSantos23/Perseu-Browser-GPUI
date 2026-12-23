@@ -454,9 +454,15 @@ pub(crate) fn attributes(
         }
         // Frames show through a DirectComposition visual (`zgx_gpu`), not
         // a surface Windows keeps for the window, which would sit under the
-        // visual, opaque, where zgx paints nothing.
-        // spike: CEF child windows need the redirection surface.
-        attrs = attrs.with_no_redirection_bitmap(std::env::var_os("ZGX_REDIRECT").is_none());
+        // visual, opaque, where zgx paints nothing. A window the raster
+        // draws keeps that surface: softbuffer copies its frames into it,
+        // and without it they'd show nothing (`raster_window::raster_shows`).
+        let choice = options
+            .renderer
+            .unwrap_or_else(crate::RendererChoice::from_env);
+        if !crate::raster_window::raster_first(choice, options.is_transparent()) {
+            attrs = attrs.with_no_redirection_bitmap(std::env::var_os("ZGX_REDIRECT").is_none());
+        }
     }
     if let Some((w, h)) = options.min_size {
         if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {

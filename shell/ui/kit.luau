@@ -319,7 +319,8 @@ function K.fade(props: any): any
 end
 
 -- Keyboard focus on what a press runs: zgx rings its buttons alone. Inside the edge, where a list's clip can't cut it.
-local RING = { outline = 2, outline_color = c("text_secondary"), outline_offset = -2 }
+-- A thin second ring within keeps it seen on a fill of the same shade.
+local RING = { outline = 2, outline_color = c("text_secondary"), outline_offset = -2, outline_inner = 1, outline_inner_color = c("page") }
 
 -- Every hover fill in the shell eases: the screens build through these, which take their props through K.fade.
 for _, name in { "row", "div", "column", "button" } do
@@ -327,6 +328,8 @@ for _, name in { "row", "div", "column", "button" } do
 	K[name] = function(props: any, ...)
 		if type(props) == "table" and type(props.hover) == "table" and props.hover.bg ~= nil then K.fade(props) end
 		if name ~= "button" and type(props) == "table" and props.on_click and props.focus == nil then props.focus = RING end
+		-- Corners ease out of their sides; a pill's or a circle's stay round (zgx).
+		if type(props) == "table" and props.rounded and props.corner_curve == nil then props.corner_curve = "continuous" end
 		return build(props, ...)
 	end
 end
@@ -361,9 +364,9 @@ K.SHADOW_RAISED = { { x = 0, y = 12, blur = 28, spread = 0, color = "#00000066" 
 K.SHADOW_OVERLAY = { { x = 0, y = 16, blur = 40, spread = 0, color = "#00000080" }, { x = 0, y = 2, blur = 6, spread = 0, color = "#0000004D" } }
 function K.panelStyle(w: number?): any
 	return { w = w or S.menu_w, p = 4, gap = 0, bg = c("elevated"), rounded = R.lg, border = 1,
-		border_color = c("line_strong"), shadow = K.SHADOW_RAISED }
+		border_color = c("line_strong"), corner_curve = "continuous", shadow = K.SHADOW_RAISED }
 end
-K.contextStyle = { p = 4, gap = 0, bg = c("elevated"), rounded = R.lg, border = 1, border_color = c("line_strong"), shadow = K.SHADOW_RAISED }
+K.contextStyle = { p = 4, gap = 0, bg = c("elevated"), rounded = R.lg, border = 1, border_color = c("line_strong"), corner_curve = "continuous", shadow = K.SHADOW_RAISED }
 
 local subCount = 0
 local menuCount = 0

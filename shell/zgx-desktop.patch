@@ -1,18 +1,6 @@
---- a/src/window_info.rs
-+++ b/src/window_info.rs
-@@ -455,7 +455,8 @@
-         // Frames show through a DirectComposition visual (`zgx_gpu`), not
-         // a surface Windows keeps for the window, which would sit under the
-         // visual, opaque, where zgx paints nothing.
--        attrs = attrs.with_no_redirection_bitmap(true);
-+        // spike: CEF child windows need the redirection surface.
-+        attrs = attrs.with_no_redirection_bitmap(std::env::var_os("ZGX_REDIRECT").is_none());
-     }
-     if let Some((w, h)) = options.min_size {
-         if !w.is_finite() || !h.is_finite() || w <= 0. || h <= 0. {
 --- a/src/application.rs
 +++ b/src/application.rs
-@@ -6014,7 +6014,15 @@
+@@ -6922,7 +6922,15 @@
                  }
                  // Menus and popovers close as their window or the app
                  // loses focus, as AppKit's do.
@@ -29,7 +17,7 @@
                  // A drag the platform has goes on: it deactivates as that
                  // ends (`Handoff`).
                  if self.native_drag.deactivate() {
-@@ -8814,6 +8822,10 @@
+@@ -10142,6 +10150,10 @@
          if !std::mem::take(&mut self.focus_moved) {
              return;
          }
@@ -40,8 +28,8 @@
          let active = self.hosts.values().any(|host| host.native_focused);
          if self.app_was_active != active {
              self.app_was_active = active;
-@@ -12032,3 +12044,16 @@
-         assert_send_sync::<WindowHandle>();
+@@ -14417,3 +14429,16 @@
+         assert!(!stale_drawable_tick(Some(dispatched), Some(presented)));
      }
  }
 +
@@ -57,33 +45,6 @@
 +    let foreground = unsafe { GetForegroundWindow() };
 +    foreground == ours || unsafe { IsChild(ours, foreground) }.as_bool()
 +}
---- a/src/popup_window/win32.rs
-+++ b/src/popup_window/win32.rs
-@@ -600,19 +600,18 @@
-         unsafe {
-             SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, parent.0 as isize);
-             let _ = EnableWindow(self.hwnd, !preview);
--            let _ = SetWindowPos(
-+            let after = if preview { HWND_TOPMOST } else { above_owner(self.hwnd, parent) };
-+            let placed = SetWindowPos(
-                 self.hwnd,
--                Some(if preview {
--                    HWND_TOPMOST
--                } else {
--                    above_owner(self.hwnd, parent)
--                }),
-+                Some(after),
-                 0,
-                 0,
-                 0,
-                 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-             );
-+            // spike: why the popup stays hidden beside CEF.
-+            eprintln!("SPIKE popup SetWindowPos after={:?} -> {:?} visible_now={}", after.0, placed, windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.hwnd).as_bool());
-         }
-     }
-     fn hide(&mut self) {
 --- a/src/native_host/webview2.rs
 +++ b/src/native_host/webview2.rs
 @@ -64,6 +64,69 @@
@@ -156,7 +117,7 @@
  pub(crate) fn available() -> bool {
      thread_local! {
          static AVAILABLE: std::cell::OnceCell<bool> = const { std::cell::OnceCell::new() };
-@@ -190,6 +253,8 @@
+@@ -263,6 +326,8 @@
              .collect();
          options.set_scheme_registrations(registrations);
      }
@@ -165,7 +126,7 @@
      let options: ICoreWebView2EnvironmentOptions = options.into();
      let key = schemes.clone();
      let handler = CreateCoreWebView2EnvironmentCompletedHandler::create(Box::new(
-@@ -884,6 +949,9 @@
+@@ -1083,6 +1148,9 @@
              return;
          };
          let options = web.options().clone();
@@ -175,7 +136,7 @@
          // SAFETY: WebView2 objects on the UI thread throughout.
          let setup = unsafe {
              (|| -> windows::core::Result<Ready> {
-@@ -1990,6 +2058,12 @@
+@@ -2381,6 +2449,12 @@
                          None::<&ICoreWebView2ExecuteScriptCompletedHandler>,
                      );
                  }
@@ -188,3 +149,41 @@
                  WebViewCommand::Evaluate { script, reply } => {
                      self.evaluate(view, script, reply);
                  }
+--- a/src/popup_window/win32.rs
++++ b/src/popup_window/win32.rs
+@@ -600,19 +600,18 @@
+         unsafe {
+             SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, parent.0 as isize);
+             let _ = EnableWindow(self.hwnd, !preview);
+-            let _ = SetWindowPos(
++            let after = if preview { HWND_TOPMOST } else { above_owner(self.hwnd, parent) };
++            let placed = SetWindowPos(
+                 self.hwnd,
+-                Some(if preview {
+-                    HWND_TOPMOST
+-                } else {
+-                    above_owner(self.hwnd, parent)
+-                }),
++                Some(after),
+                 0,
+                 0,
+                 0,
+                 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+             );
++            // spike: why the popup stays hidden beside CEF.
++            eprintln!("SPIKE popup SetWindowPos after={:?} -> {:?} visible_now={}", after.0, placed, windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.hwnd).as_bool());
+         }
+     }
+     fn hide(&mut self) {
+--- a/src/window_info.rs
++++ b/src/window_info.rs
+@@ -461,7 +461,7 @@
+             .renderer
+             .unwrap_or_else(crate::RendererChoice::from_env);
+         if !crate::raster_window::raster_first(choice, options.is_transparent()) {
+-            attrs = attrs.with_no_redirection_bitmap(true);
++            attrs = attrs.with_no_redirection_bitmap(std::env::var_os("ZGX_REDIRECT").is_none());
+         }
+     }
+     if let Some((w, h)) = options.min_size {

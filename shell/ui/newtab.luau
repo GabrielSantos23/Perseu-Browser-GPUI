@@ -96,7 +96,7 @@ end
 local function list(): any
 	return ui.show(function() return #rows:get() > 0 end, K.column {
 		absolute = true, top = "36%", left = "50%", y = 70 + 86 + 23 + 8, x = -317, w = 634, p = 5, gap = 0,
-		rounded = 18, bg = c("elevated"), border = 1, border_color = c("line"), shadow = K.SHADOW_RAISED,
+		rounded = 18, bg = c("elevated"), border = 1, border_color = c("line"), corner_curve = "continuous", shadow = K.SHADOW_RAISED,
 		ui.each(rows, function(r: any, i: number)
 			local lit = function() return hl:get() == i end
 			local tb = r.tab and M.tab(r.tab)

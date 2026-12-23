@@ -13,7 +13,7 @@
 edition = "2024"
 rust-version = "1.95"
 name = "zgx-gpu"
-version = "0.2.1"
+version = "0.4.1"
 build = "build.rs"
 autolib = false
 autobins = false
@@ -73,12 +73,263 @@ webp = ["image/webp"]
 name = "zgx_gpu"
 path = "src/lib.rs"
 
+[[example]]
+name = "chrome_parity"
+path = "examples/chrome_parity.rs"
+
+[[example]]
+name = "d3d12_device_churn"
+path = "examples/d3d12_device_churn.rs"
+
+[[example]]
+name = "d3d_frame_floor"
+path = "examples/d3d_frame_floor.rs"
+
+[[example]]
+name = "frame_bench"
+path = "examples/frame_bench.rs"
+
+[[example]]
+name = "framepace"
+path = "examples/framepace.rs"
+
+[[example]]
+name = "glass_compare"
+path = "examples/glass_compare.rs"
+
+[[example]]
+name = "gpu_frame_time"
+path = "examples/gpu_frame_time.rs"
+
+[[example]]
+name = "group_opacity_time"
+path = "examples/group_opacity_time.rs"
+
+[[example]]
+name = "layout_bench"
+path = "examples/layout_bench.rs"
+
+[[example]]
+name = "mtl_floor"
+path = "examples/mtl_floor.rs"
+
+[[example]]
+name = "present_check"
+path = "examples/present_check.rs"
+
+[[example]]
+name = "reach_cost"
+path = "examples/reach_cost.rs"
+
+[[example]]
+name = "scroll_copy_bench"
+path = "examples/scroll_copy_bench.rs"
+
+[[example]]
+name = "shadow_frame_time"
+path = "examples/shadow_frame_time.rs"
+
+[[example]]
+name = "startup_bench"
+path = "examples/startup_bench.rs"
+
+[[example]]
+name = "stream_memory"
+path = "examples/stream_memory.rs"
+
+[[example]]
+name = "text_bench"
+path = "examples/text_bench.rs"
+
+[[example]]
+name = "win_look"
+path = "examples/win_look.rs"
+
+[[test]]
+name = "app_shaders_d3d12"
+path = "tests/app_shaders_d3d12.rs"
+
+[[test]]
+name = "atlas_footprint"
+path = "tests/atlas_footprint.rs"
+
+[[test]]
+name = "autohint_styles_kept"
+path = "tests/autohint_styles_kept.rs"
+
+[[test]]
+name = "baked_loops"
+path = "tests/baked_loops.rs"
+harness = false
+
+[[test]]
+name = "border_allocations"
+path = "tests/border_allocations.rs"
+
+[[test]]
+name = "canvas"
+path = "tests/canvas.rs"
+
+[[test]]
+name = "canvas_picture"
+path = "tests/canvas_picture.rs"
+required-features = ["png"]
+
+[[test]]
+name = "d3d11_atlas"
+path = "tests/d3d11_atlas.rs"
+harness = false
+required-features = ["d3d11"]
+
+[[test]]
+name = "d3d11_left_out"
+path = "tests/d3d11_left_out.rs"
+harness = false
+required-features = ["d3d11"]
+
+[[test]]
+name = "d3d11_parity"
+path = "tests/d3d11_parity.rs"
+harness = false
+required-features = ["d3d11"]
+
+[[test]]
+name = "d3d11_present"
+path = "tests/d3d11_present.rs"
+harness = false
+required-features = ["d3d11"]
+
+[[test]]
+name = "d3d12_validation"
+path = "tests/d3d12_validation.rs"
+
+[[test]]
+name = "decode_peak"
+path = "tests/decode_peak.rs"
+required-features = [
+    "png",
+    "jpeg",
+]
+
+[[test]]
+name = "device_loss"
+path = "tests/device_loss.rs"
+
+[[test]]
+name = "font_smoothing"
+path = "tests/font_smoothing.rs"
+
+[[test]]
+name = "gif"
+path = "tests/gif.rs"
+required-features = ["gif"]
+
+[[test]]
+name = "gif_memory"
+path = "tests/gif_memory.rs"
+required-features = ["gif"]
+
+[[test]]
+name = "image_fit_budget"
+path = "tests/image_fit_budget.rs"
+
+[[test]]
+name = "image_textures"
+path = "tests/image_textures.rs"
+
+[[test]]
+name = "layer_frames"
+path = "tests/layer_frames.rs"
+harness = false
+
+[[test]]
+name = "layers"
+path = "tests/layers/main.rs"
+
+[[test]]
+name = "metal_libraries_built"
+path = "tests/metal_libraries_built.rs"
+
+[[test]]
+name = "native_paths"
+path = "tests/native_paths.rs"
+harness = false
+
+[[test]]
+name = "native_surfaces"
+path = "tests/native_surfaces.rs"
+
+[[test]]
+name = "native_views"
+path = "tests/native_views.rs"
+
+[[test]]
+name = "pixels"
+path = "tests/pixels.rs"
+
+[[test]]
+name = "platform"
+path = "tests/platform/main.rs"
+
+[[test]]
+name = "renderers_on_threads"
+path = "tests/renderers_on_threads.rs"
+
+[[test]]
+name = "rendering"
+path = "tests/rendering/main.rs"
+
+[[test]]
+name = "scroll_copy_over"
+path = "tests/scroll_copy_over.rs"
+
+[[test]]
+name = "shader_cache"
+path = "tests/shader_cache.rs"
+
+[[test]]
+name = "shader_passes"
+path = "tests/shader_passes.rs"
+
+[[test]]
+name = "shared_device_loss"
+path = "tests/shared_device_loss.rs"
+
+[[test]]
+name = "shared_device_rest"
+path = "tests/shared_device_rest.rs"
+
+[[test]]
+name = "smoothing_atlas"
+path = "tests/smoothing_atlas.rs"
+
+[[test]]
+name = "svg"
+path = "tests/svg.rs"
+required-features = ["svg"]
+
+[[test]]
+name = "text"
+path = "tests/text/main.rs"
+
+[[test]]
+name = "warp_handover"
+path = "tests/warp_handover.rs"
+
+[[test]]
+name = "zoomed_layers"
+path = "tests/zoomed_layers.rs"
+harness = false
+
+[dependencies.bincode]
+version = "1.3.3"
+
 [dependencies.bytemuck]
 version = "1.25"
 features = ["derive"]
 
 [dependencies.cosmic-text]
-version = "0.19.14"
+version = "0.20.1"
 features = ["shape-run-cache"]
 package = "zgx-cosmic-text"
 
@@ -92,6 +343,11 @@ default-features = false
 version = "0.25.10"
 default-features = false
 
+[dependencies.naga]
+version = "29.0.4"
+features = ["deserialize"]
+default-features = false
+
 [dependencies.png]
 version = "0.18"
 optional = true
@@ -101,15 +357,16 @@ default-features = false
 version = "0.4"
 
 [dependencies.resvg]
-version = "0.46.0"
+version = "0.51.1"
 optional = true
 default-features = false
+package = "zgx-resvg"
 
 [dependencies.rustc-hash]
 version = "2.1"
 
 [dependencies.tiny-skia]
-version = "0.11.4"
+version = "0.12.0"
 features = [
     "std",
     "simd",
@@ -127,6 +384,7 @@ features = [
     "dx12",
     "metal",
     "wgsl",
+    "naga-ir",
 ]
 default-features = false
 
@@ -134,11 +392,11 @@ default-features = false
 version = "0.30.13"
 
 [dependencies.zgx]
-version = "0.2.1"
+version = "0.4.1"
 default-features = false
 
 [dependencies.zgx-text]
-version = "0.2.1"
+version = "0.4.1"
 
 [dependencies.zune-jpeg]
 version = "0.5.15"
@@ -146,7 +404,7 @@ optional = true
 package = "zgx-zune-jpeg"
 
 [dev-dependencies.harfrust]
-version = "0.5.4"
+version = "0.5.6"
 package = "zgx-harfrust"
 
 [dev-dependencies.image]
@@ -158,12 +416,31 @@ features = [
 ]
 default-features = false
 
+[dev-dependencies.naga]
+version = "29.0.4"
+features = [
+    "wgsl-in",
+    "serialize",
+]
+default-features = false
+
 [dev-dependencies.unicode-script]
 version = "0.5.8"
 
 [dev-dependencies.wgpu]
 version = "29.0.4"
 features = ["counters"]
+default-features = false
+
+[build-dependencies.bincode]
+version = "1.3.3"
+
+[build-dependencies.naga]
+version = "29.0.4"
+features = [
+    "wgsl-in",
+    "serialize",
+]
 default-features = false
 
 [target.'cfg(any(windows, target_os = "linux", target_os = "macos"))'.dependencies.wgpu-hal]

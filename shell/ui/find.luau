@@ -50,7 +50,7 @@ function F.anchor(): any
 		open = F.open, autofocus = true, dismiss_on_backdrop = false, label = "Find in page",
 		anchor = ui.div { absolute = true, right = 12, top = 10, w = 1, h = 1, pointer_events = false },
 		placement = { side = "bottom", align = "end", offset = 0 },
-		w = 320, p = 0, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line_strong"), shadow = K.SHADOW_OVERLAY,
+		w = 320, p = 0, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line_strong"), corner_curve = "continuous", shadow = K.SHADOW_OVERLAY,
 		build = function()
 			local L = require("./l10n")
 			local function empty(): boolean return query:get() == "" end
