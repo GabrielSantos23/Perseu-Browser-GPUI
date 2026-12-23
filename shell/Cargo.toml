@@ -1,7 +1,7 @@
 [package]
 name = "perseus-shell"
 description = "Perseus: its interface drawn by zgx, pages drawn by CEF"
-version = "0.1.50"
+version = "0.1.51"
 edition = "2021"
 license = "GPL-3.0-only"
 
