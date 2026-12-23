@@ -25,7 +25,7 @@ PARTS = [
     ("lucide-animated icons (https://lucide-animated.com)", "licenses/lucide-animated/LICENSE"),
     ("Hugeicons (https://hugeicons.com)", "licenses/hugeicons/LICENSE"),
     ("Tabler Icons (https://tabler.io/icons)", "licenses/tabler/LICENSE"),
-    ("Inter (https://rsms.me/inter)", "shell/assets/Inter-OFL.txt"),
+    ("Geist (https://github.com/vercel/geist-font)", "shell/assets/Geist-OFL.txt"),
 ]
 
 

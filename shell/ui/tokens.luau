@@ -213,7 +213,7 @@ T.size = {
 T.radius = { xs = 4, sm = 6, control = 7, md = 8, lg = 10, xl = 12 }
 T.TYPE = {
 	body = 12.5, field = 13, label = 12, small = 11.5, note = 11, section = 10, keys = 10.5, title = 13.5,
-	heading = 15, lead = 16, page_title = 22, display = 20,
+	chat = 14, heading = 15, lead = 16, page_title = 22, display = 20,
 }
 T.motion = { fast = 90, base = 140, medium = 200, exit = 100, slide = 160, hover_open = 120, tooltip = 500, theme = 240 }
 T.ease = { out = "cubicBezier(.2,0,0,1)", enter = "cubicBezier(.16,1,.3,1)", exit = "cubicBezier(.4,0,1,1)", move = "cubicBezier(.65,0,.35,1)" }
@@ -254,7 +254,7 @@ local function install(pal: { [string]: string })
 		hover = pal.hover_wash, pressed = pal.pressed_wash, ["scrollbar.thumb"] = pal.line_strong,
 		["scrollbar.thumb.active"] = pal.text_faint, ["menu.bg"] = pal.elevated, ["menu.hover"] = "#00000000", -- perseus: kit's sliding highlight instead
 		["popover.bg"] = pal.elevated, ["button.bg"] = pal.raised, ["button.hover"] = pal.selected,
-		["font.sans"] = "Inter", ["font.mono"] = "Inter",
+		["font.sans"] = "Geist", ["font.mono"] = "Geist",
 		ask = ask,
 	}
 	ui.theme.register { name = "ask", type = if light then "light" else "dark", extends = if light then "zgx-light" else "zgx-dark", tokens = tokens }

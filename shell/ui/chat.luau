@@ -424,7 +424,7 @@ function Row.user(r: any): any
 	return K.column { w_full = true, items = "end", gap = 4,
 		#with > 0 and K.column(with) or nil,
 		(it.text or "") ~= "" and K.div { max_w = "88%", px = 12, py = 8, rounded = 14, bg = c("active"), selectable = true,
-			K.text(function() return item(r.i).text or "" end, "field", c("text"), { literal = true, wrap = true }) } or nil,
+			K.text(function() return item(r.i).text or "" end, "chat", c("text"), { literal = true, wrap = true }) } or nil,
 		ui.show(function() return item(r.i).wait == true end, K.text("Added to the answer under way", "small", c("text_tertiary"))) }
 end
 function Row.who(): any
@@ -490,7 +490,7 @@ function Row.text(r: any): any
 			run = function() ui.invoke("chat_vote", ui.json.encode { chat = chat:peek().id, i = r.i - 1, vote = if on() then "" else to }) end }
 	end
 	return K.column { w_full = true, gap = 4, selectable = true, on_hover = function(inside: boolean) hot:set(inside) end,
-		ui.markdown_view { function() return item(r.i).text or "" end, w_full = true, text_size = t("field"), color = c("text_body") },
+		ui.markdown_view { function() return item(r.i).text or "" end, w_full = true, text_size = t("chat"), line_height = function() return 22 * Tk.textScaleNow() end, color = c("text_body") },
 		ui.show(whole, K.row { h = 26, gap = 2, ml = -6, items = "center", opacity = a,
 			K.iconButton { icon = "copy", size = 26, glyph = 14, tip = "Copy the answer", color = c("text_tertiary"), extra = on_key, run = function() ui.clipboard.write(plain(item(r.i).text or "")) M.toast("Copied") end },
 			ui.show(function() local all = items() for j = r.i + 1, #all do if all[j].k == "user" then return false end end return true end,
@@ -786,7 +786,9 @@ local function projectItems(): { any }
 end
 local function small(label: any, open: any, tip: string, lead: any?): any
 	return K.row { h = 26, px = 7, gap = 4, rounded = R.sm, items = "center", min_w = 0, shrink = 1, hover = { bg = c("raised") }, role = "button", label = tip, on_click = ui.toggle(open), lead,
-		K.text(label, "small", c("text_secondary"), { truncate = true, literal = true, min_w = 0, shrink = 1 }), K.icon("chevron-down", 11, c("text_tertiary")) }
+		K.text(label, "small", c("text_secondary"), { truncate = true, literal = true, min_w = 0, shrink = 1 }),
+		-- Gives way first: the hair the row's sum is short by cut the words' last letters ("Méd…").
+		ui.div { w = 1, ml = -4, shrink = 1000 }, K.icon("chevron-down", 11, c("text_tertiary")) }
 end
 local plusOpen = ui.state("assistant_plus_open", false)
 local projectOpen = ui.state("assistant_project_open", false)
@@ -827,7 +829,7 @@ local function composer(page: boolean?): any
 	-- One line to start with, then as tall as what's typed (`"auto"` starts several lines tall).
 	local function tall(): number
 		local size = Tk.TYPE.field * Tk.textScaleNow()
-		return math.clamp(math.ceil(ui.measure_text(if draft:get() == "" then "M" else draft:get(), { size = size, font = "Inter", max_w = math.max(60, if page then CH.pageWidth() - 116 else width() - 50) }).h) + 16, 36, 180)
+		return math.clamp(math.ceil(ui.measure_text(if draft:get() == "" then "M" else draft:get(), { size = size, font = "Geist", max_w = math.max(60, if page then CH.pageWidth() - 116 else width() - 50) }).h) + 16, 36, 180)
 	end
 	local big = if page then 32 else 28
 	local along = K.row { w_full = true, gap = 4, flex_wrap = true, hidden = function() return not goesAlong() and #extra:get() == 0 and #files:get() == 0 end,

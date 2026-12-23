@@ -88,4 +88,4 @@ builds, signs if the secrets are there, and publishes the zip and the installer,
 [GNU General Public License, version 3](LICENSE). What you pass on that is built from Perseus comes with its source,
 under the same license. CEF and Chromium are BSD-style; the interface's icons are from
 [lucide-animated](licenses/lucide-animated/LICENSE), [Lucide](licenses/lucide/LICENSE),
-[Hugeicons](licenses/hugeicons/LICENSE) and [Tabler](licenses/tabler/LICENSE), its type is Inter ([OFL](shell/assets/Inter-OFL.txt)).
+[Hugeicons](licenses/hugeicons/LICENSE) and [Tabler](licenses/tabler/LICENSE), its type is Geist ([OFL](shell/assets/Geist-OFL.txt)).

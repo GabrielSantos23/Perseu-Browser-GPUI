@@ -116,7 +116,7 @@ pub(crate) fn setting(key: &str) -> String {
 pub fn run(url: Option<String>, shot: Option<String>) {
     // zgx-desktop.patch: the window keeps the surface Windows gives it, or CEF's child windows show nothing.
     std::env::set_var("ZGX_REDIRECT", "1");
-    // Inter (rsms/inter 4.1, OFL: assets/Inter-OFL.txt), the weights the scripts use.
+    // Geist (vercel/geist-font 1.401, OFL: assets/Geist-OFL.txt), every weight in one file.
     // Someone who has used the browser before has had their first run (main.rs), before a default `onboarded=0` is
     // written with the next setting (a look at setup, `--onboarding`, included).
     let saved = store::load_settings();
@@ -131,11 +131,9 @@ pub fn run(url: Option<String>, shot: Option<String>) {
     // profile's folder, so each profile, and a test's profile elsewhere, keeps its own; the private window's apart.
     let autosave = (!first_run && shot.is_none())
         .then(|| format!("{}{}", store::profile().display(), if store::private() { " (private)" } else { "" }));
-    let inter = |bytes: &[u8]| zgx_gpu::text::FontData::new(bytes.to_vec()).expect("Inter");
+    let geist = zgx_gpu::text::FontData::new(include_bytes!("../assets/Geist.ttf").to_vec()).expect("Geist");
     let result = Application::new()
-        .font(inter(include_bytes!("../assets/Inter-Regular.ttf")))
-        .font(inter(include_bytes!("../assets/Inter-Medium.ttf")))
-        .font(inter(include_bytes!("../assets/Inter-SemiBold.ttf")))
+        .font(geist)
         .window(WindowOptions { frame_autosave: autosave, ..window_options(0, win_w as f64, win_h as f64) })
         .run(move |cx| build(cx, Start { url, shot, first_run, private: store::private(), ..Default::default() }));
     if let Err(e) = result {

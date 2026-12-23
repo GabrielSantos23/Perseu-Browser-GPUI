@@ -251,7 +251,7 @@ local cornerOpen = ui.computed(function() return M.notice:get().text ~= "" and M
 local function noticeW(): number
 	local n = M.notice:get()
 	local size = Tk.TYPE.label * Tk.textScaleNow()
-	local function wide(s: string): number return ui.measure_text(require("./l10n").now(s), { size = size, weight = 500, font = "Inter" }).w end
+	local function wide(s: string): number return ui.measure_text(require("./l10n").now(s), { size = size, weight = 500, font = "Geist" }).w end
 	local icon = if n.icon == "" then 0 else 14 + 8
 	-- With a button: the gaps around the spacer, its sides, and the pill's end closer to it.
 	return math.ceil(wide(n.widest or n.text) + (if n.action then 16 + wide(n.action) + 20 - 10 else 0)) + 12 + 14 + icon + 2
@@ -311,7 +311,7 @@ local function linkRoom(): number return math.floor(math.clamp((ui.window.size:g
 local function linkW(): number
 	local host, rest = linkParts()
 	local size = Tk.TYPE.label * Tk.textScaleNow()
-	return math.min(linkRoom(), math.ceil(ui.measure_text(host, { size = size, weight = 600, font = "Inter" }).w + ui.measure_text(rest, { size = size, font = "Inter" }).w) + 9 + 14 + 7 + 12 + 4)
+	return math.min(linkRoom(), math.ceil(ui.measure_text(host, { size = size, weight = 600, font = "Geist" }).w + ui.measure_text(rest, { size = size, font = "Geist" }).w) + 9 + 14 + 7 + 12 + 4)
 end
 local function linkRight(): boolean
 	local to, low, middle = cl:get() + 6 + linkW(), hoverLink:get().low or -1, ui.window.size:get().width / 2
