@@ -12,8 +12,8 @@ local c, t, R = Tk.c, Tk.t, Tk.radius
 local ST = {}
 local search = ui.state("settings_search", "")
 -- Your account (src/account.rs): signed in or not, the card, sync.
-local acct = ui.shared("account", { configured = false, signed_in = false, email = "", stage = "", error = "", card = {},
-	device = "", sync = { on = true, busy = false, at = 0, error = "", locked = false, code = "", code_saved = false }, offers = {} })
+local Cards = require("./cards")
+local acct = Cards.account
 
 ---------- Values ----------
 local function get(key: string): string
@@ -1135,12 +1135,7 @@ local L = require("./l10n")
 local function isPt(): boolean return L.lang:get() == "pt" end
 -- A string in the language picked (what builds with it is built again as the language changes).
 local function tr(s: string): string return if isPt() then L.now(s) else s end
-local function whoLabel(): string
-	local a = acct:get()
-	if not a.signed_in then return tr("Sign in") end
-	local n = (a.card and a.card.name) or ""
-	return if n ~= "" then n else (a.email:match("^[^@]+") or a.email)
-end
+local function whoLabel(): string return if acct:get().signed_in then Cards.who(acct:get()) else tr("Sign in") end
 
 local MONTHS = {
 	en = { "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" },
@@ -1162,19 +1157,14 @@ local function since(iso: string?): string
 end
 
 -- The account's card: a printed ticket whatever the theme, in the style picked (ui/cards.luau).
-local Cards = require("./cards")
 local cardEl: any = nil
-local function cardStyle(a: any): any
-	local s = Cards.style(M.pref("card_style"))
-	return if Cards.left(s, (a.card or {}).joined_at) > 0 then Cards.LIST[1] else s
-end
 local function stamp(text: string, paper: string, color: string, rot: number, right: number, top: number): any
 	return K.div { absolute = true, right = right, top = top, rotate = rot, px = 8, py = 4, rounded = 6, border = 1.5, border_color = color,
 		bg = paper, pointer_events = false, K.text(text, "section", color, { weight = 700, literal = true }) }
 end
 local function memberCard(a: any, preview: boolean): any
 	local cd = if preview then {} else (a.card or {})
-	local s = if preview then Cards.LIST[1] else cardStyle(a)
+	local s = if preview then Cards.LIST[1] else Cards.worn(a)
 	local num = if cd.number then string.format("Nº %04d", cd.number) else "Nº ····"
 	local name = if preview then tr("You") else whoLabel()
 	local cohort = string.format(if isPt() then "TURMA %02d BETA" else "COHORT %02d BETA", cd.cohort or 3)
@@ -1202,7 +1192,7 @@ local function stylePicker(a: any): any
 	local line: any = nil
 	for i, s in Cards.LIST do
 		if i % 3 == 1 then line = { w_full = true, gap = 8 } end
-		local left, on = Cards.left(s, iso), cardStyle(a).id == s.id
+		local left, on = Cards.left(s, iso), Cards.worn(a).id == s.id
 		local note = if left == 0 then tr(s.name) elseif left == 1 then L.f("{}: opens tomorrow", tr(s.name)) else L.f("{}: opens in {} days", tr(s.name), left)
 		table.insert(line, K.column { w = 88, gap = 4, items = "center", role = "radio", checked = on, label = note, disabled = left > 0, focusable = left == 0,
 			on_click = function() if left == 0 then M.setPref("card_style", s.id) end end,
@@ -1335,7 +1325,7 @@ function ST.account(): any
 		K.column { grow = 1, min_w = 0, gap = 0,
 			block("Profile", { {
 				lead = function() return K.div { w = 36, h = 36, rounded = 18, items = "center", justify = "center", bg = c("set_control"),
-					K.text(name:sub(1, 1):upper(), "body", c("text"), { weight = 600, literal = true }) } end,
+					K.text(Cards.initial(a), "body", c("text"), { weight = 600, literal = true }) } end,
 				title = name, desc = a.email, btn = "Edit",
 				run = function()
 					require("./dialog").ask { icon = "pencil", title = "Your name", text = "It's the name on your card.", value = name, confirm = "Save",
@@ -1418,7 +1408,7 @@ local function modalNav(narrow: boolean): any
 	table.insert(items, navRow { id = "account", label = whoLabel(), literal = true,
 		lead = ui.switch(function() return if acct:get().signed_in then "in" else "out" end, {
 			["in"] = function() return K.div { w = 20, h = 20, rounded = 10, shrink = 0, items = "center", justify = "center", bg = c("set_control"),
-				K.text(whoLabel():sub(1, 1):upper(), "small", c("text"), { weight = 600, literal = true }) } end,
+				K.text(Cards.initial(acct:get()), "small", c("text"), { weight = 600, literal = true }) } end,
 			out = function() return K.icon("circle-user", 15, c("text_secondary")) end }) })
 	table.insert(items, K.div { h = 6 })
 	local group = 2

@@ -131,6 +131,8 @@ pub struct PageState {
     /// Sized to its content (an extension's popup), and the size it asked for, in points.
     fit: bool,
     pub fitted: Option<(f32, f32)>,
+    /// Its zoom level, as last looked at (`zoom_changed`).
+    zoom: f64,
     /// What it plays, if anything.
     pub media: Option<Media>,
     /// The address of the link under the pointer ("": none).
@@ -206,6 +208,10 @@ pub enum Event {
     Key { vk: i32, ctrl: bool, shift: bool },
     /// Alt+Left or Alt+Right pressed in a page.
     History { state: Shared, back: bool },
+    /// Ctrl and the wheel over a page's window, which Chromium zooms by itself: see [`Web::wheel_zoom`].
+    WheelZoom(isize),
+    /// A page's zoom changed, or was asked to: the percent it came to, and whether Ctrl+0 would change it.
+    Zoomed { state: Shared, percent: u32, changed: bool },
     /// A site asks for a device or a power: answer with [`answer_permission`].
     Permission { ticket: u64, origin: String, what: String, devices: Vec<String> },
     /// A download started (for the toast and the downloads button).
@@ -368,6 +374,18 @@ unsafe extern "system" fn page_mouse(code: i32, w: windows::Win32::Foundation::W
     unsafe { CallNextHookEx(None, code, w, l) }
 }
 
+/// Ctrl and the wheel over any page, as its window takes the message: Chromium zooms by itself and says nothing.
+/// shortcut: a precision touchpad scrolls with no message, so Ctrl and two fingers show no notice; when one is asked for.
+unsafe extern "system" fn page_message(code: i32, w: windows::Win32::Foundation::WPARAM, l: windows::Win32::Foundation::LPARAM) -> windows::Win32::Foundation::LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, MSG, PM_REMOVE, WM_MOUSEWHEEL};
+    if code >= 0 && w.0 as u32 == PM_REMOVE.0 {
+        let msg = unsafe { &*(l.0 as *const MSG) };
+        // MK_CONTROL.
+        if msg.message == WM_MOUSEWHEEL && msg.wParam.0 & 8 != 0 { push_to(root_of(msg.hwnd).0 as isize, Event::WheelZoom(msg.hwnd.0 as isize)) }
+    }
+    unsafe { CallNextHookEx(None, code, w, l) }
+}
+
 /// Once, on CEF's UI thread (where the pages' windows live).
 fn hook_page_presses() {
     static HOOKED: AtomicBool = AtomicBool::new(false);
@@ -377,6 +395,7 @@ fn hook_page_presses() {
     unsafe {
         let thread = windows::Win32::System::Threading::GetCurrentThreadId();
         let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowsHookExW(windows::Win32::UI::WindowsAndMessaging::WH_MOUSE, Some(page_mouse), None, thread);
+        let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowsHookExW(windows::Win32::UI::WindowsAndMessaging::WH_GETMESSAGE, Some(page_message), None, thread);
     }
 }
 
@@ -1376,17 +1395,27 @@ impl Web {
     }
 
     /// Ctrl+0 (`step` 0) goes back to Settings › Appearance › Zoom's size.
-    /// What it came to, in percent, and whether Ctrl+0 would change it; None for a WebView2 page (ui/edge.luau says).
-    pub fn zoom(&self, id: u32, step: i32) -> Option<(u32, bool)> {
-        if self.on_edge(id) { self.edge(id, "zoom", step.to_string()); return None }
-        let mut now = None;
-        self.host(id, |h| {
-            // Chromium's own ends, 25% and 500%.
-            let level = if step == 0 { default_zoom() } else { (h.zoom_level() + 0.5 * step as f64).clamp(0.25f64.log(1.2), 5f64.log(1.2)) };
-            h.set_zoom_level(level);
-            now = Some(((1.2f64.powf(level) * 100.0).round() as u32, (level - default_zoom()).abs() > 0.01));
-        });
-        now
+    /// What it came to is an `Event::Zoomed`; a WebView2 page's, ui/edge.luau says.
+    pub fn zoom(&self, id: u32, step: i32) {
+        if self.on_edge(id) { return self.edge(id, "zoom", step.to_string()) }
+        self.zoom_task(id, Some(step), 0);
+    }
+
+    /// Ctrl and the wheel turned over window `hwnd`: says what its page's zoom came to, if the page let it change.
+    pub fn wheel_zoom(&self, hwnd: isize) {
+        use windows::Win32::UI::WindowsAndMessaging::IsChild;
+        for id in self.pages.keys() {
+            let mut over = false;
+            self.host(*id, |h| { let page = h.window_handle().0 as isize; over = page == hwnd || unsafe { IsChild(HWND(page as _), HWND(hwnd as _)) }.as_bool() });
+            // The page answers for the wheel first, a busy one late.
+            if over { for ms in [60, 400] { self.zoom_task(*id, None, ms) } }
+        }
+    }
+
+    /// On CEF's UI thread: anywhere else the zoom level reads as 0.
+    fn zoom_task(&self, id: u32, step: Option<i32>, ms: i64) {
+        let Some(page) = self.pages.get(&id) else { return };
+        self.with(id, |b| { post_delayed_task(ThreadId::UI, Some(&mut ZoomPage::new(AnyThread(b.clone()), page.state.clone(), step)), ms); });
     }
 
     /// Highlights `text` and moves to its next (or previous) match; an empty text stops.
@@ -1780,6 +1809,7 @@ wrap_load_handler! {
                 if let Some(h) = browser.and_then(|b| b.host()) {
                     let z = default_zoom();
                     if z != 0.0 && h.zoom_level() == 0.0 { h.set_zoom_level(z); }
+                    self.state.lock().unwrap().zoom = h.zoom_level();
                 }
                 f.execute_java_script(Some(&MEDIA_SCRIPT.into()), None, 0);
                 let url = userfree(&f.url());
@@ -2245,6 +2275,32 @@ wrap_dev_tools_message_observer! {
                     let _ = std::fs::rename(&tmp, &path);
                 }
             });
+        }
+    }
+}
+
+// Zooms a page a `step` of Chromium's own (0: back to the default) and says what it came to; with none, only looks, and
+// says it if it changed.
+wrap_task! {
+    struct ZoomPage {
+        browser: AnyThread<Browser>,
+        state: Shared,
+        step: Option<i32>,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let Some(h) = self.browser.0.host() else { return };
+            match self.step {
+                Some(0) => h.set_zoom_level(default_zoom()),
+                Some(step) => h.zoom(if step > 0 { ZoomCommand::IN } else { ZoomCommand::OUT }),
+                None => {}
+            }
+            let level = h.zoom_level();
+            let was = std::mem::replace(&mut self.state.lock().unwrap().zoom, level);
+            if self.step.is_some() || (level - was).abs() > 0.01 {
+                push_from(&self.state, Event::Zoomed { state: self.state.clone(), percent: (1.2f64.powf(level) * 100.0).round() as u32, changed: (level - default_zoom()).abs() > 0.01 });
+            }
         }
     }
 }

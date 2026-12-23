@@ -2,6 +2,8 @@
 -- The member card's styles (Settings › Your account): a drawing in pixels, the card's paper and its inks. The first is
 -- everyone's; the others open with time, by the days since the account was made.
 -- shortcut: the days come from this computer's clock, fine while a style is only a look, check it on the server if one is ever worth something.
+local K = require("./kit")
+local M = require("./model")
 local C = {}
 local G = 22
 
@@ -94,14 +96,14 @@ local function sunburst(x: number, y: number): string?
 	return nil
 end
 
--- `days`: how long until it opens. `stamps`: the inks of the two stamps.
+-- `days`: how long until it opens. `rise`: the drawing's row that tops the avatar's horizon. `stamps`: the inks of the two stamps.
 C.LIST = {
-	{ id = "planet", name = "Planet", days = 0, draw = planet, bg = "#161614", edge = "#2E2D2A", ink = "#F3F1EA", ink2 = "#B4B0A5", ink3 = "#8A867C", stamps = { "#D9B77E", "#8FB3E0" } },
-	{ id = "moon", name = "Moon", days = 7, draw = moon, bg = "#13161C", edge = "#2A2F39", ink = "#F1F3F7", ink2 = "#AEB5C2", ink3 = "#838A98", stamps = { "#C9D3E6", "#8FB3E0" } },
-	{ id = "comet", name = "Comet", days = 30, draw = comet, bg = "#0F1917", edge = "#24352F", ink = "#EDF7F3", ink2 = "#A3B9B1", ink3 = "#7A9188", stamps = { "#8FE0C6", "#E3C48A" } },
-	{ id = "eclipse", name = "Eclipse", days = 90, draw = eclipse, bg = "#1B120E", edge = "#38281F", ink = "#FBF0E6", ink2 = "#C5AD9D", ink3 = "#9A8375", stamps = { "#F6B45A", "#E58E77" } },
-	{ id = "galaxy", name = "Galaxy", days = 180, draw = galaxy, bg = "#16121F", edge = "#302A42", ink = "#F5F0FB", ink2 = "#B7AECB", ink3 = "#8D84A3", stamps = { "#F0B9DE", "#A9B6F5" } },
-	{ id = "sun", name = "Sun", days = 365, draw = sunburst, bg = "#F2ECDD", edge = "#D9CFB8", ink = "#26221A", ink2 = "#5E5646", ink3 = "#786F5C", stamps = { "#A8431F", "#2F5F8F" } },
+	{ id = "planet", name = "Planet", days = 0, draw = planet, rise = 3, bg = "#161614", edge = "#2E2D2A", ink = "#F3F1EA", ink2 = "#B4B0A5", ink3 = "#8A867C", stamps = { "#D9B77E", "#8FB3E0" } },
+	{ id = "moon", name = "Moon", days = 7, draw = moon, rise = 2, bg = "#13161C", edge = "#2A2F39", ink = "#F1F3F7", ink2 = "#AEB5C2", ink3 = "#838A98", stamps = { "#C9D3E6", "#8FB3E0" } },
+	{ id = "comet", name = "Comet", days = 30, draw = comet, rise = 12, bg = "#0F1917", edge = "#24352F", ink = "#EDF7F3", ink2 = "#A3B9B1", ink3 = "#7A9188", stamps = { "#8FE0C6", "#E3C48A" } },
+	{ id = "eclipse", name = "Eclipse", days = 90, draw = eclipse, rise = 3, bg = "#1B120E", edge = "#38281F", ink = "#FBF0E6", ink2 = "#C5AD9D", ink3 = "#9A8375", stamps = { "#F6B45A", "#E58E77" } },
+	{ id = "galaxy", name = "Galaxy", days = 180, draw = galaxy, rise = 8, bg = "#16121F", edge = "#302A42", ink = "#F5F0FB", ink2 = "#B7AECB", ink3 = "#8D84A3", stamps = { "#F0B9DE", "#A9B6F5" } },
+	{ id = "sun", name = "Sun", days = 365, draw = sunburst, rise = 6, bg = "#F2ECDD", edge = "#D9CFB8", ink = "#26221A", ink2 = "#5E5646", ink3 = "#786F5C", stamps = { "#A8431F", "#2F5F8F" } },
 }
 
 function C.style(id: string): any
@@ -139,6 +141,44 @@ function C.picture(style: any, cell: number): any
 		table.insert(kids, ui.div { absolute = true, left = p[1] * cell, top = p[2] * cell, w = p[3] * cell, h = cell, bg = p[4] })
 	end
 	return ui.div(kids)
+end
+
+---------- Whose it is (src/account.rs) ----------
+C.account = ui.shared("account", { configured = false, signed_in = false, email = "", stage = "", error = "", card = {},
+	device = "", sync = { on = true, busy = false, at = 0, error = "", locked = false, code = "", code_saved = false }, offers = {} })
+-- The name on the card, or the address's before the @.
+function C.who(a: any): string
+	local n = (a.card and a.card.name) or ""
+	return if n ~= "" then n else (a.email:match("^[^@]+") or a.email)
+end
+-- Its first letter, a capital: `upper` knows only a to z, and À to Þ are 32 under à to þ.
+function C.initial(a: any): string
+	local ok, p = pcall(utf8.codepoint, C.who(a), 1)
+	if not ok or not p then return "" end
+	return if p >= 0xE0 and p <= 0xFE and p ~= 0xF7 then utf8.char(p - 32) else utf8.char(p):upper()
+end
+-- The style on: the one picked, or the first while that is still closed.
+function C.worn(a: any): any
+	local s = C.style(M.pref("card_style"))
+	return if C.left(s, (a.card or {}).joined_at) > 0 then C.LIST[1] else s
+end
+-- Who's signed in as a small round picture: the card's paper, its drawing rising from the foot, the initial over it.
+-- Signed out, a person on the first style's.
+function C.avatar(size: number): any
+	return ui.presence(function()
+		local a = C.account:get()
+		return if a.signed_in then `{C.worn(a).id}|{C.initial(a)}` else "out"
+	end, function()
+		local a = C.account:peek()
+		local s = if a.signed_in then C.worn(a) else C.LIST[1]
+		return K.div { w = size, h = size, rounded = size / 2, relative = true, overflow = "hidden", bg = s.bg, border = 1, border_color = s.edge,
+			items = "center", justify = "center", pointer_events = false,
+			a.signed_in and K.div { absolute = true, left = 0, right = 0, bottom = 0, h = size * 0.4, overflow = "hidden",
+				K.div { absolute = true, left = size / 2 - G, top = -2 * s.rise, C.picture(s, 2) } } or nil,
+			if a.signed_in then K.div { absolute = true, left = 0, right = 0, top = 1, h = size * 0.6, items = "center", justify = "center",
+				K.text(C.initial(a), "small", s.ink, { weight = 700, literal = true }) }
+			else K.icon("user", size / 2, s.ink) }
+	end, { w = size, h = size, shrink = 0 })
 end
 
 return C

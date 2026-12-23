@@ -383,8 +383,8 @@ local function pinTile(id: number, n: number): any
 		on_aux_click = function(e) if e.button == "middle" then M.middle(id) end end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
 		K.div { w = 17, h = 17, shrink = 0, relative = true, ui.presence(function() return `{tb().fav}{tb().icon}` end, function() return B.favicon(tb(), 17) end, { w = 17, h = 17 }), B.dot(id) },
-		-- Its sound, at the tile's corner when it plays or is muted: a click mutes it or gives it back.
-		K.div { absolute = true, top = 3, right = 3, w = 16, h = 16, rounded = 8, items = "center", justify = "center",
+		-- Its sound, when it plays or is muted: a click mutes it or gives it back. At the left corner, as the dot is at the icon's right.
+		K.div { absolute = true, top = 3, left = 3, w = 16, h = 16, rounded = 8, items = "center", justify = "center",
 			bg = c("elevated"), hover = { bg = c("raised") }, role = "button", label = function() return if tb().muted then "Unmute tab" else "Mute tab" end,
 			hidden = function() return not (tb().audio or tb().muted) end,
 			on_click = function() M.mute(id) end,

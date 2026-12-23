@@ -204,11 +204,11 @@ function Menus.spaceButton(named: boolean): any
 			ui.text { require("./l10n").wrap(function() return sp().name end), text_size = t("body"), weight = 600, color = c("text") },
 			K.icon("chevron-down", 12, c("text_secondary")) }, "Spaces and menu"))
 	else
-		anchor = K.div(K.tipProps({ label = "Spaces and menu", role = "button", w = 28, h = 28, rounded = R.control, items = "center", justify = "center", shrink = 0,
-			-- The theme's raised fill leaning to its accent, so it follows the theme and its tint.
-			bg = function() return Tk.mix(ui.theme.get("ask.raised"), ui.theme.get("ask.accent"), if open:get() then 0.22 else 0.14) end,
+		-- Who's signed in; the space shows at the sidebar's foot.
+		anchor = K.div(K.tipProps({ label = "Spaces and menu", role = "button", w = 28, h = 28, rounded = 14, shrink = 0,
+			opacity = function() return if open:get() then 0.8 else 1 end, hover = { opacity = 0.9 },
 			on_click = ui.toggle(open),
-			K.icon(function() return sp().icon end, 14, c("text")) }, "Spaces and menu"))
+			require("./cards").avatar(28) }, "Spaces and menu"))
 	end
 	return K.menu(open, anchor, Menus.spaces, { w = Tk.size.menu_w })
 end

@@ -1461,6 +1461,8 @@ fn build(cx: &mut WindowContext, start: Start) {
             notes.borrow_mut().push(if copied { "Screenshot copied · saved to Downloads" } else { "Screenshot saved to Downloads" }.into());
         });
     }
+    // What the page's zoom came to, for ui/model.luau's notice.
+    let zoomed = host.shared("zoomed", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
     let page_key = host.shared("page_key", Value::from_json(r#"{"n":0,"keys":""}"#).unwrap_or_default());
     // WebView2's pages (ui/edge.luau): what web.rs told them to do this turn, numbered so each list is new.
     let edge_cmd = host.shared("edge_cmd", Value::from_json(r#"{"n":0,"list":[]}"#).unwrap_or_default());
@@ -1712,6 +1714,12 @@ fn build(cx: &mut WindowContext, start: Start) {
                         }
                     }
                     web::Event::History { state, back } => if let Some(id) = w.id_of(&state) { if back { w.back(id) } else { w.forward(id) } },
+                    web::Event::WheelZoom(hwnd) => w.wheel_zoom(hwnd),
+                    web::Event::Zoomed { state, percent, changed } => if w.id_of(&state).is_some_and(|id| id == m.active || me().split.get().is_some_and(|s| s.has(id))) {
+                        keys_n += 1.0;
+                        let (zoomed, v) = (zoomed.clone(), Value::from_json(&serde_json::json!({"n": keys_n, "percent": percent, "changed": changed}).to_string()).unwrap_or_default());
+                        later.push(Box::new(move || { zoomed.set(v); }));
+                    }
                     // A shell key pressed in a page: ui/app.luau runs it as its own (`page_key`).
                     web::Event::Key { vk, ctrl, shift } => {
                         if let Some(keys) = web::key_name(vk, ctrl, shift) {
