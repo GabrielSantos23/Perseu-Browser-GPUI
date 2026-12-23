@@ -4,7 +4,7 @@
 pub const SYNCED: &[&str] = &[
     "placement", "sidebar_bar", "sidebar_side", "auto_hide_top", "top_on_newtab", "loading_bar", "expand_on_hover", "theme", "tint", "seed",
     "omnibox_style", "show_full_url", "bookmarks_bar", "assistant_button", "downloads_button", "extensions_button", "reduce_motion",
-    "search_engine", "custom_engine", "ctrl_t", "new_tab_button", "suggestions", "links_open", "links_beside", "language", "tab_size", "scroll_tabs", "sticky_tab",
+    "search_engine", "custom_engine", "ctrl_t", "new_tab_button", "suggestions", "links_open", "links_beside", "close_notice", "language", "tab_size", "scroll_tabs", "sticky_tab",
     "sleep_after", "memory_saver", "never_sleep", "sleep_soon", "keep_pinned_awake", "translate", "translate_to", "translate_others", "translate_langs",
     "reader_button", "ask_provider", "ask_open", "ask_tab", "ask_remember", "newtab_mode", "archive_idle", "archive_after", "archive_keep", "archive_audio",
     "archive_pinned", "archive_scope", "pins_everywhere", "spaces_style", "keymap", "ctrl_tab", "ctrl_digits", "show_chats", "show_bookmarks", "text_size", "card_style",
@@ -132,6 +132,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("links_beside", "1"),
     ("after_close", "recent"),
     ("after_close_v2", "0"),
+    // The notice with Undo as a tab closes (ui/model.luau `closeTabs`).
+    ("close_notice", "0"),
     ("auto_pip", "0"),
     // Help improve Perseus (telemetry.rs): asked in setup, off until then.
     ("telemetry_crashes", "0"),

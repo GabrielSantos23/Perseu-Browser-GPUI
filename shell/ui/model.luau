@@ -349,7 +349,7 @@ function M.newTab(after: number?)
 	ui.invoke("tab_new")
 	return M.active:peek()
 end
--- Closed with a way back: the notice's Undo opens them where they were (a new tab holds nothing to bring back).
+-- Closed with a way back: the notice's Undo (Settings › Tabs, off at first) opens them where they were (a new tab holds nothing to bring back).
 function M.closeTabs(ids: { number })
 	local back, front = {}, M.active:peek()
 	for _, id in ids do
@@ -357,7 +357,7 @@ function M.closeTabs(ids: { number })
 		if t and t.url ~= "" then table.insert(back, id) end
 		ui.invoke("tab_close", id)
 	end
-	if #back == 0 then return end
+	if #back == 0 or M.pref("close_notice") ~= "1" then return end
 	M.toast(if #back == 1 then "Tab closed" else require("./l10n").f("{} tabs closed", (#back)), nil, nil, { label = "Undo", run = function()
 		-- Each comes in front as it opens: the one in front before them all does again, if it was one of them.
 		local stay = if table.find(back, front) then front else M.active:peek()

@@ -741,6 +741,7 @@ local function sections(id: string): { any }
 				{ seg = "newtab_mode", title = "New tabs open in", desc = "Tab in the field switches between them.", opts = { { "search", "Search" }, { "ask", "Ask" }, { "last", "Last used" } } },
 				{ sw = "links_beside", title = "Open links beside their tab", desc = "A link a page opens in a new tab goes next to that page, not at the end." },
 				{ sel = "after_close", title = "After closing a tab", w = 170, opts = { { "right", "Go to the tab after" }, { "left", "Go to the tab before" }, { "recent", "Go to the last used" } } },
+				{ sw = "close_notice", title = "Show a notice when a tab closes", desc = "At the window's bottom, with Undo. Ctrl+Shift+T reopens a tab either way." },
 				{ sw = "auto_pip", title = "Picture in picture automatically", desc = "A video playing in the tab you leave keeps playing in its own window." },
 				{ sel = "on_startup", title = "On startup", w = 170, opts = { { "last", "Your tabs from last time" }, { "pinned", "Only pinned tabs" } } } } },
 			{ "Archive", {

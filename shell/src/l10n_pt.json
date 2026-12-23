@@ -1744,6 +1744,8 @@
 	"Nothing archived": "Nada arquivado",
 	"New answer": "Resposta nova",
 	"Back beside the page": "Voltar para o lado da página",
+	"Show a notice when a tab closes": "Mostrar aviso ao fechar uma aba",
+	"At the window's bottom, with Undo. Ctrl+Shift+T reopens a tab either way.": "Na parte de baixo da janela, com Desfazer. Ctrl+Shift+T reabre a aba de qualquer forma.",
 	"The assistant is off": "O assistente está desligado",
 	"A private window has no assistant.": "Uma janela privada não tem assistente.",
 	"Turn it on in Settings › Assistant.": "Ligue em Configurações › Assistente."
