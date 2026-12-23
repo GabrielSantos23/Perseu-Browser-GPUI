@@ -394,6 +394,20 @@ local function pinTile(id: number, n: number): any
 end
 
 ---------- The foot ----------
+-- An update waiting to be installed: a pill over the foot (the bottom right toast says it while the sidebar is away).
+local update = ui.shared("update", { ready = "" })
+local function updatePill(): any
+	return ui.show(function() return (update:get().ready or "") ~= "" end, function()
+		local L = require("./l10n")
+		return K.row(K.tipProps({ w_full = true, h = 34, pl = 12, pr = 4, gap = 8, rounded = 17, items = "center", shrink = 0, bg = c("raised"),
+			K.icon("arrow-down-to-line", 14, c("text_secondary")),
+			K.text("New version", "label", c("text"), { weight = 500, grow = 1, min_w = 0, truncate = true }),
+			K.button { h = 26, px = 12, rounded = 13, items = "center", shrink = 0, label = "Restart", bg = c("text"), color = c("panel"), hover = { opacity = 0.9 },
+				on_click = function() ui.invoke("update_restart") end,
+				ui.text { L.wrap("Restart"), text_size = t("label"), weight = 600, color = "currentColor" } } },
+			L.f("Perseus {} is ready. It installs when you quit", update:peek().ready)))
+	end)
+end
 local function foot(): any
 	local tile = 26
 	local pill = ui.computed(function() return (M.space:get() - 1) * (tile + 2) end)
@@ -411,7 +425,7 @@ local function foot(): any
 				K.icon(function() local sp = M.spaces:get()[M.space:get()] return if sp then sp.icon else "layout-grid" end, 14, c("text")),
 				ui.text { function() local sp = M.spaces:get()[M.space:get()] return if sp then sp.name else "" end, literal = true,
 					text_size = t("label"), weight = 500, color = c("text"), truncate = true, max_w = 120 },
-				K.icon("chevrons-up-down", 12, c("text_tertiary")) }, Menus.spaces, { placement = { side = "top", align = "center", offset = 6 } })
+				K.icon("chevrons-up-down", 12, c("text_tertiary")) }, Menus.spaces, { whole = true, placement = { side = "top", align = "center", offset = 6 } })
 		end)(),
 		-- Show spaces as › Row: each space's tile, the current one filled; the fill slides between them.
 		K.row { gap = 2, items = "center", relative = true,
@@ -492,6 +506,7 @@ function SB.panel(): any
 			ui.show(function() return M.get("new_tab_button") == "bottom" end, M.revealRow(newTabRow())),
 			K.div { h = 20, w_full = true, shrink = 0, window_drag = true } }, M.unpinDrop(unpinOver))),
 		Player.view(),
+		M.revealRow(updatePill()),
 		M.revealRow(foot()),
 	}
 end

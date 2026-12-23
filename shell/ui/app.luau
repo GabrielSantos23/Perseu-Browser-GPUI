@@ -337,7 +337,8 @@ local linkPill = ui.popover {
 -- An update found and staged: a toast at the window's bottom right says it installs on quit, with Restart to take it
 -- now (the person's reference: one row, the icon, two lines, the button).
 local update = ui.shared("update", { ready = "" })
-local updateOpen = ui.computed(function() return (update:get().ready or "") ~= "" end)
+-- With the sidebar out, its own pill says it (ui/sidebar.luau `updatePill`).
+local updateOpen = ui.computed(function() return (update:get().ready or "") ~= "" and M.collapsed() end)
 local updateToast = ui.popover {
 	-- Not modal (`at_caret`, as the notice): a plain popover held the whole window's presses, the page's too.
 	open = updateOpen, at_caret = true, autofocus = false, label = "Update ready",

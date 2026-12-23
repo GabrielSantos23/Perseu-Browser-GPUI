@@ -507,8 +507,11 @@ function K.menu(open: any, anchor: any, build: () -> { any }, opts: any?): any
 	props.build = function()
 		local list = build()
 		local rows = ui.column(K.merge({ w_full = true, gap = 0 }, K.items(list)))
-		-- Longer than a window may be tall (the languages): it scrolls.
-		return if #list > 16 then ui.scroll { w_full = true, h = 12 * S.menu_row, rows } else rows
+		-- Longer than a window may be tall (the languages): it scrolls. `whole` shows every row the screen has room
+		-- for: a menu is a window of its own, and moves up to fit.
+		local full, room = 0, if opts.whole then ui.shared("screen_h", 720):peek() - 24 else 12 * S.menu_row
+		for _, it in list do full += if it == "sep" then 9 elseif it.header then S.menu_header else S.menu_row + 4 end
+		return if #list > 16 and full > room then ui.scroll { w_full = true, h = room, rows } else rows
 	end
 	return ui.menu(props)
 end

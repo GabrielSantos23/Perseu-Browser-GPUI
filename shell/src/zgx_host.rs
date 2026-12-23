@@ -1461,6 +1461,8 @@ fn build(cx: &mut WindowContext, start: Start) {
             notes.borrow_mut().push(if copied { "Screenshot copied · saved to Downloads" } else { "Screenshot saved to Downloads" }.into());
         });
     }
+    // The height of the screen the window is on, taskbar out, in points: a whole menu's room (ui/kit.luau).
+    let (screen_h, mut screen_was) = (host.shared("screen_h", 720.0), 720.0);
     // What the page's zoom came to, for ui/model.luau's notice.
     let zoomed = host.shared("zoomed", Value::from_json(r#"{"n":0}"#).unwrap_or_default());
     let page_key = host.shared("page_key", Value::from_json(r#"{"n":0,"keys":""}"#).unwrap_or_default());
@@ -2137,6 +2139,16 @@ fn build(cx: &mut WindowContext, start: Start) {
             // ready (not white) when the cut goes.
             let waking_id = me().waking.get();
             if let Some(&(_, r, ..)) = shown.iter().find(|s| s.0 == waking_id && waking_id != 0) { over.push((r.expand(2.0), 0.0)) }
+            let screen_now = unsafe {
+                use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+                let mut mi = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+                GetMonitorInfoW(MonitorFromWindow(parent, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool().then_some(((mi.rcWork.bottom - mi.rcWork.top) as f32 / ppp) as f64)
+            };
+            if let Some(h) = screen_now.filter(|h| *h != screen_was) {
+                screen_was = h;
+                let sh = screen_h.clone();
+                later.push(Box::new(move || { sh.set(Value::Num(h)); }));
+            }
             // Where the pointer is in the window, when it's over the window (its page or its resize band).
             let local = unsafe {
                 use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetCursorPos, WindowFromPoint, GA_ROOT};

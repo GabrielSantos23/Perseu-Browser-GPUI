@@ -210,7 +210,7 @@ function Menus.spaceButton(named: boolean): any
 			on_click = ui.toggle(open),
 			require("./cards").avatar(28) }, "Spaces and menu"))
 	end
-	return K.menu(open, anchor, Menus.spaces, { w = Tk.size.menu_w })
+	return K.menu(open, anchor, Menus.spaces, { w = Tk.size.menu_w, whole = true })
 end
 
 return Menus
