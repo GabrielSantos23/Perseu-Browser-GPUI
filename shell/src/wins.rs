@@ -290,6 +290,9 @@ pub fn forget_keyboard(hwnd: HWND) {
 /// Windows gives the keyboard to the window itself as it comes back to the front (Alt+Tab, restored from minimised),
 /// not to the page that had it: a page's is kept as the window is left, and given back.
 unsafe extern "system" fn keep_keyboard(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, id: usize, _: usize) -> LRESULT {
+    // Alt or F10 alone, which a page passes on: Windows would open a menu bar no window here has, and hold the keyboard
+    // for it. Alt+Space, the window's own menu, stays.
+    if msg == WM_SYSCOMMAND && wparam.0 & 0xFFF0 == SC_KEYMENU as usize && lparam.0 != ' ' as isize { return LRESULT(0) }
     let key = hwnd.0 as isize;
     unsafe {
         if msg == WM_ACTIVATE && wparam.0 & 0xFFFF == WA_INACTIVE as usize {
