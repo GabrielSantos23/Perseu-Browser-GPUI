@@ -892,6 +892,8 @@ pub struct Page {
     edge: bool,
     /// What the window was last given: shown rect, cut-outs and rounding, or hidden.
     placed: Option<Placed>,
+    /// Whether Chromium was last told the page is seen (`place`).
+    told: Option<bool>,
 }
 
 /// Has the page say its own words, `most` letters of them, `wait` ms from now, as the note `note`.
@@ -1113,7 +1115,7 @@ impl Web {
                 let _ = SetParent(h, Some(self.parent));
             }
         }
-        self.pages.insert(id, Page { placed: None, ..page });
+        self.pages.insert(id, Page { placed: None, told: None, ..page });
     }
 
     /// Shows `url` in tab `id`, making its browser if it has none.
@@ -1141,7 +1143,7 @@ impl Web {
                 Some(_) => self.edge(id, "load", url),
                 None => {
                     let state: Shared = Arc::new(Mutex::new(PageState { url: url.into(), parent: self.parent.0 as isize, private: self.private, loading: true, came_from, back, forward_to, forward, ..Default::default() }));
-                    self.pages.insert(id, Page { state, placed: None, edge: true });
+                    self.pages.insert(id, Page { state, placed: None, told: None, edge: true });
                     self.edge(id, "open", url);
                     if self.muted.contains(&id) { self.edge_mute(id, true) }
                 }
@@ -1165,7 +1167,7 @@ impl Web {
         }
         let Some(mut context) = jars::context_in(self.private, &jar).map(Some) else { return eprintln!("no profile for this space") };
         browser_host_create_browser(Some(&child_of(self.parent.0 as isize)), Some(&mut client(&state)), Some(&url.into()), Some(&settings), extra.as_mut(), context.as_mut());
-        self.pages.insert(id, Page { state, placed: None, edge: false });
+        self.pages.insert(id, Page { state, placed: None, told: None, edge: false });
     }
 
     /// The tabs' jars, and the space in front's. A page that has another's (its tab changed space) closes: it opens again
@@ -1178,7 +1180,7 @@ impl Web {
     }
 
     /// Gives tab `id` the browser CEF made for a page's popup.
-    pub fn adopt(&mut self, id: u32, state: Shared) { self.pages.insert(id, Page { state, placed: None, edge: false }); }
+    pub fn adopt(&mut self, id: u32, state: Shared) { self.pages.insert(id, Page { state, placed: None, told: None, edge: false }); }
 
     fn browser(&self, page: &Page) -> Option<Browser> { page.state.lock().unwrap().browser.as_ref().map(|b| b.0.clone()) }
 
@@ -1478,6 +1480,23 @@ impl Web {
         post_task(ThreadId::UI, Some(&mut SendDevTools::new(AnyThread(b), json)));
     }
 
+    /// Tells Chromium which pages are out of sight (`away`), so they rest as background tabs do. It doesn't hear their
+    /// outer window hide: a tab behind took itself for visible and drew at the screen's full rate. Hiding its own window
+    /// isn't heard either; minimizing it is. Not our extensions' pages, which work unseen.
+    pub fn rest(&mut self, away: impl Fn(u32) -> bool) {
+        use windows::Win32::UI::WindowsAndMessaging::{GetWindow, ShowWindowAsync, GW_CHILD, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE};
+        for (id, page) in self.pages.iter_mut().filter(|(id, _)| **id != crate::EXT_CORE && **id != crate::EXT_UBOL) {
+            let away = away(*id);
+            if page.told == Some(!away) { continue }
+            let Some(outer) = page.state.lock().unwrap().browser.as_ref().and_then(|b| b.0.host()).map(|h| HWND(h.window_handle().0 as _)) else { continue };
+            // Not made yet: on the next frame.
+            if let Ok(own) = unsafe { GetWindow(outer, GW_CHILD) } {
+                let _ = unsafe { ShowWindowAsync(own, if away { SW_SHOWMINNOACTIVE } else { SW_SHOWNOACTIVATE }) };
+                page.told = Some(!away);
+            }
+        }
+    }
+
     /// `layout` for any host: `ppp` its pixels per point, `typing` whether the shell has the keyboard.
     pub fn place(&mut self, ppp: f32, typing: bool, shown: &[(u32, Rect, f32, bool)], over: &[(Rect, f32)]) {
         let px = |r: Rect| RECT {
@@ -1486,6 +1505,7 @@ impl Web {
             right: (r.right() * ppp).round() as i32,
             bottom: (r.bottom() * ppp).round() as i32,
         };
+        self.rest(|id| !shown.iter().any(|s| s.0 == id));
         for (id, page) in self.pages.iter_mut() {
             let Some(hwnd) = page.state.lock().unwrap().browser.as_ref().and_then(|b| b.0.host()).map(|h| HWND(h.window_handle().0 as _)) else {
                 continue; // not created yet: placed on the frame after it is

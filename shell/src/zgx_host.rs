@@ -2222,6 +2222,8 @@ fn build(cx: &mut WindowContext, start: Start) {
             // Minimised, the client area is 0 × 0: the pages stay where they were, so they come back drawn.
             if !unsafe { windows::Win32::UI::WindowsAndMessaging::IsIconic(parent) }.as_bool() {
                 w.place(ppp, false, &shown, &over);
+            } else {
+                w.rest(|_| true);
             }
             // The shell done with it (an address entered, a tab picked, a menu closed), the page has the keyboard again.
             if let Some(ui) = ui.upgrade() {
