@@ -307,7 +307,8 @@ function K.fade(props: any): any
 	local hover = table.clone(props.hover)
 	hover.bg = nil
 	props.hover = if next(hover) then hover else nil
-	props.relative = true
+	-- An absolute box holds the layer already; with both set, which one won was the order zgx read them in.
+	if not props.absolute then props.relative = true end
 	local inner = props.on_hover
 	props.on_hover = function(inside: boolean)
 		hot:set(inside)
