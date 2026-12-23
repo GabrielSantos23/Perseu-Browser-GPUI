@@ -45,7 +45,7 @@ local function editor(label: string, value: any, h: number, hint: string): any
 		ui.textarea { value = value, w_full = true, h = h, px = 12, py = 10, rounded = 10, bg = c("panel"), border = 1,
 			border_color = c("line"), color = c("text"), text_size = t("small"), font = "mono", label = label,
 			focus = { border = 1, border_color = c("line_strong") },
-			placeholder = hint, placeholder_color = c("text_muted") } }
+			placeholder = hint, placeholder_color = c("text_muted"), on_press = function() ui.invoke("window_focus") end } }
 end
 
 B.isOpen = open

@@ -82,7 +82,7 @@ local function column(): any
 			K.iconButton { icon = "panel-left", size = 28, glyph = 15, tip = "Hide the chats", run = function() folded:set(true) end } },
 		ui.show(searching, function() return K.row { w_full = true, h = 34, px = 10, mb = 6, gap = 8, rounded = R.md, items = "center", shrink = 0, bg = c("set_control"), K.icon("search", 13, c("text_muted")),
 			ui.input { value = query, grow = 1, min_w = 0, bg = "#00000000", border = 0, px = 0, color = c("text"), text_size = Tk.t("body"), focus = { border = 0 }, placeholder = L.now("Search chats"), placeholder_color = c("text_muted"),
-				label = "Search chats", on_mount = function(el) ui.after(40, function() el:focus() end) end,
+				label = "Search chats", on_press = function() ui.invoke("window_focus") end, on_mount = function(el) ui.invoke("window_focus") ui.after(40, function() el:focus() end) end,
 				on_key = function(e) if e.key == "Escape" then searching:set(false) query:set("") return true end return false end } } end),
 		nav("square-pen", "New chat", CH.fresh),
 		nav("clock", "Automations", function() M.openSettings("ai_automations") end),

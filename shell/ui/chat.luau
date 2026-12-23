@@ -109,7 +109,7 @@ function CH.addProvider() M.openSettings("ai_providers") end
 
 ---------- What goes with what's said ----------
 local draft = ui.state("assistant_draft", "")
-local field: any = { current = nil }
+local field: any = nil -- the one shown last: beside the page or on its own
 -- The tab in front goes along until it's taken off; `extra` are other tabs, `files` from this computer.
 local current = ui.state("assistant_current", true)
 local extra = ui.state("assistant_extra", {})
@@ -124,7 +124,7 @@ local function reads(): boolean return M.pref("ai_read") == "1" end
 local function goesAlong(): boolean return current:get() and reads() and M.pref("ai_attach") == "1" end
 local function focus()
 	ui.invoke("window_focus")
-	ui.after(30, function() if field.current then field.current:focus() end end)
+	ui.after(30, function() if field then field:focus() end end)
 end
 -- What was being written waits in its tab.
 local kept: { [number]: any } = {}
@@ -713,7 +713,7 @@ local function modelMenu(): any
 		modelRow { label = "Show loadouts", icon = "layers", run = function() models:set(false) end },
 		K.row { w_full = true, h = 32, px = 10, gap = 8, rounded = 8, items = "center", bg = c("set_control"), K.icon("search", 13, c("text_muted")),
 			ui.input { value = query, grow = 1, min_w = 0, bg = "#00000000", border = 0, px = 0, color = c("text"), text_size = t("body"), focus = { border = 0 },
-				placeholder = L.now("Search models"), placeholder_color = c("text_muted"), label = "Search models", on_mount = function(el) ui.after(40, function() el:focus() end) end,
+				placeholder = L.now("Search models"), placeholder_color = c("text_muted"), label = "Search models", on_press = function() ui.invoke("window_focus") end, on_mount = function(el) ui.invoke("window_focus") ui.after(40, function() el:focus() end) end,
 				on_key = function(e) if e.key == "Escape" then close() return true end return false end } },
 		ui.scroll { w_full = true, h = function() return math.min(300, 32 * #found:get() + 8) end, scrollbar = true, K.column { w_full = true, gap = 0,
 			ui.each(found, function(o: any)
@@ -849,14 +849,14 @@ local function composer(page: boolean?): any
 					files:set(now)
 				end)
 			end, { key = function(f) return f.path end }) }
-	local words = ui.textarea { ref = field, value = draft, wrap = true, w_full = true, grow = 1, min_w = 0, h = tall, max_h = 180, px = 6, py = 7, bg = "#00000000", border = 0, focus = { border = 0 },
+	local words = ui.textarea { on_mount = function(el) field = el end, value = draft, wrap = true, w_full = true, grow = 1, min_w = 0, h = tall, max_h = 180, px = 6, py = 7, bg = "#00000000", border = 0, focus = { border = 0 },
 			color = c("text"), text_size = t("field"), label = "Message to the assistant", placeholder_color = c("text_muted"),
 			placeholder = function()
 				local now = chat:get()
 				if now.running then return L.f("Add to this answer, or change its course…") end
 				if type(now.predicted) == "string" then return L.f("{}  (Tab to use)", now.predicted) end
 				return L.f("Ask anything, @ for tabs, / for commands")
-			end, on_key = keys }
+			end, on_key = keys, on_press = function() ui.invoke("window_focus") end }
 	local plus = K.menu(plusOpen, K.iconButton { icon = "plus", size = big, glyph = 15, round = true, tip = "Add to the message", run = ui.toggle(plusOpen) }, plusItems, { w = 230, placement = { side = "top", align = "start", offset = 6 } })
 	local stopping = ui.show(running, K.button { h = 28, px = 11, gap = 6, shrink = 0, rounded = 14, items = "center", label = "Stop", bg = c("set_control"), hover = { bg = c("set_control_hover") }, color = c("text"), on_click = stop,
 				K.div { w = 9, h = 9, rounded = 2, bg = c("text") }, ui.text { L.wrap("Stop"), literal = true, text_size = t("label"), weight = 600, color = "currentColor" } })
@@ -885,7 +885,7 @@ local function composer(page: boolean?): any
 		if page then K.column { w_full = true, rounded = 25, bg = c("elevated"), border = 1, border_color = c("line_strong"), px = 8, py = 7, gap = 6,
 			along, K.row { w_full = true, gap = 4, items = function() return if tall() < 48 then "center" else "end" end, plus, words, stopping, sending } }
 		else K.column { w_full = true, rounded = 16, bg = c("elevated"), border = 1, border_color = c("line_strong"), p = 6, gap = 2,
-			along, words, K.row { w_full = true, gap = 6, items = "center", plus, K.div { grow = 1 }, stopping, sending } },
+			along, words, K.row { w_full = true, gap = 6, items = "center", plus, ui.div { grow = 1, h = big, cursor = "text", role = "group", focusable = false, on_click = focus }, stopping, sending } },
 		K.row { w_full = true, items = "center", gap = 4, justify = "between", px = if page then 6 else 0, where, page and note { grow = 1, min_w = 0 } or nil, model },
 		not page and note { w_full = true } or nil }
 end
