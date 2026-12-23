@@ -20,6 +20,7 @@ path = "src/main.rs"
 # The zgx shell (`--zgx`, docs/zgx-migration-plan.md): the interface in Luau (ui/), drawn by zgx. zgx-desktop is
 # the copy in zgx-desktop/ (zgx-desktop.patch): CEF's child windows need what 0.4.1 doesn't give them. zgx-gpu is the copy in
 # zgx-gpu/ (zgx-gpu.patch): on Windows it draws on the GPU a display hangs on, not the integrated one beside a card.
+# And it takes the card's memory 8 MiB at a time.
 zgx = "0.4.1"
 zgx-desktop = { path = "zgx-desktop" }
 # `inspect`: devtools for agents, served only by debug builds (zgx_host.rs).

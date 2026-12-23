@@ -5525,7 +5525,11 @@ fn request_device(
                 Default::default()
             }
         },
-        memory_hints: wgpu::MemoryHints::MemoryUsage,
+        // perseus: blocks of 8 MiB, none larger. `MemoryUsage` doubles each new one (8, 16, 32, 64), and a launch
+        // that happened to need one or two more kept 96 MiB of the card it never filled.
+        memory_hints: wgpu::MemoryHints::Manual {
+            suballocated_device_memory_block_size: (8 << 20)..(8 << 20),
+        },
         ..Default::default()
     }))
     .map_err(|e| GpuError(e.to_string()))?;
