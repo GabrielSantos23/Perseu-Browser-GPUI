@@ -727,6 +727,9 @@ wrap_app! {
             if let Some(port) = std::env::var("PERSEUS_DEBUG_PORT").ok().filter(|p| p.parse::<u16>().is_ok()) {
                 line.append_switch_with_value(Some(&"remote-debugging-port".into()), Some(&port.as_str().into()));
             }
+            // Text a site puts on a layer of its own (YouTube, X) loses ClearType, in Chrome too, and no switch keeps it. At
+            // Windows' gamma its grey edges came out thick and jagged on dark pages; at 1.4 they are softer.
+            line.append_switch_with_value(Some(&"text-gamma".into()), Some(&"1.4".into()));
             // Outside the sandbox (main.rs) CEF 158's GPU process dies at start with DirectComposition on AMD, 6 times, and
             // Chromium then renders everything on the CPU; so it's off there only. In it, it doesn't.
             // PERSEUS_DCOMP=1 keeps it on anyway.
