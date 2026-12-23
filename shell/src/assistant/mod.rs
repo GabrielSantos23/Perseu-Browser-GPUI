@@ -515,7 +515,7 @@ pub fn actions(host: &zgx_script::ScriptHost, win: &Rc<Win>) {
         // Never over a file that's there.
         let Some(path) = (1..1000).map(|n| dir.join(if n == 1 { format!("{name}.md") } else { format!("{name} {n}.md") })).find(|p| !p.exists()) else { return };
         write(path.clone(), &body);
-        let _ = std::process::Command::new("explorer").arg("/select,").arg(path).spawn();
+        crate::win::explorer(path, true);
     });
     host.counted("chat_seen", |v| if let V::Str(id) = &v {
         let mut s = state();
@@ -546,7 +546,7 @@ pub fn actions(host: &zgx_script::ScriptHost, win: &Rc<Win>) {
     host.counted("chat_file", |v| {
         let v = parse(&v);
         let ours = state().chats.get(&text(&v, "chat")).is_some_and(|c| c.items.iter().any(|i| i["file"].is_string() && i["file"] == v["path"]));
-        if ours { let _ = std::process::Command::new("explorer").arg("/select,").arg(text(&v, "path")).spawn(); }
+        if ours { crate::win::explorer(text(&v, "path"), true); }
     });
     host.counted("assistant_edit", |v| edit(&parse(&v)));
     host.counted("assistant_models", |v| if let V::Str(id) = &v { let id = id.to_string(); std::thread::spawn(move || drive::fetch_models(&id)); });

@@ -322,7 +322,7 @@ pub(super) fn actions(host: &ScriptHost, cx: &mut WindowContext, start_install: 
         let part = image::imageops::crop_imm(&img, x0, y0, cw, ch).to_image();
         if f.get(4) == Some(&"save") {
             let path = web::download_dir().join("Perseus card.png");
-            if part.save(&path).is_ok() { let _ = std::process::Command::new("explorer").arg(format!("/select,{}", path.display())).spawn(); }
+            if part.save(&path).is_ok() { crate::win::explorer(&path, true); }
         } else {
             crate::win::copy_rgba(cw, ch, part.as_raw());
         }

@@ -160,6 +160,26 @@ pub fn copy_text(text: &str) -> bool {
     false
 }
 
+/// Opens a file or folder, or shows it selected in its folder (`select`).
+pub fn explorer(path: impl AsRef<std::path::Path>, select: bool) {
+    use std::os::windows::process::CommandExt;
+    let _ = std::process::Command::new("explorer").raw_arg(explorer_arg(path.as_ref(), select)).spawn();
+}
+/// The quotes go round the path alone: with a space or a comma in it, Explorer opens Documents for Rust's own quoting
+/// ("/select,C:\a b.txt", or C:\a,b.txt with none).
+fn explorer_arg(path: &std::path::Path, select: bool) -> std::ffi::OsString {
+    let mut arg = std::ffi::OsString::from(if select { "/select,\"" } else { "\"" });
+    arg.push(path);
+    arg.push("\"");
+    arg
+}
+
+#[test]
+fn explorer_gets_the_path_alone_in_quotes() {
+    assert_eq!(explorer_arg(r"C:\a b\c,d.txt".as_ref(), true), r#"/select,"C:\a b\c,d.txt""#);
+    assert_eq!(explorer_arg(r"C:\a,b".as_ref(), false), r#""C:\a,b""#);
+}
+
 /// Moves a file to the Recycle Bin, quietly; false where it didn't go.
 pub fn recycle(path: &str) -> bool {
     use windows::Win32::UI::Shell::{SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FO_DELETE, SHFILEOPSTRUCTW};

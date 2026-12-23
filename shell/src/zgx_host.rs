@@ -637,8 +637,8 @@ fn build(cx: &mut WindowContext, start: Start) {
         match (op, d) {
             ("clear", _) => web::clear_downloads(),
             ("pause" | "resume" | "cancel", Some(_)) => web::download_op(id, op),
-            ("open", Some(d)) => { let _ = std::process::Command::new("explorer").arg(&d.path).spawn(); }
-            ("show", Some(d)) => { let _ = std::process::Command::new("explorer").arg(format!("/select,{}", d.path)).spawn(); }
+            ("open", Some(d)) => { crate::win::explorer(&d.path, false); }
+            ("show", Some(d)) => { crate::win::explorer(&d.path, true); }
             ("remove", Some(_)) => web::remove_download(id),
             ("delete", Some(d)) => if crate::win::recycle(&d.path) { web::remove_download(id) },
             _ => {}
@@ -660,7 +660,7 @@ fn build(cx: &mut WindowContext, start: Start) {
             shown.set(dl_dir_value());
         });
     }
-    host.counted("downloads_open", |_| { let _ = std::process::Command::new("explorer").arg(web::download_dir()).spawn(); });
+    host.counted("downloads_open", |_| { crate::win::explorer(web::download_dir(), false); });
     let m = model.clone();
     host.counted("space_select", move |v| if let Some(i) = v.as_f64() { m.borrow_mut().select_space(i as usize) });
 
@@ -983,7 +983,7 @@ fn build(cx: &mut WindowContext, start: Start) {
         if let Ok(img) = image::load_from_memory(include_bytes!("../assets/perseus.png")).map(|i| i.to_rgba8()) {
             host.image("logo", zgx::image::ImageData::new(img.width(), img.height(), img.into_raw()).ok().map(std::sync::Arc::new));
         }
-        host.counted("profile_folder", |_| { let _ = std::process::Command::new("explorer").arg(store::profile()).spawn(); });
+        host.counted("profile_folder", |_| { crate::win::explorer(store::profile(), false); });
         // Restart: the update is put in place as the windows close (main.rs `apply_on_quit`), then Perseus starts.
         host.counted("update_restart", |_| { crate::updates::relaunch(); wins::quit() });
         let (notes, win) = (notes.clone(), win.clone());
