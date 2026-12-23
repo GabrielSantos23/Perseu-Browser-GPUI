@@ -25,8 +25,8 @@ pub(crate) use pictures::window_rgba;
 /// The sidebar (ui/tokens.luau `size.sidebar` + 12) and the gap around the page's card, in points.
 pub(crate) const SIDEBAR: f32 = 252.0;
 pub(crate) const GUTTER: f32 = 4.0;
-/// The card's corner radius (theme.rs `radius::MD`).
-const CARD_RADIUS: f32 = 10.0;
+/// The card's corner radius, as Ask's (ui/tokens.luau `radius.sm`).
+const CARD_RADIUS: f32 = 6.0;
 /// Whether the tab is still loading, for `--screenshot` to wait on.
 static LOADING: AtomicBool = AtomicBool::new(true);
 

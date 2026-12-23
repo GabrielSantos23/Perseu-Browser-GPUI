@@ -113,7 +113,7 @@ local function dropZone(): any
 			local other = id and partner(id)
 			if other then M.activate(other) S.open(id) end
 		end,
-		ui.show(dropHot, K.column { absolute = true, top = 0, bottom = 0, left = GAP / 2, right = 0, rounded = Tk.radius.lg,
+		ui.show(dropHot, K.column { absolute = true, top = 0, bottom = 0, left = GAP / 2, right = 0, rounded = Tk.radius.sm,
 			items = "center", justify = "center", gap = 8, pointer_events = false,
 			bg = function() return Tk.mix(ui.theme.get("ask.page"), ui.theme.get("ask.accent"), 0.12) end, border = 1.5, border_color = c("line_focus"),
 			K.icon("columns-2", 22, c("text_secondary")),
@@ -163,7 +163,7 @@ function S.view(): any
 				handle("y", { right = 0, h = GAP, top = function() return y() - GAP / 2 end,
 					left = function() return if #S.state:get().ids > 3 then 0 else x() + GAP / 2 end })),
 			handle("x", { top = 0, bottom = 0, w = GAP, left = function() return x() - GAP / 2 end }),
-			K.div { absolute = true, rounded = Tk.radius.lg, border = 1.5, border_color = c("line_focus"), pointer_events = false,
+			K.div { absolute = true, rounded = Tk.radius.sm, border = 1.5, border_color = c("line_focus"), pointer_events = false,
 				left = function() return (ring()) end,
 				top = function() return (select(2, ring())) end,
 				w = function() return (select(3, ring())) end,

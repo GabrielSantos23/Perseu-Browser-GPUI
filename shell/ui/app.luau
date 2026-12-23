@@ -694,7 +694,7 @@ if table.find(ui.args or {}, "--open-omni") then ui.after(3000, function() B.ope
 
 -- The page's card: CEF's window sits on it, under the bar that heads it in some layouts.
 local function card(head: any?): any
-	return ui.column { grow = 1, w_full = true, rounded = R.lg, bg = c("page"), border = 1, border_color = c("card_line"),
+	return ui.column { grow = 1, w_full = true, rounded = R.sm, bg = c("page"), border = 1, border_color = c("card_line"),
 		overflow = "hidden", head, ui.div { grow = 1, w_full = true, relative = true,
 			-- The page's right-click menu hangs from where it was pressed (ui/pagemenu.luau).
 			require("./pagemenu").anchor(),
