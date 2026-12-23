@@ -1,6 +1,21 @@
 --- a/src/application.rs
 +++ b/src/application.rs
-@@ -6922,7 +6922,15 @@
+@@ -6342,6 +6342,14 @@
+                 }
+                 if size.width > 0 && size.height > 0 {
+                     self.presentation.expose();
++                    // perseus: minimised by the app, restored by the system (the taskbar): the window has a size
++                    // again, so it's shown, and its animations run again.
++                    if self.state.minimized {
++                        self.state.minimized = false;
++                        self.context
++                            .ui
++                            .set_presented(self.state.visible && !self.native_occluded);
++                    }
+                 }
+                 let native_changed = native_size_changed(&mut self.native_size, size);
+                 let scale = self.scale_factor;
+@@ -6922,7 +6930,15 @@
                  }
                  // Menus and popovers close as their window or the app
                  // loses focus, as AppKit's do.
@@ -17,7 +32,7 @@
                  // A drag the platform has goes on: it deactivates as that
                  // ends (`Handoff`).
                  if self.native_drag.deactivate() {
-@@ -10142,6 +10150,10 @@
+@@ -10142,6 +10158,10 @@
          if !std::mem::take(&mut self.focus_moved) {
              return;
          }
@@ -28,7 +43,7 @@
          let active = self.hosts.values().any(|host| host.native_focused);
          if self.app_was_active != active {
              self.app_was_active = active;
-@@ -14417,3 +14429,16 @@
+@@ -14417,3 +14437,16 @@
          assert!(!stale_drawable_tick(Some(dispatched), Some(presented)));
      }
  }
