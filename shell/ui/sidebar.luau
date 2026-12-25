@@ -44,12 +44,16 @@ ui.effect(function()
 	end
 	anime.animate(SB.y, { value = if collapsed and peek then PEEK.INSET else 0, duration = 300, ease = Tk.ease.out })
 end)
+-- The pointer is over the peeked card, by where it is (the host's). zgx hears it leave as a tab opens: its page is over
+-- the card until it's cut, and a pointer that then rests never says it's back.
+local cardHover = ui.shared("card_hover", false)
 local peekTimer: any = nil
 local function peekSoon(on: boolean, ms: number)
 	if peekTimer then peekTimer() peekTimer = nil end
 	peekTimer = ui.after(ms, function()
 		peekTimer = nil
 		if not M.collapsed() then return end
+		if not on and SB.peeking:peek() and cardHover:peek() then peekSoon(false, PEEK.LINGER) return end
 		SB.peeking:set(on)
 	end)
 end
@@ -174,7 +178,7 @@ SB.GroupBlock = ui.component(function(p: any)
 	end)
 	return K.column {
 		w_full = true, p = 4, gap = 2, rounded = R.md, shrink = 0,
-		bg = function() return Tk.mix(ui.theme.get("ask.group"), col() .. "FF", 0.10) end,
+		bg = function() return Tk.mix(Tk.live("group"), col() .. "FF", 0.10) end,
 		K.row {
 			w_full = true, h = 24, px = 4, gap = 7, rounded = R.sm, items = "center",
 			hover = { bg = c("hover_wash") }, on_click = function() M.toggleGroup(gid) end,
@@ -184,7 +188,7 @@ SB.GroupBlock = ui.component(function(p: any)
 			end), context_menu_style = K.contextStyle,
 			K.icon("folder", 13, col),
 			ui.text { require("./l10n").wrap(function() return g().name end), text_size = t("body"), weight = 500, grow = 1, truncate = true,
-				color = function() return Tk.mix(ui.theme.get("ask.text"), col() .. "FF", 0.35) end },
+				color = function() return Tk.mix(Tk.live("text"), col() .. "FF", 0.35) end },
 			ui.text { require("./l10n").wrap(function() return tostring(count:get()) end), text_size = t("section"), color = c("text_muted") },
 			K.icon("chevron-down", 12, c("text_muted"), { rotate = ui.tween(ui.computed(function() return if g().open then 0 else -90 end), { duration = 180 }) }),
 		},

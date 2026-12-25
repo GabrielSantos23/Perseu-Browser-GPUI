@@ -104,14 +104,14 @@ local function spaceEditor(): any
 		local chosen = function() return editing:get().icon == ic end
 		table.insert(tiles, ui.show(function() local q = query:get():lower() return q == "" or ic:find(q, 1, true) ~= nil end,
 			K.button { w = 40, h = 40, rounded = 10, items = "center", justify = "center", label = ic:gsub("%-", " "),
-				bg = function() return if chosen() then Tk.mix(ui.theme.get("ask.elevated"), pick(), 0.28) else "#00000000" end,
+				bg = function() return if chosen() then Tk.mix(Tk.live("elevated"), pick(), 0.28) else "#00000000" end,
 				hover = { bg = c("selected") }, on_click = function() set("icon", ic) end,
 				K.icon(ic, 18, function() return if chosen() then pick() else c("text_secondary") end) }))
 	end
 	return K.column { w_full = true, gap = 16, on_key = keys,
 		K.row { w_full = true, gap = 10, items = "center",
 			K.div { w = 40, h = 40, rounded = 11, shrink = 0, items = "center", justify = "center",
-				bg = function() return Tk.mix(ui.theme.get("ask.elevated"), pick(), 0.22) end,
+				bg = function() return Tk.mix(Tk.live("elevated"), pick(), 0.22) end,
 				K.icon(function() return editing:get().icon end, 19, pick) },
 			ui.input { value = value, grow = 1, min_w = 0, h = 36, px = 8, rounded = 10, bg = "#00000000", border = 0,
 				hover = { bg = c("panel") }, color = c("text"), text_size = t("title"), weight = 600, label = "Space name",

@@ -148,10 +148,12 @@ pub fn load_settings() -> Vec<(String, String)> { with_settings(|s| s.to_vec()) 
 pub fn saved_setting(key: &str) -> Option<String> { with_settings(|s| s.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())) }
 
 pub fn save_settings<'a>(set: impl Iterator<Item = (&'a &'static str, &'a String)>) {
-    let mut lines: Vec<String> = set.map(|(k, v)| format!("{k}={}", clean(v))).collect();
-    lines.sort();
-    write_any("settings.txt", &lines.join("\n"));
-    *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let mut set: Vec<(String, String)> = set.map(|(k, v)| (k.to_string(), clean(v))).collect();
+    set.sort();
+    write_any("settings.txt", &set.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join("\n"));
+    // Kept as written, not read back: a read refused just then (an antivirus on the new file) was every setting at its
+    // default, the theme too, and the next one saved wrote them so.
+    *SETTINGS.lock().unwrap_or_else(|e| e.into_inner()) = Some(set);
 }
 
 #[derive(Clone, Debug, PartialEq)]

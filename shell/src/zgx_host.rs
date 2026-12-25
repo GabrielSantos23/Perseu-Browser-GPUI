@@ -1587,6 +1587,9 @@ fn build(cx: &mut WindowContext, start: Start) {
         let link_shared = host.shared("hover_link", Value::from_json(r#"{"url":""}"#).unwrap_or_default());
         let (mut last_link, mut link_icon, mut link_since) = (String::new(), (String::new(), false), std::time::Instant::now());
         let mut edge_was = false;
+        // Whether the pointer is over the hidden sidebar's card, which zgx can be told it left while it's still there.
+        let card_hover = host.shared("card_hover", Value::Bool(false));
+        let mut on_card = false;
         let top_hover = host.shared("top_hover", Value::Bool(false));
         let mut top_was = false;
         let mut had: std::collections::HashSet<u32> = Default::default();
@@ -2170,6 +2173,15 @@ fn build(cx: &mut WindowContext, start: Start) {
                     && if side == 1 { x >= 0.0 && x < reach } else { x < rc.right as f32 && x >= rc.right as f32 - reach },
                 _ => false,
             };
+            let card_now = me().cover.get().zip(local).is_some_and(|((x, y, w), (px, py))| {
+                let (px, py) = (px / ppp, py / ppp);
+                px >= x && px < x + w && py >= y && py < rc.bottom as f32 / ppp - y
+            });
+            if card_now != on_card {
+                on_card = card_now;
+                let sh = card_hover.clone();
+                later.push(Box::new(move || { sh.set(Value::Bool(card_now)); }));
+            }
             // The link under the pointer (ui/app.luau's pill), with the pointer's x while it's down where the pill sits.
             let (link_tab, link) = split.map_or(vec![tab], |s| s.ids().collect()).into_iter()
                 .find_map(|id| w.read(id, |s| s.link.clone()).filter(|l| !l.is_empty()).map(|l| (id, l))).unwrap_or_default();

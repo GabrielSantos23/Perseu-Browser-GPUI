@@ -45,7 +45,7 @@ function SG.pillView(chip: any): any
 	local Tk = require("./tokens")
 	return ui.show(function() return chip:get() ~= false end, ui.div {
 		h = 22, px = 8, rounded = 11, shrink = 0, direction = "row", items = "center",
-		bg = function() return string.sub(ui.theme.get("ask.accent"), 1, 7) .. "40" end,
+		bg = function() return string.sub(require("./tokens").live("accent"), 1, 7) .. "40" end,
 		ui.text { function() local p = chip:get() return if p then p.name else "" end, literal = true, text_size = Tk.t("small"), weight = 600, color = Tk.c("text") } })
 end
 function SG.pillPlaceholder(chip: any, otherwise: () -> string): () -> string

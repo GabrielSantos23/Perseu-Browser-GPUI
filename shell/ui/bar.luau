@@ -697,7 +697,7 @@ function B.wash(radius: number): any
 			local progress, shown = washAt(washClock:get())
 			-- shell.rs: the tertiary text at 0.55 in light, the text at 0.14 in dark.
 			local light = M.light:get()
-			local ink = rgba(ui.theme.get(if light then "ask.text_tertiary" else "ask.text"))
+			local ink = rgba(Tk.live(if light then "text_tertiary" else "text"))
 			return { { progress, shown, 0, 0 }, { ink[1], ink[2], ink[3], ink[4] * (if light then 0.55 else 0.14) } }
 		end })
 end
@@ -921,8 +921,8 @@ end
 local function glassLevel(): number return math.clamp((tonumber(M.pref("nt_wall_glass")) or 50) / 100, 0, 1) end
 function B.ntGlass(plain: string, plainHover: string?, line: any?): { [string]: any }
 	return {
-		bg = function() return if B.ntGlassOn() then alpha(ui.theme.get("ask.panel"), 0.25 + 0.6 * glassLevel()) else plain end,
-		hover = { bg = function() return if B.ntGlassOn() then alpha(ui.theme.get("ask.raised"), 0.4 + 0.55 * glassLevel()) else plainHover or plain end },
+		bg = function() return if B.ntGlassOn() then alpha(Tk.live("panel"), 0.25 + 0.6 * glassLevel()) else plain end,
+		hover = { bg = function() return if B.ntGlassOn() then alpha(Tk.live("raised"), 0.4 + 0.55 * glassLevel()) else plainHover or plain end },
 		border = 1,
 		border_color = function()
 			if B.ntGlassOn() then return alpha("#FFFFFF", 0.10 + 0.18 * glassLevel()) end
@@ -932,6 +932,10 @@ function B.ntGlass(plain: string, plainHover: string?, line: any?): { [string]: 
 end
 
 -- The bar's tools: pinned extensions, Extensions and Downloads together on a pill a step off the bar's colour.
+-- The fill of what sits on the bar (the field, the tools' pill), lighter than its ground.
+function B.onBar(nested: boolean?): () -> string
+	return function() return if nested or M.light:get() then c("panel") else c("selected") end
+end
 function B.tools(where: string, nested: boolean?): any
 	-- The assistant's panel, on a page it can sit beside (ui/chat.luau).
 	local function assistant(): boolean return M.pref("assistant_button") == "1" and require("./chat").available() end
@@ -942,9 +946,9 @@ function B.tools(where: string, nested: boolean?): any
 		-- A private window says so (shell.rs `toolbar`'s bar_private).
 		M.private and K.div(K.tipProps({ w = 26, h = 26, items = "center", justify = "center", shrink = 0,
 			label = "Private window: nothing you do here is kept after it closes",
-			K.icon("venetian-mask", 15, function() return ui.theme.get("ask.accent") end) },
+			K.icon("venetian-mask", 15, function() return Tk.live("accent") end) },
 			"Private window: nothing you do here is kept after it closes")) or nil,
-		K.row(K.merge(where == "nt" and B.ntGlass(c("panel"), c("panel"), c("line")) or { bg = c("panel"), border = 1, border_color = c("line") },
+		K.row(K.merge(where == "nt" and B.ntGlass(c("panel"), c("panel"), c("line")) or { bg = if where == "bar" then B.onBar(nested) else c("panel"), border = 1, border_color = c("line") },
 			{ gap = 1, p = 2, items = "center", shrink = 0, rounded = (S.bar_button + 4) / 2, hidden = function() return not any() end,
 			ui.each(pinnedExts, function(e) return pinnedExt(e, where) end, { key = function(e) return `{e.id}|{e.name}|{e.image}` end }),
 			ui.show(function() return M.get("extensions_button") end, B.extensionsButton(where)),
@@ -990,7 +994,8 @@ function B.attached(nested: boolean): any
 	local function ground(): string
 		local tb = M.activeTab()
 		if tb and tb.kind ~= "web" then return c("page") end
-		return if M.light:get() then c("window") else c("elevated")
+		-- Dark over the sidebar's page, as Ask's, so the field stands out; under the tabs it's the active tab's.
+		return if nested or M.light:get() then c("window") else c("elevated")
 	end
 	return K.row {
 		w_full = true, h = S.bar, pl = 6, pr = if nested then 4 else 8, gap = 8, items = "center", shrink = 0,
@@ -1002,9 +1007,9 @@ function B.attached(nested: boolean): any
 		ui.show(function() return newTab() and not M.topPinned() end, K.div { grow = 1, h_full = true, window_drag = true }, K.row { grow = 1, min_w = 0, gap = 8, items = "center",
 			K.row { gap = 0, items = "center", shrink = 0, history(true)[1], history(true)[2], B.reloadButton(nil, true) },
 			-- perseus: the field takes the bar's width, the tools at its end (egui's docked bar).
-			K.row { grow = 1, min_w = 0, items = "center", B.Field { key = if nested then "nested" else "bar", rest = c("panel"),
+			K.row { grow = 1, min_w = 0, items = "center", B.Field { key = if nested then "nested" else "bar", rest = B.onBar(nested),
 				-- perseus: a plain hover (this zgx refuses a function there), the theme's at build.
-				hover = if M.light:peek() then c("raised") else c("page"), omni_w = 620 } },
+				hover = if nested or M.light:peek() then c("raised") else c("active"), omni_w = 620 } },
 			B.tools("bar", nested) }),
 		nested and B.captions(28, R.sm) or nil,
 	}

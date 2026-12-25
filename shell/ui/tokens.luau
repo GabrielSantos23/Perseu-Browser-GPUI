@@ -239,6 +239,9 @@ local function typeTokens(): { [string]: number }
 end
 -- The palette as a theme of its own: the app's names (`$ask.*`) and zgx's standard roles (menus, popovers, scrollbars,
 -- fields), as tokens.luau `standard` maps them. Registered again for each frame of a change.
+-- Every window of the process shares zgx's themes: a private one's has a name of its own and is put on its root alone
+-- (ui/app.luau), or opening it turned the other windows violet.
+T.OWN = if ui.shared("private", false):peek() == true then "ask_private" else nil
 local current = nil
 local function install(pal: { [string]: string })
 	local ask: { [string]: any } = table.clone(pal)
@@ -257,8 +260,8 @@ local function install(pal: { [string]: string })
 		["font.sans"] = "Geist", ["font.mono"] = "Geist",
 		ask = ask,
 	}
-	ui.theme.register { name = "ask", type = if light then "light" else "dark", extends = if light then "zgx-light" else "zgx-dark", tokens = tokens }
-	if current ~= "ask" then
+	ui.theme.register { name = T.OWN or "ask", type = if light then "light" else "dark", extends = if light then "zgx-light" else "zgx-dark", tokens = tokens }
+	if current ~= "ask" and not T.OWN then
 		current = "ask"
 		ui.theme.set("ask")
 	end
@@ -266,6 +269,8 @@ local function install(pal: { [string]: string })
 end
 -- A colour of the palette showing, as hex (nil before the first).
 function T.value(name: string): string? return shown and shown[name] end
+-- The same, followed by what reads it (a private window's never changes).
+function T.live(name: string): string return if T.OWN and shown then shown[name] else ui.theme.get("ask." .. name) end
 -- Applies a palette: at once the first time, else eased from what shows over 240 ms.
 function T.apply(pal: { [string]: string }, instant: boolean?)
 	if timer then

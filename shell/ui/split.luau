@@ -115,7 +115,7 @@ local function dropZone(): any
 		end,
 		ui.show(dropHot, K.column { absolute = true, top = 0, bottom = 0, left = GAP / 2, right = 0, rounded = Tk.radius.sm,
 			items = "center", justify = "center", gap = 8, pointer_events = false,
-			bg = function() return Tk.mix(ui.theme.get("ask.page"), ui.theme.get("ask.accent"), 0.12) end, border = 1.5, border_color = c("line_focus"),
+			bg = function() return Tk.mix(Tk.live("page"), Tk.live("accent"), 0.12) end, border = 1.5, border_color = c("line_focus"),
 			K.icon("columns-2", 22, c("text_secondary")),
 			K.text("Drop to open side by side", "label", c("text_secondary"), { weight = 500 }) }) }
 end

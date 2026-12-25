@@ -10,7 +10,7 @@ create table if not exists public.sync_sealed (
 );
 alter table public.sync_sealed drop constraint if exists sync_sealed_kind_check;
 alter table public.sync_sealed add constraint sync_sealed_kind_check
-  check (kind in ('history', 'bookmarks', 'folders', 'extensions', 'settings', 'tabs', 'passwords'));
+  check (kind in ('history', 'bookmarks', 'folders', 'extensions', 'settings', 'spaces', 'tabs', 'passwords'));
 alter table public.sync_sealed enable row level security;
 drop policy if exists "own sealed sync: all" on public.sync_sealed;
 create policy "own sealed sync: all" on public.sync_sealed for all using (auth.uid() = user_id) with check (auth.uid() = user_id);

@@ -630,7 +630,7 @@ end
 -- `listen`: read aloud too, or paused if it is.
 function M.reader(listen: boolean?)
 	if not M.inPage() then return end
-	local function c(name: string): string return ui.theme.get("ask." .. name) end
+	local function c(name: string): string return Tk.live(name) end
 	local now, pg = require("./l10n").now, M.page:peek()
 	ui.invoke("page_reader", ui.json.encode({ page = c("page"), text = c("text"), muted = c("text_tertiary"), line = c("line_strong"),
 		raised = c("raised"), hover = c("selected"), close = now("Close reader"), play = now("Listen"), pause = now("Pause"), resume = now("Resume"), pace = now("Reading speed"),

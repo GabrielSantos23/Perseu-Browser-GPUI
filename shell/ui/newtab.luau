@@ -138,7 +138,7 @@ local function privateView(): any
 	local function k(): number return arrive:get() end
 	local function panelK(): number return math.clamp((arrive:get() - 0.2) / 0.8, 0, 1) end
 	local function accentA(a: number): string
-		return string.sub(ui.theme.get("ask.accent"), 1, 7) .. string.format("%02x", math.floor(a * 255))
+		return string.sub(Tk.live("accent"), 1, 7) .. string.format("%02x", math.floor(a * 255))
 	end
 	local colW = (W - 8 - 24) / 2
 	-- Two columns, a row a pair.
@@ -159,7 +159,7 @@ local function privateView(): any
 			y = function() return -17 + 10 * (1 - k()) end, opacity = k,
 			K.div { w = 44, h = 44, rounded = 22, items = "center", justify = "center", bg = function() return accentA(0.16) end,
 				scale = function() return 0.92 + 0.08 * k() end,
-				K.icon("venetian-mask", 20, function() return ui.theme.get("ask.accent") end) },
+				K.icon("venetian-mask", 20, function() return Tk.live("accent") end) },
 			ui.text { L("Private window"), mt = 12, text_size = t("display"), weight = 500, color = c("text") },
 			ui.text { L("Nothing here is saved. Close the window and it's all gone."), mt = 6, text_size = t("body"), color = c("text_tertiary") } },
 		-- Under the field: Hide My Location in its card, then what this window does.

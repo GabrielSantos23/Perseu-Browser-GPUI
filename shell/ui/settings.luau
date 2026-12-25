@@ -382,7 +382,7 @@ local function spacesSections(): { any }
 			end })
 		end
 		table.insert(rows, { lead = function() return K.div { w = 28, h = 28, rounded = 8, items = "center", justify = "center",
-				bg = Tk.mix(ui.theme.get("ask.elevated"), require("./dialog").SPACE_COLORS[(sp.color or 0) + 1], 0.22),
+				bg = Tk.mix(Tk.live("elevated"), require("./dialog").SPACE_COLORS[(sp.color or 0) + 1], 0.22),
 				K.icon(sp.icon, 15, require("./dialog").SPACE_COLORS[(sp.color or 0) + 1]) } end, title = sp.name,
 			desc = (if n == 1 then L.f("1 tab") else L.f("{} tabs", n)) .. (if sp.own then " · " .. L.f("Separate sign-ins") else ""),
 			node = K.row { gap = 6, items = "center",
