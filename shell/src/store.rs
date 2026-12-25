@@ -487,6 +487,36 @@ pub fn last_version() -> Option<String> { Some(read("version.txt").trim().to_str
 
 pub fn set_last_version(v: &str) { write_any("version.txt", v); }
 
+/// There while the browser runs, and gone once it closes as it should: found at start, the last run stopped short. It
+/// holds where this program last panicked, if it did.
+const RUNNING: &str = "running.txt";
+static STOPPED: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+
+pub fn run_started() { if !all_private() { let _ = STOPPED.set(mark_run(&profile())); } }
+pub fn run_ended() { if !all_private() { let _ = std::fs::remove_file(profile().join(RUNNING)); } }
+pub fn run_panicked(place: &str) { if !all_private() && profile().join(RUNNING).exists() { write_any(RUNNING, place) } }
+/// The last run stopped without closing: where it panicked, or nothing known.
+pub fn last_run_stopped() -> Option<&'static str> { STOPPED.get()?.as_deref() }
+
+fn mark_run(dir: &std::path::Path) -> Option<String> {
+    let last = std::fs::read_to_string(dir.join(RUNNING)).ok();
+    let _ = std::fs::write(dir.join(RUNNING), "");
+    last
+}
+
+#[test]
+fn a_run_that_never_closed_is_told_from_one_that_did() {
+    let dir = std::env::temp_dir().join(format!("perseus-running-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    assert_eq!(mark_run(&dir), None);
+    assert_eq!(mark_run(&dir).as_deref(), Some(""));
+    std::fs::write(dir.join(RUNNING), "src/web.rs:1").unwrap();
+    assert_eq!(mark_run(&dir).as_deref(), Some("src/web.rs:1"));
+    std::fs::remove_file(dir.join(RUNNING)).unwrap();
+    assert_eq!(mark_run(&dir), None);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn an_empty_window_file_is_the_default_state() {
     assert_eq!(parse_window(""), WindowState::default());

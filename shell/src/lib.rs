@@ -114,11 +114,13 @@ pub fn start(sandbox: *mut c_void) {
         eprintln!("CEF could not start: is libcef.dll beside the executable, or is another copy running?");
         std::process::exit(1);
     }
+    store::run_started();
     prune_snapshots();
     telemetry::start(updates::unnest_ui());
     let url = args.windows(2).find(|w| w[0] == "--open").map(|w| w[1].clone());
     let shot = args.iter().position(|a| a == "--screenshot").and_then(|i| args.get(i + 1)).cloned();
     zgx_host::run(url, shot);
+    store::run_ended();
     telemetry::quit();
     updates::apply_on_quit();
     web::shutdown();

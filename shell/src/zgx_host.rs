@@ -245,6 +245,9 @@ fn build(cx: &mut WindowContext, start: Start) {
     host.on_error(|m| { eprintln!("ui: {m}"); crate::telemetry::script_error(&m) });
     // Help improve Perseus (telemetry.rs): what the scripts count, and what the person sends.
     host.shared("telemetry", Value::from_json(&serde_json::json!({ "ready": crate::telemetry::ready(), "survey": crate::telemetry::survey_due() }).to_string()).unwrap_or_default());
+    // The last run stopped short (store.rs `run_started`): the first window says so.
+    let stopped = crate::store::last_run_stopped().filter(|_| id == 0);
+    host.shared("last_run", Value::from_json(&serde_json::json!({ "stopped": stopped.is_some(), "place": stopped.unwrap_or("") }).to_string()).unwrap_or_default());
     host.does("track", |v| if let Value::Str(s) = &v { crate::telemetry::count(s) });
     let shown = std::cell::Cell::new(false);
     host.does("telemetry_shown", move |_| if id == 0 && !shown.replace(true) { crate::telemetry::shown() });

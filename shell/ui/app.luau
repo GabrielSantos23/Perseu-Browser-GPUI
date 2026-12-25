@@ -382,6 +382,40 @@ local restartToast = ui.popover {
 	end,
 }
 
+-- The last run stopped without closing (src/store.rs `run_started`): said once, at the page's bottom middle, until
+-- it's closed. Report starts a bug report with what is known of it.
+local lastRun = ui.shared("last_run", { stopped = false, place = "" })
+local stoppedOpen = ui.state("stopped_open", false)
+local stoppedLeft = lastRun:peek().stopped and M.pref("onboarded") == "1"
+local function sayStopped() if stoppedLeft then stoppedOpen:set(true) end end
+local function stoppedDone() stoppedLeft = false stoppedOpen:set(false) end
+ui.after(1500, sayStopped)
+-- zgx closes every popover as another app comes in front: back here, it shows again until its own buttons close it.
+ui.effect(function() if ui.window.active:get() then ui.after(300, sayStopped) end end)
+local stoppedToast = ui.popover {
+	open = stoppedOpen, at_caret = true, autofocus = false, label = "Perseus didn't close normally",
+	anchor = ui.div { absolute = true, bottom = 28, w = 1, h = 1, pointer_events = false,
+		left = function() return (cl:get() + ui.window.size:get().width - cr:get()) / 2 end },
+	placement = { side = "top", align = "center", offset = 0 },
+	w = 360, pl = 16, pr = 12, pt = 12, pb = 12, rounded = R.xl, bg = c("elevated"), border = 1, border_color = c("line"), corner_curve = "continuous", shadow = K.SHADOW_OVERLAY,
+	build = function()
+		return K.row { w_full = true, gap = 10, items = "start",
+			K.icon("circle-alert", 16, c("error"), { mt = 1 }),
+			K.column { grow = 1, min_w = 0, gap = 4, items = "start",
+				K.text("Perseus didn't close normally last time", "label", c("text"), { weight = 600, wrap = true, w_full = true }),
+				K.text("It stopped suddenly: it may have crashed, been closed by another app, or the computer turned off.", "small", c("text_secondary"), { wrap = true, w_full = true }),
+				K.button { h = 28, px = 12, mt = 6, rounded = R.control, items = "center", shrink = 0, label = "Report", bg = c("selected"), color = c("text"),
+					hover = { bg = c("active") },
+					on_click = function()
+						stoppedDone()
+						local place = lastRun:peek().place
+						M.feedback("bug", require("./l10n").now("Perseus stopped suddenly last time.") .. (if place ~= "" then ` ({place})` else "") .. "\n")
+					end,
+					ui.text { require("./l10n").wrap("Report"), text_size = t("label"), weight = 500, color = "currentColor" } } },
+			K.iconButton { icon = "x", size = 24, glyph = 14, tip = "Close", run = stoppedDone } }
+	end,
+}
+
 -- A site's ask, under the sidebar's address as a browser's bubble: a zgx popup, so it shows over the page.
 local asking = ui.computed(function() return permission:get().ticket ~= 0 end)
 local function site(origin: string): string
@@ -815,6 +849,7 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 	linkPill,
 	updateToast,
 	restartToast,
+	stoppedToast,
 	-- What the assistant is using, with Stop, over the page's bottom.
 	CH.pill(function() return (cl:get() + ui.window.size:get().width - cr:get()) / 2 end),
 	CM.view,

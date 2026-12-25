@@ -48,10 +48,10 @@ local function send()
 	end
 end
 
-function F.open(k: string?)
+function F.open(k: string?, text: string?)
 	kind:set(k or "bug")
 	noteKind:set(k or "bug")
-	words:set("")
+	words:set(text or "")
 	ui.invoke("window_focus")
 	open:set(true)
 	shown:set(0)

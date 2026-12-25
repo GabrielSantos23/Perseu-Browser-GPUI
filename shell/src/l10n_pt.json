@@ -1747,6 +1747,11 @@
 	"Back beside the page": "Voltar para o lado da página",
 	"Show a notice when a tab closes": "Mostrar aviso ao fechar uma aba",
 	"At the window's bottom, with Undo. Ctrl+Shift+T reopens a tab either way.": "Na parte de baixo da janela, com Desfazer. Ctrl+Shift+T reabre a aba de qualquer forma.",
+	"Perseus didn't close normally": "O Perseus não fechou normalmente",
+	"Perseus didn't close normally last time": "O Perseus não fechou normalmente da última vez",
+	"It stopped suddenly: it may have crashed, been closed by another app, or the computer turned off.": "Ele parou de repente: pode ter travado, sido fechado por outro programa ou o computador desligou.",
+	"Perseus stopped suddenly last time.": "O Perseus parou de repente da última vez.",
+	"Report": "Relatar",
 	"The assistant is off": "O assistente está desligado",
 	"A private window has no assistant.": "Uma janela privada não tem assistente.",
 	"Turn it on in Settings › Assistant.": "Ligue em Configurações › Assistente."

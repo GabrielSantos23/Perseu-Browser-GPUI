@@ -89,8 +89,9 @@ fn scrub(s: &str) -> String {
 pub fn start(ui_unnested: bool) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
+        let place = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
+        crate::store::run_panicked(&place);
         if crashes_on() && ready() {
-            let place = info.location().map(|l| format!("{}:{}", l.file(), l.line())).unwrap_or_default();
             let one = json!({ "event": "crash", "properties": { "kind": "panic", "place": place, "thread": std::thread::current().name().unwrap_or("") }, "timestamp": now_iso() });
             let _ = send(vec![one]);
         }

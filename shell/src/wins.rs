@@ -304,6 +304,8 @@ unsafe extern "system" fn keep_keyboard(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             }
         }
         match msg {
+            // Windows shuts down or signs out, or an installer closes us: the process ends here, and as it should.
+            WM_ENDSESSION if wparam.0 != 0 => store::run_ended(),
             // Clicked back to the front, or a click in the shell: the click says where the keyboard goes.
             WM_ACTIVATE if wparam.0 & 0xFFFF == WA_CLICKACTIVE as usize => { LEFT.with_borrow_mut(|l| l.remove(&key)); }
             WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN => { LEFT.with_borrow_mut(|l| l.remove(&key)); }
