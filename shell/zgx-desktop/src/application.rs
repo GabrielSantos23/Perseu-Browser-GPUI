@@ -6586,6 +6586,11 @@ impl Host {
                 self.dispatch(InputEvent::FileHoverCancelled)?
             }
             WindowEvent::MouseInput { state, button, .. } => {
+                // perseus: for scripts/agent.py's log.
+                zgx_gpu::present_log::log(|| {
+                    let dragging = self.context.ui.input.is_dragging();
+                    format!("pointer {button:?} {state:?} at {:?} dragging={dragging}", self.cursor)
+                });
                 #[cfg(windows)]
                 {
                     self.touch_last = false;

@@ -600,18 +600,19 @@ impl Panel {
         unsafe {
             SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, parent.0 as isize);
             let _ = EnableWindow(self.hwnd, !preview);
-            let after = if preview { HWND_TOPMOST } else { above_owner(self.hwnd, parent) };
-            let placed = SetWindowPos(
+            let _ = SetWindowPos(
                 self.hwnd,
-                Some(after),
+                Some(if preview {
+                    HWND_TOPMOST
+                } else {
+                    above_owner(self.hwnd, parent)
+                }),
                 0,
                 0,
                 0,
                 0,
                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
             );
-            // spike: why the popup stays hidden beside CEF.
-            eprintln!("SPIKE popup SetWindowPos after={:?} -> {:?} visible_now={}", after.0, placed, windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.hwnd).as_bool());
         }
     }
     fn hide(&mut self) {

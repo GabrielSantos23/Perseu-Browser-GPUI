@@ -1,0 +1,16 @@
+<!doctype html>
+<title>waiting</title>
+<!-- What `scripts/agent.py open` shows: it downloads a small file by itself, and says in its title what is dropped on it. -->
+<body style="height: 95vh; background: #cde; font: 16px sans-serif">
+<h1>Drop here</h1>
+<a id="sample" download="sample.txt" href="data:application/octet-stream,hello%20drag">Download the sample</a>
+<p><input placeholder="A field"> <input type="file"></p>
+<script>
+  ondragover = e => e.preventDefault();
+  ondrop = async e => {
+    e.preventDefault();
+    const f = e.dataTransfer.files[0];
+    document.title = f ? `GOT ${f.name} ${(await f.text()).slice(0, 60)}` : `GOT ${e.dataTransfer.getData('text')}`;
+  };
+  setTimeout(() => document.getElementById('sample').click(), 500);
+</script>

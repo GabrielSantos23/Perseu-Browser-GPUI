@@ -139,12 +139,51 @@ fn relaunch_if_asked() {
 
 #[cfg(test)]
 mod tests {
-    /// ui/tests/*.test.luau, the interface mounted without a window (`zgx test ui`).
+    /// ui/tests/*.test.luau, the interface mounted without a window (`zgx test ui`). In a copy where asking the host
+    /// (absent here) does nothing, so any script error left is the interface's own, and fails its test.
     #[test]
     fn the_interface_s_own_tests_pass() {
+        // On the first line, so failures still name the test's own lines.
+        const STRICT: &str = "local _test, _mount, _apps = test, mount, {} \
+            local function mount(path) local app = _mount(path) table.insert(_apps, app) return app end \
+            local function test(name, body) _test(name, function() _apps = {} body() \
+            for _, app in _apps do expect(app:error()).to_be(nil) end end) end ";
+        fn copy(from: &std::path::Path, to: &std::path::Path) {
+            std::fs::create_dir_all(to).unwrap();
+            for e in std::fs::read_dir(from).unwrap().flatten() {
+                let (from, to) = (e.path(), to.join(e.file_name()));
+                if from.is_dir() { copy(&from, &to) }
+                else if from.to_string_lossy().ends_with(".test.luau") { std::fs::write(to, format!("{STRICT}{}", std::fs::read_to_string(from).unwrap())).unwrap() }
+                else if from.extension().is_some_and(|e| e == "luau") { std::fs::write(to, std::fs::read_to_string(from).unwrap().replace("ui.invoke(", "tostring(")).unwrap() }
+                else { std::fs::copy(from, to).unwrap(); }
+            }
+        }
+        let dir = std::env::temp_dir().join(format!("perseus-ui-test-{}", std::process::id()));
+        copy(&std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui"), &dir);
         let mut failed = vec![];
-        let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
-        zgx_script::test_runner::run(&ui, None, |t| if let Some(why) = &t.failure { failed.push(format!("{}: {why}", t.name)) }).unwrap();
+        let ran = zgx_script::test_runner::run(&dir, None, |t| if let Some(why) = &t.failure { failed.push(format!("{}: {why}", t.name)) });
+        let _ = std::fs::remove_dir_all(&dir);
+        ran.unwrap();
         assert!(failed.is_empty(), "{}", failed.join("\n"));
+    }
+
+    /// What the interface asks of the host by name (`ui.invoke("tab_new")`) is named somewhere in the host.
+    #[test]
+    fn the_interface_asks_only_for_actions_there_are() {
+        fn read(dir: &std::path::Path, ext: &str, out: &mut String) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let path = e.path();
+                if path.is_dir() { read(&path, ext, out) }
+                else if path.extension().is_some_and(|e| e == ext) { out.push_str(&std::fs::read_to_string(path).unwrap()) }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let (mut ui, mut host) = (String::new(), String::new());
+        read(&root.join("ui"), "luau", &mut ui);
+        read(&root.join("src"), "rs", &mut host);
+        let missing: std::collections::BTreeSet<_> = ["ui.invoke(\"", "ui.invoke, \""].iter()
+            .flat_map(|call| ui.split(call).skip(1)).filter_map(|rest| rest.split('"').next())
+            .filter(|name| !host.contains(&format!("\"{name}\""))).collect();
+        assert!(missing.is_empty(), "no host action named {missing:?}");
     }
 }

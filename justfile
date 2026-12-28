@@ -15,6 +15,10 @@ doctor:
 run *args:
     cd shell && cargo run -- "$@"
 
+# A built browser in a throwaway profile, to try a change in: open, log, drag, close
+agent *args:
+    python scripts/agent.py "$@"
+
 # The browser's tests, the interface's too, and the scripts'
 test:
     cd shell && cargo test --locked

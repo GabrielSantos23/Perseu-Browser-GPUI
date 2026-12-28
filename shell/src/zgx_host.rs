@@ -93,7 +93,10 @@ impl Actions for ScriptHost {
     fn does(&self, name: &str, action: impl Fn(Value) + 'static) {
         let win = me();
         win.actions.borrow_mut().push(name.into());
+        let named = name.to_string();
         self.action(name, move |v| {
+            // Its name alone, for scripts/agent.py's log: what it carries may be a password.
+            zgx_gpu::present_log::log(|| format!("action {named}"));
             let _in = wins::enter(&win);
             action(v)
         });

@@ -15,7 +15,19 @@
                  }
                  let native_changed = native_size_changed(&mut self.native_size, size);
                  let scale = self.scale_factor;
-@@ -6922,7 +6930,15 @@
+@@ -6578,6 +6586,11 @@
+                 self.dispatch(InputEvent::FileHoverCancelled)?
+             }
+             WindowEvent::MouseInput { state, button, .. } => {
++                // perseus: for scripts/agent.py's log.
++                zgx_gpu::present_log::log(|| {
++                    let dragging = self.context.ui.input.is_dragging();
++                    format!("pointer {button:?} {state:?} at {:?} dragging={dragging}", self.cursor)
++                });
+                 #[cfg(windows)]
+                 {
+                     self.touch_last = false;
+@@ -6922,7 +6935,15 @@
                  }
                  // Menus and popovers close as their window or the app
                  // loses focus, as AppKit's do.
@@ -32,7 +44,7 @@
                  // A drag the platform has goes on: it deactivates as that
                  // ends (`Handoff`).
                  if self.native_drag.deactivate() {
-@@ -9034,6 +9050,18 @@
+@@ -9034,6 +9055,18 @@
          // Inside its own window, that is in front (the drag began in it,
          // so it is key): no need to ask the window server.
          if (0. ..width).contains(&drag.x) && (0. ..height).contains(&drag.y) {
@@ -51,7 +63,7 @@
              return Some((Some((token, drag.x, drag.y)), drag));
          }
          // Where windows have no place on screen (Wayland), out of its own
-@@ -9892,12 +9920,28 @@
+@@ -9892,12 +9925,28 @@
              Event::Close(token) => self.close(token),
              Event::RequestClose(token) => self.request_close(token),
              Event::Popup(token, input) => {
@@ -80,7 +92,7 @@
              }
              Event::NativeDrag(token, drag) => {
                  if self
-@@ -10142,6 +10186,10 @@
+@@ -10142,6 +10191,10 @@
          if !std::mem::take(&mut self.focus_moved) {
              return;
          }
@@ -91,7 +103,7 @@
          let active = self.hosts.values().any(|host| host.native_focused);
          if self.app_was_active != active {
              self.app_was_active = active;
-@@ -14417,3 +14465,16 @@
+@@ -14417,3 +14470,16 @@
          assert!(!stale_drawable_tick(Some(dispatched), Some(presented)));
      }
  }
@@ -235,32 +247,7 @@
                  GW_HWNDNEXT, GW_HWNDPREV, GW_OWNER, GWL_EXSTYLE, GWLP_HWNDPARENT, GWLP_USERDATA,
                  GetAncestor, GetClientRect, GetCursorPos, GetWindow, GetWindowLongPtrW,
                  GetWindowRect, HTCLIENT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IDC_APPSTARTING,
-@@ -600,19 +600,18 @@
-         unsafe {
-             SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, parent.0 as isize);
-             let _ = EnableWindow(self.hwnd, !preview);
--            let _ = SetWindowPos(
-+            let after = if preview { HWND_TOPMOST } else { above_owner(self.hwnd, parent) };
-+            let placed = SetWindowPos(
-                 self.hwnd,
--                Some(if preview {
--                    HWND_TOPMOST
--                } else {
--                    above_owner(self.hwnd, parent)
--                }),
-+                Some(after),
-                 0,
-                 0,
-                 0,
-                 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
-             );
-+            // spike: why the popup stays hidden beside CEF.
-+            eprintln!("SPIKE popup SetWindowPos after={:?} -> {:?} visible_now={}", after.0, placed, windows::Win32::UI::WindowsAndMessaging::IsWindowVisible(self.hwnd).as_bool());
-         }
-     }
-     fn hide(&mut self) {
-@@ -872,6 +871,23 @@
+@@ -872,6 +872,23 @@
          Some(window.0 as isize)
      }
  }
