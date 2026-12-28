@@ -1754,5 +1754,11 @@
 	"Report": "Relatar",
 	"The assistant is off": "O assistente está desligado",
 	"A private window has no assistant.": "Uma janela privada não tem assistente.",
-	"Turn it on in Settings › Assistant.": "Ligue em Configurações › Assistente."
+	"Turn it on in Settings › Assistant.": "Ligue em Configurações › Assistente.",
+	"Show notifications": "Mostrar notificações",
+	"Windows also keeps them in its notification centre.": "O Windows também as guarda na central de notificações dele.",
+	"In Perseus": "No Perseus",
+	"In Windows": "No Windows",
+	"{} more": "Mais {}",
+	"Show less": "Mostrar menos"
 }

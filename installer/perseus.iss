@@ -32,6 +32,10 @@ Source: "..\target\release-bundle\Perseus\*"; DestDir: "{app}"; Flags: ignorever
 Name: "{userprograms}\Perseus"; Filename: "{app}\perseus.exe"
 Name: "{userdesktop}\Perseus"; Filename: "{app}\perseus.exe"; Tasks: desktopicon
 
+; What Perseus tells Windows to show its notifications as its own (shell/src/zgx_host/notes.rs).
+[Registry]
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\Perseus.Browser"; Flags: dontcreatekey uninsdeletekey
+
 [Tasks]
 Name: "desktopicon"; Description: "Create a desktop shortcut"; Flags: unchecked
 

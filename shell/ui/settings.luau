@@ -340,6 +340,7 @@ local function generalSections(): { any }
 			for _, r in ruleRows do table.insert(list, r) end
 			return list
 		end)() },
+		{ "Notifications", { { seg = "notifications", title = "Show notifications", desc = "Windows also keeps them in its notification centre.", opts = { { "perseus", "In Perseus" }, { "windows", "In Windows" } } } } },
 		{ "Quitting", {
 			{ sw = "confirm_quit", title = "Confirm before quitting", desc = "Asks before Perseus quits and says what would be lost. Downloads still going ask when this is off." },
 			{ sw = "warn_quit", title = "Warn before quitting", desc = "Off while Confirm before quitting is on: its dialog asks instead.", off = get("confirm_quit") == "1" } } },

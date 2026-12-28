@@ -168,6 +168,7 @@ pub fn closed(win: &Rc<Win>) {
     if !win.private && !QUITTING.get() {
         if let Some(heir) = others(false).first() { heir.model.borrow_mut().inherit(&mut win.model.borrow_mut()) }
     }
+    if all().is_empty() { crate::zgx_host::notes::end() }
     HWNDS.lock().unwrap().retain(|h| *h != win.hwnd.get());
     let host = win.host.borrow_mut().take();
     if let Some(h) = host { win.actions.take().into_iter().for_each(|name| h.replace_action(name, |_| {})) }

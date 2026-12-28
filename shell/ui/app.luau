@@ -620,6 +620,9 @@ end
 if table.find(ui.args or {}, "--open-command") then ui.after(3000, CM.open) ui.after(4500, function() M.toast("Saved to bookmarks") end) end
 if table.find(ui.args or {}, "--open-folder") then ui.after(3000, function() BM.addFolder() end) end
 if table.find(ui.args or {}, "--open-archive") then ui.after(3000, M.archiveBelow) end
+-- A notification's settings (ui/notifications.luau): what sites were let do, counted by the host.
+local siteSettings = ui.shared("site_settings", 0)
+ui.effect(function() if siteSettings:get() > 0 then ui.after(0, function() M.openSettings("privacy") end) end end)
 if table.find(ui.args or {}, "--open-settings") then ui.after(1500, function() M.openSettings("general") end) end
 if table.find(ui.args or {}, "--install-demo") then
 	ui.after(3000, function() ui.shared("install", { stage = "" }):set({ stage = "asking", name = "uBlock Origin Lite", received = 0, total = 0,

@@ -18,6 +18,7 @@ mod asks;
 mod downloads;
 mod fill;
 pub mod jars;
+pub mod notices;
 mod scripts;
 pub use {asks::*, downloads::*, scripts::*};
 
@@ -784,7 +785,7 @@ wrap_browser_process_handler! {
     struct ShellProcess;
 
     impl BrowserProcessHandler {
-        fn on_context_initialized(&self) { crate::devices::apply() }
+        fn on_context_initialized(&self) { crate::devices::apply(); notices::watch() }
 
         /// The browser started again while running (another launch, or a restart that came too soon): Chromium hands
         /// us its command line and, left to its default, opens a Chrome window of its own. The window comes forward.

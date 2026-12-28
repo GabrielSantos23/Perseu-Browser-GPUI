@@ -7,7 +7,7 @@ pub const SYNCED: &[&str] = &[
     "search_engine", "custom_engine", "ctrl_t", "new_tab_button", "suggestions", "links_open", "links_beside", "close_notice", "language", "tab_size", "scroll_tabs", "sticky_tab",
     "sleep_after", "memory_saver", "never_sleep", "sleep_soon", "keep_pinned_awake", "translate", "translate_to", "translate_others", "translate_langs",
     "reader_button", "ask_provider", "ask_open", "ask_tab", "ask_remember", "newtab_mode", "archive_idle", "archive_after", "archive_keep", "archive_audio",
-    "archive_pinned", "archive_scope", "pins_everywhere", "spaces_style", "keymap", "ctrl_tab", "ctrl_digits", "show_chats", "show_bookmarks", "text_size", "card_style",
+    "archive_pinned", "archive_scope", "pins_everywhere", "spaces_style", "keymap", "ctrl_tab", "ctrl_digits", "show_chats", "show_bookmarks", "text_size", "card_style", "notifications",
 ];
 
 pub const DEFAULTS: &[(&str, &str)] = &[
@@ -37,6 +37,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("mail_signed_in", "????"),
     ("suggestions", "1"),
     ("links_open", "tab"),
+    // Where sites' notifications show (zgx_host/notes.rs): on Perseus' cards ("perseus") or as Windows' ("windows").
+    ("notifications", "perseus"),
     ("confirm_quit", "1"),
     ("warn_quit", "0"),
     ("update_channel", "stable"),

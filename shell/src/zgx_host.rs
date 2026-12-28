@@ -14,6 +14,7 @@ use zgx_desktop::{Application, Titlebar, WindowContext, WindowOptions};
 use zgx_script::{ScriptHost, Value};
 
 mod logins;
+pub(crate) mod notes;
 mod pages;
 mod pictures;
 mod productivity;
@@ -1621,6 +1622,7 @@ fn build(cx: &mut WindowContext, start: Start) {
             if unsafe { GetForegroundWindow() } == parent { wins::came_forward(&win) }
             wins::note_keyboard(parent);
             let in_front = wins::in_front(&win);
+            if in_front { notes::tick(&win) }
             let mut guard = web.borrow_mut();
             let Some(w) = guard.as_mut() else { continue };
             let mut m = model.borrow_mut();
@@ -1698,6 +1700,9 @@ fn build(cx: &mut WindowContext, start: Start) {
                     web::Event::Focused(state) => {
                         if let (Some(id), Some(split)) = (w.id_of(&state), me().split.get()) {
                             if split.has(id) && m.active != id { m.select(id) }
+                        }
+                        if let Some(id) = w.id_of(&state) {
+                            if m.tab(id).is_some_and(|t| notes::answers(&t.url)) { m.select(id); crate::win::bring_forward(parent.0 as isize) }
                         }
                     }
                     web::Event::OpenTab(u) => { if setting("links_beside") == "1" { m.open_beside(&u, true) } else { m.open(&u, true) }; }
