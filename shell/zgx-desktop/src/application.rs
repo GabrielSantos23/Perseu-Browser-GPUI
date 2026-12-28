@@ -9050,6 +9050,18 @@ impl WindowManager {
         // Inside its own window, that is in front (the drag began in it,
         // so it is key): no need to ask the window server.
         if (0. ..width).contains(&drag.x) && (0. ..height).contains(&drag.y) {
+            // perseus: over a page (CEF's child window), what other apps take is the platform's: the page takes it
+            // as one of them would.
+            #[cfg(windows)]
+            if drag.export.is_some()
+                && let Some(origin) = source.content_origin
+            {
+                let at = (drag.x as f64, drag.y as f64);
+                let (x, y) = crate::popup_window::global_at(at, origin, source.global_scale());
+                if crate::popup_window::over_child(x, y) {
+                    return Some((None, drag));
+                }
+            }
             return Some((Some((token, drag.x, drag.y)), drag));
         }
         // Where windows have no place on screen (Wayland), out of its own
@@ -9908,11 +9920,27 @@ impl WindowManager {
             Event::Close(token) => self.close(token),
             Event::RequestClose(token) => self.request_close(token),
             Event::Popup(token, input) => {
+                // perseus: a drag begun in a popup goes to other windows and apps as the window's own does.
+                use crate::popup_window::PopupInput;
+                let pointer = matches!(input, PopupInput::Moved { .. } | PopupInput::Button { .. });
+                if matches!(
+                    input,
+                    PopupInput::Button {
+                        button: MouseButton::Left,
+                        pressed: false,
+                        ..
+                    }
+                ) {
+                    self.drop_elsewhere(token);
+                }
                 if let Some(host) = self.hosts.get_mut(&token)
                     && !host.context.window.is_closed()
                     && let Err(error) = host.popup_input(input)
                 {
                     self.fail(event_loop, error);
+                }
+                if pointer {
+                    self.carry_drag(token);
                 }
             }
             Event::NativeDrag(token, drag) => {

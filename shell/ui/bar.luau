@@ -432,10 +432,17 @@ local function dlRow(d: any): any
 		table.insert(acts, K.iconButton { icon = "x", size = 26, round = true, glyph = 13, tip = "Remove from list", run = op("remove") })
 	end
 	local frac = if d.total > 0 then math.clamp(d.received / d.total, 0, 1) else 0
+	local glyph = require("./flight").glyph(d.name)
 	return K.row { w_full = true, h = 52, pl = 8, pr = 4, gap = 10, rounded = 12, items = "center", hover = { bg = c("raised") },
 		on_click = if done then function() B.pop:set("") ui.invoke("dl", `open:{d.id}`) end else nil,
+		-- The file itself, dragged to a folder, another app or a page.
+		on_drag = if done then function() return { file = d.path } end else nil,
+		drag_export = function(p) return { files = { p.file } } end,
+		drag_preview = function() return K.row { h = 36, max_w = 260, px = 10, gap = 8, rounded = 12, items = "center", bg = c("raised"),
+			K.icon(glyph, 15, c("text_secondary")), K.text(d.name, "body", c("text"), { truncate = true, shrink = 1, min_w = 0 }) } end,
+		drag_preview_offset = { 12, 12 },
 		K.div { w = 32, h = 32, rounded = 10, shrink = 0, bg = c("raised"), items = "center", justify = "center",
-			K.icon(require("./flight").glyph(d.name), 15, if done or going then c("text_secondary") else c("text_muted")) },
+			K.icon(glyph, 15, if done or going then c("text_secondary") else c("text_muted")) },
 		K.column { grow = 1, shrink = 1, min_w = 0, gap = 3,
 			K.text(d.name, "body", if done or going then c("text") else c("text_tertiary"), { truncate = true, w_full = true }),
 			going and K.div { w_full = true, h = 3, rounded = 2, bg = c("line"),

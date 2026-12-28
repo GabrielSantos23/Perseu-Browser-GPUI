@@ -94,7 +94,8 @@ impl IDropSource_Impl for Source_Impl {
         if keys.0 & MK_LBUTTON.0 != 0 {
             return S_OK;
         }
-        if over_own_window(at) {
+        // perseus: a page (CEF's child window) takes it itself.
+        if over_own_window(at) && !crate::popup_window::over_child(at.x.into(), at.y.into()) {
             self.0.own.set(true);
             return DRAGDROP_S_CANCEL;
         }

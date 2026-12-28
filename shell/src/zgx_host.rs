@@ -2406,7 +2406,7 @@ fn build(cx: &mut WindowContext, start: Start) {
             }
             // The downloads, as they go.
             let dl_json = if !slow { last_dl.clone() } else { serde_json::json!(web::downloads().iter().map(|d| serde_json::json!({
-                "id": d.id, "name": d.name, "received": d.received, "total": d.total, "speed": d.speed, "paused": d.paused,
+                "id": d.id, "name": d.name, "path": d.path, "received": d.received, "total": d.total, "speed": d.speed, "paused": d.paused,
                 "state": match d.state { web::DlState::Going => "going", web::DlState::Done => "done", web::DlState::Failed => "failed", web::DlState::Cancelled => "cancelled" },
                 "missing": d.state == web::DlState::Done && !std::path::Path::new(&d.path).exists()})).collect::<Vec<_>>()).to_string() };
             if dl_json != last_dl {

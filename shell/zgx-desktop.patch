@@ -32,7 +32,55 @@
                  // A drag the platform has goes on: it deactivates as that
                  // ends (`Handoff`).
                  if self.native_drag.deactivate() {
-@@ -10142,6 +10158,10 @@
+@@ -9034,6 +9050,18 @@
+         // Inside its own window, that is in front (the drag began in it,
+         // so it is key): no need to ask the window server.
+         if (0. ..width).contains(&drag.x) && (0. ..height).contains(&drag.y) {
++            // perseus: over a page (CEF's child window), what other apps take is the platform's: the page takes it
++            // as one of them would.
++            #[cfg(windows)]
++            if drag.export.is_some()
++                && let Some(origin) = source.content_origin
++            {
++                let at = (drag.x as f64, drag.y as f64);
++                let (x, y) = crate::popup_window::global_at(at, origin, source.global_scale());
++                if crate::popup_window::over_child(x, y) {
++                    return Some((None, drag));
++                }
++            }
+             return Some((Some((token, drag.x, drag.y)), drag));
+         }
+         // Where windows have no place on screen (Wayland), out of its own
+@@ -9892,12 +9920,28 @@
+             Event::Close(token) => self.close(token),
+             Event::RequestClose(token) => self.request_close(token),
+             Event::Popup(token, input) => {
++                // perseus: a drag begun in a popup goes to other windows and apps as the window's own does.
++                use crate::popup_window::PopupInput;
++                let pointer = matches!(input, PopupInput::Moved { .. } | PopupInput::Button { .. });
++                if matches!(
++                    input,
++                    PopupInput::Button {
++                        button: MouseButton::Left,
++                        pressed: false,
++                        ..
++                    }
++                ) {
++                    self.drop_elsewhere(token);
++                }
+                 if let Some(host) = self.hosts.get_mut(&token)
+                     && !host.context.window.is_closed()
+                     && let Err(error) = host.popup_input(input)
+                 {
+                     self.fail(event_loop, error);
+                 }
++                if pointer {
++                    self.carry_drag(token);
++                }
+             }
+             Event::NativeDrag(token, drag) => {
+                 if self
+@@ -10142,6 +10186,10 @@
          if !std::mem::take(&mut self.focus_moved) {
              return;
          }
@@ -43,7 +91,7 @@
          let active = self.hosts.values().any(|host| host.native_focused);
          if self.app_was_active != active {
              self.app_was_active = active;
-@@ -14417,3 +14437,16 @@
+@@ -14417,3 +14465,16 @@
          assert!(!stale_drawable_tick(Some(dispatched), Some(presented)));
      }
  }
@@ -60,6 +108,18 @@
 +    let foreground = unsafe { GetForegroundWindow() };
 +    foreground == ours || unsafe { IsChild(ours, foreground) }.as_bool()
 +}
+--- a/src/native_drag/win32.rs
++++ b/src/native_drag/win32.rs
+@@ -94,7 +94,8 @@
+         if keys.0 & MK_LBUTTON.0 != 0 {
+             return S_OK;
+         }
+-        if over_own_window(at) {
++        // perseus: a page (CEF's child window) takes it itself.
++        if over_own_window(at) && !crate::popup_window::over_child(at.x.into(), at.y.into()) {
+             self.0.own.set(true);
+             return DRAGDROP_S_CANCEL;
+         }
 --- a/src/native_host/webview2.rs
 +++ b/src/native_host/webview2.rs
 @@ -64,6 +64,69 @@
@@ -166,6 +226,15 @@
                  }
 --- a/src/popup_window/win32.rs
 +++ b/src/popup_window/win32.rs
+@@ -57,7 +57,7 @@
+             },
+             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
+             WindowsAndMessaging::{
+-                CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT,
++                CS_HREDRAW, CS_VREDRAW, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, ChildWindowFromPointEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT,
+                 GW_HWNDNEXT, GW_HWNDPREV, GW_OWNER, GWL_EXSTYLE, GWLP_HWNDPARENT, GWLP_USERDATA,
+                 GetAncestor, GetClientRect, GetCursorPos, GetWindow, GetWindowLongPtrW,
+                 GetWindowRect, HTCLIENT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IDC_APPSTARTING,
 @@ -600,19 +600,18 @@
          unsafe {
              SetWindowLongPtrW(self.hwnd, GWLP_HWNDPARENT, parent.0 as isize);
@@ -191,6 +260,41 @@
          }
      }
      fn hide(&mut self) {
+@@ -872,6 +871,23 @@
+         Some(window.0 as isize)
+     }
+ }
++/// perseus: whether a child window (a CEF page, with a drop target of its own) of the window in front is at global
++/// point `(x, y)`, past drag previews.
++pub(crate) fn over_child(x: f64, y: f64) -> bool {
++    let Some(root) = window_at(x, y).map(|window| HWND(window as *mut _)) else {
++        return false;
++    };
++    let mut point = POINT {
++        x: x.round() as i32,
++        y: y.round() as i32,
++    };
++    // SAFETY: converts a local, and reads the window's children.
++    unsafe {
++        let _ = ScreenToClient(root, &mut point);
++        let child = ChildWindowFromPointEx(root, point, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
++        !child.is_invalid() && child != root
++    }
++}
+ /// The front-most window (any app's) at global point `(x, y)` (the screen's
+ /// pixels) below window `number`, past drag previews: what is under a window
+ /// a drag moves (`View::drag_moves_window`), itself under the pointer.
+--- a/src/popup_window.rs
++++ b/src/popup_window.rs
+@@ -148,7 +148,7 @@
+ mod win32;
+ #[cfg(windows)]
+ pub(crate) use win32::{
+-    PopupHost, content_origin, enabled, popup_screens, warm, window_at, window_below, window_number,
++    PopupHost, content_origin, enabled, over_child, popup_screens, warm, window_at, window_below, window_number,
+ };
+ 
+ #[cfg(target_os = "linux")]
 --- a/src/window_info.rs
 +++ b/src/window_info.rs
 @@ -461,7 +461,7 @@

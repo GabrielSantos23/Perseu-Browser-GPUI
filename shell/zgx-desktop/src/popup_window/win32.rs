@@ -57,7 +57,7 @@ use windows::{
             },
             Shell::{DefSubclassProc, RemoveWindowSubclass, SetWindowSubclass},
             WindowsAndMessaging::{
-                CS_HREDRAW, CS_VREDRAW, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT,
+                CS_HREDRAW, CS_VREDRAW, CWP_SKIPDISABLED, CWP_SKIPINVISIBLE, ChildWindowFromPointEx, CreateWindowExW, DefWindowProcW, DestroyWindow, GA_ROOT,
                 GW_HWNDNEXT, GW_HWNDPREV, GW_OWNER, GWL_EXSTYLE, GWLP_HWNDPARENT, GWLP_USERDATA,
                 GetAncestor, GetClientRect, GetCursorPos, GetWindow, GetWindowLongPtrW,
                 GetWindowRect, HTCLIENT, HWND_NOTOPMOST, HWND_TOP, HWND_TOPMOST, IDC_APPSTARTING,
@@ -869,6 +869,23 @@ pub(crate) fn window_at(x: f64, y: f64) -> Option<isize> {
             }
         }
         Some(window.0 as isize)
+    }
+}
+/// perseus: whether a child window (a CEF page, with a drop target of its own) of the window in front is at global
+/// point `(x, y)`, past drag previews.
+pub(crate) fn over_child(x: f64, y: f64) -> bool {
+    let Some(root) = window_at(x, y).map(|window| HWND(window as *mut _)) else {
+        return false;
+    };
+    let mut point = POINT {
+        x: x.round() as i32,
+        y: y.round() as i32,
+    };
+    // SAFETY: converts a local, and reads the window's children.
+    unsafe {
+        let _ = ScreenToClient(root, &mut point);
+        let child = ChildWindowFromPointEx(root, point, CWP_SKIPINVISIBLE | CWP_SKIPDISABLED);
+        !child.is_invalid() && child != root
     }
 }
 /// The front-most window (any app's) at global point `(x, y)` (the screen's
