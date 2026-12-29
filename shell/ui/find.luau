@@ -14,18 +14,22 @@ local query = ui.state("find_query", "")
 local function find(dir: string)
 	ui.invoke("page_find", dir .. "\n" .. query:peek())
 end
-function F.close()
-	if not F.open:peek() then return end
-	F.open:set(false)
-	ui.invoke("page_find_stop")
-end
+function F.close() F.open:set(false) end
+-- However it closes (zgx closes it on Escape by itself), the page loses its marks.
+local was = false
+ui.effect(function()
+	local open = F.open:get()
+	if was and not open then ui.invoke("page_find_stop") end
+	was = open
+end)
 -- Ctrl+F: opens it (again on the same text, looked for anew), or closes it.
 function F.toggle()
 	local tb = M.activeTab()
 	if F.open:peek() then F.close() return end
 	if not tb or tb.kind ~= "web" then M.toast("This page is part of the browser") return end
 	F.open:set(true)
-	if query:peek() ~= "" then find("f") end
+	-- Told even with nothing to look for: Esc in the page closes the bar from now on.
+	find("f")
 end
 -- Each change to the text looks again from the start (the field writes `query` itself, so it has no on_change).
 ui.effect(function()

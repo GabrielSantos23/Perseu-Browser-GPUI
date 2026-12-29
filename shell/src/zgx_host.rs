@@ -480,7 +480,7 @@ fn build(cx: &mut WindowContext, start: Start) {
     host.counted("page_inspect", move |v| {
         let Value::Str(at) = &v else { return };
         let mut xy = at.split(',').map(|n| n.trim().parse::<i32>().unwrap_or(0));
-        if let Some(w) = w.borrow().as_ref() { w.inspect(m.borrow().active, xy.next().unwrap_or(0), xy.next().unwrap_or(0)) }
+        if let Some(w) = w.borrow_mut().as_mut() { w.inspect(m.borrow().active, xy.next().unwrap_or(0), xy.next().unwrap_or(0)) }
     });
     // Ask › Gemini: "here\n<question>" in the tab in front, "tab\n<question>" in a new one.
     let (w, m) = (web.clone(), model.clone());
@@ -2104,6 +2104,14 @@ fn build(cx: &mut WindowContext, start: Start) {
             };
             let mut shown: Vec<_> = sides.into_iter().filter(|&(id, _)| w.has(id) && (split.is_some() || w.read(id, |s| s.broke) == Some(0)) && !me().grab_shown.get() && !me().modal.get() && !me().onboarding.get())
                 .map(|(id, r)| (id, r, CARD_RADIUS, me().card_top.get())).collect();
+            // Open DevTools take the card, and the page the room they leave it.
+            for i in 0..shown.len() {
+                let (id, r, radius, top) = shown[i];
+                if let Some((tools, room)) = w.docked(id, r) {
+                    shown[i].1 = room;
+                    shown.push((tools, r, radius, top));
+                }
+            }
             let mut over: Vec<_> = me().cover.get().map(|(x, y, w)| (Rect::from_min_max(pos2(x, y), pos2(x + w, rc.bottom as f32 / ppp - y)), 14.0)).into_iter().collect();
             // An extension's popup at the card's top right, as big as its page asks.
             // Esc closes it, focus in the shell or in its page: the key's state, as the page eats the press.

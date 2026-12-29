@@ -54,5 +54,5 @@ pub(super) fn actions(host: &ScriptHost, win: &Rc<Win>) {
         if what.contains("article") { w.run_js(id, &include_str!("../page_scripts/reader.js").replace("__LOOK__", "null")) }
     });
     let (w, m) = (web.clone(), model.clone());
-    host.counted("page_devtools", move |_| if let Some(w) = w.borrow().as_ref() { w.devtools(m.borrow().active) });
+    host.counted("page_devtools", move |_| if let Some(w) = w.borrow_mut().as_mut() { w.devtools(m.borrow().active) });
 }

@@ -572,6 +572,8 @@ local function digit(n: number): () -> ()
 end
 -- The command `keys` runs now, if any.
 local function KEYS(keys: string): (() -> ())?
+	-- Only sent by a page the find bar looks in (web.rs `PageKeys`).
+	if keys == "escape" then return require("./find").close end
 	for _, sc in M.SHORTCUTS do
 		for _, k in M.keysOf(sc[1]) do if k == keys then return RUN[sc[1]] end end
 	end

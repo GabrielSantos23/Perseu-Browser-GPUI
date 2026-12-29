@@ -15,6 +15,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 mod asks;
+mod devtools;
 mod downloads;
 mod fill;
 pub mod jars;
@@ -147,6 +148,10 @@ pub struct PageState {
     pub media: Option<Media>,
     /// What each of its frames plays, by the frame's identifier; `media` is one of them.
     media_frames: Vec<(String, Media)>,
+    /// The find bar looks in it: Esc in the page closes the bar.
+    finding: bool,
+    /// Of a tab's DevTools (devtools.rs): where they stand.
+    dock: devtools::Dock,
     /// The address of the link under the pointer ("": none).
     pub link: String,
     /// It showed a notification since its tab was last in front.
@@ -638,6 +643,7 @@ wrap_render_process_handler! {
                 let (mut value, mut exception) = (None, None);
                 context.eval(Some(&POPUP_SCRIPT.into()), Some(&"perseus:popup".into()), 1, Some(&mut value), Some(&mut exception));
             }
+            if url.starts_with("devtools://") && frame.is_main() != 0 { tell(context, &["dock"], devtools::DOCK_SCRIPT) }
             if url.starts_with("chrome-extension://") && frame.is_main() != 0 {
                 // An extension's page here is in no Chrome window: "the current window" failed, and Bitwarden's popup
                 // stopped starting on it (a spinner for good). The bridge's script answers for one, before the page's own.
@@ -1118,6 +1124,7 @@ impl Web {
             self.close(id);
             return None;
         }
+        self.close_devtools(id);
         self.pages.remove(&id)
     }
 
@@ -1303,8 +1310,6 @@ impl Web {
         self.host(id, |h| crate::print::page(h.clone(), owner, title))
     }
     pub fn download(&self, id: u32, url: &str) { self.host(id, |h| h.start_download(Some(&url.into()))) }
-    /// DevTools, open on the element at `x, y` (page points).
-    pub fn inspect(&self, id: u32, x: i32, y: i32) { self.host(id, |h| h.show_dev_tools(Some(&WindowInfo::default()), None, None, Some(&Point { x, y }))) }
     /// Copies the picture at `src`: fetched by the page's browser (its cookies, its cache) and put on the clipboard
     /// here. Asked of the page itself, the clipboard refused: the page isn't focused while the shell's menu is.
     pub fn copy_image(&self, id: u32, src: &str) {
@@ -1364,8 +1369,6 @@ impl Web {
 
     /// The origins of the frames in tab `id`'s page.
     pub fn frames(&self, id: u32) -> Vec<String> { self.pages.get(&id).map(|p| p.state.lock().unwrap().frames.clone()).unwrap_or_default() }
-
-    pub fn devtools(&self, id: u32) { self.host(id, |h| h.show_dev_tools(Some(&WindowInfo::default()), None, None, None)) }
 
     /// Mutes tab `id`'s sound, or lets it be heard again.
     pub fn set_muted(&mut self, id: u32, muted: bool) {
@@ -1451,6 +1454,7 @@ impl Web {
 
     /// Highlights `text` and moves to its next (or previous) match; an empty text stops.
     pub fn find(&self, id: u32, text: &str, forward: bool) {
+        if let Some(p) = self.pages.get(&id) { p.state.lock().unwrap().finding = true }
         self.host(id, |h| if text.is_empty() { h.stop_finding(1) } else { h.find(Some(&text.into()), forward as _, 0, 1) });
     }
     /// Gives tab `id`'s page the keyboard.
@@ -1458,12 +1462,14 @@ impl Web {
     pub fn stop_finding(&self, id: u32) {
         self.host(id, |h| h.stop_finding(1));
         if let Some(p) = self.pages.get(&id) {
-            p.state.lock().unwrap().found = (0, 0);
+            let mut s = p.state.lock().unwrap();
+            (s.found, s.finding) = ((0, 0), false);
         }
     }
 
     /// Closes tab `id`'s browser (a closed or sleeping tab).
     pub fn close(&mut self, id: u32) {
+        self.close_devtools(id);
         if self.on_edge(id) { self.edge(id, "close", "") }
         self.host(id, |h| h.close_browser(1));
         self.pages.remove(&id);
@@ -1515,7 +1521,7 @@ impl Web {
     pub fn rest(&mut self, away: impl Fn(u32) -> bool) {
         use windows::Win32::UI::WindowsAndMessaging::{GetWindow, ShowWindowAsync, GW_CHILD, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE};
         for (id, page) in self.pages.iter_mut().filter(|(id, _)| **id != crate::EXT_CORE && **id != crate::EXT_UBOL) {
-            let away = away(*id);
+            let away = away(*id) && !(devtools::is_devtools(*id) && Web::apart(page));
             if page.told == Some(!away) { continue }
             let Some(outer) = page.state.lock().unwrap().browser.as_ref().and_then(|b| b.0.host()).map(|h| HWND(h.window_handle().0 as _)) else { continue };
             // Not made yet: on the next frame.
@@ -1534,8 +1540,11 @@ impl Web {
             right: (r.right() * ppp).round() as i32,
             bottom: (r.bottom() * ppp).round() as i32,
         };
+        self.tidy_devtools();
         self.rest(|id| !shown.iter().any(|s| s.0 == id));
         for (id, page) in self.pages.iter_mut() {
+            // DevTools in a window of their own stand where the person puts them.
+            if devtools::is_devtools(*id) && Web::apart(page) { page.placed = None; continue }
             let Some(hwnd) = page.state.lock().unwrap().browser.as_ref().and_then(|b| b.0.host()).map(|h| HWND(h.window_handle().0 as _)) else {
                 continue; // not created yet: placed on the frame after it is
             };
@@ -1543,8 +1552,9 @@ impl Web {
                 let r = px(r);
                 // The cut-outs in the page window's own coordinates.
                 // An extension's popup sits over the page under it: cut out of every other page, and nothing cut from it.
+                // A page is cut out of its DevTools, around it.
                 let floating = |i: u32| i == crate::EXT_POPUP || i == crate::EXT_WINDOW;
-                let popup = shown.iter().filter(|s| floating(s.0) && !floating(*id)).map(|s| (s.1, s.2)).collect::<Vec<_>>();
+                let popup = shown.iter().filter(|s| floating(s.0) && !floating(*id) || devtools::is_of(*id, s.0)).map(|s| (s.1, s.2)).collect::<Vec<_>>();
                 let over: Vec<(Rect, f32)> = if floating(*id) { vec![] } else { over.iter().copied().chain(popup).collect() };
                 let cuts = over.iter().map(|&(o, rad)| (px(o), (rad * ppp).round() as i32)).filter(|(o, _)| o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top)
                     .map(|(o, rad)| (RECT { left: o.left - r.left, top: o.top - r.top, right: o.right - r.left, bottom: o.bottom - r.top }, rad)).collect::<Vec<_>>();
@@ -1580,7 +1590,7 @@ impl Web {
                     }
                 }
             }
-            if let (Some(p), false) = (&want, *id == crate::EXT_POPUP || *id == crate::EXT_WINDOW) {
+            if let (Some(p), false) = (&want, *id == crate::EXT_POPUP || *id == crate::EXT_WINDOW || devtools::is_devtools(*id)) {
                 *PAGE_BOUNDS.lock().unwrap() = (p.rect.left, p.rect.top, p.rect.right - p.rect.left, p.rect.bottom - p.rect.top);
             }
             page.placed = want;
@@ -2011,7 +2021,10 @@ wrap_life_span_handler! {
             let mut s = self.state.lock().unwrap();
             s.browser = None;
             s.closed = true;
+            let frame = s.dock.frame.take();
             drop(s);
+            // DevTools' own window goes with them.
+            if let Some(f) = frame { post_task(ThreadId::UI, Some(&mut DestroyPage::new(f))); }
             wake();
         }
 
@@ -2064,6 +2077,7 @@ pub fn key_name(vk: i32, ctrl: bool, shift: bool) -> Option<String> {
         k @ (b'A'..=b'Z' | b'0'..=b'9') => (k as char).to_ascii_lowercase().to_string(),
         k @ 0x60..=0x69 => ((k - 0x60 + b'0') as char).to_string(),
         0x09 => "tab".into(),
+        0x1B => "escape".into(),
         k @ 0x70..=0x7B => format!("f{}", k - 0x6F),
         0xBB | 0x6B => "=".into(),
         0xBD | 0x6D => "-".into(),
@@ -2119,6 +2133,11 @@ wrap_keyboard_handler! {
                 }
             }
             let (ctrl, shift) = (e.modifiers & EVENTFLAG_CONTROL_DOWN != 0, e.modifiers & EVENTFLAG_SHIFT_DOWN != 0);
+            // Then the find bar, wherever the keyboard is.
+            if e.type_ == KeyEventType::RAWKEYDOWN && e.windows_key_code == 0x1B && self.state.lock().unwrap().finding {
+                push_from(&self.state, Event::Key { vk: 0x1B, ctrl: false, shift: false });
+                return 1;
+            }
             // Alt+Left and Alt+Right, which Alloy leaves to its embedder too.
             if e.type_ == KeyEventType::RAWKEYDOWN && e.modifiers & EVENTFLAG_ALT_DOWN != 0 && !ctrl && !shift && matches!(e.windows_key_code, 0x25 | 0x27) {
                 push_from(&self.state, Event::History { state: self.state.clone(), back: e.windows_key_code == 0x25 });

@@ -859,7 +859,7 @@ function B.extensionsButton(where: string): any
 	extOpen[where] = extOpen[where] or ui.state("ext_menu_" .. where, false)
 	local open = extOpen[where]
 	local anchor = K.div { on_mount = function(el) extAnchors[where] = el end,
-		K.iconButton { icon = "puzzle", size = S.bar_button, round = true, tip = "Extensions", run = function() open:set(not open:peek()) end } }
+		K.iconButton { icon = "puzzle", size = S.bar_tool, round = true, tip = "Extensions", run = function() open:set(not open:peek()) end } }
 	return K.menu(open, anchor, function()
 		local items = { { header = "Extensions" } }
 		-- A DRM site's page (ui/edge.luau) is WebView2's: extensions can't reach it.
@@ -906,7 +906,7 @@ end)
 local function pinnedExt(e: any, where: string): any
 	local key = `{where}:{e.id}`
 	return K.div { on_mount = function(el) extAnchors[key] = el end, shrink = 0,
-		K.button(K.tipProps({ w = S.bar_button, h = S.bar_button, px = 0, py = 0, rounded = S.bar_button / 2, bg = "#00000000",
+		K.button(K.tipProps({ w = S.bar_tool, h = S.bar_tool, px = 0, py = 0, rounded = S.bar_tool / 2, bg = "#00000000",
 			hover = { bg = c("raised") }, items = "center", justify = "center", label = e.name,
 			-- Greyed on a DRM site's page (ui/edge.luau), which extensions can't reach.
 			opacity = function() return if require("./edge").active() then 0.4 else 1 end,
@@ -956,12 +956,12 @@ function B.tools(where: string, nested: boolean?): any
 			K.icon("venetian-mask", 15, function() return Tk.live("accent") end) },
 			"Private window: nothing you do here is kept after it closes")) or nil,
 		K.row(K.merge(where == "nt" and B.ntGlass(c("panel"), c("panel"), c("line")) or { bg = if where == "bar" then B.onBar(nested) else c("panel"), border = 1, border_color = c("line") },
-			{ gap = 1, p = 2, items = "center", shrink = 0, rounded = (S.bar_button + 4) / 2, hidden = function() return not any() end,
+			{ gap = 1, h = S.bar_field, px = 1, items = "center", shrink = 0, rounded = S.bar_field / 2, hidden = function() return not any() end,
 			ui.each(pinnedExts, function(e) return pinnedExt(e, where) end, { key = function(e) return `{e.id}|{e.name}|{e.image}` end }),
 			ui.show(function() return M.get("extensions_button") end, B.extensionsButton(where)),
 			ui.show(function() return M.get("downloads_button") and not nested end,
-				B.panelButton { kind = "downloads", key = where, icon = "arrow-down-to-line", round = true, tip = "Downloads", keys = "Ctrl+J", align = "end" }),
-			ui.show(assistant, function() return K.iconButton { icon = "sparkles", size = S.bar_button, round = true, tip = "Assistant", keys = "Ctrl+E", run = require("./chat").toggle,
+				B.panelButton { kind = "downloads", key = where, icon = "arrow-down-to-line", size = S.bar_tool, round = true, tip = "Downloads", keys = "Ctrl+J", align = "end" }),
+			ui.show(assistant, function() return K.iconButton { icon = "sparkles", size = S.bar_tool, round = true, tip = "Assistant", keys = "Ctrl+E", run = require("./chat").toggle,
 				extra = { bg = function() return if require("./chat").shown() then c("active") else "#00000000" end } } end) })),
 	}
 end

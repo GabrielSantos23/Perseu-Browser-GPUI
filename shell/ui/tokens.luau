@@ -208,7 +208,7 @@ end
 ---------- Sizes, type, motion ----------
 T.size = {
 	icon_button = 28, row = 28, menu_row = 30, menu_header = 24, menu_w = 248, submenu_w = 220, tooltip = 26,
-	bar_field = 28, bar_button = 26, sidebar = 240, strip = 36, bar = 36, float_bar = 40, gutter = 4, control_w = 46,
+	bar_field = 28, bar_button = 26, bar_tool = 24, sidebar = 240, strip = 36, bar = 36, float_bar = 40, gutter = 4, control_w = 46,
 }
 T.radius = { xs = 4, sm = 6, control = 7, md = 8, lg = 10, xl = 12 }
 T.TYPE = {
