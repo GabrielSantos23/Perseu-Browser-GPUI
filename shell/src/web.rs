@@ -2125,8 +2125,8 @@ wrap_keyboard_handler! {
             _is_keyboard_shortcut: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
             let Some(e) = event else { return 0 };
-            // Esc leaves a page's fullscreen, as in Chrome (Alloy leaves that to its embedder).
-            if e.type_ == KeyEventType::RAWKEYDOWN && e.windows_key_code == 0x1B && self.state.lock().unwrap().fullscreen {
+            // Esc and F11 leave a page's fullscreen, as in Chrome (Alloy leaves that to its embedder).
+            if e.type_ == KeyEventType::RAWKEYDOWN && matches!(e.windows_key_code, 0x1B | 0x7A) && self.state.lock().unwrap().fullscreen {
                 if let Some(h) = browser.and_then(|b| b.host()) {
                     h.exit_fullscreen(1);
                     return 1;

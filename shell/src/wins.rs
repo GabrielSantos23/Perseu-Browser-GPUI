@@ -62,6 +62,8 @@ pub struct Win {
     pub chat: RefCell<String>,
     /// The tab whose page waits behind its picture in characters while it loads (ui/wake.luau); 0 for none.
     pub waking: Cell<u32>,
+    /// The window fills the screen, its pages the window (F11): asked for here, done by the pages' loop (zgx_host.rs).
+    pub filling: Cell<bool>,
 }
 
 impl Win {
@@ -71,7 +73,7 @@ impl Win {
             model: Rc::new(RefCell::new(model)), card: Cell::new((crate::zgx_host::SIDEBAR + crate::zgx_host::GUTTER, crate::zgx_host::GUTTER, crate::zgx_host::GUTTER)),
             card_top: Cell::new(true), actions: Default::default(), hwnd: Default::default(), web: Default::default(), onboarding: Default::default(), cover: Default::default(),
             top_cover: Default::default(), split: Default::default(), split_preview: Default::default(), gemini: Default::default(), ask_page: Default::default(), marking: Default::default(), reading: Default::default(), ask_type: Default::default(),
-            switcher_watch: Default::default(), grab_shown: Default::default(), modal: Default::default(), panel: Default::default(), edge: Default::default(), waking: Default::default(), chat: Default::default(),
+            switcher_watch: Default::default(), grab_shown: Default::default(), modal: Default::default(), panel: Default::default(), edge: Default::default(), waking: Default::default(), chat: Default::default(), filling: Default::default(),
         })
     }
 

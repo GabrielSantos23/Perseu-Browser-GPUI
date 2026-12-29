@@ -115,6 +115,14 @@ pub(super) fn actions(host: &ScriptHost, win: &Rc<Win>, cx: &mut WindowContext) 
             m2.borrow_mut().place(id, target);
         }
     });
+    // "id,target,1": to just after the target, or before it.
+    let m2 = model.clone();
+    host.counted("tab_beside", move |v| {
+        let Value::Str(s) = &v else { return };
+        if let [id, target, after] = s.split(',').filter_map(|n| n.parse().ok()).collect::<Vec<u32>>()[..] {
+            m2.borrow_mut().place_beside(id, target, after == 1);
+        }
+    });
     host.counted("tab_move", move |v| {
         let Value::Str(s) = &v else { return };
         if let Some((id, space)) = s.split_once(',').and_then(|(a, b)| Some((a.parse().ok()?, b.parse().ok()?))) {

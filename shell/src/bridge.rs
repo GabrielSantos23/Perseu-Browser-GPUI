@@ -254,6 +254,15 @@ impl Model {
         self.tabs.insert(to, t);
     }
 
+    /// A drop beside `target` (a pin's tile): `id` goes just before it, or after.
+    pub fn place_beside(&mut self, id: u32, target: u32, after: bool) {
+        if id == target || self.tab(target).is_none() { return }
+        let Some(from) = self.tabs.iter().position(|t| t.id == id) else { return };
+        let t = self.tabs.remove(from);
+        let to = self.tabs.iter().position(|t| t.id == target).unwrap();
+        self.tabs.insert(to + after as usize, t);
+    }
+
     /// `id` goes to space `space`, at its end; the tab in front stays where it is, or the next one comes.
     pub fn move_to(&mut self, id: u32, space: usize) {
         if space >= self.spaces.len() || self.tab(id).is_none_or(|t| t.space == space) {
@@ -436,6 +445,21 @@ mod tests {
         assert_eq!(m.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [2, 3, 1]);
         m.place(1, 2);
         assert_eq!(m.tabs.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_tab_dropped_beside_another_lands_on_the_side_it_was_let_go() {
+        let drop = |id, target, after| {
+            let mut m = Model::new(vec![], vec![saved("a", 0, true), saved("b", 0, true), saved("c", 0, true), saved("d", 0, false)]);
+            m.place_beside(id, target, after);
+            m.tabs.iter().map(|t| t.id).collect::<Vec<_>>()
+        };
+        assert_eq!(drop(1, 3, true), [2, 3, 1, 4]);
+        assert_eq!(drop(1, 3, false), [2, 1, 3, 4]);
+        assert_eq!(drop(4, 1, false), [4, 1, 2, 3]);
+        assert_eq!(drop(4, 1, true), [1, 4, 2, 3]);
+        assert_eq!(drop(2, 2, true), [1, 2, 3, 4]);
+        assert_eq!(drop(2, 9, true), [1, 2, 3, 4]);
     }
 
     #[test]

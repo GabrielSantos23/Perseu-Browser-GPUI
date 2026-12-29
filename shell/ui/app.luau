@@ -26,6 +26,8 @@ local page_key = ui.shared("page_key", { n = 0, keys = "" })
 Tk.setTextScale(({ 0.92, 1, 1.08, 1.16 })[M.peek("text_size")] or 1)
 M.applyTheme(true)
 
+-- The room around the page's card: none as the window fills the screen (F11).
+local function gutter(): number return if M.filling() then 0 else S.gutter end
 -- Where the page sits (insets left, top, right), by layout: beside the sidebar's room, under the strip and the
 -- docked bar, under the nested bar. A layout change moves it over 420 ms (relayout.rs MOVE_MS); otherwise it follows
 -- at once (the sidebar's room has its own easing).
@@ -33,7 +35,7 @@ M.applyTheme(true)
 -- and the page takes its room; resting at the window's top slides it back over the page, as the hidden sidebar.
 local function topHidden(): boolean
 	local p = M.get("placement")
-	return M.get("auto_hide_top") == true and (p == "docked" or p == "compact" or M.nested())
+	return (M.get("auto_hide_top") == true or M.filling()) and (p == "docked" or p == "compact" or M.nested())
 end
 local topPeek = ui.state("top_peek", false)
 local topPinned = M.topPinned
@@ -88,6 +90,7 @@ end
 -- The window's buttons wait in the corner, shown on hover, where no bar has them: beside a left sidebar, and over a
 -- new tab, which has no bar (the Ask reference).
 local function cornerCaps(): boolean
+	if M.filling() then return false end
 	if M.get("placement") ~= "sidebar" then return false end
 	return if M.nested() then onNewTab() else not M.right()
 end
@@ -136,10 +139,10 @@ local function closeStrip(w: number, h: number): any
 end
 
 local insets = ui.computed(function()
-	local g, p = S.gutter, M.get("placement")
+	local g, p = gutter(), M.get("placement")
 	local l, top, r = g, g, g
 	-- The bookmarks bar, when it shows, under the bar (in the card) or over the card.
-	local marks = if BM.shown() then S.bar else 0
+	local marks = if BM.shown() and not M.filling() then S.bar else 0
 	if p == "docked" then
 		local tb = M.activeTab()
 		top = (if tb and tb.kind == "web" then 36 + S.bar + 1 else 36) + marks
@@ -289,6 +292,41 @@ local notice = noticeAt(noticeOpen, ui.div { absolute = true, left = "50%", bott
 -- The top right one, under the window's buttons.
 local cornerNotice = noticeAt(cornerOpen, ui.div { absolute = true, right = 14, top = 50, w = 1, h = 1, pointer_events = false },
 	{ side = "bottom", align = "end", offset = 0 })
+
+-- The screen taken (F11, a video's button): how to leave it, at the top, as Chrome's, for as long as it takes to read.
+local fullKey = ui.state("fullscreen_key", "")
+local fullTimer: any = nil
+ui.effect(function()
+	local what = M.fullscreen:get()
+	if fullTimer then fullTimer() fullTimer = nil end
+	-- F11's command can have other keys, or none (Settings › Keyboard shortcuts).
+	local key = if what == "page" then "esc" elseif what == "window" then M.keysOf("fullscreen")[1] or "" else ""
+	fullKey:set("")
+	if key == "" then return end
+	-- Once the window has its new size: changing it closes every popup.
+	fullTimer = ui.after(300, function()
+		fullKey:set(key)
+		fullTimer = ui.after(5000, function() fullTimer = nil fullKey:set("") end)
+	end)
+end)
+-- Its width is measured, as `noticeW`: left to zgx, a longer language's was cut.
+local function fullW(): number
+	local function wide(s: string, size: number): number return ui.measure_text(s, { size = size * Tk.textScaleNow(), weight = 500, font = "Geist" }).w end
+	local caps = 0
+	for part in fullKey:get():gmatch("[^+]+") do caps += math.max(22, wide(part:upper(), Tk.TYPE.small) + 12) + 4 end
+	return math.ceil(wide(require("./l10n").now("To exit full screen, press"), Tk.TYPE.title) + 10 + caps - 4) + 2 * 16 + 4
+end
+local fullNotice = ui.popover {
+	open = ui.computed(function() return fullKey:get() ~= "" end), at_caret = true, autofocus = false, label = "Full screen",
+	anchor = ui.div { absolute = true, left = "50%", top = 24, w = 1, h = 1, pointer_events = false },
+	placement = { side = "bottom", align = "center", offset = 0 },
+	w = fullW, p = 0, bg = c("elevated"), border = 1, border_color = c("line_strong"), corner_curve = "continuous", shadow = K.SHADOW_RAISED, rounded = 22,
+	build = function()
+		return K.row { w_full = true, h = 44, px = 16, gap = 10, items = "center", justify = "center", shrink = 0, live = "polite",
+			ui.text { require("./l10n").wrap("To exit full screen, press"), text_size = t("title"), weight = 500, color = c("text"), wrap = false, shrink = 0 },
+			K.keycaps(fullKey:peek(), c("text")) }
+	end,
+}
 
 -- The address of the link under the pointer, at the page's bottom left, as Chrome's; at the right while a notice, the
 -- assistant's pill or the pointer itself is where it would sit.
@@ -542,6 +580,7 @@ local RUN = {
 	loadout_3 = function() CH.loadout(3) end,
 	loadout_4 = function() CH.loadout(4) end,
 	devtools = function() ui.invoke("page_devtools") end,
+	fullscreen = function() ui.invoke("window_fullscreen") end,
 	-- The tab's video in its own window, or back (ui.invoke "page_pip" with no point).
 	pip = function() ui.invoke("page_pip", "") end,
 	sidebar = function() M.flip("show_sidebar") end,
@@ -733,7 +772,8 @@ if table.find(ui.args or {}, "--open-omni") then ui.after(3000, function() B.ope
 
 -- The page's card: CEF's window sits on it, under the bar that heads it in some layouts.
 local function card(head: any?): any
-	return ui.column { grow = 1, w_full = true, rounded = R.sm, bg = c("page"), border = 1, border_color = c("card_line"),
+	return ui.column { grow = 1, w_full = true, rounded = function() return if M.filling() then 0 else R.sm end, bg = c("page"),
+		border = function() return if M.filling() then 0 else 1 end, border_color = c("card_line"),
 		overflow = "hidden", head, ui.div { grow = 1, w_full = true, relative = true,
 			-- The page's right-click menu hangs from where it was pressed (ui/pagemenu.luau).
 			require("./pagemenu").anchor(),
@@ -767,24 +807,24 @@ end
 local beside = ui.row { w_full = true, h_full = true,
 	direction = function() return if M.right() then "row_reverse" else "row" end,
 	ui.div { w = SB.room, h_full = true, shrink = 0 },
-	ui.column { grow = 1, h_full = true, py = S.gutter,
-		pl = function() return if M.collapsed() or M.right() then S.gutter else 0 end,
-		pr = function() return if M.right() and not M.collapsed() then 0 else S.gutter end,
+	ui.column { grow = 1, h_full = true, py = gutter,
+		pl = function() return if M.collapsed() or M.right() then gutter() else 0 end,
+		pr = function() return if M.right() and not M.collapsed() then 0 else gutter() end,
 		ui.switch(function() return if topHidden() then "hidden" elseif M.nested() then "nested" else "plain" end, {
 			hidden = function() return card() end,
 			nested = function() return card(ui.column { w_full = true, gap = 0,
 				ui.show(function() return not onNewTab() end, B.attached(true)), BM.bar(true) }) end,
-			plain = function() return ui.column { w_full = true, grow = 1, gap = 0, BM.bar(false), card() } end }) },
+			plain = function() return ui.column { w_full = true, grow = 1, gap = 0, ui.show(function() return not M.filling() end, BM.bar(false)), card() } end }) },
 	CH.panel(),
 }
 -- Tabs on top and Compact: the strip, then the card (headed by the docked bar in Tabs on top).
 local on_top = ui.column { w_full = true, h_full = true,
 	ui.switch(function() return if topHidden() then "hidden" else M.get("placement") end, {
-		hidden = function() return ui.div { h = S.gutter, shrink = 0 } end,
+		hidden = function() return ui.div { h = gutter, shrink = 0 } end,
 		docked = function() return St.strip(false) end,
 		compact = function() return St.strip(true) end }),
-	ui.row { grow = 1, min_h = 0, w_full = true, pb = S.gutter, items = "stretch",
-		ui.column { grow = 1, min_w = 0, h_full = true, px = S.gutter, ui.switch(function() return if topHidden() then "hidden" else M.get("placement") end, {
+	ui.row { grow = 1, min_h = 0, w_full = true, pb = gutter, items = "stretch",
+		ui.column { grow = 1, min_w = 0, h_full = true, px = gutter, ui.switch(function() return if topHidden() then "hidden" else M.get("placement") end, {
 			hidden = function() return card() end,
 			-- Tabs on top: the docked bar heads a page; a new tab has its own search, as egui's.
 			docked = function()
@@ -851,6 +891,7 @@ local main = ui.div { w_full = true, h_full = true, relative = true, on_mount = 
 	bubble,
 	notice,
 	cornerNotice,
+	fullNotice,
 	linkPill,
 	updateToast,
 	restartToast,

@@ -414,15 +414,6 @@ end
 
 ---------- Keyboard shortcuts ----------
 local recording = ui.state("settings_recording", "")
-local function keycaps(keys: string, dim: boolean?): any
-	local out = { gap = 4, items = "center" }
-	for part in keys:gmatch("[^+]+") do
-		local label = if #part == 1 then part:upper() else part:sub(1, 1):upper() .. part:sub(2)
-		table.insert(out, K.div { h = 22, min_w = 22, px = 6, rounded = 5, items = "center", justify = "center", bg = c("set_control"),
-			K.text(label, "small", if dim then c("text_muted") else c("text_secondary")) })
-	end
-	return K.row(out)
-end
 -- A key as the commands name it (model.luau's M.SHORTCUTS: "ctrl+shift+t", "f5"); nil for a modifier alone.
 local function pressed(e: any): string?
 	local k = string.lower(e.key or "")
@@ -456,7 +447,7 @@ local function recorder(sc: { any }): any
 				K.text("Press the new keys…", "label", c("text_secondary")) },
 			K.button { h = 30, px = 6, gap = 6, rounded = R.control, items = "center", hover = { bg = c("set_control_hover") },
 				label = require("./l10n").f("Change the keys for {}", sc[2]), on_click = function() recording:set(id) end,
-				if #keys == 0 then K.text("None", "label", c("text_muted")) else keycaps(keys[1]),
+				if #keys == 0 then K.text("None", "label", c("text_muted")) else K.keycaps(keys[1]),
 				#keys > 1 and K.text("+" .. (#keys - 1), "small", c("text_muted")) or nil }),
 		changed and K.iconButton { icon = "rotate-ccw", size = 28, glyph = 13, tip = "Back to its own keys", run = function() M.setKeys(id, nil) end } or nil }
 end

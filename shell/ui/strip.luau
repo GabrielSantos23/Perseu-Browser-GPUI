@@ -127,16 +127,18 @@ end
 
 local function pin(r: any): any
 	local id = r.id
-	return K.div {
+	local drop, line = Drag.onPin(id)
+	return K.div(K.merge(drop, Drag.source(function() return { pin = id } end), {
 		w = 28, h = 28, rounded = R.sm, items = "center", justify = "center", shrink = 0,
-		on_drag = function() return { pin = id } end, on_drag_outside = Drag.out(id).on_drag_outside,
+		on_drag_outside = Drag.out(id).on_drag_outside,
 		tooltip = require("./sidebar").preview(id), tooltip_delay = 800, tooltip_placement = { side = "bottom", align = "start", offset = 6 },
 		bg = function() return if M.active:get() == id then c("raised") else "#00000000" end, hover = { bg = c("chip") },
 		on_click = function() M.activate(id) end,
 		on_aux_click = function(e) if e.button == "middle" then M.middle(id) end end,
 		context_menu = K.context(function() return Menus.tab(id) end), context_menu_style = K.contextStyle,
 		K.div { w = 14, h = 14, shrink = 0, relative = true, B.favicon(r, 14), B.dot(id) },
-	}
+		line,
+	}))
 end
 
 -- The strip across the window's top: the space, (compact: history, reload and the address), pins, tabs, new tab,

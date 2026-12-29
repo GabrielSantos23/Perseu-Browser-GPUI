@@ -372,12 +372,12 @@ end)
 local function pinTile(id: number, n: number): any
 	local function tb(): any return M.tab(id) or { kind = "web", fav = "858379", title = "" } end
 	local preview = tabPreview(id)
-	return K.div(K.merge({
+	local drop, line = Drag.onPin(id)
+	-- perseus: dropped in the list, it unpins.
+	return K.div(K.merge(drop, Drag.source(function() return { pin = id } end), {
 		-- perseus: an even share of the row, worked out (grow doesn't share this row here): the panel's inner width
 		-- is the list's less its padding's 4 past the room's 12.
 		w = function() return (SB.width:get() - 4 - PIN_GAP * (n - 1)) / n end, shrink = 0, h = PIN_H, rounded = 9, items = "center", justify = "center",
-		on_drag = Drag.source(function() return { pin = id } end).on_drag, -- perseus: dropped in the list, it unpins
-		on_drag_end = function() Drag.active:set(false) end,
 		on_drag_outside = Drag.out(id).on_drag_outside,
 		bg = c("panel"), hover = { bg = c("raised") }, border = 1, border_over = true,
 		border_color = function() return if M.active:get() == id then c("line_focus") else "#00000000" end,
@@ -394,6 +394,7 @@ local function pinTile(id: number, n: number): any
 			on_click = function() M.mute(id) end,
 			K.icon(function() return if tb().muted then "volume-x" else "volume-2" end, 10,
 				function() return if tb().muted then c("text_muted") else c("audio") end) },
+		line,
 	}, if preview then { tooltip = preview, tooltip_delay = 800, tooltip_placement = { side = "bottom", align = "start", offset = 8 } } else {}))
 end
 
@@ -457,43 +458,45 @@ function SB.panel(): any
 		pr = function() return if not M.collapsed() and not M.right() then 6 else 10 end,
 		window_drag = true,
 		context_menu = K.context(function() return Menus.section() end), context_menu_style = K.contextStyle,
-		K.column(K.merge({ w_full = true, gap = 2, shrink = 0, rounded = R.md,
+		-- A tab let go anywhere above the list is pinned: with no pin yet there is no tile to aim at.
+		K.column(K.merge({ w_full = true, gap = SECTION_GAP, shrink = 0, rounded = R.md,
 			bg = function() return if pinOver:get() then c("raised") else "#00000000" end,
-			M.revealRow(header()),
-			ui.show(function() return not M.nested() end, M.revealRow(B.sidebarAddress())) }, M.pinDrop(pinOver))),
-		ui.show(function() return #pinRows:get() > 0 end, K.column { w_full = true, gap = PIN_GAP, shrink = 0,
-			ui.each(pinRows, function(row: any)
-				local tiles = { w_full = true, gap = PIN_GAP }
-				for _, id in row.ids do table.insert(tiles, pinTile(id, #row.ids)) end
-				return M.revealRow(K.row(tiles))
-			-- perseus: a row's key names its tabs, so a row whose pins change is built again (tiles stayed narrow).
-			end, { key = function(r) return r.key .. ":" .. table.concat(r.ids, ",") end }) }),
-		ui.show(function() return M.get("show_bookmarks") end, M.revealRow(K.column { w_full = true, shrink = 0,
-			sectionHead("Bookmarks", "bookmarks_open"),
-			ui.show(function() return M.get("bookmarks_open") end, function() return K.column { w_full = true, gap = ROW_GAP, require("./bookmarks").rows() } end) })),
-		ui.show(function() return #require("./bookmarks").reading:get() > 0 end, M.revealRow(K.column { w_full = true, shrink = 0,
-			sectionHead("Reading list", "reading_open"),
-			ui.show(function() return M.get("reading_open") end, function() return K.column { w_full = true, gap = ROW_GAP, require("./bookmarks").readingRows() } end) })),
-		ui.show(function() return M.get("show_chats") end, M.revealRow(K.column { w_full = true, shrink = 0,
-			sectionHead("Chats", "chats_open", K.iconButton { icon = "square-pen", size = 22, glyph = 13, tip = "New chat",
-				run = function() M.newChat() end }),
-			-- The newest conversations first, and any whose tab is open (its tab lives here, not in the list below);
-			-- folded, only the one you're on. A right click forgets one. The 12 newest, and Show more for the rest.
-			ui.show(function() return M.get("chats_open") and #chatRows:get() == 0 end, K.row { h = 24, pl = 7, items = "center",
-				K.text("Chats you open with an AI show here", "small", c("text_muted"), { truncate = true }) }),
-			K.column { w_full = true, gap = ROW_GAP, layout = "height", layout_duration = 200, layout_clip = true,
-				ui.each(chatRows, function(r: any) return chatRow(r) end, { key = function(r) return r.url .. (if r.own then r.title else "") end }) },
-			ui.show(function() return M.get("chats_open") and math.max(#savedChats:get(), #(ui.shared("assistant", {}):get().chats or {})) > chatLimit:get() end,
-				K.row { w_full = true, h = S.row, pl = 9, gap = 9, rounded = R.sm, items = "center", shrink = 0, hover = { bg = c("raised") },
-					role = "button", label = "Show more chats", on_click = function() chatLimit:set(chatLimit:peek() + 12) end,
-					K.icon("chevron-down", 13, c("text_tertiary")),
-					K.text("Show more", "body", c("text_secondary"), { grow = 1 }) }) })),
-		-- The divider and Archive (a 20-point row, a faint hairline): every tab below it put away.
-		M.revealRow(K.row { w_full = true, h = 20, pl = 8, gap = 6, items = "center", shrink = 0,
-			K.div { grow = 1, h = 1, bg = c("text"), opacity = 0.1 },
-			K.row(K.tipProps({ h = 20, px = 6, gap = 4, rounded = R.sm, items = "center", hover = { bg = c("raised"), color = c("text") },
-				color = c("text_tertiary"), on_click = M.archiveBelow,
-				K.icon("archive", 11), ui.text { require("./l10n").wrap("Archive"), text_size = t("small"), color = "currentColor" } }, "Archive every tab below the line")) }),
+			K.column { w_full = true, gap = 2, shrink = 0,
+				M.revealRow(header()),
+				ui.show(function() return not M.nested() end, M.revealRow(B.sidebarAddress())) },
+			ui.show(function() return #pinRows:get() > 0 end, K.column { w_full = true, gap = PIN_GAP, shrink = 0,
+				ui.each(pinRows, function(row: any)
+					local tiles = { w_full = true, gap = PIN_GAP }
+					for _, id in row.ids do table.insert(tiles, pinTile(id, #row.ids)) end
+					return M.revealRow(K.row(tiles))
+				-- perseus: a row's key names its tabs, so a row whose pins change is built again (tiles stayed narrow).
+				end, { key = function(r) return r.key .. ":" .. table.concat(r.ids, ",") end }) }),
+			ui.show(function() return M.get("show_bookmarks") end, M.revealRow(K.column { w_full = true, shrink = 0,
+				sectionHead("Bookmarks", "bookmarks_open"),
+				ui.show(function() return M.get("bookmarks_open") end, function() return K.column { w_full = true, gap = ROW_GAP, require("./bookmarks").rows() } end) })),
+			ui.show(function() return #require("./bookmarks").reading:get() > 0 end, M.revealRow(K.column { w_full = true, shrink = 0,
+				sectionHead("Reading list", "reading_open"),
+				ui.show(function() return M.get("reading_open") end, function() return K.column { w_full = true, gap = ROW_GAP, require("./bookmarks").readingRows() } end) })),
+			ui.show(function() return M.get("show_chats") end, M.revealRow(K.column { w_full = true, shrink = 0,
+				sectionHead("Chats", "chats_open", K.iconButton { icon = "square-pen", size = 22, glyph = 13, tip = "New chat",
+					run = function() M.newChat() end }),
+				-- The newest conversations first, and any whose tab is open (its tab lives here, not in the list below);
+				-- folded, only the one you're on. A right click forgets one. The 12 newest, and Show more for the rest.
+				ui.show(function() return M.get("chats_open") and #chatRows:get() == 0 end, K.row { h = 24, pl = 7, items = "center",
+					K.text("Chats you open with an AI show here", "small", c("text_muted"), { truncate = true }) }),
+				K.column { w_full = true, gap = ROW_GAP, layout = "height", layout_duration = 200, layout_clip = true,
+					ui.each(chatRows, function(r: any) return chatRow(r) end, { key = function(r) return r.url .. (if r.own then r.title else "") end }) },
+				ui.show(function() return M.get("chats_open") and math.max(#savedChats:get(), #(ui.shared("assistant", {}):get().chats or {})) > chatLimit:get() end,
+					K.row { w_full = true, h = S.row, pl = 9, gap = 9, rounded = R.sm, items = "center", shrink = 0, hover = { bg = c("raised") },
+						role = "button", label = "Show more chats", on_click = function() chatLimit:set(chatLimit:peek() + 12) end,
+						K.icon("chevron-down", 13, c("text_tertiary")),
+						K.text("Show more", "body", c("text_secondary"), { grow = 1 }) }) })),
+			-- The divider and Archive (a 20-point row, a faint hairline): every tab below it put away.
+			M.revealRow(K.row { w_full = true, h = 20, pl = 8, gap = 6, items = "center", shrink = 0,
+				K.div { grow = 1, h = 1, bg = c("text"), opacity = 0.1 },
+				K.row(K.tipProps({ h = 20, px = 6, gap = 4, rounded = R.sm, items = "center", hover = { bg = c("raised"), color = c("text") },
+					color = c("text_tertiary"), on_click = M.archiveBelow,
+					K.icon("archive", 11), ui.text { require("./l10n").wrap("Archive"), text_size = t("small"), color = "currentColor" } }, "Archive every tab below the line")) }) }, M.pinDrop(pinOver))),
 		-- The list scrolls; a space switch swipes it.
 		ui.scroll(K.merge({ w_full = true, grow = 1, min_h = 0, gap = ROW_GAP, fade = { 0, 20 }, rounded = R.md,
 			bg = function() return if unpinOver:get() then c("raised") else "#00000000" end,

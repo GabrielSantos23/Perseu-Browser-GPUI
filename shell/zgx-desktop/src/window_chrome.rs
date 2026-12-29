@@ -354,7 +354,7 @@ pub(crate) fn titlebar_area(
 }
 
 #[cfg(windows)]
-pub(crate) use win::{CaptionHost, blur_behind, fit_work_area, menu_theme, popup_blur_behind};
+pub(crate) use win::{CaptionHost, blur_behind, fit_work_area, menu_theme, popup_blur_behind, set_filling};
 
 #[cfg(windows)]
 mod win {
@@ -395,7 +395,7 @@ mod win {
                 GetClientRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLOSE, HTLEFT, HTMAXBUTTON,
                 HTMINBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, PostMessageW,
                 SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SendMessageW, WM_MOUSEMOVE,
-                WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+                WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
                 WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE,
                 WM_SYSCOMMAND, WM_THEMECHANGED,
             },
@@ -452,6 +452,8 @@ mod win {
         rtl: bool,
         /// The buttons show: not in fullscreen, where a window has none.
         shown: Cell<bool>,
+        /// perseus: the window fills the screen (`set_filling`).
+        filling: Cell<bool>,
         /// `WindowOptions::caption_height`.
         height: Option<f64>,
         /// The window's zoom, and whether the person can resize it, as of
@@ -1105,6 +1107,7 @@ mod win {
             buttons: titlebar == Titlebar::Inset,
             rtl: rtl(),
             shown: Cell::new(true),
+            filling: Cell::new(false),
             height: caption_height,
             zoom: Cell::new(crate::popup_window::zoom_of(window.id())),
             resizable: Cell::new(window.is_resizable()),
@@ -1150,6 +1153,14 @@ mod win {
                 .find(|(window, _)| *window == hwnd)
                 .map(|(_, caption)| caption.clone())
         })
+    }
+
+    /// perseus: told before the window goes to fullscreen or back: all of it is content then. winit leaves a line at its
+    /// top, or the taskbar's room when it was maximized, and its edges would resize it.
+    pub(crate) fn set_filling(window: &Window, filling: bool) {
+        if let Some(caption) = hwnd(window).and_then(|hwnd| caption_of(hwnd.0 as usize)) {
+            caption.filling.set(filling);
+        }
     }
 
     fn scale(hwnd: HWND) -> f64 {
@@ -1219,7 +1230,9 @@ mod win {
                     wake();
                 }
             }
-            WM_NCHITTEST if caption.frameless => {
+            // perseus: all of the window is its client area.
+            WM_NCCALCSIZE if caption.filling.get() && wparam.0 != 0 => return LRESULT(0),
+            WM_NCHITTEST if caption.frameless && !caption.filling.get() => {
                 let (x, y) = point();
                 if let Some(hit) = hit_test(hwnd, caption, x, y) {
                     return LRESULT(hit as isize);

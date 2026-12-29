@@ -1,6 +1,40 @@
 --- a/src/application.rs
 +++ b/src/application.rs
-@@ -6342,6 +6342,14 @@
+@@ -2370,6 +2370,7 @@
+     #[cfg(all(target_os = "linux", zgx_winit_patched))]
+     ibus_cursor: Option<[i32; 4]>,
+     native_focused: bool,
++    deactivate_on_release: bool,
+     x11: bool,
+     /// The scale its content draws at: the display's times the window's
+     /// zoom (`Ui::zoom`), the display's itself at 100%.
+@@ -2950,6 +2951,7 @@
+             #[cfg(all(target_os = "linux", zgx_winit_patched))]
+             ibus_cursor: None,
+             native_focused: false,
++            deactivate_on_release: false,
+             x11: false,
+             scale_factor: 1.,
+             pointer_scale: (1., 1.),
+@@ -5744,6 +5746,8 @@
+             }
+             WindowCommand::Fullscreen(value) => {
+                 if crate::window_chrome::may_show() {
++                    #[cfg(windows)]
++                    crate::window_chrome::set_filling(window, value);
+                     window.set_fullscreen(
+                         value.then_some(winit::window::Fullscreen::Borderless(None)),
+                     )
+@@ -5996,6 +6000,8 @@
+             // move away while held (`title_press_moved`).
+             #[cfg(target_os = "linux")]
+             WindowGesture::Drag => self.title_press = Some(self.cursor),
++            // perseus: filling the screen, it has nowhere to go.
++            WindowGesture::Drag | WindowGesture::DoubleClick if window.fullscreen().is_some() => {}
+             #[cfg(not(target_os = "linux"))]
+             WindowGesture::Drag => {
+                 self.context
+@@ -6342,6 +6348,14 @@
                  }
                  if size.width > 0 && size.height > 0 {
                      self.presentation.expose();
@@ -15,7 +49,7 @@
                  }
                  let native_changed = native_size_changed(&mut self.native_size, size);
                  let scale = self.scale_factor;
-@@ -6578,6 +6586,11 @@
+@@ -6578,6 +6592,11 @@
                  self.dispatch(InputEvent::FileHoverCancelled)?
              }
              WindowEvent::MouseInput { state, button, .. } => {
@@ -27,7 +61,17 @@
                  #[cfg(windows)]
                  {
                      self.touch_last = false;
-@@ -6922,7 +6935,15 @@
+@@ -6629,6 +6648,9 @@
+                 } else {
+                     InputEvent::PointerUp { x, y, button }
+                 })?;
++                if state == ElementState::Released && std::mem::take(&mut self.deactivate_on_release) {
++                    self.deactivate();
++                }
+                 #[cfg(target_os = "linux")]
+                 {
+                     if let Some(node) = self.context.ui.take_primary_paste() {
+@@ -6922,10 +6944,23 @@
                  }
                  // Menus and popovers close as their window or the app
                  // loses focus, as AppKit's do.
@@ -43,8 +87,25 @@
 +                }
                  // A drag the platform has goes on: it deactivates as that
                  // ends (`Handoff`).
-                 if self.native_drag.deactivate() {
-@@ -9034,6 +9055,18 @@
+-                if self.native_drag.deactivate() {
++                // perseus: nor does a press under way end as a page of ours takes the keyboard (the tab it opened):
++                // it deactivates as the button is let go.
++                let input = &self.context.ui.input;
++                self.deactivate_on_release =
++                    to_child && (input.captured().is_some() || input.is_dragging());
++                if self.native_drag.deactivate() && !self.deactivate_on_release {
+                     self.deactivate()
+                 }
+             }
+@@ -6950,6 +6985,7 @@
+                 // AppKit may have reset the cursor while another app had it.
+                 self.native_cursor = None;
+                 self.native_focused = true;
++                self.deactivate_on_release = false;
+                 self.native_drag.activate();
+                 self.focus_memory.activate(&self.context.ui);
+                 self.context.ui.set_window_active(true);
+@@ -9034,6 +9070,18 @@
          // Inside its own window, that is in front (the drag began in it,
          // so it is key): no need to ask the window server.
          if (0. ..width).contains(&drag.x) && (0. ..height).contains(&drag.y) {
@@ -63,7 +124,7 @@
              return Some((Some((token, drag.x, drag.y)), drag));
          }
          // Where windows have no place on screen (Wayland), out of its own
-@@ -9892,12 +9925,28 @@
+@@ -9892,12 +9940,28 @@
              Event::Close(token) => self.close(token),
              Event::RequestClose(token) => self.request_close(token),
              Event::Popup(token, input) => {
@@ -92,7 +153,7 @@
              }
              Event::NativeDrag(token, drag) => {
                  if self
-@@ -10142,6 +10191,10 @@
+@@ -10142,6 +10206,10 @@
          if !std::mem::take(&mut self.focus_moved) {
              return;
          }
@@ -103,7 +164,7 @@
          let active = self.hosts.values().any(|host| host.native_focused);
          if self.app_was_active != active {
              self.app_was_active = active;
-@@ -14417,3 +14470,16 @@
+@@ -14417,3 +14485,16 @@
          assert!(!stale_drawable_tick(Some(dispatched), Some(presented)));
      }
  }
@@ -282,6 +343,69 @@
  };
  
  #[cfg(target_os = "linux")]
+--- a/src/window_chrome.rs
++++ b/src/window_chrome.rs
+@@ -354,7 +354,7 @@
+ }
+ 
+ #[cfg(windows)]
+-pub(crate) use win::{CaptionHost, blur_behind, fit_work_area, menu_theme, popup_blur_behind};
++pub(crate) use win::{CaptionHost, blur_behind, fit_work_area, menu_theme, popup_blur_behind, set_filling};
+ 
+ #[cfg(windows)]
+ mod win {
+@@ -395,7 +395,7 @@
+                 GetClientRect, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTCLOSE, HTLEFT, HTMAXBUTTON,
+                 HTMINBUTTON, HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, IsZoomed, PostMessageW,
+                 SC_CLOSE, SC_MAXIMIZE, SC_MINIMIZE, SC_RESTORE, SendMessageW, WM_MOUSEMOVE,
+-                WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
++                WM_NCCALCSIZE, WM_NCDESTROY, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
+                 WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_SETTINGCHANGE, WM_SYSCOLORCHANGE,
+                 WM_SYSCOMMAND, WM_THEMECHANGED,
+             },
+@@ -452,6 +452,8 @@
+         rtl: bool,
+         /// The buttons show: not in fullscreen, where a window has none.
+         shown: Cell<bool>,
++        /// perseus: the window fills the screen (`set_filling`).
++        filling: Cell<bool>,
+         /// `WindowOptions::caption_height`.
+         height: Option<f64>,
+         /// The window's zoom, and whether the person can resize it, as of
+@@ -1105,6 +1107,7 @@
+             buttons: titlebar == Titlebar::Inset,
+             rtl: rtl(),
+             shown: Cell::new(true),
++            filling: Cell::new(false),
+             height: caption_height,
+             zoom: Cell::new(crate::popup_window::zoom_of(window.id())),
+             resizable: Cell::new(window.is_resizable()),
+@@ -1152,6 +1155,14 @@
+         })
+     }
+ 
++    /// perseus: told before the window goes to fullscreen or back: all of it is content then. winit leaves a line at its
++    /// top, or the taskbar's room when it was maximized, and its edges would resize it.
++    pub(crate) fn set_filling(window: &Window, filling: bool) {
++        if let Some(caption) = hwnd(window).and_then(|hwnd| caption_of(hwnd.0 as usize)) {
++            caption.filling.set(filling);
++        }
++    }
++
+     fn scale(hwnd: HWND) -> f64 {
+         // SAFETY: reads our own window's DPI.
+         f64::from(unsafe { GetDpiForWindow(hwnd) }.max(96)) / 96.
+@@ -1219,7 +1230,9 @@
+                     wake();
+                 }
+             }
+-            WM_NCHITTEST if caption.frameless => {
++            // perseus: all of the window is its client area.
++            WM_NCCALCSIZE if caption.filling.get() && wparam.0 != 0 => return LRESULT(0),
++            WM_NCHITTEST if caption.frameless && !caption.filling.get() => {
+                 let (x, y) = point();
+                 if let Some(hit) = hit_test(hwnd, caption, x, y) {
+                     return LRESULT(hit as isize);
 --- a/src/window_info.rs
 +++ b/src/window_info.rs
 @@ -397,6 +397,8 @@

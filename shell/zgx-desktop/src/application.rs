@@ -2370,6 +2370,7 @@ struct Host {
     #[cfg(all(target_os = "linux", zgx_winit_patched))]
     ibus_cursor: Option<[i32; 4]>,
     native_focused: bool,
+    deactivate_on_release: bool,
     x11: bool,
     /// The scale its content draws at: the display's times the window's
     /// zoom (`Ui::zoom`), the display's itself at 100%.
@@ -2950,6 +2951,7 @@ impl Host {
             #[cfg(all(target_os = "linux", zgx_winit_patched))]
             ibus_cursor: None,
             native_focused: false,
+            deactivate_on_release: false,
             x11: false,
             scale_factor: 1.,
             pointer_scale: (1., 1.),
@@ -5744,6 +5746,8 @@ impl Host {
             }
             WindowCommand::Fullscreen(value) => {
                 if crate::window_chrome::may_show() {
+                    #[cfg(windows)]
+                    crate::window_chrome::set_filling(window, value);
                     window.set_fullscreen(
                         value.then_some(winit::window::Fullscreen::Borderless(None)),
                     )
@@ -5996,6 +6000,8 @@ impl Host {
             // move away while held (`title_press_moved`).
             #[cfg(target_os = "linux")]
             WindowGesture::Drag => self.title_press = Some(self.cursor),
+            // perseus: filling the screen, it has nowhere to go.
+            WindowGesture::Drag | WindowGesture::DoubleClick if window.fullscreen().is_some() => {}
             #[cfg(not(target_os = "linux"))]
             WindowGesture::Drag => {
                 self.context
@@ -6642,6 +6648,9 @@ impl Host {
                 } else {
                     InputEvent::PointerUp { x, y, button }
                 })?;
+                if state == ElementState::Released && std::mem::take(&mut self.deactivate_on_release) {
+                    self.deactivate();
+                }
                 #[cfg(target_os = "linux")]
                 {
                     if let Some(node) = self.context.ui.take_primary_paste() {
@@ -6946,7 +6955,12 @@ impl Host {
                 }
                 // A drag the platform has goes on: it deactivates as that
                 // ends (`Handoff`).
-                if self.native_drag.deactivate() {
+                // perseus: nor does a press under way end as a page of ours takes the keyboard (the tab it opened):
+                // it deactivates as the button is let go.
+                let input = &self.context.ui.input;
+                self.deactivate_on_release =
+                    to_child && (input.captured().is_some() || input.is_dragging());
+                if self.native_drag.deactivate() && !self.deactivate_on_release {
                     self.deactivate()
                 }
             }
@@ -6971,6 +6985,7 @@ impl Host {
                 // AppKit may have reset the cursor while another app had it.
                 self.native_cursor = None;
                 self.native_focused = true;
+                self.deactivate_on_release = false;
                 self.native_drag.activate();
                 self.focus_memory.activate(&self.context.ui);
                 self.context.ui.set_window_active(true);

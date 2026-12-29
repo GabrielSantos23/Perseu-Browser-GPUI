@@ -13,6 +13,7 @@ use windows::Win32::{Foundation::*, UI::HiDpi::GetDpiForWindow, UI::WindowsAndMe
 use zgx_desktop::{Application, Titlebar, WindowContext, WindowOptions};
 use zgx_script::{ScriptHost, Value};
 
+mod fade;
 mod logins;
 pub(crate) mod notes;
 mod pages;
@@ -264,7 +265,11 @@ fn build(cx: &mut WindowContext, start: Start) {
     let window = cx.window.clone();
     host.counted("window_minimize", move |_| window.set_minimized(true));
     let (window, maximized) = (cx.window.clone(), cx.maximized.clone());
-    host.counted("window_toggle_maximize", move |_| window.set_maximized(!maximized.with_untracked(|m| *m)));
+    host.counted("window_toggle_maximize", move |_| {
+        // Filling the screen (F11), the button gives it back.
+        if !me().filling.replace(false) { window.set_maximized(!maximized.with_untracked(|m| *m)) }
+    });
+    host.counted("window_fullscreen", |_| me().filling.set(!me().filling.get()));
     let window = cx.window.clone();
     host.counted("window_close", move |_| window.close());
     host.counted("quit", |_| wins::quit());
@@ -1608,8 +1613,11 @@ fn build(cx: &mut WindowContext, start: Start) {
         let (mut ubol_done, mut ubol_reload) = (None::<std::time::Instant>, false);
         let (wake_tx, wake_rx) = std::sync::mpsc::channel::<(u32, Option<image::RgbaImage>)>();
         let mut wake_n = 0u32;
-        // The page in front holds the screen (a video's fullscreen button), as in the egui shell.
-        let mut page_full = false;
+        // What holds the screen: the page in front ("page", a video's fullscreen button), the window with its pages all
+        // over it ("window", F11) or nothing (""). The scripts lay the window out by it, and say how to leave (ui/app.luau).
+        let mut full = "";
+        let full_shared = host.shared("fullscreen", Value::Str("".into()));
+        let mut fade: Option<fade::Fade> = None;
         // What costs to build (the passwords page's view, the downloads with their files looked for) is built
         // four times a second, not every turn.
         let mut slow_at = std::time::Instant::now();
@@ -2095,7 +2103,7 @@ fn build(cx: &mut WindowContext, start: Start) {
             unsafe { let _ = GetClientRect(parent, &mut rc); }
             // The card beside the sidebar's room (ui/app.luau), the gutter around it.
             let (left, top, right) = me().card.get();
-            let card = Rect::from_min_max(pos2(left, top), pos2(rc.right as f32 / ppp - right, rc.bottom as f32 / ppp - GUTTER));
+            let card = Rect::from_min_max(pos2(left, top), pos2(rc.right as f32 / ppp - right, rc.bottom as f32 / ppp - if full == "window" { 0.0 } else { GUTTER }));
             // A screenshot frozen in the card stands where the page was.
             let sides = match split {
                 Some(s) => s.places(card),
@@ -2103,7 +2111,7 @@ fn build(cx: &mut WindowContext, start: Start) {
                 None => vec![(tab, card)],
             };
             let mut shown: Vec<_> = sides.into_iter().filter(|&(id, _)| w.has(id) && (split.is_some() || w.read(id, |s| s.broke) == Some(0)) && !me().grab_shown.get() && !me().modal.get() && !me().onboarding.get())
-                .map(|(id, r)| (id, r, CARD_RADIUS, me().card_top.get())).collect();
+                .map(|(id, r)| (id, r, if full == "window" { 0.0 } else { CARD_RADIUS }, me().card_top.get())).collect();
             // Open DevTools take the card, and the page the room they leave it.
             for i in 0..shown.len() {
                 let (id, r, radius, top) = shown[i];
@@ -2183,7 +2191,7 @@ fn build(cx: &mut WindowContext, start: Start) {
             };
             // A window not filling the screen doesn't stop a quick pointer at its edge, and Windows' resize
             // band takes its outer 5 points: the strips that peek the sidebar and the top bar reach further in (32 and 24).
-            let zoomed = unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(parent) }.as_bool();
+            let zoomed = unsafe { windows::Win32::UI::WindowsAndMessaging::IsZoomed(parent) }.as_bool() || !full.is_empty();
             let reach = if zoomed { 8.0 } else { 32.0 } * ppp;
             // The top's strip is over the page's own top: less of it.
             let top_reach = if zoomed { 6.0 } else { 24.0 } * ppp;
@@ -2241,12 +2249,24 @@ fn build(cx: &mut WindowContext, start: Start) {
             if top > 0.5 { over.push((Rect::from_min_max(pos2(0.0, 0.0), pos2(rc.right as f32 / ppp, top)), 0.0)) }
             // A page in fullscreen takes the window, over the shell, and the window takes the screen; Esc or
             // the video's button gives them back (web.rs).
-            let full = w.read(tab, |s| s.fullscreen).unwrap_or(false);
-            if full != page_full {
-                page_full = full;
-                window_full.set_fullscreen(full);
+            let want = if w.read(tab, |s| s.fullscreen) == Some(true) { "page" } else if me().filling.get() { "window" } else { "" };
+            let mut change = false;
+            if want != full && fade.is_none() {
+                fade = fade::Fade::new(parent);
+                change = fade.is_none();
             }
-            if full {
+            match fade.as_mut().map(|f| f.step()) {
+                Some(fade::Step::Change) => change = true,
+                Some(fade::Step::Done) => fade = None,
+                _ => {}
+            }
+            if change && want != full {
+                full = want;
+                window_full.set_fullscreen(!full.is_empty());
+                let sh = full_shared.clone();
+                later.push(Box::new(move || { sh.set(Value::Str(want.into())); }));
+            }
+            if full == "page" {
                 shown = vec![(tab, screen, 0.0, false)];
                 over.clear();
             }

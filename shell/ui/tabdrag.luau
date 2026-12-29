@@ -10,8 +10,16 @@ local Drag = {}
 Drag.active = ui.state("tab_dragging", false)
 -- What a drag's source takes: its payload, marked as dragging until it ends, dropped anywhere or not.
 function Drag.source(payload: () -> any): any
+	local el: any = nil
 	return {
-		on_drag = function() Drag.active:set(true) return payload() end,
+		on_mount = function(e) el = e end,
+		on_drag = function()
+			Drag.active:set(true)
+			-- Let go of the keyboard first: dropped in another list it's gone from its own, whose next row took the focus,
+			-- and a press on a row that has it moves it inside, which zgx takes for the end of that row's drag.
+			if el then el:blur() end
+			return payload()
+		end,
 		on_drag_end = function() Drag.active:set(false) end,
 	}
 end
@@ -33,6 +41,30 @@ function Drag.inbox(): any
 			ui.invoke("tab_in", id)
 		end,
 	}
+end
+
+-- A pin's tile as a place to drop on: a tab let go there is pinned, a pin moves, before or after it by the half it's
+-- over. Its props, and the line that says where.
+function Drag.onPin(id: number): (any, any)
+	local target = ui.state("pin_drop", { id = 0, after = false })
+	local function here(after: boolean): boolean local at = target:get() return at.id == id and at.after == after end
+	local function off() if target:peek().id == id then target:set({ id = 0, after = false }) end end
+	local function late(e): boolean return e.local_x > e.w / 2 end
+	return {
+		relative = true,
+		drop_when = function(p) local from = M.dragged(p) return from ~= nil and from ~= id end,
+		on_drag_over = function(_, e) target:set({ id = id, after = late(e) }) end,
+		on_drag_leave = off,
+		on_drop = function(p, e)
+			off()
+			local from = M.dragged(p)
+			if not from then return end
+			M.pin(from, true)
+			M.placeBeside(from, id, late(e))
+		end,
+	}, ui.div { absolute = true, top = 0, bottom = 0, w = 2, bg = "$accent", aria_hidden = true, pointer_events = false,
+		hidden = function() return target:get().id ~= id end,
+		left = function() return if here(false) then 0 else nil end, right = function() return if here(true) then 0 else nil end }
 end
 
 type Rows = { key: (any) -> string, tab: (any) -> number?, name: (any) -> string, across: boolean?, animate: any? }

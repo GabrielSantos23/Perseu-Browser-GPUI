@@ -263,6 +263,17 @@ function K.text(content: any, role: string?, color: any?, extra: any?): any
 	return ui.text(props)
 end
 
+-- A command's keys (model.luau's M.SHORTCUTS: "ctrl+shift+t"), a cap each.
+function K.keycaps(keys: string, color: any?): any
+	local out = { gap = 4, items = "center" }
+	for part in keys:gmatch("[^+]+") do
+		local label = if #part == 1 then part:upper() else part:sub(1, 1):upper() .. part:sub(2)
+		table.insert(out, K.div { h = 22, min_w = 22, px = 6, rounded = 5, items = "center", justify = "center", bg = c("set_control"),
+			K.text(label, "small", color or c("text_secondary")) })
+	end
+	return K.row(out)
+end
+
 ---------- Tooltips (kit/tooltip: the ink pill, 26 high, 500 ms) ----------
 function K.tip(label: string, keys: string?): any
 	return ui.row {
@@ -481,10 +492,12 @@ function K.hoverSlide(inset: number?, radius: number?): (any, (any, boolean) -> 
 		bg = c("raised"), opacity = ha, pointer_events = false, on_mount = function(el) hlEl = el end }
 	return node, slide
 end
-function K.merge(a: any, b: any): any
+function K.merge(a: any, ...: any): any
 	local out = table.clone(a)
-	for k, v in b do
-		if type(k) == "number" then table.insert(out, v) else out[k] = v end
+	for _, more in { ... } do
+		for k, v in more do
+			if type(k) == "number" then table.insert(out, v) else out[k] = v end
+		end
 	end
 	return out
 end

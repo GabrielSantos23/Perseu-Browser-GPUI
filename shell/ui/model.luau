@@ -161,8 +161,12 @@ function M.horizontal(): boolean
 	local p = M.get("placement")
 	return p == "compact" or p == "docked"
 end
+-- What holds the screen (the host's): "window" (F11: the pages have all of it, the sidebar and the top bar wait at its
+-- edges as hidden ones do), "page" (a video's fullscreen button) or "".
+M.fullscreen = ui.shared("fullscreen", "")
+function M.filling(): boolean return M.fullscreen:get() == "window" end
 function M.collapsed(): boolean
-	return M.horizontal() or not M.get("show_sidebar")
+	return M.filling() or M.horizontal() or not M.get("show_sidebar")
 end
 function M.nested(): boolean
 	return M.get("placement") == "sidebar" and M.get("sidebar_bar") == "page"
@@ -409,6 +413,8 @@ function M.unpinDrop(over: any): any
 end
 -- A drag in a list: `id` takes `target`'s place.
 function M.place(id: number, target: number) ui.invoke("tab_place", `{id},{target}`) end
+-- A drop beside `target`: before it, or after.
+function M.placeBeside(id: number, target: number, after: boolean) ui.invoke("tab_beside", `{id},{target},{if after then 1 else 0}`) end
 function M.mute(id: number) ui.invoke("tab_mute", id) end
 -- Tabs put away (the host's `archived`, newest first): the sidebar's Archive sends them there.
 M.archived = ui.shared("archived", {})
@@ -771,7 +777,7 @@ M.SHORTCUTS = {
 	{ "highlights", "Highlights", "Page", {} },
 	{ "group_tabs", "Group tabs by site", "Tabs", {} }, { "close_duplicates", "Close repeated tabs", "Tabs", {} },
 	{ "pip", "Picture in picture", "Page", { "ctrl+shift+p" } },
-	{ "sidebar", "Toggle sidebar", "Window", { "ctrl+s" } }, { "address", "Open the address", "Window", { "ctrl+l" } },
+	{ "fullscreen", "Full screen", "Window", { "f11" } }, { "sidebar", "Toggle sidebar", "Window", { "ctrl+s" } }, { "address", "Open the address", "Window", { "ctrl+l" } },
 	{ "command", "Command menu", "Window", { "ctrl+k" } }, { "settings", "Settings", "Window", { "ctrl+," } },
 	{ "history", "History", "Window", { "ctrl+h", "ctrl+y" } }, { "downloads_panel", "Downloads", "Window", { "ctrl+j" } },
 	{ "downloads", "Downloads folder", "Window", { "ctrl+shift+y" } },
