@@ -1521,6 +1521,7 @@ impl Web {
     pub fn rest(&mut self, away: impl Fn(u32) -> bool) {
         use windows::Win32::UI::WindowsAndMessaging::{GetWindow, ShowWindowAsync, GW_CHILD, SW_SHOWMINNOACTIVE, SW_SHOWNOACTIVATE};
         for (id, page) in self.pages.iter_mut().filter(|(id, _)| **id != crate::EXT_CORE && **id != crate::EXT_UBOL) {
+            if devtools::is_devtools(*id) && Web::coming(page) { continue }
             let away = away(*id) && !(devtools::is_devtools(*id) && Web::apart(page));
             if page.told == Some(!away) { continue }
             let Some(outer) = page.state.lock().unwrap().browser.as_ref().and_then(|b| b.0.host()).map(|h| HWND(h.window_handle().0 as _)) else { continue };
@@ -1985,6 +1986,8 @@ wrap_life_span_handler! {
                     if s.private && hiding_location() {
                         cloak(&h, true);
                     }
+                    // CEF shows DevTools over the whole window as it makes them: nothing of them shows until they're placed.
+                    if s.dock.coming { unsafe { SetWindowRgn(HWND(h.window_handle().0 as _), Some(CreateRectRgn(0, 0, 0, 0)), false); } }
                     if s.muted {
                         h.set_audio_muted(1);
                     }

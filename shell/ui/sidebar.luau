@@ -24,20 +24,30 @@ local PEEK = { EDGE = 8, INSET = 8, LINGER = 280, INTENT = 70 }
 SB.room = ui.state("sidebar_room", S.sidebar + 12)
 SB.x = ui.state("sidebar_x", 0)
 SB.y = ui.state("sidebar_y", 0)
+-- F11 changes the window at once, and the sidebar with it: easing, the page was sized anew over and over.
+local wasFilling = { room = false, x = false }
+local function filled(what: string): boolean
+	local now = M.filling()
+	local changed = now ~= wasFilling[what]
+	wasFilling[what] = now
+	return changed
+end
 ui.effect(function()
-	local collapsed = M.collapsed()
+	local collapsed, at_once = M.collapsed(), filled("room")
 	local w = if collapsed then 0 else SB.width:get() + 12
 	if resizing:peek() then
 		SB.room:set(w)
 	else
-		anime.animate(SB.room, { value = w, duration = 260, ease = "outCubic" })
+		anime.animate(SB.room, { value = w, duration = if at_once then 0 else 260, ease = "outCubic" })
 	end
 end)
 ui.effect(function()
-	local collapsed, peek = M.collapsed(), SB.peeking:get()
+	local collapsed, peek, at_once = M.collapsed(), SB.peeking:get(), filled("x")
 	local gone = -(SB.width:peek() + 20) - 24
 	local target = if not collapsed then 0 elseif peek then PEEK.INSET else gone
-	if target > SB.x:peek() then
+	if at_once then
+		anime.animate(SB.x, { value = target, duration = 0 })
+	elseif target > SB.x:peek() then
 		anime.animate(SB.x, { value = target, ease = anime.spring { bounce = 0.12, duration = 460 } })
 	else
 		anime.animate(SB.x, { value = target, duration = 240, ease = "in(2)" })

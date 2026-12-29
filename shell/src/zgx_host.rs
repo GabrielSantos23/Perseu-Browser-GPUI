@@ -2252,7 +2252,8 @@ fn build(cx: &mut WindowContext, start: Start) {
             let want = if w.read(tab, |s| s.fullscreen) == Some(true) { "page" } else if me().filling.get() { "window" } else { "" };
             let mut change = false;
             if want != full && fade.is_none() {
-                fade = fade::Fade::new(parent);
+                // Only for a page (a video): F11 changes the window at once.
+                if want == "page" || full == "page" { fade = fade::Fade::new(parent) }
                 change = fade.is_none();
             }
             match fade.as_mut().map(|f| f.step()) {

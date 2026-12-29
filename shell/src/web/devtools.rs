@@ -14,6 +14,8 @@ pub(super) fn is_of(devtools: u32, id: u32) -> bool { is_devtools(devtools) && d
 /// What DevTools said of where they stand.
 #[derive(Default)]
 pub(super) struct Dock {
+    /// Just opened: they haven't said where they stand.
+    pub coming: bool,
     /// In the window, or in one of their own; `None` until they say.
     inside: Option<bool>,
     /// The hole for the page (left, top, width, height in points, from the card's corner).
@@ -29,6 +31,13 @@ pub(super) struct Dock {
 pub(super) const DOCK_SCRIPT: &str = r#"((dock) => {
 const get = URLSearchParams.prototype.get;
 URLSearchParams.prototype.get = function (name) { return name === 'can_dock' ? 'true' : Reflect.apply(get, this, arguments); };
+// Where the page goes is first told once the dark theme is on, which gets them shown: they flashed white before it.
+let hole, since, shown = false;
+const show = () => {
+  if (matchMedia('(prefers-color-scheme: dark)').matches && !document.documentElement.classList.contains('theme-with-dark-background')
+    && performance.now() - since < 1000) return setTimeout(show, 16);
+  shown = true; dock(hole);
+};
 const hook = () => {
   const host = window.DevToolsHost;
   if (!host) return false;
@@ -39,7 +48,7 @@ const hook = () => {
     const { id, method, params } = JSON.parse(text);
     if (method === 'setIsDocked') dock(params[0] ? 'in' : 'out');
     else if (method === 'closeWindow') dock('close');
-    else { const b = params[0]; dock([b.x, b.y, b.width, b.height].join(',')); }
+    else { const b = params[0]; hole = [b.x, b.y, b.width, b.height].join(','); if (shown) dock(hole); else if (!since) { since = performance.now(); show(); } }
     if (id) setTimeout(() => window.DevToolsAPI.embedderMessageAck(id, null));
   };
   return true;
@@ -132,6 +141,7 @@ wrap_client! {
                     // They say it again with each change of side.
                     if s.dock.inside != Some(inside) {
                         s.dock.inside = Some(inside);
+                        s.dock.coming &= inside;
                         let (parent, title, frame) = (HWND(s.parent as _), s.title.clone(), s.dock.frame.take());
                         // Let go: what the windows say on the way takes it.
                         drop(s);
@@ -150,7 +160,10 @@ wrap_client! {
                     }
                 }
                 "close" => s.dock.close = true,
-                _ => s.dock.hole = hole(&said).or(s.dock.hole),
+                _ => {
+                    s.dock.hole = hole(&said).or(s.dock.hole);
+                    s.dock.coming &= s.dock.hole.is_none();
+                }
             }
             wake();
             1
@@ -213,7 +226,7 @@ impl Web {
     fn open_devtools(&mut self, id: u32, at: Option<Point>) {
         let Some(host) = self.pages.get(&id).and_then(|p| self.browser(p)).and_then(|b| b.host()) else { return };
         if self.pages.contains_key(&(id | DEVTOOLS)) { return host.show_dev_tools(None, None, None, at.as_ref()) }
-        let state: Shared = Arc::new(Mutex::new(PageState { parent: self.parent.0 as isize, private: false, ..Default::default() }));
+        let state: Shared = Arc::new(Mutex::new(PageState { parent: self.parent.0 as isize, private: false, dock: Dock { coming: true, ..Default::default() }, ..Default::default() }));
         let mut client = DevToolsClient::new(state.clone(), DevToolsTitle::new(state.clone()), PageLife::new(state.clone()), DevToolsKeys::new(state.clone()));
         // CEF ends the browser if asked for them in the style of its pages.
         let window = WindowInfo { runtime_style: RuntimeStyle::CHROME, ..child_of(self.parent.0 as isize) };
@@ -237,6 +250,9 @@ impl Web {
             .filter_map(|(id, p)| { let s = p.state.lock().unwrap(); (s.closed || s.dock.close).then_some((*id, s.closed)) }).collect();
         for (id, closed) in done { if closed { self.pages.remove(&id); } else { self.dismiss_devtools(id & !DEVTOOLS) } }
     }
+
+    /// Whether DevTools are still on their way: at rest, they'd take seconds more.
+    pub(super) fn coming(page: &Page) -> bool { page.state.lock().unwrap().dock.coming }
 
     /// Whether `id` is a tab's DevTools in a window of their own.
     pub(super) fn apart(page: &Page) -> bool { page.state.lock().unwrap().dock.inside == Some(false) }

@@ -21,7 +21,7 @@ pub(super) enum Step { Going, Change, Done }
 impl Fade {
     /// A black curtain over the screen `parent` is on, clear yet. `None` with motion reduced (here or in Windows): no fade.
     pub fn new(parent: HWND) -> Option<Fade> {
-        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, GetStockObject, MonitorFromWindow, BLACK_BRUSH, HBRUSH, MONITORINFO, MONITOR_DEFAULTTONEAREST};
         let mut moves = windows::core::BOOL(1);
         unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some((&raw mut moves).cast()), Default::default()); }
         if setting("reduce_motion") == "1" || !moves.as_bool() { return None }
@@ -29,9 +29,12 @@ impl Fade {
         let curtain = unsafe {
             if !GetMonitorInfoW(MonitorFromWindow(parent, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() { return None }
             let r = mi.rcMonitor;
-            // Windows' own plain black box (SS_BLACKRECT), which the pointer and the keyboard go through.
-            CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, windows::core::w!("STATIC"), None,
-                WS_POPUP | WINDOW_STYLE(4), r.left, r.top, r.right - r.left, r.bottom - r.top, None, None, None, None).ok()?
+            // A class of our own: Windows' "black" box (SS_BLACKRECT) takes a colour of the theme's, a grey. Fails harmlessly once made.
+            let class = windows::core::w!("PerseusFade");
+            RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(plain), lpszClassName: class, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), ..Default::default() });
+            // The pointer and the keyboard go through it.
+            CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, class, None,
+                WS_POPUP, r.left, r.top, r.right - r.left, r.bottom - r.top, None, None, None, None).ok()?
         };
         unsafe {
             let _ = SetLayeredWindowAttributes(curtain, COLORREF(0), 0, LWA_ALPHA);
@@ -48,6 +51,8 @@ impl Fade {
         step
     }
 }
+
+unsafe extern "system" fn plain(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe { DefWindowProcW(hwnd, msg, w, l) } }
 
 impl Drop for Fade {
     fn drop(&mut self) { unsafe { let _ = DestroyWindow(self.curtain); } }
