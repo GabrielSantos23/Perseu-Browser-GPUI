@@ -23,7 +23,7 @@ import tempfile
 import time
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-DEBUG = ROOT / "shell" / "target" / "debug"
+DEBUG = pathlib.Path(os.environ.get("CARGO_TARGET_DIR") or ROOT / "shell" / "target") / "debug"
 RUNS = pathlib.Path(tempfile.gettempdir()) / "perseus-agent"
 NAME = re.compile(r"agent-[0-9a-f]{4}")
 # Frames, dozens a second: what is left of the log is what happened.
