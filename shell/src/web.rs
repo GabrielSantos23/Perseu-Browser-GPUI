@@ -55,6 +55,14 @@ pub struct Media {
     pub next: bool,
 }
 
+/// Keeps what `frame` says it plays (`None`: nothing), and gives what the tab plays: a frame that's playing, or the
+/// last to say something.
+fn heard_in(frames: &mut Vec<(String, Media)>, frame: &str, media: Option<Media>) -> Option<Media> {
+    frames.retain(|(f, _)| f != frame);
+    if let Some(m) = media { frames.push((frame.to_string(), m)) }
+    frames.iter().rev().find(|(_, m)| m.playing).or(frames.last()).map(|(_, m)| m.clone())
+}
+
 impl Media {
     pub fn now(&self) -> f32 {
         let moved = if self.playing { self.at.elapsed().as_secs_f32() } else { 0.0 };
@@ -63,15 +71,16 @@ impl Media {
     }
 }
 
-/// A media report from the page's console, or `None` when it isn't one. `Some(None)`: nothing plays.
-fn parse_media(line: &str) -> Option<Option<Media>> {
-    let json: serde_json::Value = serde_json::from_str(line.strip_prefix(MEDIA_PREFIX)?).ok()?;
+/// A media report from the page's console and the frame it's of, or `None` when it isn't one. `(_, None)`: nothing plays.
+fn parse_media(line: &str) -> Option<(&str, Option<Media>)> {
+    let (frame, json) = line.strip_prefix(MEDIA_PREFIX)?.split_once(' ')?;
+    let json: serde_json::Value = serde_json::from_str(json).ok()?;
     if json.is_null() {
-        return Some(None);
+        return Some((frame, None));
     }
     let text = |k: &str| json.get(k).and_then(|v| v.as_str()).unwrap_or("").trim().to_string();
     let num = |k: &str| json.get(k).and_then(|v| v.as_f64()).unwrap_or(0.0).max(0.0) as f32;
-    Some(Some(Media {
+    Some((frame, Some(Media {
         playing: json.get("playing").and_then(|v| v.as_bool()).unwrap_or(false),
         title: text("title"),
         artist: text("artist"),
@@ -80,7 +89,7 @@ fn parse_media(line: &str) -> Option<Option<Media>> {
         at: std::time::Instant::now(),
         prev: json.get("prev").and_then(|v| v.as_bool()).unwrap_or(false),
         next: json.get("next").and_then(|v| v.as_bool()).unwrap_or(false),
-    }))
+    })))
 }
 
 /// What a page has told us, written on CEF's thread and read each frame.
@@ -136,6 +145,8 @@ pub struct PageState {
     zoom: f64,
     /// What it plays, if anything.
     pub media: Option<Media>,
+    /// What each of its frames plays, by the frame's identifier; `media` is one of them.
+    media_frames: Vec<(String, Media)>,
     /// The address of the link under the pointer ("": none).
     pub link: String,
     /// It showed a notification since its tab was last in front.
@@ -637,6 +648,9 @@ wrap_render_process_handler! {
             if url.starts_with("http") {
                 let (mut value, mut exception) = (None, None);
                 context.eval(Some(&ACTIONS_HOOK.into()), Some(&"perseus:media".into()), 1, Some(&mut value), Some(&mut exception));
+                let script = MEDIA_SCRIPT.replace("FRAME", &userfree(&frame.identifier()));
+                let (mut value, mut exception) = (None, None);
+                context.eval(Some(&script.as_str().into()), Some(&"perseus:media".into()), 1, Some(&mut value), Some(&mut exception));
                 // In frames too: a maker's page may have its configurator in one. The answer goes back to the frame named.
                 let script = DEVICE_SCRIPT.replace("FRAME", &userfree(&frame.identifier()));
                 let (mut value, mut exception) = (None, None);
@@ -915,6 +929,7 @@ fn client(state: &Shared) -> Client {
         PageFind::new(state.clone()),
         PageFocus::new(state.clone()),
         PageRequests::new(BlockRequests::new(), state.clone()),
+        PageFrames::new(state.clone()),
     )
 }
 
@@ -1279,7 +1294,7 @@ impl Web {
         }
         if let Some(b) = flag("back") { s.own_back = b; s.back = b || s.came_from.is_some() }
         // What MEDIA_SCRIPT said there (its console line, which ui/edge.luau forwards): the player and the tab's sound.
-        if let Some(media) = text("console").as_deref().and_then(parse_media) { s.media = media }
+        if let Some(media) = text("console").as_deref().and_then(parse_media).map(|(_, m)| m) { s.media = media }
         if let Some(b) = flag("forward") { s.own_forward = b; s.forward = b || s.forward_to.is_some() }
         if let Some(url) = text("url").filter(|u| u.starts_with("http")) { (s.secure, s.url) = (url.starts_with("https://"), url) }
     }
@@ -1365,7 +1380,11 @@ impl Web {
     /// Tells tab `id`'s media to `toggle`, go to `prev` or `next`, or `seek` to `at` seconds (`MEDIA_SCRIPT`).
     pub fn media(&self, id: u32, command: &str, at: f32) {
         let js = format!("window.__perseusMediaDo && window.__perseusMediaDo({}, {at})", serde_json::to_string(command).unwrap_or_default());
-        if self.on_edge(id) { self.edge(id, "run", js) } else { self.with(id, |b| if let Some(f) = b.main_frame() { f.execute_java_script(Some(&js.as_str().into()), None, 0) }) }
+        if self.on_edge(id) { self.edge(id, "run", js) } else {
+            // To the frame that plays it.
+            let frame = self.read(id, |s| s.media_frames.iter().rev().find(|(_, m)| m.playing).or(s.media_frames.last()).map(|(f, _)| f.clone())).flatten();
+            self.with(id, |b| if let Some(f) = frame.and_then(|f| b.frame_by_identifier(Some(&f.as_str().into()))).or_else(|| b.main_frame()) { f.execute_java_script(Some(&js.as_str().into()), None, 0) })
+        }
         // Seen at once, before the page's answer comes.
         if let Some(p) = self.pages.get(&id) {
             if let Some(m) = p.state.lock().unwrap().media.as_mut() {
@@ -1669,8 +1688,10 @@ wrap_display_handler! {
                 push_from(&self.state, Event::CodeField(self.state.clone(), [n("x"), n("y"), n("w"), n("h")]));
                 return 1;
             }
-            let Some(media) = parse_media(&line) else { return 0 };
-            self.state.lock().unwrap().media = media;
+            let Some((frame, media)) = parse_media(&line) else { return 0 };
+            let mut s = self.state.lock().unwrap();
+            s.media = heard_in(&mut s.media_frames, frame, media);
+            drop(s);
             wake();
             1
         }
@@ -1811,6 +1832,24 @@ wrap_download_image_callback! {
     }
 }
 
+wrap_frame_handler! {
+    struct PageFrames {
+        state: Shared,
+    }
+
+    impl FrameHandler {
+        /// A frame went away, or on to another page: what it played went with it.
+        fn on_frame_detached(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>) {
+            let Some(frame) = frame.map(|f| userfree(&f.identifier())) else { return };
+            let mut s = self.state.lock().unwrap();
+            if !s.media_frames.iter().any(|(f, _)| *f == frame) { return }
+            s.media = heard_in(&mut s.media_frames, &frame, None);
+            drop(s);
+            wake();
+        }
+    }
+}
+
 wrap_load_handler! {
     struct PageLoad {
         state: Shared,
@@ -1833,6 +1872,7 @@ wrap_load_handler! {
                 let mut s = self.state.lock().unwrap();
                 // A page came in. Not as the loading starts: Chromium starts and drops loads of its own on its error page.
                 (s.media, s.failed, s.broke) = (None, false, 0);
+                s.media_frames.clear();
                 s.link.clear();
                 (s.lang, s.article, s.translated) = (String::new(), false, "");
                 s.frames.clear();
@@ -1855,7 +1895,7 @@ wrap_load_handler! {
                     if z != 0.0 && h.zoom_level() == 0.0 { h.set_zoom_level(z); }
                     self.state.lock().unwrap().zoom = h.zoom_level();
                 }
-                f.execute_java_script(Some(&MEDIA_SCRIPT.into()), None, 0);
+                f.execute_java_script(Some(&MEDIA_SCRIPT.replace("FRAME", &userfree(&f.identifier())).as_str().into()), None, 0);
                 let url = userfree(&f.url());
                 if url.starts_with("http") && !self.state.lock().unwrap().private {
                     if let Some(script) = crate::highlights::script(&url, false) { f.execute_java_script(Some(&script.as_str().into()), None, 0) }
@@ -2402,6 +2442,7 @@ wrap_client! {
         find: FindHandler,
         focus: FocusHandler,
         requests: RequestHandler,
+        frames: FrameHandler,
     }
 
     impl Client {
@@ -2454,6 +2495,7 @@ wrap_client! {
         fn permission_handler(&self) -> Option<PermissionHandler> { Some(self.permission.clone()) }
         fn find_handler(&self) -> Option<FindHandler> { Some(self.find.clone()) }
         fn focus_handler(&self) -> Option<FocusHandler> { Some(self.focus.clone()) }
+        fn frame_handler(&self) -> Option<FrameHandler> { Some(self.frames.clone()) }
     }
 }
 
@@ -2542,10 +2584,18 @@ mod tests {
 
     #[test]
     fn media_reports_are_read_from_the_console() {
-        let m = parse_media(&format!("{MEDIA_PREFIX}{{\"playing\":true,\"title\":\" Song \",\"artist\":\"Band\",\"duration\":200.5,\"position\":12}}")).unwrap().unwrap();
+        let (frame, m) = parse_media(&format!("{MEDIA_PREFIX}7-A {{\"playing\":true,\"title\":\" Song \",\"artist\":\"Band\",\"duration\":200.5,\"position\":12}}")).map(|(f, m)| (f.to_string(), m.unwrap())).unwrap();
+        assert_eq!(frame, "7-A");
         assert_eq!((m.playing, m.title.as_str(), m.artist.as_str(), m.duration, m.position), (true, "Song", "Band", 200.5, 12.0));
-        assert_eq!(parse_media(&format!("{MEDIA_PREFIX}null")), Some(None));
+        assert_eq!(parse_media(&format!("{MEDIA_PREFIX}7-A null")), Some(("7-A", None)));
         assert_eq!(parse_media("hello"), None);
+
+        // A frame that plays is the tab's sound over a page that's paused, until it goes.
+        let (mut frames, paused) = (vec![], Media { playing: false, title: "Page".into(), ..m.clone() });
+        assert_eq!(heard_in(&mut frames, "2-B", Some(m.clone())), Some(m.clone()));
+        assert_eq!(heard_in(&mut frames, "1-A", Some(paused.clone())), Some(m));
+        assert_eq!(heard_in(&mut frames, "2-B", None), Some(paused));
+        assert_eq!(heard_in(&mut frames, "1-A", None), None);
     }
 
     #[test]
