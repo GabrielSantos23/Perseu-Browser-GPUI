@@ -235,7 +235,8 @@ impl Web {
     }
 
     pub(super) fn close_devtools(&mut self, id: u32) {
-        if !is_devtools(id) && self.pages.contains_key(&(id | DEVTOOLS)) { self.close(id | DEVTOOLS) }
+        // `is_of`: the ids of the popup, the mailboxes and the like have this bit too: they'd be their own DevTools, closed without end.
+        if is_of(id | DEVTOOLS, id) && self.pages.contains_key(&(id | DEVTOOLS)) { self.close(id | DEVTOOLS) }
     }
 
     /// Closed by hand: the page they looked at takes the keyboard.
@@ -271,4 +272,7 @@ fn devtools_say_where_the_page_goes() {
     assert_eq!(hole("0,0,800.5,600"), Some([0.0, 0.0, 800.5, 600.0]));
     for bad in ["", "1,2,3", "1,2,3,NaN", "1,2,3,4,5", "x,2,3,4"] { assert_eq!(hole(bad), None, "{bad}") }
     assert!(is_devtools(7 | DEVTOOLS) && !is_devtools(7) && !is_devtools(crate::EXT_POPUP) && !is_devtools(crate::EXT_WINDOW));
+    // Only a tab has DevTools to close with it: not an extension's popup or window, a mailbox, nor DevTools themselves.
+    assert!(is_of(7 | DEVTOOLS, 7));
+    for id in [crate::EXT_POPUP, crate::EXT_WINDOW, crate::EXT_HOST, crate::mailcodes::MAILS[0].0, 7 | DEVTOOLS] { assert!(!is_of(id | DEVTOOLS, id), "{id}") }
 }
