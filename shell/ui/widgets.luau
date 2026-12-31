@@ -35,13 +35,14 @@ function W.sky(code: number, day: boolean): (string, string)
 	return "cloud-rain", "Rain"
 end
 
-local function weather() ui.invoke("weather", if M.peekPref("nt_weather") == "1" then M.peekPref("nt_city") else "") end
+-- Asked when it shows, as words or as the wallpaper; the host keeps an answer for a quarter of an hour.
+function W.weather() ui.invoke("weather", if M.peekPref("nt_weather") == "1" or M.peekPref("nt_live") == "weather" then M.peekPref("nt_city") else "") end
 -- The city typed: no place is ever looked for by itself.
 function W.city()
 	require("./dialog").ask { icon = "map-pin", title = "Weather", text = "Your city's name goes to Open-Meteo, which has no account and no key. Perseus never looks for where you are.",
 		confirm = "Save", value = M.peekPref("nt_city"), run = function(v: string)
 			M.setPref("nt_city", (v:gsub("^%s+", ""):gsub("%s+$", "")))
-			weather()
+			W.weather()
 		end }
 end
 
@@ -59,14 +60,13 @@ function W.corner(): any
 	return ui.show(function() return M.pref("nt_clock") == "1" or M.pref("nt_weather") == "1" end, function() return K.column {
 		absolute = true, left = 28, top = 40, gap = 2, items = "start",
 		on_mount = function(el)
-			weather()
+			W.weather()
 			local n = 0
 			local function tick()
 				if not el.mounted then return end
 				time:set(os.time())
 				n += 1
-				-- The host keeps an answer for a quarter of an hour.
-				if n % 300 == 0 then weather() end
+				if n % 300 == 0 then W.weather() end
 				ui.after(1000, tick)
 			end
 			tick()

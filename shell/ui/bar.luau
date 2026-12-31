@@ -246,8 +246,8 @@ end
 B.openExt = openExt
 local function siteMenu(key: string): any
 	local function quick(icon: string, tip: string, run: () -> ()): any
-		-- perseus: a third of the row each (site.rs `tw`), worked out: grow doesn't share in a panel here.
-		return K.button(K.tipProps({ w = (300 - 20 - 2 * 6) / 3, shrink = 0, h = 40, px = 0, py = 0, rounded = R.lg, bg = c("raised"),
+		-- perseus: a quarter of the row each (site.rs `tw`), worked out: grow doesn't share in a panel here.
+		return K.button(K.tipProps({ w = (300 - 20 - 3 * 6) / 4, shrink = 0, h = 40, px = 0, py = 0, rounded = R.lg, bg = c("raised"),
 			hover = { bg = c("selected"), color = c("text") }, color = c("text_secondary"), justify = "center",
 			label = tip, on_click = run, K.icon(icon, 16) }, tip))
 	end
@@ -284,7 +284,8 @@ local function siteMenu(key: string): any
 				ui.invoke("share", `{pg.url}\n{(M.activeTab() or {}).title or ""}`)
 			end),
 			-- The page clear of this panel first.
-			quick("camera", "Screenshot", function() B.pop:set("") ui.after(60, function() require("./grab").start() end) end) },
+			quick("camera", "Screenshot", function() B.pop:set("") ui.after(60, function() require("./grab").start() end) end),
+			quick("pipette", "Pick a colour", function() B.pop:set("") ui.after(60, function() require("./grab").pick() end) end) },
 		K.div { h = 4 },
 		head("Extensions", "Manage", function() B.pop:set("") M.openOwn("extensions") end),
 		K.row { w_full = true, gap = 6, flex_wrap = true, table.unpack(exts),

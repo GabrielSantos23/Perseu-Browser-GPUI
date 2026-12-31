@@ -273,6 +273,8 @@ local function install(pal: { [string]: string })
 end
 -- A colour of the palette showing, as hex (nil before the first).
 function T.value(name: string): string? return shown and shown[name] end
+-- All of it.
+function T.palette(): { [string]: string } return shown or {} end
 -- The same, followed by what reads it.
 function T.live(name: string): string
 	if T.OWN and shown then
@@ -281,8 +283,21 @@ function T.live(name: string): string
 	end
 	return ui.theme.get("ask." .. name)
 end
--- Applies a palette: at once the first time, else eased from what shows over 240 ms.
-function T.apply(pal: { [string]: string }, instant: boolean?)
+-- The palette `k` of the way from one to another (a space dragged into another's theme: ui/model.luau `M.slide`).
+function T.blend(from: { [string]: string }, to: { [string]: string }, k: number)
+	if timer then
+		timer:cancel()
+		timer = nil
+	end
+	local frame = {}
+	for name, v in to do
+		frame[name] = T.mix(from[name] or v, v, k)
+	end
+	install(frame)
+end
+-- Applies a palette: at once the first time, else eased from what shows over 240 ms, or `ms`.
+function T.apply(pal: { [string]: string }, instant: boolean?, ms: number?)
+	local long = ms or T.motion.theme
 	if timer then
 		timer:cancel()
 		timer = nil
@@ -293,9 +308,9 @@ function T.apply(pal: { [string]: string }, instant: boolean?)
 		return
 	end
 	timer = anime.createTimer {
-		duration = T.motion.theme,
+		duration = long,
 		onUpdate = function(t: any)
-			local k = math.clamp(t.currentTime / T.motion.theme, 0, 1)
+			local k = math.clamp(t.currentTime / long, 0, 1)
 			k = k * k * (3 - 2 * k)
 			local frame = {}
 			for name, v in pal do

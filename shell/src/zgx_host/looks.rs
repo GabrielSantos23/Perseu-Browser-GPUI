@@ -57,6 +57,20 @@ fn squares(img: &image::RgbaImage) -> image::RgbaImage {
     image::imageops::resize(&small, img.width(), img.height(), image::imageops::FilterType::Nearest)
 }
 
+/// The 11 by 11 pixels around (`x`, `y`), fractions of the picture, "RRGGBB" one after the other; its edge goes on past it.
+pub(super) fn around(img: &image::RgbaImage, x: f32, y: f32) -> String {
+    let (w, h) = (img.width() as i32, img.height() as i32);
+    let (cx, cy) = ((x * w as f32) as i32, (y * h as f32) as i32);
+    let mut out = String::with_capacity(11 * 11 * 6);
+    for dy in -5..=5 {
+        for dx in -5..=5 {
+            let p = img.get_pixel((cx + dx).clamp(0, w - 1) as u32, (cy + dy).clamp(0, h - 1) as u32);
+            out.push_str(&format!("{:02X}{:02X}{:02X}", p[0], p[1], p[2]));
+        }
+    }
+    out
+}
+
 pub(super) fn actions(host: &ScriptHost, win: &Rc<Win>, cx: &mut WindowContext, notes: &Rc<RefCell<Vec<String>>>) {
     // Runs `work` on a thread and `then` with each thing it sends, here.
     let tasks = cx.tasks.clone();
@@ -184,6 +198,14 @@ mod tests {
         let visits = [v("https://a.com/1", 5), v("https://a.com/2", 9), v("https://b.com/", 8), v("https://c.com/", 7), v("https://d.com/", 6), v("file:///x", 10)];
         let got = left_lately(&visits, &["https://b.com/".into()], |u| u != "https://a.com/2");
         assert_eq!(got.iter().map(|v| v.url.as_str()).collect::<Vec<_>>(), ["https://c.com/", "https://d.com/", "https://a.com/1"]);
+    }
+
+    #[test]
+    fn the_eyedropper_reads_the_pixel_under_it() {
+        let img = image::RgbaImage::from_fn(40, 20, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
+        let middle = |x, y| around(&img, x, y)[60 * 6..61 * 6].to_string();
+        assert_eq!((middle(0.5, 0.5).as_str(), middle(0.0, 0.0).as_str(), middle(1.0, 1.0).as_str()), ("140A00", "000000", "271300"));
+        assert_eq!(around(&img, 1.0, 0.0).len(), 11 * 11 * 6);
     }
 
     #[test]

@@ -167,7 +167,7 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("nt_wall_opacity", "100"),
     ("nt_wall_dots", "50"),
     ("nt_wall_glass", "50"),
-    // One that moves in its place (ui/living.luau): "", "aurora", "rain", "stars" or "waves".
+    // One that moves in its place (ui/living.luau): "", "aurora", "rain", "stars", "waves" or "weather".
     ("nt_live", ""),
     // The new tab's widgets (ui/widgets.luau), and the city the weather is asked for, as typed.
     ("nt_clock", "0"),

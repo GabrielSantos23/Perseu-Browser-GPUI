@@ -114,7 +114,11 @@ function M.look(key: string): string
 end
 -- The one painted last, and the colour of the site in front (Settings › Appearance › Colour of the site), or "".
 local looked, siteColor = "", ""
-function M.applyTheme(instant: boolean?)
+local function paletteOf(theme: string, tint: string, seed: any): (any, boolean)
+	local light = theme == "light" or (theme == "system" and systemLight)
+	return Tk.build(light, tint, if type(seed) == "string" and #seed == 6 then seed else nil), light
+end
+function M.applyTheme(instant: boolean?, ms: number?)
 	-- Its own dark violet whatever the appearance (theme.rs `Palette::private`, as the host builds it).
 	if M.private then
 		Tk.apply(ui.shared("theme", {}):peek(), true)
@@ -123,14 +127,13 @@ function M.applyTheme(instant: boolean?)
 	end
 	local theme, tint, seed: any = M.look("theme"), M.look("tint"), M.look("seed")
 	looked = `{theme},{tint},{seed}`
-	local light = theme == "light" or (theme == "system" and systemLight)
 	if siteColor ~= "" then
 		-- Lightly: its hue, with less of its strength.
 		local L, a, b = Tk.oklab(siteColor)
 		seed = Tk.lch(L, math.min(math.sqrt(a * a + b * b), 0.045), math.atan2(b, a))
 	end
-	local pal = Tk.build(light, tint, if type(seed) == "string" and #seed == 6 then seed else nil)
-	Tk.apply(pal, instant)
+	local pal, light = paletteOf(theme, tint, seed)
+	Tk.apply(pal, instant, ms)
 	M.light:set(light)
 end
 M.light = ui.state("theme_light", false)
@@ -299,11 +302,17 @@ M.spaces = ui.computed(function()
 	return out
 end)
 M.space = ui.computed(function() return host_model:get().space + 1 end)
--- Into a space with a theme of its own, or as a space's changes: the theme's wave takes it across the window.
+-- A space's theme changed: the theme's wave takes it across the window. Into another space, the colours of one turn
+-- into the other's as its tabs slide in.
+local lookedIn = 0
 ui.effect(function()
+	local space = M.space:get()
 	local now = `{M.look("theme")},{M.look("tint")},{M.look("seed")}`
 	ui.after(0, function()
+		local moved = lookedIn ~= 0 and lookedIn ~= space
+		lookedIn = space
 		if looked == "" or looked == now or M.private then return end
+		if moved then M.applyTheme(M.peek("reduce_motion") == true, 480) return end
 		local SW = require("./swipe")
 		-- A colour picked along the picker is eased into, as it always is.
 		if SW.busy() or looked:match("^.*,") == now:match("^.*,") then M.applyTheme()
@@ -619,8 +628,47 @@ function M.switchSpace(i: number)
 	ui.window.hold_frames(120)
 	ui.invoke("space_select", i - 1)
 	-- The list swipes in from the side it came from (sidebar/init.luau SWIPE 28).
+	if M.peek("reduce_motion") then M.swipe:set(0) return end
 	M.swipe:set(28 * dir)
 	anime.animate(M.swipe, { value = 0, duration = 300, ease = Tk.ease.out })
+end
+-- Two fingers sideways over the tabs (or Shift and the wheel) pull the next space in: the tabs and the colours follow
+-- the fingers, and past half way, or all of it, it's gone to; let go before, everything comes back.
+local PULL = 180
+local pulled, pulling, rest = 0, nil :: any, nil :: any
+function M.slide(dx: number)
+	if rest then rest() end
+	local function letGo()
+		rest = nil
+		local p = pulling
+		pulled, pulling = 0, nil
+		if not p or p.gone then return end
+		if p.to and math.abs(p.k) >= 0.5 then M.switchSpace(p.to) return end
+		anime.animate(M.swipe, { value = 0, duration = 200, ease = Tk.ease.out })
+		if p.to then M.applyTheme() end
+	end
+	rest = ui.after(140, letGo)
+	-- Gone already: what's left of the fingers' push isn't another space.
+	if pulling and pulling.gone then return end
+	pulled += dx
+	local dir = if pulled > 0 then 1 else -1
+	if not pulling or pulling.dir ~= dir then
+		if require("./swipe").busy() then return end
+		local to: number? = M.space:peek() + dir
+		if not M.spaces:peek()[to] then to = nil end
+		local own = to and string.split(M.spaces:peek()[to].look, ",") or {}
+		local theirs = if #own == 3 then own else { M.peek("theme"), M.peek("tint"), M.peek("seed") }
+		pulling = { dir = dir, to = to, k = 0, from = if pulling then pulling.from else Tk.palette(), look = table.concat(theirs, ","), pal = (paletteOf(theirs[1], theirs[2], theirs[3])) }
+	end
+	-- With no space that way, it gives a little and no more.
+	local k = math.clamp(pulled / PULL, -1, 1) * (if pulling.to then 1 else 0.25)
+	pulling.k = k
+	M.swipe:set(-28 * k)
+	if pulling.to and not M.private and pulling.look ~= looked then Tk.blend(pulling.from, pulling.pal, math.abs(k)) end
+	if pulling.to and math.abs(k) >= 1 then
+		pulling.gone = true
+		M.switchSpace(pulling.to)
+	end
 end
 -- New space: named in a dialog first.
 function M.addSpace()
@@ -826,6 +874,7 @@ M.SHORTCUTS = {
 	{ "loadout_1", "Loadout 1", "Assistant", { "ctrl+shift+1" } }, { "loadout_2", "Loadout 2", "Assistant", { "ctrl+shift+2" } },
 	{ "loadout_3", "Loadout 3", "Assistant", { "ctrl+shift+3" } }, { "loadout_4", "Loadout 4", "Assistant", { "ctrl+shift+4" } },
 	{ "highlights", "Highlights", "Page", {} },
+	{ "pick_color", "Pick a colour from the page", "Page", {} },
 	{ "group_tabs", "Group tabs by site", "Tabs", {} }, { "close_duplicates", "Close repeated tabs", "Tabs", {} },
 	{ "pip", "Picture in picture", "Page", { "ctrl+shift+p" } },
 	{ "fullscreen", "Full screen", "Window", { "f11" } }, { "sidebar", "Toggle sidebar", "Window", { "ctrl+s" } }, { "address", "Open the address", "Window", { "ctrl+l" } },

@@ -1812,5 +1812,9 @@
 	"List": "Lista",
 	"Pictures": "Imagens",
 	"Clear sky": "Céu limpo",
-	"No background": "Sem fundo"
+	"No background": "Sem fundo",
+	"The weather outside": "O clima lá fora",
+	"Pick a colour": "Pegar uma cor",
+	"Pick a colour from the page": "Pegar uma cor da página",
+	"{} copied": "{} copiado"
 }

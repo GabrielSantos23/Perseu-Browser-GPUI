@@ -512,6 +512,12 @@ function SB.panel(): any
 		ui.scroll(K.merge({ w_full = true, grow = 1, min_h = 0, gap = ROW_GAP, fade = { 0, 20 }, rounded = R.md,
 			bg = function() return if unpinOver:get() then c("raised") else "#00000000" end,
 			x = M.swipe, opacity = function() return 1 - math.min(math.abs(M.swipe:get()) / 28, 1) * 0.8 end,
+			on_wheel = function(e)
+				local dx = if e.dx == 0 and e.shift then e.dy else e.dx
+				if math.abs(dx) <= math.abs(if e.shift then 0 else e.dy) then return false end
+				M.slide(dx)
+				return true
+			end,
 			-- Settings › Appearance › New tab button: above the tabs, or under the last.
 			ui.show(function() return M.get("new_tab_button") ~= "bottom" end, M.revealRow(newTabRow())),
 			-- perseus: tabs drag into a new order (the host keeps it); a folder stays where it is.

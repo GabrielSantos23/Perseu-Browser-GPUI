@@ -15,7 +15,23 @@ local box = ui.state("grab_box", { w = 1, h = 1 })
 local DIM = "#00000078"
 
 local function shown(): boolean return (grab:get().n or 0) > closed:get() end
-function G.start() ui.invoke("grab_start") end
+-- The page's picture serves the eyedropper too: the pixels around the pointer, magnified, and a click copies the colour
+-- in the middle. The host reads them (`grab_look`): 11 by 11, "RRGGBB" one after the other.
+local dropping = ui.state("grab_dropping", false)
+local at = ui.state("grab_at", { 0, 0 })
+local pixels = ui.shared("grab_pixels", "")
+local SIDE, CELL = 11, 12
+function G.start() dropping:set(false) ui.invoke("grab_start") end
+function G.pick() dropping:set(true) ui.invoke("grab_start") end
+local function lookAt(x: number, y: number)
+	local b = box:peek()
+	at:set({ math.clamp(x, 0, b.w - 0.01), math.clamp(y, 0, b.h - 0.01) })
+	ui.invoke("grab_look", string.format("%.6f,%.6f", at:peek()[1] / b.w, at:peek()[2] / b.h))
+end
+local function middle(): string
+	local n = (SIDE * SIDE - 1) / 2 * 6
+	return "#" .. pixels:get():sub(n + 1, n + 6)
+end
 
 -- The area dragged out, in the card's points (nil before a drag).
 local function sel(): (any, any, any, any)
@@ -44,7 +60,54 @@ local function release(e: any)
 	finish(string.format("%.5f,%.5f,%.5f,%.5f", x / b.w, y / b.h, w / b.w, h / b.h))
 end
 
-function G.view(): any
+local function take()
+	if #pixels:peek() ~= SIDE * SIDE * 6 then return end
+	local hex = middle()
+	finish("")
+	ui.clipboard.write(hex)
+	require("./model").toast(require("./l10n").f("{} copied", hex), "pipette")
+end
+
+local function dropper(): any
+	local W = SIDE * CELL
+	return ui.show(function() return shown() and dropping:get() end, function() return K.div {
+		absolute = true, left = 0, top = 0, w_full = true, h_full = true, z = 20, cursor = "crosshair", focusable = true, label = "Pick a colour", overflow = "hidden",
+		on_mount = function(el) el:focus() end,
+		on_resize = function(s) box:set({ w = math.max(s.w, 1), h = math.max(s.h, 1) }) lookAt(s.w / 2, s.h / 2) end,
+		on_key = function(e)
+			if e.key == "Escape" then finish("") return true end
+			if e.key == "Enter" then take() return true end
+			-- A pixel of the picture at a time; ten with Shift.
+			local way = ({ ArrowLeft = { -1, 0 }, ArrowRight = { 1, 0 }, ArrowUp = { 0, -1 }, ArrowDown = { 0, 1 } } :: any)[e.key]
+			if not way then return false end
+			local by = (if e.shift then 10 else 1) * box:peek().w / (grab:peek().w or box:peek().w)
+			lookAt(at:peek()[1] + way[1] * by, at:peek()[2] + way[2] * by)
+			return true
+		end,
+		on_aux_click = function(e) if e.button == "right" then finish("") end end,
+		on_pointer_move = function(e) lookAt(e.local_x, e.local_y) end,
+		on_click = take,
+		ui.image { src = "host:grab", absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "fill", pointer_events = false },
+		K.column { absolute = true, gap = 8, items = "center", pointer_events = false, w = W + 6,
+			-- Beside the pointer, on the side that has room.
+			left = function() local x = at:get()[1] return if x + W + 34 < box:get().w then x + 22 else x - W - 28 end,
+			top = function() local y = at:get()[2] return if y + W + 64 < box:get().h then y + 22 else y - W - 58 end,
+			K.div { w = W + 6, h = W + 6, rounded = (W + 6) / 2, overflow = "hidden", border = 3, border_color = "#FFFFFF", bg = "#000000", shadow = { x = 0, y = 6, blur = 24, spread = 0, color = "#00000080" },
+				ui.canvas { w = W, h = W, draw = function(cv)
+					local all = pixels:get()
+					cv:clip(ui.path():ellipse(0, 0, W, W))
+					for i = 0, #all // 6 - 1 do cv:rect(i % SIDE * CELL, i // SIDE * CELL, CELL + 0.5, CELL + 0.5, "#" .. all:sub(i * 6 + 1, i * 6 + 6)) end
+					cv:restore()
+					local m = (SIDE - 1) / 2 * CELL
+					cv:stroke(ui.path():rect(m - 1, m - 1, CELL + 2, CELL + 2), "#000000", 1)
+					cv:stroke(ui.path():rect(m, m, CELL, CELL), "#FFFFFF", 1.5)
+				end } },
+			K.row { h = 28, px = 10, gap = 7, rounded = 8, bg = "#000000D9", items = "center",
+				K.div { w = 14, h = 14, rounded = 4, border = 1, border_color = "#FFFFFF66", bg = function() return if #pixels:get() > 0 then middle() else "#000000" end },
+				ui.text { middle, literal = true, text_size = t("body"), weight = 600, tabular = true, color = "#FFFFFF" } } } } end)
+end
+
+local function shotView(): any
 	-- The dimming around the area: full across above and below it, beside it on its own rows.
 	local function dim(side: string): any
 		local function area(): (number, number, number, number, number, number)
@@ -59,7 +122,7 @@ function G.view(): any
 			w = function() local x, _, w, _, bw = area() return if side == "l" then x elseif side == "r" then bw - x - w else bw end,
 			h = function() local _, y, _, h, _, bh = area() return if side == "t" then y elseif side == "b" then bh - y - h else h end }
 	end
-	return ui.show(shown, K.div {
+	return ui.show(function() return shown() and not dropping:get() end, K.div {
 		absolute = true, left = 0, top = 0, w_full = true, h_full = true, z = 20, cursor = "crosshair", focusable = true,
 		label = "Screenshot",
 		on_mount = function(el) el:focus() end,
@@ -99,5 +162,13 @@ function G.view(): any
 				text_size = t("body"), weight = 500, color = "#FFFFFF" } },
 	})
 end
+function G.view(): any return K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, z = 20, hidden = function() return not shown() end, shotView(), dropper() } end
+	-- Another tab in front: the picture isn't of it.
+	local front = 0
+	ui.effect(function()
+		local now = require("./model").active:get()
+		if front ~= 0 and front ~= now and grab:peek().n > closed:peek() then finish("") end
+		front = now
+	end)
 
 return G

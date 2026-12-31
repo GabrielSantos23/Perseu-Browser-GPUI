@@ -570,6 +570,7 @@ local RUN = {
 	capture = M.captureWhole,
 	translate = M.translate,
 	highlights = function() M.openOwn("highlights") end,
+	pick_color = function() require("./grab").pick() end,
 	group_tabs = M.groupBySite,
 	close_duplicates = M.closeDuplicates,
 	ask_page = function() require("./ask").page() end,

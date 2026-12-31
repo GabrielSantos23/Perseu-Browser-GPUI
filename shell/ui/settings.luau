@@ -28,6 +28,7 @@ local function set(key: string, v: string)
 		M.setPlacement(key, v)
 		return
 	end
+	if key == "nt_live" then return require("./living").set(v) end
 	if key == "bookmarks_bar" then require("./bookmarks").setMode(v) end
 	-- The colours (ask's theme engine, tokens.luau): eased into from what shows.
 	if key == "theme" or key == "tint" or key == "seed" or key == "text_size" then
@@ -715,7 +716,7 @@ local function sections(id: string): { any }
 			{ sw = "nt_sites", title = "Favourites", desc = "Your first bookmarks, under the search field." },
 			{ sw = "nt_recent", title = "Continue where you left off", desc = "The last pages you closed, as pictures, when the window has room for them." }
 		}
-		if get("nt_weather") == "1" then
+		if get("nt_weather") == "1" or get("nt_live") == "weather" then
 			table.insert(newTab, 4, { btn = if get("nt_city") ~= "" then get("nt_city") else "Choose…", title = "City", run = function() require("./widgets").city() end })
 		end
 		return {

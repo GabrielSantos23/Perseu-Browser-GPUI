@@ -1460,6 +1460,14 @@ fn build(cx: &mut WindowContext, start: Start) {
         if let (Some(w), Some(t)) = (w.borrow().as_ref(), m.tab(m.active)) { w.capture_whole(t.id, &t.url) }
     });
     {
+        // The eyedropper (ui/grab.luau): the pixels around "x,y", fractions of the picture.
+        let (g, pixels) = (grab.clone(), host.shared("grab_pixels", Value::Str("".into())));
+        host.does("grab_look", move |v| {
+            let Value::Str(s) = &v else { return };
+            let g = g.borrow();
+            let (Some((_, _, Some(img))), Some((x, y))) = (g.as_ref(), s.split_once(',').and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)))) else { return };
+            pixels.set(Value::Str(looks::around(img, x, y).into()));
+        });
         let grab = grab.clone();
         let (shot_shared, shot_n) = (host.shared("shot", Value::from_json(r#"{"n":0}"#).unwrap_or_default()), std::cell::Cell::new(0.0));
         // "x,y,w,h" as fractions of the picture, or nothing to put it away.

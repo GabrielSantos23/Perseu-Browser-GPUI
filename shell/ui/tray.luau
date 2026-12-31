@@ -160,7 +160,7 @@ local function wallpaper(): any
 		K.row { w_full = true, h = 32, pl = 4, gap = 8, items = "center",
 			K.icon("sparkles", 14, c("text_secondary")),
 			ui.text { require("./l10n").wrap("Living wallpaper"), literal = true, text_size = t("body"), weight = 500, color = c("text"), grow = 1 },
-			K.Select { options = LV.OPTIONS, get = function() return M.pref("nt_live") end, set = function(v) M.setPref("nt_live", v) end, w = 130 } },
+			K.Select { options = LV.OPTIONS, get = function() return M.pref("nt_live") end, set = function(v) if v == "weather" then TR.open:set(false) end LV.set(v) end, w = 130 } },
 		row("image", "Wallpaper", pickWallpaper, K.row { gap = 6, items = "center",
 			ui.show(set, ui.image { src = "host:nt_wall", w = 34, h = 22, rounded = 5, fit = "cover" }),
 			ui.show(set, K.iconButton { icon = "x", size = 24, glyph = 12, tip = "Remove wallpaper",
