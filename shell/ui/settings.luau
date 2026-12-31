@@ -17,6 +17,7 @@ local acct = Cards.account
 
 ---------- Values ----------
 local function get(key: string): string
+	if key == "theme" or key == "tint" or key == "seed" then return M.look(key) end
 	local live = M.settings:get()[key]
 	if type(live) == "boolean" then return if live then "1" else "0" end
 	if live ~= nil then return tostring(live) end
@@ -31,6 +32,8 @@ local function set(key: string, v: string)
 	-- The colours (ask's theme engine, tokens.luau): eased into from what shows.
 	if key == "theme" or key == "tint" or key == "seed" or key == "text_size" then
 		if not M.setTheme(key, if key == "text_size" then tonumber(v) else v) then return end
+		-- A space with a theme of its own keeps the change to itself.
+		if key ~= "text_size" and M.ownLook() then return end
 		M.setPref(key, v)
 		if key == "tint" then M.setPref("seed", "") end
 		return
@@ -705,13 +708,25 @@ local function sections(id: string): { any }
 		end
 		if p == "compact" then table.insert(first, { sw = "expand_on_hover", title = "Expand on hover", desc = "Hovering the address shows the full bar over the page." }) end
 		if p == "compact" or p == "docked" then table.insert(first, { seg = "tab_size", title = "Tab size", opts = TAB_SIZE }) end
+		local newTab: { any } = {
+			{ sel = "nt_live", title = "Living wallpaper", desc = "It moves, and its sky follows the time of day.", opts = require("./living").OPTIONS, w = 150 },
+			{ sw = "nt_clock", title = "Clock and date" },
+			{ sw = "nt_weather", title = "Weather", desc = "From Open-Meteo, for the city you choose. Perseus never looks for where you are." },
+			{ sw = "nt_sites", title = "Favourites", desc = "Your first bookmarks, under the search field." },
+			{ sw = "nt_recent", title = "Continue where you left off", desc = "The last pages you closed, as pictures, when the window has room for them." }
+		}
+		if get("nt_weather") == "1" then
+			table.insert(newTab, 4, { btn = if get("nt_city") ~= "" then get("nt_city") else "Choose…", title = "City", run = function() require("./widgets").city() end })
+		end
 		return {
 			{ nil, first },
 			{ "Colour", {
 				{ seg = "theme", title = "Theme", opts = { { "dark", "Dark" }, { "light", "Light" }, { "system", "System" } } },
 				{ tint = true, title = "Tint", desc = (function() for _, t in Tk.TINTS do if t[1] == get("tint") then return t[2] end end return "Stone" end)() },
 				{ seeds = true, title = "Accent colour", desc = "Over the tint: its page and window take this colour's hue." },
+				{ sw = "site_color", title = "Colour of the site", desc = "The window takes the colour of the site you're on, from its icon. Black, white and grey ones leave it as it is." },
 				{ seg = "text_size", title = "Text size", opts = { { "1", "Small" }, { "2", "Default" }, { "3", "Large" }, { "4", "Larger" } } } } },
+			{ "New tab", newTab },
 			{ "Address bar", {
 				{ seg = "omnibox_style", title = "Search box", desc = "Where Ctrl+L and a click on the address open it.", opts = { { "docked", "In the bar" }, { "floating", "Centred" } } },
 				{ sw = "show_full_url", title = "Show full address" },

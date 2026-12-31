@@ -557,6 +557,7 @@ local RUN = {
 	duplicate_tab = function() local t = M.activeTab() if t then M.duplicate(t.id) end end,
 	pin_tab = function() local t = M.activeTab() if t then M.pin(t.id, not t.pinned) end end,
 	close_others = function() local t = M.activeTab() if t then M.closeWhere(t.id, "others") end end,
+	overview = function() require("./overview").toggle() end,
 	bookmarks_bar = function() BM.setMode(if BM.mode:peek() == "always" or (BM.mode:peek() == "" and BM.shown()) then "never" else "always") end,
 	find = function() require("./find").toggle() end,
 	zoom_in = function() ui.invoke("page_zoom", 1) end,
@@ -971,6 +972,11 @@ local inbox = require("./tabdrag").inbox()
 return ui.div { theme = Tk.OWN, w_full = true, h_full = true, bg = c("window"), relative = true, drop_when = inbox.drop_when, on_drop = inbox.on_drop,
 	ui.show(function() return not OB.on:get() end, main),
 	OB.view(),
+	require("./dissolve").view(),
+	-- Every tab at once (ui/overview.luau).
+	require("./overview").view(),
+	-- A screenshot marked up (ui/markup.luau).
+	require("./markup").view(),
 	-- Settings, a card over the window (ui/settings.luau), under a dialog it opens.
 	require("./settings").modal(),
 	-- A dialog's blurred window behind it (ui/dialog.luau), over the sidebar too.

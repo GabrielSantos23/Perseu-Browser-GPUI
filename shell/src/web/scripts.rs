@@ -44,7 +44,10 @@ const heard = () => [...meters].filter(([ctx, m]) => {
   if (wave.some(v => Math.abs(v) > 1e-4)) m.at = performance.now();
   return performance.now() - m.at < 2000; }).map(([ctx]) => ctx);
 let last = 'none';
-const state = () => { const s = found();
+// The song's cover, the largest the site gives.
+const cover = md => { const all = [...(md && md.artwork || [])], side = a => parseInt(a.sizes) || 0;
+  const best = all.sort((a, b) => side(b) - side(a))[0]; return best && /^https?:/.test(best.src) ? best.src : ''; };
+const state = () => { const s = found(); if (s) s.cover = cover(navigator.mediaSession && navigator.mediaSession.metadata);
   // A frame's sound goes by the tab's title: what a game plays may be its answer (Songless).
   return s && !top ? { ...s, title: '', artist: '' } : s; };
 const found = () => { const m = pick(); const md = navigator.mediaSession && navigator.mediaSession.metadata;
@@ -58,7 +61,7 @@ const found = () => { const m = pick(); const md = navigator.mediaSession && nav
     duration: isFinite(m.duration) ? m.duration : 0, position: m.currentTime || 0,
     prev: !!actions.previoustrack, next: !!actions.nexttrack }; };
 const send = force => { const s = state();
-  const k = s ? JSON.stringify([s.playing, s.title, s.artist, Math.round(s.duration), s.prev, s.next]) : 'none';
+  const k = s ? JSON.stringify([s.playing, s.title, s.artist, s.cover, Math.round(s.duration), s.prev, s.next]) : 'none';
   if (force || k !== last) { last = k; console.log('\u0001perseus-media:FRAME ' + JSON.stringify(s)); } };
 const EVENTS = ['play', 'pause', 'seeked', 'ended', 'loadedmetadata', 'emptied', 'volumechange'];
 function watch(m) { EVENTS.forEach(e => m.addEventListener(e, () => send(true))); }

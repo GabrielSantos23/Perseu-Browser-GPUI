@@ -30,6 +30,15 @@ pub fn set(host: &str, css: &str, js: &str, on: bool) {
     crate::store::write_pref("boosts.json", &body);
 }
 
+/// One more rule at the end of a site's style, its boost on again (an element picked in the page, page_scripts/pick.js).
+pub fn add(host: &str, rule: &str) {
+    let (css, js) = with(|m| {
+        let s = |k: &str| m.get(host).and_then(|b| b.get(k)).and_then(Value::as_str).unwrap_or("").trim_end().to_string();
+        (s("css"), s("js"))
+    });
+    set(host, &if css.is_empty() { rule.to_string() } else { format!("{css}\n{rule}") }, &js, true);
+}
+
 /// What runs in a page of `url` once it has loaded, if its site has a boost that is on: the style, then the
 /// script, each run on its own so a mistake in the script leaves the style. Not `eval`: a page's CSP would refuse it.
 pub fn scripts(url: &str) -> Vec<String> {

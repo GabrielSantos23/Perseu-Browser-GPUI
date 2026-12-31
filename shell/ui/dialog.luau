@@ -51,12 +51,12 @@ D.SPACE_COLORS = { "#A3A199", "#D9B77E", "#E0906B", "#E07FA0", "#A88BF0", "#6FA3
 D.SPACE_ICONS = { "briefcase", "house", "flask-conical", "book-open", "code", "palette", "plane", "heart", "graduation-cap",
 	"shopping-bag", "music", "gamepad-2", "globe", "star", "sprout", "coffee", "camera", "sparkles", "rocket", "lightbulb",
 	"chart-line", "paw-print", "life-buoy", "map-pin", "users", "tv", "sun", "moon", "sparkle", "layout-grid" }
-local editing = ui.state("dialog_space", { i = 0, name = "", icon = "sparkle", color = 0 })
+local editing = ui.state("dialog_space", { i = 0, name = "", icon = "sparkle", color = 0, look = "" })
 local query = ui.state("dialog_space_query", "")
 function D.editSpace(i: number)
 	local sp = require("./model").spaces:peek()[i]
 	if not sp then return end
-	editing:set({ i = i, name = sp.name, icon = sp.icon, color = sp.color or 0 })
+	editing:set({ i = i, name = sp.name, icon = sp.icon, color = sp.color or 0, look = sp.look })
 	query:set("")
 	D.ask { kind = "space", title = "Edit space", value = sp.name, run = function(v: string)
 		if v ~= sp.name then ui.invoke("space_edit", `{i - 1}|{v}`) end
@@ -108,6 +108,23 @@ local function spaceEditor(): any
 				hover = { bg = c("selected") }, on_click = function() set("icon", ic) end,
 				K.icon(ic, 18, function() return if chosen() then pick() else c("text_secondary") end) }))
 	end
+	-- Its own theme: the browser's until a mode or a tint is picked here ("theme,tint,seed", ui/model.luau `M.look`).
+	local M = require("./model")
+	local function look(n: number): string return string.split(editing:get().look or "", ",")[n] or "" end
+	local function own(theme: string?, tint: string?)
+		local now = string.split(editing:peek().look or "", ",")
+		if #now ~= 3 then now = { M.peek("theme"), M.peek("tint"), "" } end
+		set("look", `{theme or now[1]},{tint or now[2]},{if tint then "" else now[3]}`)
+	end
+	local tints = {}
+	for _, tn in Tk.TINTS do
+		local p = Tk.preset(tn[1])
+		local on = function() return look(2) == tn[1] and look(3) == "" end
+		table.insert(tints, K.button { w = 26, h = 26, px = 0, rounded = 13, items = "center", justify = "center", bg = "#00000000", border = 1.5, label = tn[2],
+			tooltip = K.tip(tn[2]), border_color = function() return if on() then c("text") else "#00000000" end, on_click = function() own(nil, tn[1]) end,
+			K.div { w = 18, h = 18, shrink = 0, rounded = 9, bg = "#" .. p.page, border = 1, border_color = c("line_strong"), items = "center", justify = "center",
+				K.div { w = 8, h = 8, rounded = 4, bg = "#" .. p.accent } } })
+	end
 	return K.column { w_full = true, gap = 16, on_key = keys,
 		K.row { w_full = true, gap = 10, items = "center",
 			K.div { w = 40, h = 40, rounded = 11, shrink = 0, items = "center", justify = "center",
@@ -120,6 +137,11 @@ local function spaceEditor(): any
 		K.column { w_full = true, gap = 8,
 			K.text("Colour", "small", c("text_secondary"), { weight = 600 }),
 			K.row { w_full = true, gap = 8, items = "center", table.unpack(swatches) } },
+		K.column { w_full = true, gap = 8,
+			K.text("Theme", "small", c("text_secondary"), { weight = 600 }),
+			K.Segmented { options = { { "", "Browser's" }, { "dark", "Dark" }, { "light", "Light" }, { "system", "System" } }, option_w = 82,
+				get = function() return look(1) end, set = function(v) if v == "" then set("look", "") else own(v) end end },
+			K.row { w_full = true, gap = 8, items = "center", table.unpack(tints) } },
 		K.column { w_full = true, gap = 8,
 			K.text("Icon", "small", c("text_secondary"), { weight = 600 }),
 			K.row { w_full = true, h = 36, px = 10, gap = 8, items = "center", rounded = 10, bg = c("panel"),

@@ -96,7 +96,7 @@ function tab(r: any, docked: boolean, half: boolean?): any
 	-- Settings › Tabs › Keep active tab in view.
 	ui.effect(function() if on() and el and M.get("sticky_tab") ~= false then reveal(true) end end)
 	return K.row {
-		on_mount = function(e) el = e if on() then reveal(false) end end,
+		on_mount = function(e) el = e M.rowOf[id] = e if on() then reveal(false) end end,
 		-- The page's picture on a pause, as the sidebar's rows show it.
 		tooltip = require("./sidebar").preview(id), tooltip_delay = 800, tooltip_placement = { side = "bottom", align = "start", offset = 6 },
 		-- Settings › Appearance › Tab size; Scrolling tabs off, they narrow until they all fit instead.

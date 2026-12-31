@@ -57,6 +57,7 @@ function M.pref(key: string): string
 	if v ~= nil then return v end
 	return prefs:get()[key] or ""
 end
+function M.peekPref(key: string): string return prefSet:peek()[key] or prefs:peek()[key] or "" end
 function M.setPref(key: string, value: string)
 	if key == "language" then require("./l10n").lang:set(value) end
 	prefSet:set_key({ key }, value)
@@ -99,6 +100,20 @@ end
 local systemLight = false
 -- A private window (`--private`, the host's): nothing it does is kept.
 M.private = ui.shared("private", false):peek() == true
+-- What it's painted from: the space in front's own theme (its `look`, "theme,tint,seed": ui/dialog.luau's space
+-- editor), else the settings'. Changed anywhere, it changes there.
+local LOOK = { theme = 1, tint = 2, seed = 3 }
+function M.ownLook(): { string }?
+	local sp = M.spaces:get()[M.space:get()]
+	local own = string.split(sp and sp.look or "", ",")
+	return if #own == 3 and not M.private then own else nil
+end
+function M.look(key: string): string
+	local own = M.ownLook()
+	return if own then own[LOOK[key]] else M.get(key) or ""
+end
+-- The one painted last, and the colour of the site in front (Settings › Appearance › Colour of the site), or "".
+local looked, siteColor = "", ""
 function M.applyTheme(instant: boolean?)
 	-- Its own dark violet whatever the appearance (theme.rs `Palette::private`, as the host builds it).
 	if M.private then
@@ -106,10 +121,15 @@ function M.applyTheme(instant: boolean?)
 		M.light:set(false)
 		return
 	end
-	local s = M.settings:peek()
-	local light = s.theme == "light" or (s.theme == "system" and systemLight)
-	local seed = if type(s.seed) == "string" and #s.seed == 6 then s.seed else nil
-	local pal = Tk.build(light, s.tint, seed)
+	local theme, tint, seed: any = M.look("theme"), M.look("tint"), M.look("seed")
+	looked = `{theme},{tint},{seed}`
+	local light = theme == "light" or (theme == "system" and systemLight)
+	if siteColor ~= "" then
+		-- Lightly: its hue, with less of its strength.
+		local L, a, b = Tk.oklab(siteColor)
+		seed = Tk.lch(L, math.min(math.sqrt(a * a + b * b), 0.045), math.atan2(b, a))
+	end
+	local pal = Tk.build(light, tint, if type(seed) == "string" and #seed == 6 then seed else nil)
 	Tk.apply(pal, instant)
 	M.light:set(light)
 end
@@ -120,6 +140,13 @@ M.swipeFrom = function(): { number }? return nil end
 function M.setTheme(key: string, value: any): boolean
 	local SW = require("./swipe")
 	if SW.busy() then return false end
+	local own = M.ownLook()
+	if own and LOOK[key] then
+		own[LOOK[key]] = value
+		if key == "tint" then own[LOOK.seed] = "" end
+		ui.invoke("space_edit", `{M.space:peek() - 1}|look:{table.concat(own, ",")}`)
+		return true
+	end
 	-- The mode or a preset changing goes across the window as a wave (ui/swipe.luau, egui's swipe_theme).
 	if (key == "theme" or key == "tint") and M.peek(key) ~= value then
 		SW.run(function() M.setThemeNow(key, value) end, M.swipeFrom(), M.get("reduce_motion") == true)
@@ -268,10 +295,21 @@ M.tabs = ui.computed(function()
 end)
 M.spaces = ui.computed(function()
 	local out = {}
-	for _, sp in host_model:get().spaces do table.insert(out, { name = sp.name, icon = sp.icon, color = sp.color or 0, own = sp.own == true }) end
+	for _, sp in host_model:get().spaces do table.insert(out, { name = sp.name, icon = sp.icon, color = sp.color or 0, own = sp.own == true, look = sp.look or "" }) end
 	return out
 end)
 M.space = ui.computed(function() return host_model:get().space + 1 end)
+-- Into a space with a theme of its own, or as a space's changes: the theme's wave takes it across the window.
+ui.effect(function()
+	local now = `{M.look("theme")},{M.look("tint")},{M.look("seed")}`
+	ui.after(0, function()
+		if looked == "" or looked == now or M.private then return end
+		local SW = require("./swipe")
+		-- A colour picked along the picker is eased into, as it always is.
+		if SW.busy() or looked:match("^.*,") == now:match("^.*,") then M.applyTheme()
+		else SW.run(function() M.applyTheme(true) end, M.swipeFrom(), M.peek("reduce_motion") == true) end
+	end)
+end)
 ui.effect(function()
 	M.space:get()
 	ui.window.release_frames()
@@ -358,12 +396,17 @@ function M.newTab(after: number?)
 	return M.active:peek()
 end
 -- Closed with a way back: the notice's Undo (Settings › Tabs, off at first) opens them where they were (a new tab holds nothing to bring back).
+-- Each tab's row, while it shows (ui/dissolve.luau).
+M.rowOf = {} :: { [number]: any }
 function M.closeTabs(ids: { number })
 	local back, front = {}, M.active:peek()
 	for _, id in ids do
 		local t = M.tab(id)
 		if t and t.url ~= "" then table.insert(back, id) end
 		ui.invoke("tab_close", id)
+		-- Many at once just go.
+		if t and #ids <= 8 then require("./dissolve").close(t, M.rowOf[id]) end
+		M.rowOf[id] = nil
 	end
 	if #back == 0 or M.pref("close_notice") ~= "1" then return end
 	M.toast(if #back == 1 then "Tab closed" else require("./l10n").f("{} tabs closed", (#back)), nil, nil, { label = "Undo", run = function()
@@ -617,6 +660,14 @@ function M.navigate(q: string)
 end
 -- The page in front, as the host reads it from CEF (url, title, loading, back, forward).
 M.page = ui.shared("page", { url = "", title = "", loading = false, back = false, forward = false, lang = "", article = false, translated = "" })
+-- One still loading has no icon yet: the colour of the page before stays till it has.
+ui.effect(function()
+	local pg = M.page:get()
+	local color = if M.pref("site_color") == "1" and not M.private then pg.color or "" else ""
+	if color == siteColor or (pg.loading and color == "" and M.pref("site_color") == "1") then return end
+	siteColor = color
+	ui.after(0, function() M.applyTheme() end)
+end)
 M.spin = ui.state("reload_spin", 0)
 -- Reload, or while the page loads, stop it (the reload button turns into an X).
 function M.reloadOrStop()
@@ -760,7 +811,7 @@ M.SHORTCUTS = {
 	{ "reopen_tab", "Reopen closed tab", "Tabs", { "ctrl+shift+t" } }, { "next_tab", "Next tab", "Tabs", { "ctrl+tab" } },
 	{ "prev_tab", "Previous tab", "Tabs", { "ctrl+shift+tab" } }, { "reload", "Reload", "Tabs", { "ctrl+r", "f5" } },
 	{ "bookmark", "Bookmark this tab", "Tabs", { "ctrl+d" } }, { "copy_link", "Copy page link", "Tabs", { "ctrl+shift+c", "ctrl+shift+s" } },
-	{ "bookmarks_bar", "Show bookmarks bar", "Tabs", { "ctrl+shift+b" } },
+	{ "overview", "All tabs", "Tabs", { "ctrl+shift+a" } }, { "bookmarks_bar", "Show bookmarks bar", "Tabs", { "ctrl+shift+b" } },
 	{ "mute_tab", "Mute or unmute tab", "Tabs", { "ctrl+m" } }, { "duplicate_tab", "Duplicate tab", "Tabs", {} },
 	{ "pin_tab", "Pin or unpin tab", "Tabs", {} }, { "close_others", "Close other tabs", "Tabs", {} },
 	{ "find", "Find in page", "Page", { "ctrl+f" } }, { "zoom_in", "Zoom in", "Page", { "ctrl+=" } },

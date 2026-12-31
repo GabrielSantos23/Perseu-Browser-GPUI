@@ -15,6 +15,7 @@ use zgx_script::{ScriptHost, Value};
 
 mod fade;
 mod logins;
+mod looks;
 pub(crate) mod notes;
 mod pages;
 mod pictures;
@@ -317,6 +318,7 @@ fn build(cx: &mut WindowContext, start: Start) {
     host.shared("theme", Value::from_json(&theme_json()).unwrap_or_default());
     // A private window (`--private`): its own violet palette whatever the appearance, its own new tab.
     host.shared("private", Value::Bool(store::private()));
+    host.shared("window", id as f64);
     // Settings › Protected video (drm.rs): whether the build has WebView2, and the sites it already sends there.
     // WebView2's profile for this window's DRM pages (ui/edge.luau): the shell profile's own, so logins stay apart;
     // in memory for a private window.
@@ -605,7 +607,7 @@ fn build(cx: &mut WindowContext, start: Start) {
         // The spaces are every window's.
         for w in wins::others(false) { w.model.borrow_mut().add_space(name) }
     });
-    // Settings › Spaces: "i|name", "i|icon:<name>", or the index to delete.
+    // Settings › Spaces: "i|name", "i|icon:<name>", "i|look:<theme,tint,seed>", or the index to delete.
     host.counted("space_edit", move |v| {
         let Value::Str(s) = &v else { return };
         let Some((i, what)) = s.split_once('|') else { return };
@@ -616,6 +618,8 @@ fn build(cx: &mut WindowContext, start: Start) {
                 m.edit_space(i, None, Some(icon), None)
             } else if let Some(c) = what.strip_prefix("color:") {
                 m.edit_space(i, None, None, c.parse().ok())
+            } else if let Some(look) = what.strip_prefix("look:") {
+                if let Some(s) = m.spaces.get_mut(i) { s.4 = look.to_string() }
             } else {
                 m.edit_space(i, Some(what), None, None)
             }
@@ -896,6 +900,7 @@ fn build(cx: &mut WindowContext, start: Start) {
     // What Settings' buttons say back (main.rs's toasts), shown by the loop.
     let notes: Rc<RefCell<Vec<String>>> = Rc::default();
     productivity::actions(&host, &win, &notes);
+    looks::actions(&host, &win, cx, &notes);
     crate::assistant::actions(&host, &win);
     {
         let win = win.clone();
@@ -1156,7 +1161,7 @@ fn build(cx: &mut WindowContext, start: Start) {
                 let t = (v.last as i64 + shift).rem_euclid(86_400);
                 if let Some(serde_json::Value::Array(rows)) = days.last_mut().and_then(|d| d.get_mut("rows")) {
                     rows.push(serde_json::json!({"url": v.url, "title": if v.title.is_empty() { &v.url } else { &v.title },
-                        "host": site, "icon": has, "said": said.get(&v.url), "time": format!("{:02}:{:02}", t / 3600, t / 60 % 60)}));
+                        "host": site, "icon": has, "said": said.get(&v.url), "pic": looks::picture_of(&v.url), "time": format!("{:02}:{:02}", t / 3600, t / 60 % 60)}));
                 }
             }
             page.set(Value::from_json(&serde_json::json!({"q": q, "days": days}).to_string()).unwrap_or_default());
@@ -1176,6 +1181,7 @@ fn build(cx: &mut WindowContext, start: Start) {
             h.borrow_mut().forget(url);
             h.borrow_mut().save();
             crate::history_text::forget(url);
+            looks::forget_picture(url);
             query(&asked.borrow());
         });
     }
@@ -1185,7 +1191,7 @@ fn build(cx: &mut WindowContext, start: Start) {
             let mut h = history.borrow_mut();
             h.clear();
             h.save();
-            if !store::private() { crate::history_text::clear() }
+            if !store::private() { crate::history_text::clear(); looks::forget_pictures() }
             if let Some(w) = w.borrow().as_ref() { w.clear_cookies() }
             m.borrow_mut().forget_closed();
             notes.borrow_mut().push("History and cookies cleared".into());
@@ -1454,7 +1460,8 @@ fn build(cx: &mut WindowContext, start: Start) {
         if let (Some(w), Some(t)) = (w.borrow().as_ref(), m.tab(m.active)) { w.capture_whole(t.id, &t.url) }
     });
     {
-        let (grab, notes) = (grab.clone(), notes.clone());
+        let grab = grab.clone();
+        let (shot_shared, shot_n) = (host.shared("shot", Value::from_json(r#"{"n":0}"#).unwrap_or_default()), std::cell::Cell::new(0.0));
         // "x,y,w,h" as fractions of the picture, or nothing to put it away.
         host.counted("grab_take", move |v| {
             me().grab_shown.set(false);
@@ -1469,8 +1476,11 @@ fn build(cx: &mut WindowContext, start: Start) {
             let part = image::imageops::crop_imm(&img, x0, y0, w, h).to_image();
             let copied = crate::win::copy_rgba(w, h, part.as_raw());
             let path = web::screenshot_path(&site);
+            *me().shot.borrow_mut() = Some((site, part.clone()));
             std::thread::spawn(move || { let _ = part.save(&path); });
-            notes.borrow_mut().push(if copied { "Screenshot copied · saved to Downloads" } else { "Screenshot saved to Downloads" }.into());
+            // The notice, with Edit (ui/markup.luau).
+            shot_n.set(shot_n.get() + 1.0);
+            shot_shared.set(Value::from_json(&serde_json::json!({"n": shot_n.get(), "w": w, "h": h, "copied": copied}).to_string()).unwrap_or_default());
         });
     }
     // The height of the screen the window is on, taskbar out, in points: a whole menu's room (ui/kit.luau).
@@ -1580,6 +1590,8 @@ fn build(cx: &mut WindowContext, start: Start) {
         let mut stored_icon: std::collections::HashMap<u32, String> = Default::default();
         let (mut last_suggested, mut history_saved) = (String::new(), std::time::Instant::now());
         let (mut last_install, mut last_pw, mut last_dl, mut last_sl, mut last_code, mut last_ew) = (String::new(), String::new(), String::new(), String::new(), String::new(), String::new());
+        let mut cover = (String::new(), false);
+        let mut site_color = (0u32, u64::MAX, String::new());
         let (mut last_player, mut last_song, mut last_split) = (String::new(), String::new(), String::new());
         let mut grab_n = 0.0;
         // Each page's pictures (main.rs's snapshots): when its load ended, when it was last taken, whether it
@@ -1685,6 +1697,15 @@ fn build(cx: &mut WindowContext, start: Start) {
                                 notes.borrow_mut().push(crate::l10n::t(if what == "mark-long" { "That's too long to highlight. Pick a shorter part" } else { "This text can't be highlighted" }).to_string());
                             }
                         }
+                    }
+                    web::Event::Note(state, what) if what.starts_with("boost-pick=") => {
+                        let Some(id) = w.id_of(&state).filter(|id| me().boosting.get() == Some(*id)) else { continue };
+                        me().boosting.set(None);
+                        let (url, rule) = (state.lock().unwrap().url.clone(), what["boost-pick=".len()..].to_string());
+                        if rule.is_empty() || rule.len() > 4000 { continue }
+                        looks::boosted(&url, &rule);
+                        for script in crate::boost::scripts(&url) { w.run_js(id, &script) }
+                        notes.borrow_mut().push("Boost saved".into());
                     }
                     web::Event::Note(state, what) if what.starts_with("speak") => {
                         let Some(id) = w.id_of(&state).filter(|id| me().reading.get() == Some(*id)) else { continue };
@@ -2067,11 +2088,23 @@ fn build(cx: &mut WindowContext, start: Start) {
                 let pj = match player.get().and_then(|(id, _)| m.tab(id)) {
                     Some(t) => {
                         let md = w.read(t.id, |s| s.media.clone()).flatten();
+                        // The song's cover, as `host:cover`; none stands while the next one comes.
+                        let url = md.as_ref().map(|x| x.cover.clone()).unwrap_or_default();
+                        if url != cover.0 {
+                            if !url.is_empty() { w.fetch_cover(t.id, &url) }
+                            cover = (url, false);
+                        }
+                        if !cover.1 {
+                            if let Some(i) = web::cover(&cover.0) {
+                                icon_host.image("cover", zgx::image::ImageData::new(i.size[0] as u32, i.size[1] as u32, i.rgba).ok().map(std::sync::Arc::new));
+                                cover.1 = true;
+                            }
+                        }
                         let (title, artist, dur, pos, prev, next) = md.as_ref().map_or((String::new(), String::new(), 0.0, 0.0, false, false),
                             |x| (x.title.clone(), x.artist.clone(), x.duration, x.now(), x.prev, x.next));
                         serde_json::json!({"tab": t.id, "title": if title.is_empty() { t.title.clone() } else { title }, "artist": artist,
                             "host": web::host(&t.url).trim_start_matches("www.").to_string(), "duration": dur.round(), "pos": pos.floor(),
-                            "playing": t.audio, "prev": prev, "next": next, "muted": t.muted}).to_string()
+                            "playing": t.audio, "prev": prev, "next": next, "muted": t.muted, "cover": if cover.1 { cover.0.as_str() } else { "" }}).to_string()
                     }
                     None => r#"{"tab":0}"#.to_string(),
                 };
@@ -2362,7 +2395,12 @@ fn build(cx: &mut WindowContext, start: Start) {
                 }
             }
             if id == 0 { LOADING.store(w.read(tab, |s| s.loading || s.url.is_empty()).unwrap_or(false), Ordering::Relaxed) }
-            let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "secure": s.secure, "broke": s.broke, "stopped": s.stopped, "lang": s.lang, "article": s.article, "translated": s.translated, "back": s.back, "forward": s.forward, "found": [s.found.0, s.found.1]}).to_string());
+            // The site's own colour, read from its icon as that changes (Settings › Appearance › Colour of the site).
+            if let Some((key, color)) = w.read(tab, |s| (site_color.0, site_color.1) != (tab, s.icon_gen)).filter(|&new| new)
+                .and_then(|_| w.read(tab, |s| (s.icon_gen, s.icon.as_ref().and_then(|i| web::icon_color(&i.rgba)).unwrap_or_default()))) {
+                site_color = (tab, key, color);
+            }
+            let json = w.read(tab, |s| serde_json::json!({"url": s.url, "title": s.title, "loading": s.loading, "secure": s.secure, "broke": s.broke, "stopped": s.stopped, "color": site_color.2, "lang": s.lang, "article": s.article, "translated": s.translated, "back": s.back, "forward": s.forward, "found": [s.found.0, s.found.1]}).to_string());
             if let Some(json) = json.or_else(|| Some(r#"{"url":"","title":"","loading":false,"back":false,"forward":false}"#.into())) {
                 if json != last {
                     page.set(Value::from_json(&json).unwrap_or_default());
@@ -2630,13 +2668,23 @@ fn bookmarks_json(host: &ScriptHost) -> String {
 }
 
 /// Light mode, as the palette and the new tab's mark both read it (System follows Windows' apps).
-fn light_mode() -> bool { (setting("theme") == "light" || (setting("theme") == "system" && crate::win::apps_light())) && !store::private() }
+fn light_mode() -> bool { let theme = look().0; (theme == "light" || (theme == "system" && crate::win::apps_light())) && !store::private() }
+
+/// The theme, tint and seed that show: the space in front's own, or the settings' (ui/model.luau `M.look`).
+fn look() -> (String, String, String) {
+    let own = me().model.try_borrow().ok().and_then(|m| m.spaces.get(m.space).map(|s| s.4.clone())).unwrap_or_default();
+    match own.split(',').collect::<Vec<_>>()[..] {
+        [theme, tint, seed] => (theme.into(), tint.into(), seed.into()),
+        _ => (setting("theme"), setting("tint"), setting("seed")),
+    }
+}
 
 fn palette() -> crate::theme::Palette {
     use crate::theme::Palette;
     let light = light_mode();
-    let seed = Some(setting("seed")).filter(|s| s.len() == 6).map(|s| crate::theme::hex(&s));
-    if store::private() { Palette::private() } else { Palette::build(light, &setting("tint"), seed) }
+    let (_, tint, seed) = look();
+    let seed = Some(seed).filter(|s| s.len() == 6 && s.bytes().all(|b| b.is_ascii_hexdigit())).map(|s| crate::theme::hex(&s));
+    if store::private() { Palette::private() } else { Palette::build(light, &tint, seed) }
 }
 
 fn theme_json() -> String {

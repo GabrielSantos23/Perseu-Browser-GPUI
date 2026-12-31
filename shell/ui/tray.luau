@@ -23,13 +23,13 @@ end
 
 local function mode(): any
 	return K.Segmented { options = { { "system", "Auto" }, { "light", "Light" }, { "dark", "Dark" } }, option_w = (INNER - 4) / 3,
-		get = function() return M.get("theme") end, set = function(v) M.setTheme("theme", v) end }
+		get = function() return M.look("theme") end, set = function(v) M.setTheme("theme", v) end }
 end
 
 -- A preset as a little window in its own colours: a sidebar, the page, two lines and the accent's pill.
 local function tile(id: string, name: string): any
 	local p = Tk.preset(id)
-	local on = function() return M.get("tint") == id and (M.get("seed") or "") == "" end
+	local on = function() return M.look("tint") == id and (M.look("seed") or "") == "" end
 	local ink = if p.light then "#1A1A18" else "#EDEBE5"
 	local tw = (INNER - 3 * 8) / 4
 	return K.column { w = tw, gap = 6, items = "center", on_click = function() M.setTheme("tint", id) end, label = name, cursor = "pointer",
@@ -50,7 +50,7 @@ end
 local function seeds(): any
 	local out = { w_full = true, items = "center", justify = "between", px = 2 }
 	for _, h in Tk.SEEDS do
-		local on = function() return (M.get("seed") or ""):upper() == h end
+		local on = function() return (M.look("seed") or ""):upper() == h end
 		table.insert(out, K.div { w = 26, h = 26, rounded = 13, items = "center", justify = "center", border = 1.5, label = "#" .. h,
 			border_color = function() return if on() then c("text") else "#00000000" end,
 			on_click = function() M.setTheme("seed", h) end,
@@ -61,7 +61,7 @@ local function seeds(): any
 	for i = 0, 12 do table.insert(rainbow, "#" .. Tk.lch(0.72, 0.15, i / 12 * 2 * math.pi)) end
 	table.insert(out, K.div { w = 26, h = 26, rounded = 13, items = "center", justify = "center", border = 1.5, label = "Custom colour",
 		border_color = function()
-			local s = M.get("seed") or ""
+			local s = M.look("seed") or ""
 			return if custom:get() or (#s == 6 and not isSeed(s)) then c("text") else "#00000000"
 		end,
 		on_click = function() custom:set(true) end,
@@ -70,7 +70,7 @@ local function seeds(): any
 end
 
 local function seedHex(): string
-	local s = M.get("seed") or ""
+	local s = M.look("seed") or ""
 	if #s == 6 then return s:upper() end
 	M.light:get()
 	local a = tostring(Tk.value("accent") or ""):gsub("[^%x]", ""):sub(1, 6):upper()
@@ -90,7 +90,7 @@ local function field(): any
 		local u = math.clamp((e.x - el.x) / el.width, 0, 1)
 		local v = math.clamp((e.y - el.y) / el.height, 0, 1)
 		local s = Tk.lch(0.7, 0.16 * v, hueAt(u)):upper()
-		if s ~= (M.peek("seed") or ""):upper() then M.setTheme("seed", s) end
+		if s ~= (M.look("seed") or ""):upper() then M.setTheme("seed", s) end
 	end
 	local held = false
 	local knob = ui.computed(function()
@@ -153,17 +153,23 @@ local function percent(label: string, key: string, max: number, default: number)
 			align = "right", tabular = true } }
 end
 local function wallpaper(): any
+	local LV = require("./living")
 	local set = function() return wall:get() > 0 end
+	local some = function() return set() or LV.on() end
 	return K.column { w_full = true, gap = 8,
+		K.row { w_full = true, h = 32, pl = 4, gap = 8, items = "center",
+			K.icon("sparkles", 14, c("text_secondary")),
+			ui.text { require("./l10n").wrap("Living wallpaper"), literal = true, text_size = t("body"), weight = 500, color = c("text"), grow = 1 },
+			K.Select { options = LV.OPTIONS, get = function() return M.pref("nt_live") end, set = function(v) M.setPref("nt_live", v) end, w = 130 } },
 		row("image", "Wallpaper", pickWallpaper, K.row { gap = 6, items = "center",
 			ui.show(set, ui.image { src = "host:nt_wall", w = 34, h = 22, rounded = 5, fit = "cover" }),
 			ui.show(set, K.iconButton { icon = "x", size = 24, glyph = 12, tip = "Remove wallpaper",
 				run = function() ui.invoke("nt_wallpaper", "") end }),
 			ui.show(function() return not set() end,
 				ui.text { require("./l10n").wrap("Choose…"), literal = true, text_size = t("small"), color = c("text_tertiary") }) }),
-		ui.show(set, K.column { w_full = true, gap = 4,
+		ui.show(some, K.column { w_full = true, gap = 4,
 			percent("Opacity", "nt_wall_opacity", 100, 100),
-			percent("Dots", "nt_wall_dots", 100, 50),
+			ui.show(function() return not LV.on() end, function() return percent("Dots", "nt_wall_dots", 100, 50) end),
 			percent("Glass", "nt_wall_glass", 100, 50) }),
 	}
 end

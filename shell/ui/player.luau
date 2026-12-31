@@ -61,10 +61,41 @@ local function fav(size: number): any
 		function() return B.favicon(tab(), size) end, { w = size, h = size })
 end
 
+-- The song's cover (`host:cover`), or its site's icon while there's none.
+local function hasCover(): boolean return (p().cover or "") ~= "" end
+local function art(size: number, icon: number): any
+	return ui.show(hasCover, function() return ui.each(ui.computed(function() return { p().cover } end), function()
+		return ui.image { src = "host:cover", w = size, h = size, rounded = math.min(8, size / 5), fit = "cover", shrink = 0, pointer_events = false }
+	end, { key = function(u) return u end }) end, function() return fav(icon) end)
+end
+-- Three bars that move while it sounds, and lie low when it's paused.
+local beat = ui.state("player_beat", 0)
+local beating: any = nil
+ui.effect(function()
+	local on = p().tab ~= 0 and p().playing == true and p().muted ~= true and not M.get("reduce_motion")
+	if on == (beating ~= nil) then return end
+	if beating then beating:pause() beating = nil
+	else beating = anime.animate(beat, { value = { 0, 1 }, duration = 2400, ease = "linear", loop = true }) end
+end)
+local function bars(): any
+	local out = { w = 14, h = 14, gap = 2, items = "end", justify = "center", shrink = 0, aria_hidden = true, pointer_events = false }
+	for i = 1, 3 do
+		table.insert(out, K.div { w = 3, rounded = 1.5, bg = c("text_secondary"),
+			h = function()
+				if not (p().playing and not p().muted) then return 3 end
+				-- Whole turns of each in the loop, or it would jump as it starts over.
+				local a = beat:get() * 2 * math.pi
+				return 3 + 10 * (0.5 + 0.5 * math.sin(a * (i + 1) + i * 2)) * (0.65 + 0.35 * math.sin(a * 5 + i))
+			end })
+	end
+	return K.row(out)
+end
+
 local function rest(): any
 	return K.row { w_full = true, h = 36, pl = 8, pr = 4, gap = 8, items = "center",
-		fav(16),
+		art(24, 16),
 		ui.text { title, text_size = t("body"), color = c("text_secondary"), grow = 1, min_w = 0, truncate = true },
+		bars(),
 		playButton(),
 		K.div { hidden = function() return M.active:get() == p().tab end,
 			button(function() return "arrow-right" end, function() return "Show Tab" end, function() M.activate(player:peek().tab) end) } }
@@ -74,6 +105,7 @@ local function open(): any
 	return K.column { w_full = true, pt = 6, pb = 4, px = 10, gap = 6,
 		-- The song and who sings it, Identify Song, and Clear Song once one is named.
 		K.row { w_full = true, gap = 4, items = "start", pr = -6,
+			ui.show(hasCover, function() return K.div { pt = 4, pr = 6, shrink = 0, art(44, 16) } end),
 			K.column { grow = 1, min_w = 0, gap = 2, pt = 4,
 				ui.text { title, text_size = t("body"), weight = 500, color = c("text"), truncate = true },
 				ui.text { subtitle, text_size = t("small"), color = c("text_secondary"), truncate = true } },
@@ -109,6 +141,10 @@ function Player.view(): any
 			absolute = true, left = 0, right = 0, bottom = 0, z = 5, rounded = 10, bg = c("wash"), border = 1, border_color = c("wash_line"), overflow = "hidden",
 			shadow = { x = 0, y = 2, blur = 6, spread = 0, color = "#0000001F" },
 			on_hover = hover,
+			-- The cover, blurred, colours the card; the theme's own colour over it keeps the text readable.
+			ui.show(hasCover, function() return K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, overflow = "hidden", pointer_events = false,
+				ui.image { src = "host:cover", absolute = true, left = -20, right = -20, top = -20, bottom = -20, fit = "cover", blur = 24 },
+				K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, bg = function() return Tk.live("window"):sub(1, 7) .. "B8" end } } end),
 			layout = "height", layout_duration = Tk.motion.medium, layout_clip = true,
 			-- Open while it listens for the song, too: it says what it heard there.
 			ui.each(ui.computed(function()

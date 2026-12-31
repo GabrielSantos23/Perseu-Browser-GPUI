@@ -165,6 +165,7 @@ function Menus.spaces(): { any }
 		{ label = "New window", icon = "app-window", keys = "Ctrl+N", run = function() ui.invoke("window_new") end },
 		{ label = "New private window", icon = "venetian-mask", keys = "Ctrl+Shift+N", run = function() ui.invoke("private_window") end },
 		"sep",
+		{ label = "All tabs", icon = "layout-grid", keys = "Ctrl+Shift+A", run = function() require("./overview").toggle() end },
 		{ label = "History", icon = "history", keys = "Ctrl+H", run = function() M.openOwn("history") end },
 		{ label = "Recently closed", icon = "rotate-ccw", sub = M.closedItems() },
 		{ label = "Archived tabs", icon = "archive", sub = M.archivedItems() },

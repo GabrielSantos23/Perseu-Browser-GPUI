@@ -45,6 +45,9 @@ pub struct Win {
     pub ask_type: RefCell<Option<(u32, String, std::time::Instant)>>,
     /// A highlight being made (ui/pagemenu.luau): its tab and note, until the page says what's selected.
     pub marking: RefCell<Option<(u32, String)>>,
+    /// The tab an element is being picked in (zgx_host/looks.rs), and the last screenshot, with its site.
+    pub boosting: Cell<Option<u32>>,
+    pub shot: RefCell<Option<(String, image::RgbaImage)>>,
     /// The tab reader mode was last opened in: only it may be read aloud.
     pub reading: Cell<Option<u32>>,
     /// The tab switcher is up: Ctrl let go switches (ui/switcher.luau).
@@ -72,7 +75,7 @@ impl Win {
             id, private, host: RefCell::new(Some(host)), window: cx.window.clone(), windows: cx.windows.clone(),
             model: Rc::new(RefCell::new(model)), card: Cell::new((crate::zgx_host::SIDEBAR + crate::zgx_host::GUTTER, crate::zgx_host::GUTTER, crate::zgx_host::GUTTER)),
             card_top: Cell::new(true), actions: Default::default(), hwnd: Default::default(), web: Default::default(), onboarding: Default::default(), cover: Default::default(),
-            top_cover: Default::default(), split: Default::default(), split_preview: Default::default(), gemini: Default::default(), ask_page: Default::default(), marking: Default::default(), reading: Default::default(), ask_type: Default::default(),
+            top_cover: Default::default(), split: Default::default(), split_preview: Default::default(), gemini: Default::default(), ask_page: Default::default(), marking: Default::default(), boosting: Default::default(), shot: Default::default(), reading: Default::default(), ask_type: Default::default(),
             switcher_watch: Default::default(), grab_shown: Default::default(), modal: Default::default(), panel: Default::default(), edge: Default::default(), waking: Default::default(), chat: Default::default(), filling: Default::default(),
         })
     }

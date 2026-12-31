@@ -920,7 +920,7 @@ end
 -- hairline), the wash in the theme's own colour so their text reads on any picture, as strong as `nt_wall_glass` says
 -- (zgx's backdrop blur draws white here, so there's none); `plain` and `plainHover` without a wallpaper.
 local ntWall = ui.shared("nt_wall", 0)
-function B.ntGlassOn(): boolean return not M.private and ntWall:get() > 0 end
+function B.ntGlassOn(): boolean return not M.private and (ntWall:get() > 0 or require("./living").on()) end
 local function alpha(color: string, a: number): string
 	local hex = color:gsub("^#", "")
 	return "#" .. hex:sub(1, 6) .. string.format("%02X", math.floor(math.clamp(a, 0, 1) * 255 + 0.5))

@@ -179,7 +179,7 @@ fn account_take(done: AccountDone) {
             for w in &windows {
                 let mut m = w.model.borrow_mut();
                 for (i, name) in &renamed { m.edit_space(*i, Some(name), None, None) }
-                for (name, icon, color, _) in &new {
+                for (name, icon, color, ..) in &new {
                     m.add_space(name);
                     let last = m.spaces.len() - 1;
                     m.edit_space(last, None, Some(icon), Some(*color));

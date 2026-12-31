@@ -2,12 +2,13 @@
 /// Those that follow the person to their other computers (account.rs): how it looks and works. Left out: what's this
 /// computer's (folders, files, devices, DRM), what's been shown once, and what protects it, set on each by hand.
 pub const SYNCED: &[&str] = &[
-    "placement", "sidebar_bar", "sidebar_side", "auto_hide_top", "top_on_newtab", "loading_bar", "expand_on_hover", "theme", "tint", "seed",
+    "placement", "sidebar_bar", "sidebar_side", "auto_hide_top", "top_on_newtab", "loading_bar", "expand_on_hover", "theme", "tint", "seed", "site_color",
     "omnibox_style", "show_full_url", "bookmarks_bar", "assistant_button", "downloads_button", "extensions_button", "reduce_motion",
     "search_engine", "custom_engine", "ctrl_t", "new_tab_button", "suggestions", "links_open", "links_beside", "close_notice", "language", "tab_size", "scroll_tabs", "sticky_tab",
     "sleep_after", "memory_saver", "never_sleep", "sleep_soon", "keep_pinned_awake", "translate", "translate_to", "translate_others", "translate_langs",
     "reader_button", "ask_provider", "ask_open", "ask_tab", "ask_remember", "newtab_mode", "archive_idle", "archive_after", "archive_keep", "archive_audio",
     "archive_pinned", "archive_scope", "pins_everywhere", "spaces_style", "keymap", "ctrl_tab", "ctrl_digits", "show_chats", "show_bookmarks", "text_size", "card_style", "notifications",
+    "nt_live", "nt_clock", "nt_weather", "nt_city", "nt_sites", "nt_recent", "history_view",
 ];
 
 pub const DEFAULTS: &[(&str, &str)] = &[
@@ -21,6 +22,8 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("expand_on_hover", "1"),
     ("theme", "dark"),
     ("tint", "sage"),
+    // The window takes the colour of the site in front (ui/model.luau `M.applyTheme`).
+    ("site_color", "0"),
     ("omnibox_style", "floating"),
     // Once: the click on the address opens the command menu for everyone, whatever was saved before (app.luau).
     ("omnibox_v2", "0"),
@@ -164,6 +167,16 @@ pub const DEFAULTS: &[(&str, &str)] = &[
     ("nt_wall_opacity", "100"),
     ("nt_wall_dots", "50"),
     ("nt_wall_glass", "50"),
+    // One that moves in its place (ui/living.luau): "", "aurora", "rain", "stars" or "waves".
+    ("nt_live", ""),
+    // The new tab's widgets (ui/widgets.luau), and the city the weather is asked for, as typed.
+    ("nt_clock", "0"),
+    ("nt_weather", "0"),
+    ("nt_city", ""),
+    ("nt_sites", "0"),
+    ("nt_recent", "0"),
+    // The History page as a list or as pictures (ui/history.luau).
+    ("history_view", "list"),
     ("never_sleep", ""),
     ("pins_everywhere", "1"),
     ("spaces_style", "row"),

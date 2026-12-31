@@ -49,6 +49,31 @@ local function row(r: any, first: boolean): any
 	if r.said then K.row { w_full = true, cursor = "pointer", on_click = function() ui.invoke("tab_open", r.url) end, pl = 44, pr = 16, pb = 12, ui.text { (r.said:gsub("%s+", " ")), literal = true, wrap = true, text_size = t("small"), color = c("text_tertiary"), shrink = 1, min_w = 0 } } else nil }
 end
 
+-- As pictures (`history_view`): the pages of `list` up to the `cards`th of all, those on the screen asked of the host.
+local cards = ui.state("history_cards", 48)
+local function pictured(): boolean return M.pref("history_view") == "pictures" end
+local function askPictures()
+	if not pictured() then return end
+	local urls, n = {}, 0
+	for _, d in page:get().days do for _, r in d.rows do
+		n += 1
+		if n <= cards:get() then table.insert(urls, r.url) end
+	end end
+	ui.invoke("page_pics", table.concat(urls, "\n"))
+end
+local function gallery(rows: { any }, room: number): any
+	local out: any = { w_full = true, flex_wrap = true, gap = 8, mb = 28, ml = -6 }
+	for i, r in rows do
+		if i > room then break end
+		local hot = ui.state(`hist_hot_{r.url}`, false)
+		table.insert(out, require("./widgets").card(r, 248, 148, { on_hover = function(inside: boolean) hot:set(inside) end,
+			K.div { absolute = true, top = 12, right = 12, rounded = 8, bg = c("glass"), opacity = function() return if hot:get() then 1 else 0 end,
+				K.iconButton { icon = "x", size = 26, glyph = 13, tip = "Remove from history", run = function() ui.invoke("history_forget", r.url) end } } },
+			K.text(r.time, "small", c("text_tertiary"), { shrink = 0 })))
+	end
+	return K.row(out)
+end
+
 -- Another computer's tabs, the first `n`, with Show more under them.
 local function tabRows(tabs: { any }, n: number, more: (() -> ())?): any
 	local rows = { w_full = true, gap = 0, rounded = 12, bg = c("group"), mb = 28 }
@@ -76,12 +101,15 @@ local function clear()
 end
 
 function H.view(): any
+	ui.effect(askPictures)
 	return ui.scroll { w_full = true, h_full = true, bg = c("page"), on_mount = function() ask() end,
 		K.row { w_full = true, justify = "center", pt = 84, pb = 80, px = 24,
 			K.column { w = 760, max_w = "100%", gap = 0,
 				K.row { w_full = true, gap = 8, items = "center", mb = 30,
 					K.text("History", "page_title", c("text"), { weight = 500, grow = 1 }),
-					K.row { w = 240, h = 32, px = 10, gap = 8, rounded = 8, items = "center", bg = c("raised"),
+					K.Segmented { options = { { "list", "List" }, { "pictures", "Pictures" } }, get = function() return M.pref("history_view") end,
+						set = function(v) M.setPref("history_view", v) end },
+					K.row { w = 200, h = 32, px = 10, gap = 8, rounded = 8, items = "center", bg = c("raised"),
 						K.icon("search", 13, c("text_muted")),
 						ui.input { value = search, grow = 1, min_w = 0, placeholder = require("./l10n").wrap("Search history"), placeholder_color = c("text_muted"),
 							bg = "#00000000", border = 0, px = 0, text_size = t("body"), color = c("text"), focus = { border = 0 },
@@ -110,13 +138,30 @@ function H.view(): any
 				ui.show(function() return #page:get().days == 0 end,
 					K.text(function() return if page:get().q == "" then "Pages you open show up here." else "No pages match." end,
 						"body", c("text_tertiary"), { ml = 2 })),
-				ui.each(ui.computed(function() return page:get().days end), function(d: any)
+				ui.each(ui.computed(function()
+					if not pictured() then return page:get().days end
+					-- The days there's room for, each with how many of its pages show.
+					local out, n = {}, 0
+					for _, d in page:get().days do
+						if n >= cards:get() then break end
+						table.insert(out, { label = d.label, rows = d.rows, room = cards:get() - n })
+						n += #d.rows
+					end
+					return out
+				end), function(d: any)
+					if d.room then return K.column { w_full = true, gap = 10, K.text(d.label, "body", c("text_secondary"), { weight = 500, ml = 2 }), gallery(d.rows, d.room) } end
 					local rows = { w_full = true, gap = 0, rounded = 12, bg = c("group"), mb = 28 }
 					for i, r in d.rows do table.insert(rows, row(r, i == 1)) end
 					return K.column { w_full = true, gap = 10,
 						K.text(d.label, "body", c("text_secondary"), { weight = 500, ml = 2 }),
 						K.column(rows) }
-				end, { key = function(d) return d.label .. #d.rows .. (d.rows[1] and d.rows[1].url .. (d.rows[1].said or "") or "") end }) } } }
+				end, { key = function(d) return (if d.room then `pictures {math.min(d.room, #d.rows)} ` else "") .. d.label .. #d.rows .. (d.rows[1] and d.rows[1].url .. (d.rows[1].said or "") or "") end }),
+				ui.show(function()
+					local n = 0
+					for _, d in page:get().days do n += #d.rows end
+					return pictured() and n > cards:get()
+				end, K.button { h = 32, px = 14, rounded = 16, bg = c("set_control"), hover = { bg = c("set_control_hover") }, color = c("text"), label = "Show more",
+					on_click = function() cards:set(cards:peek() + 48) end, K.text("Show more", "body", c("text"), { weight = 500 }) }) } } }
 end
 
 return H

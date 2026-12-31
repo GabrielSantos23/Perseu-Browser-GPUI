@@ -45,7 +45,7 @@ pub struct Model {
 impl Model {
     /// The egui shell's first spaces (main.rs `App::new`).
     fn default_spaces() -> Vec<store::Space> {
-        [("Work", "briefcase", 4), ("Personal", "house", 5), ("Research", "flask-conical", 6)].map(|(n, i, c)| (n.into(), i.into(), c, String::new())).into()
+        [("Work", "briefcase", 4), ("Personal", "house", 5), ("Research", "flask-conical", 6)].map(|(n, i, c)| (n.into(), i.into(), c, String::new(), String::new())).into()
     }
 
     pub fn new(spaces: Vec<store::Space>, saved: Vec<store::SavedTab>) -> Model {
@@ -320,7 +320,7 @@ impl Model {
     pub fn add_space(&mut self, name: &str) {
         let color = self.spaces.len() % crate::theme::SPACE_COLORS.len();
         let name = if name.trim().is_empty() { "New space" } else { name.trim() };
-        self.spaces.push((name.into(), "sparkle".into(), color, String::new()));
+        self.spaces.push((name.into(), "sparkle".into(), color, String::new(), String::new()));
     }
 
     /// Settings › Spaces: a space's name or icon.
@@ -358,8 +358,8 @@ impl Model {
                 if i > 0 { "," } else { "" }, t.id, q(&t.url), q(title), t.pinned, t.muted, t.loading, t.space, t.asleep, t.icon, t.snap, t.audio, t.news, store::is_chat(&t.url));
         }
         out.push_str(r#"],"spaces":["#);
-        for (i, (n, ic, c, jar)) in self.spaces.iter().enumerate() {
-            let _ = write!(out, r#"{}{{"name":{},"icon":{},"color":{},"own":{}}}"#, if i > 0 { "," } else { "" }, q(n), q(ic), serde_json::to_string(c).unwrap_or_default(), !jar.is_empty());
+        for (i, (n, ic, c, jar, look)) in self.spaces.iter().enumerate() {
+            let _ = write!(out, r#"{}{{"name":{},"icon":{},"color":{},"own":{},"look":{}}}"#, if i > 0 { "," } else { "" }, q(n), q(ic), serde_json::to_string(c).unwrap_or_default(), !jar.is_empty(), q(look));
         }
         let _ = write!(out, r#"],"space":{},"active":{},"closed":["#, self.space, self.active);
         for (i, (t, _)) in self.closed.iter().rev().take(15).enumerate() {
@@ -387,7 +387,7 @@ mod tests {
             m.close(id);
         }
         let t = |t: &Tab| serde_json::json!({"id": t.id, "url": t.url, "title": if t.title.is_empty() { &t.url } else { &t.title }, "pinned": t.pinned, "muted": t.muted, "loading": t.loading, "space": t.space, "asleep": t.asleep, "icon": t.icon, "snap": t.snap, "audio": t.audio, "news": t.news, "chat": store::is_chat(&t.url)});
-        let spaces: Vec<_> = m.spaces.iter().map(|(n, i, c, jar)| serde_json::json!({"name": n, "icon": i, "color": c, "own": !jar.is_empty()})).collect();
+        let spaces: Vec<_> = m.spaces.iter().map(|(n, i, c, jar, look)| serde_json::json!({"name": n, "icon": i, "color": c, "own": !jar.is_empty(), "look": look})).collect();
         let want = serde_json::json!({"tabs": m.tabs.iter().map(t).collect::<Vec<_>>(), "spaces": spaces, "space": m.space, "active": m.active, "closed": m.closed.iter().rev().map(|(t, _)| serde_json::json!({"id": t.id, "title": if t.title.is_empty() { &t.url } else { &t.title }})).collect::<Vec<_>>()});
         assert_eq!(serde_json::from_str::<serde_json::Value>(&m.json()).unwrap(), want);
     }

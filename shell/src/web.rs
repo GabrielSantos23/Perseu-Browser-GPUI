@@ -46,6 +46,8 @@ pub struct Media {
     pub playing: bool,
     pub title: String,
     pub artist: String,
+    /// Its cover's address, or "".
+    pub cover: String,
     /// Seconds; 0 for a live stream.
     pub duration: f32,
     /// Seconds in, when the report came (`at`): while playing it moves on from there.
@@ -85,6 +87,8 @@ fn parse_media(line: &str) -> Option<(&str, Option<Media>)> {
         playing: json.get("playing").and_then(|v| v.as_bool()).unwrap_or(false),
         title: text("title"),
         artist: text("artist"),
+        // The page writes it: only a web address, of a length one has.
+        cover: Some(text("cover")).filter(|u| (u.starts_with("https://") || u.starts_with("http://")) && u.len() < 4096).unwrap_or_default(),
         duration: num("duration"),
         position: num("position"),
         at: std::time::Instant::now(),
@@ -1327,6 +1331,10 @@ impl Web {
         }
         self.host(id, |h| h.download_image(Some(&format!("{scheme}://{site}/favicon.ico").as_str().into()), 1, 32, 0, Some(&mut LinkIcon::new(site))));
     }
+    /// Asks tab `id` for the picture at `url`, small: it comes in `cover`.
+    pub fn fetch_cover(&self, id: u32, url: &str) {
+        self.host(id, |h| h.download_image(Some(&url.into()), 0, 256, 0, Some(&mut CoverDownload::new(url.to_string()))));
+    }
     /// The same, for the text in it (ocr.rs).
     pub fn copy_image_text(&self, id: u32, src: &str) {
         let Some((parent, lang)) = self.pages.get(&id).map(|p| { let s = p.state.lock().unwrap(); (s.parent, s.lang.clone()) }) else { return };
@@ -1764,6 +1772,27 @@ fn icon_from_hex(data: &str) -> Option<Icon> {
     Some(Icon { size: [img.width() as usize, img.height() as usize], rgba: img.into_raw() })
 }
 
+/// The colour an icon is mostly made of, "rrggbb": the average of its fullest twelfth of the wheel. None for one that is
+/// black, white or grey.
+pub fn icon_color(rgba: &[u8]) -> Option<String> {
+    // (weight, r, g, b) of each twelfth, and of everything drawn.
+    let mut hues = [(0.0f32, 0.0, 0.0, 0.0); 12];
+    let mut drawn = 0.0;
+    for p in rgba.chunks_exact(4) {
+        let [r, g, b, a] = [p[0], p[1], p[2], p[3]].map(|v| v as f32 / 255.0);
+        let (max, min) = (r.max(g).max(b), r.min(g).min(b));
+        drawn += a;
+        let d = max - min;
+        if d < 0.15 { continue }
+        let sixth = if max == r { ((g - b) / d).rem_euclid(6.0) } else if max == g { (b - r) / d + 2.0 } else { (r - g) / d + 4.0 };
+        let at = &mut hues[(sixth * 2.0 + 0.5) as usize % 12];
+        let weight = a * d;
+        *at = (at.0 + weight, at.1 + r * weight, at.2 + g * weight, at.3 + b * weight);
+    }
+    let (weight, r, g, b) = hues.into_iter().max_by(|a, b| a.0.total_cmp(&b.0))?;
+    (weight > drawn * 0.04 && weight > 0.0).then(|| [r, g, b].map(|v| format!("{:02X}", (v / weight * 255.0).round() as u8)).concat())
+}
+
 fn icon_of(image: Option<&mut Image>) -> Option<Icon> {
     let (mut w, mut h) = (0, 0);
     let bitmap = image?.as_bitmap(2., ColorType::RGBA_8888, AlphaType::POSTMULTIPLIED, Some(&mut w), Some(&mut h))?;
@@ -1776,6 +1805,28 @@ fn icon_of(image: Option<&mut Image>) -> Option<Icon> {
 /// on its way, or it has none).
 static LINK_ICONS: std::sync::LazyLock<Mutex<HashMap<String, Option<Icon>>>> = std::sync::LazyLock::new(Default::default);
 pub fn link_icon(host: &str) -> Option<Icon> { LINK_ICONS.lock().unwrap().get(host)?.clone() }
+
+/// Covers come in from `Web::fetch_cover`, by address, until a window's loop takes them.
+static COVERS: std::sync::LazyLock<Mutex<HashMap<String, Icon>>> = std::sync::LazyLock::new(Default::default);
+pub fn cover(url: &str) -> Option<Icon> { COVERS.lock().unwrap().remove(url) }
+
+wrap_download_image_callback! {
+    struct CoverDownload {
+        url: String,
+    }
+
+    impl DownloadImageCallback {
+        fn on_download_image_finished(&self, _image_url: Option<&CefString>, _status: ::std::os::raw::c_int, image: Option<&mut Image>) {
+            let Some(icon) = icon_of(image) else { return };
+            let mut all = COVERS.lock().unwrap();
+            // Those of songs skipped before theirs came.
+            if all.len() > 8 { all.clear() }
+            all.insert(self.url.clone(), icon);
+            drop(all);
+            wake();
+        }
+    }
+}
 
 wrap_download_image_callback! {
     struct LinkIcon {
@@ -2609,6 +2660,8 @@ mod tests {
         let (frame, m) = parse_media(&format!("{MEDIA_PREFIX}7-A {{\"playing\":true,\"title\":\" Song \",\"artist\":\"Band\",\"duration\":200.5,\"position\":12}}")).map(|(f, m)| (f.to_string(), m.unwrap())).unwrap();
         assert_eq!(frame, "7-A");
         assert_eq!((m.playing, m.title.as_str(), m.artist.as_str(), m.duration, m.position), (true, "Song", "Band", 200.5, 12.0));
+        let cover = |u: &str| parse_media(&format!("{MEDIA_PREFIX}7-A {{\"cover\":\"{u}\"}}")).unwrap().1.unwrap().cover;
+        assert_eq!((cover("https://a.com/x.jpg").as_str(), cover("file:///c:/x").as_str()), ("https://a.com/x.jpg", ""));
         assert_eq!(parse_media(&format!("{MEDIA_PREFIX}7-A null")), Some(("7-A", None)));
         assert_eq!(parse_media("hello"), None);
 
@@ -2618,6 +2671,17 @@ mod tests {
         assert_eq!(heard_in(&mut frames, "1-A", Some(paused.clone())), Some(m));
         assert_eq!(heard_in(&mut frames, "2-B", None), Some(paused));
         assert_eq!(heard_in(&mut frames, "1-A", None), None);
+    }
+
+    #[test]
+    fn an_icon_gives_its_sites_colour() {
+        let of = |p: &[[u8; 4]]| icon_color(&p.concat());
+        // YouTube's: red with a white triangle, on nothing.
+        assert_eq!(of(&[[255, 0, 0, 255], [250, 0, 0, 255], [255, 255, 255, 255], [0, 0, 0, 0]]).as_deref(), Some("FD0000"));
+        assert_eq!(of(&[[20, 20, 20, 255], [255, 255, 255, 255], [0, 255, 0, 0]]), None);
+        // Red goes on past the wheel's end.
+        assert_eq!(of(&[[255, 0, 4, 255], [255, 4, 0, 255]]).as_deref(), Some("FF0202"));
+        assert_eq!(of(&[]), None);
     }
 
     #[test]

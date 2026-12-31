@@ -126,6 +126,7 @@ SB.TabRow = ui.component(function(p: any)
 		rounded = function() return if on() then R.md else R.sm end,
 		bg = function() return if on() then c("active") elseif hot:get() or onButton:get() then c("raised") else "#00000000" end,
 		border = 1, border_color = function() return if on() then c("line_active") else "#00000000" end,
+		on_mount = function(el) M.rowOf[id] = el end,
 		on_hover = function(inside: boolean) hot:set(inside) end,
 		on_press = function() if not onButton:peek() then M.activate(id) end end,
 		-- The keyboard's way in (Tab, then Enter): a press alone takes no focus.

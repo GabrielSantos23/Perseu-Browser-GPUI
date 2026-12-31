@@ -80,8 +80,9 @@ end
 -- Under the field while Perseus isn't Windows' default browser (the host's `is_default`) and nothing's typed: a press
 -- opens Default apps at it, × puts it away for good.
 local isDefault = ui.shared("is_default", true)
+local function hinted(): boolean return not isDefault:get() and M.pref("default_hint") ~= "0" end
 local function defaultHint(): any
-	return ui.show(function() return not isDefault:get() and M.pref("default_hint") ~= "0" and query:get() == "" end,
+	return ui.show(function() return hinted() and query:get() == "" end,
 		K.row { absolute = true, left = 0, w_full = true, top = "36%", y = 70 + 86 - 23 + 46 + 16, justify = "center",
 			K.row(K.merge(B.ntGlass(c("panel"), c("raised")), { h = 30, pl = 10, pr = 4, gap = 8, rounded = 15, items = "center",
 				role = "button", label = "Make Perseus your default browser",
@@ -186,13 +187,16 @@ end
 -- and the field read on any picture.
 local wall = ui.shared("nt_wall", 0)
 local function wallpaper(): any
+	local LV = require("./living")
 	local function pct(key: string, default: number): number return (tonumber(M.pref(key)) or default) / 100 end
-	return ui.show(function() return wall:get() > 0 end, K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true,
+	return ui.show(function() return wall:get() > 0 or LV.on() end, K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true,
 		pointer_events = false, opacity = function() return pct("nt_wall_opacity", 100) end,
+		-- One that moves is in the picture's place while it's chosen; the picture stays kept.
+		ui.show(LV.on, LV.view, function() return K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true,
 		ui.image { src = "host:nt_wall", absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "cover" },
 		ui.image { src = "host:nt_wall_dots", absolute = true, left = 0, top = 0, w_full = true, h_full = true, fit = "cover",
-			opacity = function() return pct("nt_wall_dots", 50) end },
-		K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, bg = c("page"), opacity = 0.28 } })
+			opacity = function() return pct("nt_wall_dots", 50) end } } end),
+		K.div { absolute = true, left = 0, top = 0, w_full = true, h_full = true, bg = c("page"), opacity = function() return if LV.on() then 0.12 else 0.28 end } })
 end
 
 function NT.view(): any
@@ -213,6 +217,8 @@ function NT.view(): any
 		K.div { absolute = true, left = 0, top = 0, w_full = true, h = 36, window_drag = true },
 		field(if M.private then "Search privately or type a URL" else nil),
 		not M.private and defaultHint() or nil,
+		not M.private and require("./widgets").corner() or nil,
+		not M.private and require("./widgets").under(function() return query:get() ~= "" end, function() return if hinted() then 243 else 207 end) or nil,
 		list(),
 		-- With no bar over it, the toolbar's tools sit at the page's top right.
 		ui.show(function() return not M.topPinned() end, K.row { absolute = true, top = 10, right = 14, gap = 4, items = "center", B.tools("nt") }),

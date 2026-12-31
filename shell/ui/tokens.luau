@@ -241,7 +241,10 @@ end
 -- fields), as tokens.luau `standard` maps them. Registered again for each frame of a change.
 -- Every window of the process shares zgx's themes: a private one's has a name of its own and is put on its root alone
 -- (ui/app.luau), or opening it turned the other windows violet.
-T.OWN = if ui.shared("private", false):peek() == true then "ask_private" else nil
+-- So has each window after the first: its space, or the site in front, may have it in other colours.
+local nth = ui.shared("window", 0):peek()
+T.OWN = if ui.shared("private", false):peek() == true then "ask_private" elseif nth > 0 then "ask_" .. nth else nil
+local installed = ui.state("theme_installed", 0)
 local current = nil
 local function install(pal: { [string]: string })
 	local ask: { [string]: any } = table.clone(pal)
@@ -266,11 +269,18 @@ local function install(pal: { [string]: string })
 		ui.theme.set("ask")
 	end
 	shown = pal
+	if T.OWN then installed:set(installed:peek() + 1) end
 end
 -- A colour of the palette showing, as hex (nil before the first).
 function T.value(name: string): string? return shown and shown[name] end
--- The same, followed by what reads it (a private window's never changes).
-function T.live(name: string): string return if T.OWN and shown then shown[name] else ui.theme.get("ask." .. name) end
+-- The same, followed by what reads it.
+function T.live(name: string): string
+	if T.OWN and shown then
+		installed:get()
+		return shown[name]
+	end
+	return ui.theme.get("ask." .. name)
+end
 -- Applies a palette: at once the first time, else eased from what shows over 240 ms.
 function T.apply(pal: { [string]: string }, instant: boolean?)
 	if timer then

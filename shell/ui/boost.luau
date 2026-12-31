@@ -48,6 +48,14 @@ local function editor(label: string, value: any, h: number, hint: string): any
 			placeholder = hint, placeholder_color = c("text_muted"), on_press = function() ui.invoke("window_focus") end } }
 end
 
+-- An element pointed at in the page (page_scripts/pick.js): what's changed there is added to this Boost.
+local function pick()
+	open:set(false)
+	local L = require("./l10n").now
+	ui.invoke("boost_pick", ui.json.encode { hint = L("Click what you want to change. Esc cancels."), title = L("Change this"), hide = L("Hide"), color = L("Text colour"),
+		back = L("Background"), font = L("Font"), same = L("As it is"), size = L("Size"), smaller = L("Smaller"), larger = L("Larger"), cancel = L("Cancel"), save = L("Save") })
+end
+
 B.isOpen = open
 B.view = ui.popover {
 	open = open, autofocus = false, label = "Boost",
@@ -73,6 +81,13 @@ B.view = ui.popover {
 				on_click = function() on:set(not on:peek()) end,
 				K.text("On for this site", "field", c("text"), { grow = 1 }),
 				K.switch(on, function(v) on:set(v) end) },
+			-- The page has to be in front: this can be another site's.
+			ui.show(function() local tb = M.activeTab() return tb ~= nil and tb.kind == "web" and tb.host == site:get() end,
+				K.row { w_full = true, items = "center", mt = 8, h = 48, px = 12, gap = 12, rounded = 10, bg = c("raised"), hover = { bg = c("selected") }, on_click = pick, role = "button", label = "Pick an element",
+					K.icon("crosshair", 16, c("text_secondary")),
+					K.column { grow = 1, gap = 1, K.text("Pick an element", "field", c("text")),
+						K.text("Click it in the page to hide it or change its colours and font.", "small", c("text_tertiary")) },
+					K.icon("chevron-right", 14, c("text_tertiary")) }),
 			editor("CSS", css, 150, "body { font-size: 18px; }"),
 			editor("JavaScript", js, 110, "document.querySelector('.banner')?.remove()"),
 			K.row { w_full = true, items = "center", gap = 8, mt = 18,
