@@ -133,11 +133,16 @@ pub(super) fn actions(host: &ScriptHost, win: &Rc<Win>, cx: &mut WindowContext, 
     });
 
     let lately = host.shared("nt_recent", value(serde_json::json!([])));
-    let (history, model) = (wins::history(), win.model.clone());
+    let (history, model, t) = (wins::history(), win.model.clone(), tasks.clone());
     host.counted("nt_recent", move |_| {
-        let open: Vec<String> = model.borrow().tabs.iter().map(|t| t.url.clone()).collect();
-        let list = left_lately(&history.borrow().visits, &open, |u| picture_of(u).is_some());
-        lately.set(value(list.iter().map(|v| serde_json::json!({"url": v.url, "title": if v.title.is_empty() { &v.url } else { &v.title }, "host": web::host(&v.url), "pic": picture_of(&v.url)})).collect()));
+        // Not here: a new tab asks as it shows, while the tabs are still being changed (`borrow_mut`).
+        let (history, model, lately) = (history.clone(), model.clone(), lately.clone());
+        t.spawn(async move {
+            zgx::timer::sleep(Duration::ZERO).await;
+            let open: Vec<String> = model.borrow().tabs.iter().map(|t| t.url.clone()).collect();
+            let list = left_lately(&history.borrow().visits, &open, |u| picture_of(u).is_some());
+            lately.set(value(list.iter().map(|v| serde_json::json!({"url": v.url, "title": if v.title.is_empty() { &v.url } else { &v.title }, "host": web::host(&v.url), "pic": picture_of(&v.url)})).collect()));
+        });
     });
 
     // The screenshot just taken (`grab_take`), to be marked up (ui/markup.luau): itself and its squares; let go on "".

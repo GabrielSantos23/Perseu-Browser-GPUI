@@ -23,6 +23,8 @@ local rows = ui.computed(function()
 	-- Split view's tabs stand together where the first is, in a frame (ui/split.luau `together`).
 	local split = require("./split").together(list)
 	local rest = {}
+	local keep = require("./dissolve").keep
+	keep(out, 0)
 	for _, tb in list do if table.find(split, tb.id) and tb.id ~= split[1] then table.insert(rest, rec(tb)) end end
 	for _, tb in list do
 		if tb.id == split[1] then
@@ -32,6 +34,7 @@ local rows = ui.computed(function()
 		elseif not table.find(split, tb.id) then
 			table.insert(out, rec(tb))
 		end
+		keep(out, tb.id)
 	end
 	return out
 end)
@@ -43,6 +46,7 @@ local pins = ui.computed(function()
 	return out
 end)
 local function key(r: any): string
+	if r.gap then return r.key end
 	local k = `{r.id}|{r.title}|{r.fav}|{r.kind}|{r.asleep}|{r.icon}`
 	for _, o in r.rest or {} do k = "p" .. k .. "+" .. `{o.id}|{o.title}|{o.fav}|{o.kind}|{o.asleep}|{o.icon}` end
 	return k
@@ -85,6 +89,7 @@ function tab(r: any, docked: boolean, half: boolean?): any
 	local id = r.id
 	local function on(): boolean return M.active:get() == id end
 	local hot = ui.state(`strip_hot_{id}`, false)
+	local function waits(): boolean return (M.tab(id) or {} :: any).loading == true and not hot:get() end
 	local el: any = nil
 	-- The tab in front is scrolled to, should the row have gone past it.
 	local function reveal(animate: boolean)
@@ -119,9 +124,10 @@ function tab(r: any, docked: boolean, half: boolean?): any
 			weight = function() return if on() then 500 else 400 end,
 			color = function() return if on() then c("text") else c("text_tab") end },
 		K.div { w = 18, h = 18, rounded = R.xs, items = "center", justify = "center", shrink = 0,
-			hover = { bg = c("selected") }, opacity = function() return if on() or hot:get() then 1 else 0 end,
+			hover = { bg = c("selected") }, opacity = function() return if on() or hot:get() or waits() then 1 else 0 end,
 			on_click = function() M.close(id) return true end,
-			K.icon("x", 12, c("text_tertiary")) },
+			-- Loading, in the close button's place until the pointer comes.
+			ui.show(waits, function() return K.spinner(12) end, K.icon("x", 12, c("text_tertiary"))) },
 	}
 end
 
@@ -175,7 +181,7 @@ function St.strip(compact: boolean): any
 		K.row(K.merge({ shrink = 1, min_w = 0, gap = 3, items = if compact then "center" else "end", rounded = R.sm,
 			h = 36, px = if compact then 0 else FOOT,
 			bg = function() return if unpinOver:get() then c("raised") else "#00000000" end,
-			Drag.rows(rows, function(r) return tab(r, not compact) end, { key = key, across = true,
+			Drag.rows(rows, function(r) return if r.gap then K.div { w = r.gap, h = 30, shrink = 1 } else tab(r, not compact) end, { key = key, across = true,
 				tab = function(r) return if r.rest then nil else r.id end, name = function(r) return r.title or "" end }) }, M.unpinDrop(unpinOver))) } },
 		-- New tab, outside the scrolling row: it never scrolls away with the tabs.
 		K.div { shrink = 0,

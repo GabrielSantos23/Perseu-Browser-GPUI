@@ -412,9 +412,9 @@ function M.closeTabs(ids: { number })
 	for _, id in ids do
 		local t = M.tab(id)
 		if t and t.url ~= "" then table.insert(back, id) end
-		ui.invoke("tab_close", id)
-		-- Many at once just go.
+		-- Many at once just go. Before the list hears of it: the row's place waits for the dots.
 		if t and #ids <= 8 then require("./dissolve").close(t, M.rowOf[id]) end
+		ui.invoke("tab_close", id)
 		M.rowOf[id] = nil
 	end
 	if #back == 0 or M.pref("close_notice") ~= "1" then return end
@@ -859,7 +859,7 @@ M.SHORTCUTS = {
 	{ "reopen_tab", "Reopen closed tab", "Tabs", { "ctrl+shift+t" } }, { "next_tab", "Next tab", "Tabs", { "ctrl+tab" } },
 	{ "prev_tab", "Previous tab", "Tabs", { "ctrl+shift+tab" } }, { "reload", "Reload", "Tabs", { "ctrl+r", "f5" } },
 	{ "bookmark", "Bookmark this tab", "Tabs", { "ctrl+d" } }, { "copy_link", "Copy page link", "Tabs", { "ctrl+shift+c", "ctrl+shift+s" } },
-	{ "overview", "All tabs", "Tabs", { "ctrl+shift+a" } }, { "bookmarks_bar", "Show bookmarks bar", "Tabs", { "ctrl+shift+b" } },
+	{ "overview", "All tabs", "Tabs", { "ctrl+shift+a", "ctrl+shift+k" } }, { "bookmarks_bar", "Show bookmarks bar", "Tabs", { "ctrl+shift+b" } },
 	{ "mute_tab", "Mute or unmute tab", "Tabs", { "ctrl+m" } }, { "duplicate_tab", "Duplicate tab", "Tabs", {} },
 	{ "pin_tab", "Pin or unpin tab", "Tabs", {} }, { "close_others", "Close other tabs", "Tabs", {} },
 	{ "find", "Find in page", "Page", { "ctrl+f" } }, { "zoom_in", "Zoom in", "Page", { "ctrl+=" } },

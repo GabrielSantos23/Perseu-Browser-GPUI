@@ -657,19 +657,29 @@ impl Panel {
 ///
 /// SAFETY: `hwnd` and `owner` are live windows of this thread.
 unsafe fn above_owner(hwnd: HWND, owner: HWND) -> HWND {
-    let mut window = owner;
+    // perseus: past every popup it shows, also with another window between them: a menu opened under its panel.
+    let (mut window, mut under) = (owner, None);
     // SAFETY: as this function's; a window gone meanwhile only ends the walk.
     unsafe {
-        while let Ok(above) = GetWindow(window, GW_HWNDPREV) {
-            let own = above == hwnd || GetWindow(above, GW_OWNER).is_ok_and(|o| o == owner);
-            if !own {
-                let topmost = GetWindowLongPtrW(above, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0;
-                return if topmost { HWND_TOP } else { above };
-            }
+        for _ in 0..2000 {
+            let Ok(above) = GetWindow(window, GW_HWNDPREV) else {
+                break;
+            };
             window = above;
+            if above == hwnd {
+                continue;
+            }
+            if GetWindowLongPtrW(above, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST.0 != 0 {
+                break;
+            }
+            if GetWindow(above, GW_OWNER).is_ok_and(|o| o == owner) {
+                under = None;
+            } else if under.is_none() {
+                under = Some(above);
+            }
         }
     }
-    HWND_TOP
+    under.unwrap_or(HWND_TOP)
 }
 impl Drop for Panel {
     fn drop(&mut self) {

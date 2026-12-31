@@ -633,6 +633,16 @@ K.Select = ui.component(function(p: any)
 	end, { w = math.max(p.w or 120, p.menu_w or 180) })
 end)
 
+---------- Spinner: a ring that turns while it's on screen (still with motion reduced) ----------
+function K.spinner(size: number): any
+	return K.div { w = size, h = size, shrink = 0, label = "Loading", role = "img", pointer_events = false,
+		on_mount = function(el)
+			if require("./model").peek("reduce_motion") then return end
+			anime.animate(el, { rotate = 360, duration = 900, ease = "linear", loop = true })
+		end,
+		K.icon("loader-circle", size, c("text_secondary")) }
+end
+
 ---------- Window glyphs (B.windowGlyph, 10 points) ----------
 local WINDOW = {
 	minimize = [[<path d="M0.5 5h9"/>]],

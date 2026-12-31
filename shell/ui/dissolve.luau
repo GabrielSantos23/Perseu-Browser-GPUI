@@ -7,7 +7,7 @@ local M = require("./model")
 local c, t = Tk.c, Tk.t
 
 local DV = {}
-local DURATION = 460
+local DURATION, KEEP = 460, 400
 local SHADER = ui.layer_shader [==[
 fn dv_rand(v: vec2<f32>) -> f32 { return fract(sin(dot(v, vec2<f32>(12.9898, 78.233))) * 43758.547); }
 
@@ -41,6 +41,8 @@ fn layer(input: LayerInput) -> vec4<f32> {
 ]==]
 
 local ghosts = ui.state("dissolve", {} :: { any })
+-- The places kept in the list for a while: after which tab (0: before them all), in which space, and how wide.
+local gaps = ui.state("dissolve_gaps", {} :: { any })
 local progress: { [number]: any } = {}
 local n = 0
 
@@ -49,6 +51,19 @@ function DV.close(tb: any, el: any)
 	if M.peek("reduce_motion") or not el or not el.mounted or el.width < 20 or el.x < 0 then return end
 	n += 1
 	local id = n
+	-- The others move up once most of it has gone, not over it.
+	if not tb.group and not tb.pinned then
+		local before = 0
+		for _, other in M.listed() do if other.id == tb.id then break end before = other.id end
+		local kept = table.clone(gaps:peek())
+		table.insert(kept, { id = tb.id, after = before, space = tb.space, w = el.width })
+		gaps:set(kept)
+		ui.after(KEEP, function()
+			local left = {}
+			for _, g in gaps:peek() do if g.id ~= tb.id then table.insert(left, g) end end
+			gaps:set(left)
+		end)
+	end
 	progress[id] = ui.state(`dissolve_{id % 8}`, 0)
 	progress[id]:set(0)
 	local now = table.clone(ghosts:peek())
@@ -61,6 +76,16 @@ function DV.close(tb: any, el: any)
 		for _, g in ghosts:peek() do if g.n ~= id then table.insert(left, g) end end
 		ghosts:set(left)
 	end)
+end
+
+-- Puts in a list's rows the places kept after tab `id`, and after those that went from there too.
+function DV.keep(out: { any }, id: number)
+	for _, g in gaps:get() do
+		if g.after == id and g.id ~= id and g.space == M.space:get() and not M.tab(g.id) then
+			table.insert(out, { key = "gap" .. g.id, gap = g.w })
+			DV.keep(out, g.id)
+		end
+	end
 end
 
 function DV.view(): any

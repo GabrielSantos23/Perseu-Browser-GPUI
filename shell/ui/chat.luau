@@ -314,19 +314,7 @@ local function button(label: string, primary: boolean, run: () -> (), icon: stri
 		icon and K.icon(icon, 13) or nil,
 		ui.text { L.wrap(label), literal = true, text_size = t("label"), weight = 600, color = "currentColor" } }
 end
--- Working: a ring that turns while it's on screen (still with motion reduced).
-local spinCount = 0
-local function spinner(size: number): any
-	spinCount += 1
-	local a = ui.state("assistant_spin_" .. spinCount, 0)
-	return K.div { w = size, h = size, shrink = 0,
-		on_mount = function(el)
-			if M.pref("reduce_motion") == "1" then return end
-			local function turn() if el.mounted then anime.animate(a, { value = a:peek() + 360, duration = 900, ease = "linear" }) ui.after(900, turn) end end
-			turn()
-		end,
-		K.icon("loader-circle", size, c("text_secondary"), { rotate = a }) }
-end
+local spinner = K.spinner
 
 -- The empty chat's picture: a ball in dots, lit from the top left.
 local BALL = (function()

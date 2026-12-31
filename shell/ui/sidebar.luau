@@ -120,6 +120,7 @@ SB.TabRow = ui.component(function(p: any)
 	local onButton = ui.use_state(false)
 	local function tb(): any return M.tab(id) or { title = "", host = "", kind = "web", fav = "858379" } end
 	local function on(): boolean return M.active:get() == id end
+	local function waits(): boolean return tb().loading == true and not (hot:get() or onButton:get()) end
 	local preview = tabPreview(id)
 	return K.row(K.merge({
 		w_full = true, h = S.row, px = 7, gap = 8, items = "center", shrink = 0, relative = true,
@@ -148,13 +149,15 @@ SB.TabRow = ui.component(function(p: any)
 			hidden = function() return not (tb().audio or tb().muted) end, on_click = function() M.mute(id) end,
 			on_hover = function(inside: boolean) onButton:set(inside) end,
 			K.icon(function() return if tb().muted then "volume-x" else "volume-2" end, 12) }, "Mute tab")),
+		-- Loading, in the close button's place until the pointer comes.
+		ui.show(waits, function() return K.row { w = 18, h = 18, mr = -3, shrink = 0, items = "center", justify = "center", pointer_events = false, K.spinner(12) } end,
 		-- Inline actions pull in 3 points each side (18-point boxes, 12-point glyphs).
-		K.button(K.tipProps({ w = 18, h = 18, px = 0, py = 0, mr = -3, rounded = 5, bg = "#00000000", color = c("text_muted"),
+		function() return K.button(K.tipProps({ w = 18, h = 18, px = 0, py = 0, mr = -3, rounded = 5, bg = "#00000000", color = c("text_muted"),
 			hover = { bg = c("selected"), color = c("text") }, justify = "center", label = "Close tab",
 			-- Kept while it's under the pointer itself: the row's hover ends as the pointer goes onto it.
 			hidden = function() return not (hot:get() or onButton:get() or on()) end, on_click = function() onButton:set(false) M.close(id) end,
 			on_hover = function(inside: boolean) onButton:set(inside) end,
-			K.icon("x", 12) }, "Close tab", "Ctrl+W")),
+			K.icon("x", 12) }, "Close tab", "Ctrl+W")) end),
 	}, if preview then { tooltip = preview, tooltip_delay = 800, tooltip_placement = { side = "right", align = "start", offset = 10 } } else {}))
 end)
 
@@ -287,6 +290,8 @@ local blocks = ui.computed(function()
 	local list = M.listed()
 	-- Split view's tabs share a frame where the first is.
 	local split = require("./split").together(list)
+	local keep = require("./dissolve").keep
+	keep(out, 0)
 	for _, tb in list do
 		if tb.id == split[1] then
 			table.insert(out, { key = "s" .. table.concat(split, "_"), split = split })
@@ -300,6 +305,7 @@ local blocks = ui.computed(function()
 		else
 			table.insert(out, { key = "t" .. tb.id, tab = tb.id })
 		end
+		keep(out, tb.id)
 	end
 	return out
 end)
@@ -522,6 +528,7 @@ function SB.panel(): any
 			ui.show(function() return M.get("new_tab_button") ~= "bottom" end, M.revealRow(newTabRow())),
 			-- perseus: tabs drag into a new order (the host keeps it); a folder stays where it is.
 			Drag.rows(blocks, function(b: any)
+				if b.gap then return K.div { h = S.row, shrink = 0 } end
 				if b.group then return M.revealRow(SB.GroupBlock { id = b.group }) end
 				if b.split then return M.revealRow(SB.SplitRow { ids = b.split }) end
 				return M.revealRow(SB.TabRow { id = b.tab })
